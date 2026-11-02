@@ -209,10 +209,10 @@ export const routerPlugin = (
             },
           );
 
-          // Memory routers stay isolated per mounted instance; browser/hash
-          // routers keep the existing closure cache.
+          // Memory routers and scoped routers stay isolated per mounted instance;
+          // browser/hash routers keep the existing closure cache.
           const router = useMemo(() => {
-            if (routerResult.memoryState.enabled) {
+            if (scope || routerResult.memoryState.enabled) {
               return routerResult.router;
             }
             if (cachedRouter) {
@@ -221,7 +221,7 @@ export const routerPlugin = (
 
             cachedRouter = routerResult.router;
             return cachedRouter;
-          }, []);
+          }, [scope, routerResult.router, routerResult.memoryState.enabled]);
           const { routes, memoryState } = routerResult;
 
           routesContainer.current = routes;
@@ -312,7 +312,7 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     '/',
   );
   const defaultBasename = scope
-    ? '/'
+    ? scope.basename || '/'
     : baseUrl === '/'
       ? urlJoin(
           baseUrl,
@@ -350,7 +350,7 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
       ? window._ROUTER_DATA || rscPayload
       : window._ROUTER_DATA;
 
-  return useMemo(() => {
+  const createRouter = () => {
     if (scope?.router)
       return { router: scope.router, routes: scope.routes || [], memoryState };
     if (hydrationData?.errors) {
@@ -406,7 +406,8 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     const modifiedRoutes = hooks.modifyRoutes.call(routes);
     if (topology) assertScopeTopology(modifiedRoutes, topology);
 
-    const router = scope
+    if (scope) scope.hash = !supportHtml5History;
+    const router = scope?.memory
       ? createMemoryRouter(modifiedRoutes, {
           initialEntries: [scope.initialUrl],
         })
@@ -421,10 +422,12 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
           ? createBrowserRouter(modifiedRoutes, {
               basename: _basename,
               hydrationData,
+              window: scope?.getWindow?.(),
             })
           : createHashRouter(modifiedRoutes, {
               basename: _basename,
               hydrationData,
+              window: scope?.getWindow?.(),
             });
     if (scope) {
       scope.router = router;
@@ -442,13 +445,17 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
       };
       return originSubscribe(wrappedListener);
     };
+    scope?.onRouterCreated?.(router);
 
     return {
       router,
       routes: modifiedRoutes,
       memoryState,
     };
-  }, [
+  };
+  // Scoped Routers belong to the mount lifecycle. Its cache can be cleared by
+  // cleanup and recreated on effect replay without retaining a disposed Router.
+  return useMemo(createRouter, [
     routesConfig,
     props,
     _basename,
@@ -456,5 +463,6 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     getBlockNavState,
     memoryInput,
     scope,
+    scope?.router,
   ]);
 }
