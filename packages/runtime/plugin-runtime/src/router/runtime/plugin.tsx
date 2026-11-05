@@ -9,6 +9,7 @@ import {
   createHashRouter,
   createMemoryRouter,
   createRoutesFromElements,
+  matchRoutes,
   useHref,
   useLocation,
   useMatches,
@@ -24,6 +25,7 @@ import {
 } from '../../core/context';
 import { getGlobalIsRscClient } from '../../core/context';
 
+import { restoreDeferredPending } from './deferredData';
 import {
   type RouterExtendsHooks,
   modifyRoutes as modifyRoutesHook,
@@ -377,6 +379,25 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     }
 
     const modifiedRoutes = hooks.modifyRoutes.call(routes);
+
+    // Deferred loader data that string SSR did not get in time: load it for its route.
+    if (hydrationData?.deferredPending) {
+      const matches =
+        matchRoutes(modifiedRoutes, window.location, _basename) || [];
+      hydrationData = {
+        ...hydrationData,
+        loaderData: restoreDeferredPending(
+          hydrationData.loaderData || {},
+          hydrationData.deferredPending,
+          modifiedRoutes,
+          {
+            url: window.location.href,
+            params: routeId =>
+              matches.find(match => match.route.id === routeId)?.params || {},
+          },
+        ),
+      };
+    }
 
     const router = normalizedMemory
       ? createMemoryRouter(modifiedRoutes, {
