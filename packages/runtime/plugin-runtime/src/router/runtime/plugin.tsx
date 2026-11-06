@@ -1,3 +1,4 @@
+import { getApplicationRoutes } from './application';
 import type { RuntimePluginAPI } from '@modern-js/plugin/runtime';
 import { merge } from '@modern-js/runtime-utils/merge';
 import type { RouterSubscriber } from '@modern-js/runtime-utils/router';
@@ -14,21 +15,11 @@ import {
 } from '@modern-js/runtime-utils/router';
 import { normalizePathname } from '@modern-js/runtime-utils/url';
 import * as React from 'react';
-import { useContext, useMemo } from 'react';
-import { type RuntimePlugin } from '../../core';
-import {
-  InternalRuntimeContext,
-  getGlobalLayoutApp,
-  getGlobalRoutes,
-} from '../../core/context';
-import { getGlobalIsRscClient } from '../../core/context';
-
-import {
-  type RouterExtendsHooks,
-  createRouterHooks,
-  modifyRoutes as modifyRoutesHook,
-  onBeforeCreateRoutes as onBeforeCreateRoutesHook,
-} from './hooks';
+import { useContext, useEffect, useMemo } from 'react';
+import { RuntimeContext, type RuntimePlugin } from '../../core';
+import { InternalRuntimeContext } from '../../core/context';
+import type { TInternalRuntimeContext } from '../../core/context/runtime';
+import { type RouterExtendsHooks, createRouterHooks } from './hooks';
 import {
   ActiveMemoryRouteContext,
   MemoryRouteContext,
@@ -37,31 +28,13 @@ import {
 } from './memory';
 import { createClientRouterFromPayload } from './rsc-router';
 import { assertScopeTopology, scopeTopology } from './scope';
-import type { MemoryRouterConfig, RouterConfig, Routes } from './types';
+import type { MemoryRouterConfig, RouterConfig } from './types';
 import {
   createRouteObjectsFromConfig,
   deserializeErrors,
   renderRoutes,
   urlJoin,
 } from './utils';
-
-export let finalRouteConfig: RouterConfig['routesConfig'] = {
-  routes: [],
-};
-export let beforeCreateRouter = true;
-// support csr only, it is not allowed to use in ssr app.
-// inhouse private, will deprecated
-export function modifyRoutes(modifyFunction: (routes: Routes) => Routes) {
-  if (beforeCreateRouter) {
-    const { routes: originRoutes } = finalRouteConfig;
-    const newRoutes = modifyFunction(originRoutes);
-    finalRouteConfig.routes = newRoutes;
-  } else {
-    console.error(
-      'It is not allowed to modify routes config after create router.',
-    );
-  }
-}
 
 type RouterPluginAPI = RuntimePluginAPI<{
   extendHooks: RouterExtendsHooks;
@@ -80,24 +53,13 @@ interface UseRouterCreationOptions {
 
 export const routerPlugin = (
   userConfig: Partial<RouterConfig> = {},
-  rootConfig?: RouterConfig['routesConfig'],
-  selected = false,
 ): RuntimePlugin<{
   extendHooks: RouterExtendsHooks;
 }> => {
   return {
     name: '@modern-js/plugin-router',
-    registryHooks: rootConfig
-      ? createRouterHooks()
-      : {
-          modifyRoutes: modifyRoutesHook,
-          onBeforeCreateRoutes: onBeforeCreateRoutesHook,
-        },
+    registryHooks: createRouterHooks,
     setup: api => {
-      const routesContainer = {
-        current: [] as RouteObject[],
-      };
-
       api.onBeforeRender(context => {
         const mergedRouterConfig = merge(
           api.getRuntimeConfig().router || {},
@@ -110,8 +72,8 @@ export const routerPlugin = (
         // We add a configuration to support the page to reload.
         if (
           !isMemoryRouter &&
-          !context._routeScope &&
-          window._SSR_DATA &&
+          context.application?.output === 'document' &&
+          context.ssr &&
           userConfig.unstable_reloadOnURLMismatch
         ) {
           const { ssrContext } = context;
@@ -139,13 +101,15 @@ export const routerPlugin = (
         // Prefetch Link will use routes for match next route
         Object.defineProperty(context, 'routes', {
           get() {
-            return context._routeScope?.routes || routesContainer.current;
+            return context.application?.routes;
           },
           enumerable: true,
         });
       });
       api.wrapRoot(App => {
-        const scope = Boolean(rootConfig);
+        const context = api.getRuntimeContext();
+        const application = context.application!;
+        const selected = application.definition.selected;
         const mergedConfig = merge(
           api.getRuntimeConfig().router || {},
           userConfig,
@@ -162,14 +126,11 @@ export const routerPlugin = (
         const useTransitions =
           mergedConfig.useTransitions ?? future?.v7_startTransition;
 
-        const rootRouteConfig = rootConfig
-          ? { ...rootConfig, ...(!selected && routesConfig) }
-          : {
-              routes: getGlobalRoutes(),
-              globalApp: getGlobalLayoutApp(),
-              ...routesConfig,
-            };
-        if (!scope) finalRouteConfig = rootRouteConfig;
+        const rootRouteConfig = {
+          ...getApplicationRoutes(context),
+          ...(!selected && routesConfig),
+        };
+        application.config = rootRouteConfig;
 
         if (!rootRouteConfig.routes && !createRoutes) {
           return App;
@@ -179,15 +140,20 @@ export const routerPlugin = (
             'createRoot route exports cannot replace the build-time graph with router.createRoutes.',
           );
 
+        const releaseRouter = (application.releaseRouter = () => {
+          const router = application.router;
+          application.router = undefined;
+          application.routes = undefined;
+          router?.dispose();
+        });
+        api.onDispose(releaseRouter);
+
         const selectBasePath = (pathname: string) => {
           const match = serverBase.find(baseUrl =>
             isSegmentPrefix(pathname, baseUrl),
           );
           return match || '/';
         };
-
-        // Cache non-memory router instance in closure to avoid recreating on parent re-render
-        let cachedRouter: any = null;
 
         const RouterWrapper = (props: any) => {
           const routerResult = useRouterCreation(
@@ -209,24 +175,7 @@ export const routerPlugin = (
             },
           );
 
-          // Memory routers and scoped routers stay isolated per mounted instance;
-          // browser/hash routers keep the existing closure cache.
-          const router = useMemo(() => {
-            if (scope || routerResult.memoryState.enabled) {
-              return routerResult.router;
-            }
-            if (cachedRouter) {
-              return cachedRouter;
-            }
-
-            cachedRouter = routerResult.router;
-            return cachedRouter;
-          }, [scope, routerResult.router, routerResult.memoryState.enabled]);
-          const { routes, memoryState } = routerResult;
-
-          routesContainer.current = routes;
-
-          if (!scope) beforeCreateRouter = false;
+          const { router, memoryState } = routerResult;
 
           // To match the node tree about https://github.com/web-infra-dev/modern.js/blob/v2.59.0/packages/runtime/plugin-runtime/src/router/runtime/plugin.node.tsx#L150-L168
           // According to react [useId generation algorithm](https://github.com/facebook/react/pull/22644), `useId` will generate id with the react node react struct.
@@ -299,7 +248,7 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
   } = options;
   const runtimeContext = useContext(InternalRuntimeContext);
   const memoryRouteContext = useContext(MemoryRouteContext);
-  const scope = runtimeContext._routeScope;
+  const scope = runtimeContext.application;
 
   const memoryInput: MemoryRouterConfig | undefined =
     props?.memoryRoute ??
@@ -307,18 +256,15 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     runtimeContext._internalMemoryRoute ??
     memory;
 
-  const baseUrl = (scope ? '/' : selectBasePath(location.pathname)).replace(
-    /^\/*/,
-    '/',
-  );
-  const defaultBasename = scope
-    ? scope.basename || '/'
-    : baseUrl === '/'
+  const baseUrl = selectBasePath(location.pathname).replace(/^\/*/, '/');
+  const defaultBasename =
+    scope?.basename ??
+    (baseUrl === '/'
       ? urlJoin(
           baseUrl,
           runtimeContext._internalRouterBaseName || basename || '',
         )
-      : baseUrl;
+      : baseUrl);
 
   const currentBrowserPath = `${location.pathname}${location.search}${location.hash}`;
   const normalizedMemory = normalizeMemoryRouterConfig(
@@ -327,6 +273,7 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     defaultBasename,
   );
   const _basename = normalizedMemory?.basename ?? defaultBasename;
+  if (scope) scope.basename = _basename;
   const memoryState: MemoryRouteState = normalizedMemory
     ? {
         enabled: true,
@@ -344,11 +291,9 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
       ? safeUse(props.rscPayload)
       : null;
 
-  let hydrationData = scope
-    ? undefined
-    : process.env.MODERN_ENABLE_RSC
-      ? window._ROUTER_DATA || rscPayload
-      : window._ROUTER_DATA;
+  let hydrationData =
+    scope?.hydrationData ||
+    (process.env.MODERN_ENABLE_RSC ? rscPayload : undefined);
 
   const createRouter = () => {
     if (scope?.router)
@@ -361,7 +306,7 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     }
 
     let routes: RouteObject[] | null = null;
-    if (process.env.MODERN_ENABLE_RSC && getGlobalIsRscClient()) {
+    if (process.env.MODERN_ENABLE_RSC && scope?.definition.isRscClient) {
       routes = createRoutes
         ? createRoutes()
         : createRouteObjectsFromConfig({
@@ -390,8 +335,16 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
           rscPayload,
           routes,
           _basename,
+          {
+            manifest: runtimeContext.routeManifest,
+            publicPath: runtimeContext.assetBase,
+          },
         );
 
+        if (scope) {
+          scope.router = router;
+          scope.routes = router.routes || [];
+        }
         return {
           router,
           routes: router.routes || [],
@@ -410,6 +363,7 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     const router = scope?.memory
       ? createMemoryRouter(modifiedRoutes, {
           initialEntries: [scope.initialUrl],
+          hydrationData,
         })
       : normalizedMemory
         ? createMemoryRouter(modifiedRoutes, {
