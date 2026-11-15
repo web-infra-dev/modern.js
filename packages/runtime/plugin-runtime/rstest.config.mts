@@ -28,6 +28,7 @@ export default {
         'tests/router/memoryRouter.test.tsx',
         'tests/router/memoryRouter.node.test.tsx',
         'tests/resources/scheduler.test.ts',
+        'tests/resources/bridge.test.ts',
       ],
       extends: commonConfig,
       plugins: [
@@ -84,6 +85,7 @@ export default {
         'tests/router/prefetch.test.tsx',
         'tests/router/memoryRouter.test.tsx',
         'tests/resources/scheduler.test.ts',
+        'tests/resources/bridge.test.ts',
       ],
       extends: commonConfig,
       plugins: [
