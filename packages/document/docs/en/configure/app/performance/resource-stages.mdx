@@ -17,12 +17,13 @@ Configures [staged resource loading](/guides/advanced-features/page-performance/
 Staged resource loading is experimental. Its options may change in later versions.
 :::
 
-| Need                                                                    | Option                                            |
-| ----------------------------------------------------------------------- | ------------------------------------------------- |
-| Load on your app's own timeline, such as "after adding to cart"         | [`stages`](#stages)                               |
-| Limit the size of each stage and warn when it is exceeded               | [`budget`](#budget)                               |
-| Download the JS of the matched routes with the entry JS (streaming SSR) | [`streamingRoutePreload`](#streamingroutepreload) |
-| Download declarations in `node_modules` early as well                   | [`include`](#include)                             |
+| Need                                                                         | Option                                            |
+| ---------------------------------------------------------------------------- | ------------------------------------------------- |
+| Load on your app's own timeline, such as "after adding to cart"              | [`stages`](#stages)                               |
+| Limit the size of each stage and warn when it is exceeded                    | [`budget`](#budget)                               |
+| Download the JS of the matched routes with the entry JS (streaming SSR)      | [`streamingRoutePreload`](#streamingroutepreload) |
+| Let the browser start downloading first screen files before data loaders run | [`earlyHints`](#earlyhints)                       |
+| Download declarations in `node_modules` early as well                        | [`include`](#include)                             |
 
 ## Example
 
@@ -119,6 +120,24 @@ streamingRoutePreload: {
   'settings/page': false,
 }
 ```
+
+### earlyHints
+
+- **Type:** `boolean`
+- **Default:** `false`
+
+When enabled, a Node SSR server sends HTTP `103 Early Hints` before data loaders run. The server selects eligible `critical` preloads for the entry and matched routes from the build manifest of staged resource loading. Streaming SSR keeps the low fetch priority on route JS. Resources that require Subresource Integrity stay in the HTML.
+
+```ts
+earlyHints: true,
+```
+
+The final response keeps its HTML preloads, so clients that ignore the 103 can still preload the same resources.
+
+:::warning Check your deployment before enabling
+Verify that your gateway, CDN and hosting runtime handle informational responses before enabling this option. A proxy that mishandles a 103 can interrupt the final response.
+
+:::
 
 ### include
 
