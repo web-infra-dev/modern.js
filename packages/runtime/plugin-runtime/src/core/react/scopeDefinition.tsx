@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect } from 'react';
 import type {
   LoaderFunction,
   LoaderFunctionArgs,
+  NormalizedMemoryRouterConfig,
 } from '../../router/runtime/types';
 import { addBasename, removeBasename } from '../../mf/location';
 import {
@@ -56,6 +57,7 @@ export function createScopeRuntime(
   options: Omit<ApplicationEnvironment, 'output'> & {
     basename?: string;
     memory?: boolean;
+    memoryRoute?: NormalizedMemoryRouterConfig;
     mountId?: string;
     consumer?: {
       moduleName: string;
@@ -71,6 +73,7 @@ export function createScopeRuntime(
     onRouteCommit,
     basename = '/',
     memory,
+    memoryRoute,
     mountId,
     consumer,
     ...environment
@@ -152,6 +155,7 @@ export function createScopeRuntime(
   Object.assign(instance.context.application!, {
     basename,
     memory,
+    memoryRoute,
     ...(mountId ? { mountId } : {}),
     ...(consumer ? { consumer } : {}),
   });
