@@ -146,11 +146,14 @@ async function loadRouteModule(
 
   try {
     await Promise.all(
-      chunkIds.map(chunkId =>
-        // Recorded as a route prefetch, not a request of the application.
+      chunkIds.map(chunkId => {
         // @ts-ignore
-        asRoutePrefetch(() => WEBPACK_CHUNK_LOAD?.(chunkId)),
-      ),
+        const load = () => WEBPACK_CHUNK_LOAD?.(chunkId);
+        // Recorded as a route prefetch, not a request of the application.
+        return process.env.MODERN_RESOURCE_STAGES
+          ? asRoutePrefetch(load)
+          : load();
+      }),
     );
   } catch (error) {
     console.error(error);

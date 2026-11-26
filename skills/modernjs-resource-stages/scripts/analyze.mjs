@@ -41,8 +41,9 @@ const rows = stages.declarations.map(declaration => {
         continue;
       }
       prefetched++;
-      // Requests of the router for <Link prefetch> are not the application's.
-      if (record.requested === undefined || record.source === 'link') continue;
+      // `requested` is the application's own request; requests of the router
+      // for <Link prefetch> are recorded apart in `linkRequested`.
+      if (record.requested === undefined) continue;
       paired++;
       if (
         record.prefetchEnd === undefined ||
@@ -86,8 +87,7 @@ for (const report of reports) {
       declared.has(id) ||
       routeChunks.has(id) ||
       record.stage !== undefined ||
-      record.requested === undefined ||
-      record.source === 'link'
+      record.requested === undefined
     )
       continue;
     if (record.requested < interactive) {

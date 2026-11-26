@@ -19,15 +19,19 @@ const stages = stagedImport as unknown as Record<
   typeof stagedImport.idle
 >;
 
+// The build sets it when `performance.resourceStages` is configured.
+process.env.MODERN_RESOURCE_STAGES = 'true';
+
 /**
  * Start the scheduler like a page does: the HTML pushes its payloads to the
- * global, and the first declaration starts the scheduler. Everything else
- * goes through the public API and the global the framework runtime pushes to.
+ * global, then the runtime starts the scheduler (here by reading the report).
+ * Everything else goes through the public API and the global the framework
+ * runtime pushes to.
  */
 const start = (payloads: Payload[]) => {
   const w = window as unknown as Record<string, unknown>;
   w.__MODERN_RS__ = payloads;
-  stagedImport.visible(() => Promise.resolve());
+  getResourceStageReport();
   const global = w.__MODERN_RS__ as { push: (payload: Payload) => void };
   return {
     mark: (stage: string) => stages[stage].mark(),
@@ -403,6 +407,88 @@ describe('stagedImport scheduling', () => {
     expect(prefetched()).toContain('/p/js/i.js');
   });
 
+  it('downloads a stage the application marks when the page is idle, without marking it', async () => {
+    const scheduler = start([
+      {
+        c: {
+          o: ['visible', 'interactive', 'addedToCart', 'idle'],
+          m: ['addedToCart'],
+          t: { addedToCart: 10000 },
+        },
+        s: { addedToCart: ['cart'], idle: ['chat'] },
+      },
+      { a: ['interactive', 100] },
+    ]);
+    let ready = false;
+    scheduler.whenDone('addedToCart').then(() => {
+      ready = true;
+    });
+    expect(prefetched()).toEqual([]);
+
+    scheduler.add({ a: ['idle', 2000] });
+    // Nothing else downloads when the page is idle: the files are fetched,
+    // in stage order, but the stage did not arrive.
+    expect(prefetched()).toEqual(['/p/js/cart.js']);
+    expect(scheduler.getReport().stages).toEqual({
+      visible: 100,
+      interactive: 100,
+      idle: 2000,
+    });
+    finish('/p/js/cart.js');
+    expect(prefetched()).toEqual(['/p/js/cart.js', '/p/js/chat.js']);
+    finish('/p/js/chat.js');
+    await Promise.resolve();
+    expect(ready).toBe(false);
+
+    scheduler.mark('addedToCart');
+    await Promise.resolve();
+    expect(ready).toBe(true);
+    expect(scheduler.getReport().stages.addedToCart).toBeDefined();
+  });
+
+  it('keeps a stage the application marks pending when a later stage is detected', () => {
+    const scheduler = start([
+      {
+        c: { o: ['visible', 'interactive', 'idle'], m: ['visible'] },
+        s: { visible: ['v'], interactive: ['i'] },
+      },
+      { a: ['interactive', 100] },
+    ]);
+    expect(scheduler.getReport().stages).toEqual({ interactive: 100 });
+    expect(prefetched()).toEqual([]);
+    scheduler.mark('visible');
+    expect(prefetched()).toEqual(['/p/js/v.js']);
+    finish('/p/js/v.js');
+    expect(prefetched()).toEqual(['/p/js/v.js', '/p/js/i.js']);
+  });
+
+  it('does not download a stage the application marks at idle when saving data', async () => {
+    Object.defineProperty(navigator, 'connection', {
+      value: { saveData: true },
+      configurable: true,
+    });
+    try {
+      const scheduler = start([
+        {
+          c: { o: ['visible', 'addedToCart', 'idle'], m: ['addedToCart'] },
+          s: { addedToCart: ['cart'], idle: ['chat'] },
+        },
+        { a: ['idle', 2000] },
+      ]);
+      expect(prefetched()).toEqual([]);
+      // `idle` is skipped as a whole and does not wait for that stage.
+      await expect(scheduler.whenDone('idle')).resolves.toBeUndefined();
+      // The application's own signal still downloads it.
+      scheduler.mark('addedToCart');
+      expect(prefetched()).toEqual(['/p/js/cart.js']);
+    } finally {
+      Object.defineProperty(navigator, 'connection', {
+        value: undefined,
+        configurable: true,
+      });
+    }
+  });
+
   it('leaves a manual stage to the application', () => {
     const scheduler = start([
       { c: manual, s: { interactive: ['i'] } },
@@ -478,6 +564,111 @@ describe('stagedImport scheduling', () => {
     scheduler.setRoutes(['layout', 'home']);
     scheduler.setRoutes(['layout', 'other']);
     expect(prefetched()).toEqual(['/p/js/h.js', '/p/js/o.js']);
+  });
+
+  it('drops the queued chunks of a route the user left, and queues them again on return', () => {
+    const scheduler = start([
+      {
+        c: { ...manual, n: 1 },
+        s: { idle: ['entry'] },
+        r: {
+          detail: { s: { idle: ['gallery', 'shared'] } },
+          home: { s: { idle: ['shared', 'feed'] } },
+        },
+      },
+    ]);
+    scheduler.setRoutes(['layout', 'detail']);
+    scheduler.mark('interactive');
+    scheduler.setRoutes(['layout', 'home']);
+    scheduler.mark('idle');
+    // Entry level chunks and chunks the current route shares stay.
+    const order = ['entry', 'shared', 'feed'];
+    for (const chunkId of order) {
+      expect(prefetched()).toEqual(
+        order.slice(0, order.indexOf(chunkId) + 1).map(id => `/p/js/${id}.js`),
+      );
+      finish(`/p/js/${chunkId}.js`);
+    }
+    expect(prefetched()).not.toContain('/p/js/gallery.js');
+
+    scheduler.setRoutes(['layout', 'detail']);
+    expect(prefetched()).toContain('/p/js/gallery.js');
+  });
+
+  it('keeps a download in flight when the user leaves its route', () => {
+    const scheduler = start([
+      {
+        c: { ...manual, n: 1 },
+        r: { detail: { s: { visible: ['gallery', 'more'] } } },
+      },
+    ]);
+    scheduler.setRoutes(['detail']);
+    scheduler.mark('visible');
+    expect(prefetched()).toEqual(['/p/js/gallery.js']);
+    scheduler.setRoutes(['home']);
+    finish('/p/js/gallery.js');
+    expect(prefetched()).toEqual(['/p/js/gallery.js']);
+    expect(
+      scheduler.getReport().records.find(record => record.chunkId === 'gallery')
+        ?.prefetchStatus,
+    ).toBe('ok');
+  });
+
+  it('prefetches a chunk queued in a later page stage when its element triggers', () => {
+    const scheduler = start([
+      {
+        c: manual,
+        s: { idle: ['panel', 'other'] },
+        e: { key: { s: ['panel'] } },
+      },
+    ]);
+    scheduler.mark('interactive');
+    expect(prefetched()).toEqual([]);
+    const element = document.createElement('input');
+    stages.interaction(() => Promise.resolve(), 'key').trigger(element);
+    element.dispatchEvent(new Event('pointerenter'));
+    expect(prefetched()).toEqual(['/p/js/panel.js']);
+    // Not requested a second time when its page stage arrives.
+    scheduler.mark('idle');
+    expect(prefetched()).toEqual(['/p/js/panel.js', '/p/js/other.js']);
+  });
+
+  it('preloads the critical files of a client rendered route when it matches', () => {
+    const scheduler = start([
+      {
+        c: manual,
+        r: {
+          detail: {
+            s: { visible: ['v'] },
+            p: {
+              panel: [
+                ['/p/js/panel.js', 'script', 'sha384-a'],
+                ['/p/css/panel.css', 'style'],
+              ],
+            },
+          },
+          home: { p: { hero: [['/p/js/hero.js', 'script']] } },
+        },
+      },
+    ]);
+    const preloaded = () =>
+      [...document.head.querySelectorAll('link[rel="preload"]')].map(link => [
+        link.getAttribute('href'),
+        link.getAttribute('as'),
+        link.getAttribute('integrity'),
+        link.getAttribute('crossorigin'),
+      ]);
+    expect(preloaded()).toEqual([]);
+    // No stage arrived yet.
+    scheduler.setRoutes(['layout', 'detail']);
+    expect(preloaded()).toEqual([
+      ['/p/js/panel.js', 'script', 'sha384-a', 'anonymous'],
+      ['/p/css/panel.css', 'style', null, null],
+    ]);
+    expect(prefetched()).toEqual([]);
+    expect(
+      scheduler.getReport().records.find(record => record.chunkId === 'panel'),
+    ).toMatchObject({ stage: 'critical' });
   });
 
   it('prefixes CSS files with the public path at prefetch time', () => {

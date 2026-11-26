@@ -6,6 +6,7 @@ export {
   type ResourcePreloadPlan,
   type RoutePreloadPlan,
   type SizedResourcePreload,
+  RESOURCE_STAGES,
   getResourceStagesBundleId,
   selectMatchedResourcePreloads,
   selectResourcePreloads,

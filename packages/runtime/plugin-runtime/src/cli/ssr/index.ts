@@ -71,6 +71,10 @@ const ssrBuilderPlugin = (
         isUseSSRBundle(userConfig) &&
         checkUseStringSSR(userConfig, appDirectory, entrypoints);
 
+      const useResourceStages = Boolean(userConfig.performance?.resourceStages);
+      // `loadable(stagedImport.<stage>(() => import()))` in string SSR.
+      const useStagedLoadable = useLoadableComponents && useResourceStages;
+
       return mergeEnvironmentConfig(config, {
         source: {
           define: {
@@ -84,9 +88,8 @@ const ssrBuilderPlugin = (
             'process.env.MODERN_ENABLE_RSC': JSON.stringify(
               Boolean(userConfig.server?.rsc),
             ),
-            'process.env.MODERN_RESOURCE_STAGES': JSON.stringify(
-              Boolean(userConfig.performance?.resourceStages),
-            ),
+            'process.env.MODERN_RESOURCE_STAGES':
+              JSON.stringify(useResourceStages),
             'process.env.MODERN_RESOURCE_STAGES_ID': JSON.stringify(
               getResourceStagesBundleId(
                 appContext.packageName || appContext.appDirectory,
@@ -106,7 +109,7 @@ const ssrBuilderPlugin = (
               ? { output: { strictModuleErrorHandling: true } }
               : undefined,
           bundlerChain:
-            useLoadablePlugin || useLoadableComponents
+            useLoadablePlugin || useStagedLoadable
               ? chain => {
                   if (useLoadablePlugin) {
                     chain
@@ -115,7 +118,7 @@ const ssrBuilderPlugin = (
                         { filename: LOADABLE_STATS_FILE },
                       ]);
                   }
-                  if (useLoadableComponents) {
+                  if (useStagedLoadable) {
                     // Before the SWC loader, so the loadable SWC plugin sees
                     // the annotation.
                     chain.module

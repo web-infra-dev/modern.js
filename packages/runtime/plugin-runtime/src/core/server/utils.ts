@@ -1,4 +1,3 @@
-import { matchRoutes } from '@modern-js/runtime-utils/router';
 import type { ServerUserConfig } from '@modern-js/app-tools';
 import {
   type StaticHandlerContext,
@@ -110,7 +109,7 @@ export function getSSRMode(ssrConfig?: SSRConfig): 'string' | 'stream' | false {
   return result;
 }
 
-const getLinkAttributes = (linkTag: string) => {
+export const getLinkAttributes = (linkTag: string) => {
   const attributes = new Map<string, string>();
   const attributeRegExp =
     /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
@@ -172,50 +171,4 @@ export const createStylesheetLinkChecker = (template: string) => {
     }
     return hrefs.has(href);
   };
-};
-
-/**
- * Collect the style URLs the HTML already applies or preloads:
- * `<link rel="stylesheet">` and `<link rel="preload" as="style">`. A critical
- * preload of such a file would be a second tag for the same response, and
- * would take a place in the critical budget the page does not need.
- */
-export const getLoadedStyleUrls = (html: string) => {
-  const urls = new Set<string>();
-  for (const linkTag of html.match(/<link\b[^>]*>/gi) ?? []) {
-    const attributes = getTagAttributes(linkTag);
-    const href = attributes.get('href');
-    const rel = attributes.get('rel');
-    if (
-      href &&
-      (hasRelToken(rel, 'stylesheet') ||
-        (hasRelToken(rel, 'preload') &&
-          attributes.get('as')?.toLowerCase() === 'style'))
-    ) {
-      urls.add(href);
-    }
-  }
-  return urls;
-};
-
-/**
- * Ids of the routes matched by the current request, outermost first. Empty
- * when the entry has no router.
- */
-export const getMatchedRouteIds = (runtimeContext: {
-  routes?: unknown;
-  routerContext?: { location: unknown; basename?: string };
-}): string[] => {
-  const { routes, routerContext } = runtimeContext;
-  if (!routes || !routerContext) {
-    return [];
-  }
-  const matches = matchRoutes(
-    routes as Parameters<typeof matchRoutes>[0],
-    routerContext.location as Parameters<typeof matchRoutes>[1],
-    routerContext.basename,
-  );
-  return (matches ?? [])
-    .map(match => match.route.id)
-    .filter((id): id is string => Boolean(id));
 };

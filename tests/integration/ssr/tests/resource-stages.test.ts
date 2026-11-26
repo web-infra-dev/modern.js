@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import puppeteer, { type Browser } from 'puppeteer';
@@ -29,6 +30,8 @@ import { stagedImport } from '@modern-js/runtime/resources';
 
 const Critical = lazy(stagedImport.critical(() => import('./Critical')));
 const loadVisible = stagedImport.visible(() => import('./Visible'));
+// Declared after './Visible', named to sort before it.
+const loadAside = stagedImport.visible(() => import('./Aside'));
 const loadIdle = stagedImport.idle(() => import('./Idle'));
 const loadReply = stagedImport.firstReply(() => import('./Reply'));
 // 提及面板：multi-byte text before a declaration the build adds a key to.
@@ -40,7 +43,7 @@ export default function Page() {
       <Critical />
       <input id="mention" ref={loadMention.trigger} />
       <Link id="about" prefetch="intent" to="/about">about</Link>
-      <button id="load" type="button" onClick={() => Promise.all([loadVisible(), loadIdle(), loadReply()])}>load</button>
+      <button id="load" type="button" onClick={() => Promise.all([loadVisible(), loadAside(), loadIdle(), loadReply()])}>load</button>
     </Suspense>
   );
 }
@@ -61,8 +64,7 @@ export default applyBaseConfig({
   performance: {
     resourceStages: {
       stages: { firstReply: { after: 'interactive', timeout: 500 } },
-      routes: true,
-      idleQuietTime: 300,
+      streamingRoutePreload: true,
     },
   },
 });`,
@@ -70,7 +72,7 @@ export default applyBaseConfig({
   const dir = path.join(appDir, 'src/routes/stages');
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, 'page.tsx'), pageSource);
-  for (const name of ['Idle', 'Reply']) {
+  for (const name of ['Aside', 'Idle', 'Reply']) {
     await writeFile(path.join(dir, `${name}.tsx`), component(name));
   }
   for (const name of ['Critical', 'Visible', 'Mention']) {
@@ -179,6 +181,20 @@ describe.each([
     expect(lists('visible')).toEqual(
       expect.arrayContaining(chunkIds('./Visible')),
     );
+    // Chunks of one stage follow the declaration order in the source, not
+    // the order the bundler happens to iterate modules in.
+    const own = (request: string) =>
+      chunkIds(request).filter(
+        id =>
+          !chunkIds(request === './Visible' ? './Aside' : './Visible').includes(
+            id,
+          ),
+      );
+    const visible = lists('visible');
+    expect(own('./Aside').length).toBeGreaterThan(0);
+    expect(
+      Math.max(...own('./Visible').map(id => visible.indexOf(id))),
+    ).toBeLessThan(Math.min(...own('./Aside').map(id => visible.indexOf(id))));
     expect(lists('idle')).toEqual(expect.arrayContaining(chunkIds('./Idle')));
     expect(lists('firstReply')).toEqual(
       expect.arrayContaining(chunkIds('./Reply')),
@@ -222,8 +238,19 @@ describe.each([
   test('preloads critical declarations of the matched route', () => {
     const links = preloads(html);
     if (mode === 'csr') {
-      // The route is only known in the browser.
+      // The route is only known in the browser, which preloads the files
+      // when the route matches.
       expect(links).not.toEqual(expect.arrayContaining(jsFiles('./Critical')));
+      const route = payloads(html).find(payload => payload.r)?.r['stages/page'];
+      expect(Object.keys(route.p)).toEqual(chunkIds('./Critical'));
+      const files = (Object.values(route.p).flat() as string[][]).map(
+        ([url]) => url,
+      );
+      for (const file of declaration('./Critical').chunks.flatMap(
+        chunk => chunk.files,
+      )) {
+        expect(files.some(url => url.endsWith(file))).toBe(true);
+      }
     } else {
       expect(links).toEqual(expect.arrayContaining(jsFiles('./Critical')));
     }
@@ -297,7 +324,26 @@ describe.each([
       () =>
         (window as any).__MODERN_RS__
           .report()
-          .records.some((record: any) => record.source === 'link'),
+          .records.some(
+            (record: any) =>
+              record.linkRequested !== undefined &&
+              record.requested === undefined,
+          ),
+      { timeout: 5000 },
+    );
+    // Navigating loads the same route chunks for the application: still
+    // recorded, after the router's request.
+    await page.click('#about');
+    await page.waitForFunction(
+      () =>
+        (window as any).__MODERN_RS__
+          .report()
+          .records.some(
+            (record: any) =>
+              record.linkRequested !== undefined &&
+              record.requested >= record.linkRequested &&
+              record.loaded >= record.requested,
+          ),
       { timeout: 5000 },
     );
     const result = await page.evaluate(() =>
@@ -352,11 +398,6 @@ describe.each([
     'crossOriginLoading from tools.rspack',
     `tools: { rspack(config) { config.output = { ...config.output, crossOriginLoading: 'anonymous' }; } }, performance: { resourceStages: {} }`,
     { x: 'anonymous' },
-  ],
-  [
-    'route declarations only, without config and split chunks',
-    `security: { sri: true }, tools: { rspack(config) { config.optimization = { ...config.optimization, splitChunks: false, runtimeChunk: false }; } }`,
-    { x: 'anonymous', z: 1 },
   ],
 ] as const)('resource stages runtime config (%s)', (_, appConfig, expected) => {
   let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>>;
@@ -500,6 +541,229 @@ export default function Page() {
   },
 );
 
+describe.each([
+  // Streaming SSR does not output the entry CSS as a stylesheet: both entry
+  // preloads are requests of their own and fill the budget of 2.
+  ['stream', 'true', false],
+  // loadable outputs the entry CSS as a stylesheet: its preload is left out
+  // and takes no place, so the page JS fits.
+  ['string', `{ mode: 'string' }`, true],
+] as const)(
+  'resource stages (entry critical CSS, %s)',
+  (mode, ssr, pageJsPreloaded) => {
+    let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>>;
+    let app: ChildProcess | undefined;
+
+    afterAll(async () => {
+      if (app) {
+        await killApp(app);
+      }
+      await fixture?.cleanup?.();
+    });
+
+    test('counts an entry stylesheet once and keeps route JS in the budget', async () => {
+      fixture = await createIsolatedTestApp(fixtureDir);
+      const { appDir } = fixture;
+      await writeFile(
+        path.join(appDir, 'modern.config.ts'),
+        `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
+export default applyBaseConfig({
+  server: { ssr: ${ssr} },
+  performance: { resourceStages: { budget: { critical: { requests: 2 } } } },
+});`,
+      );
+      if (mode !== 'stream') {
+        await rm(path.join(appDir, 'src/entry.server.tsx'));
+      }
+      // The root layout is part of the entry: its declaration is entry level.
+      await writeFile(
+        path.join(appDir, 'src/routes/layout.tsx'),
+        `import { Suspense, lazy } from 'react';
+import loadable from '@modern-js/runtime/loadable';
+import { Outlet } from '@modern-js/runtime/router';
+import { stagedImport } from '@modern-js/runtime/resources';
+
+const Banner = ${mode === 'stream' ? 'lazy' : 'loadable'}(stagedImport.critical(() => import('./Banner')));
+
+export default function Layout() {
+  return (
+    <div>
+      <Suspense fallback="loading">
+        <Banner />
+      </Suspense>
+      <Outlet />
+    </div>
+  );
+}
+`,
+      );
+      await writeFile(
+        path.join(appDir, 'src/routes/Banner.tsx'),
+        component('Banner', true),
+      );
+      await writeFile(
+        path.join(appDir, 'src/routes/Banner.css'),
+        '#banner { color: red; }',
+      );
+      const dir = path.join(appDir, 'src/routes/stages');
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        path.join(dir, 'page.tsx'),
+        `import { stagedImport } from '@modern-js/runtime/resources';
+
+const loadDialog = stagedImport.critical(() => import('./Dialog'));
+
+export default function Page() {
+  return <button id="open" type="button" onClick={() => loadDialog()}>open</button>;
+}
+`,
+      );
+      await writeFile(path.join(dir, 'Dialog.tsx'), component('Dialog'));
+      const result = await modernBuild(appDir);
+      expect(result.code, result.stderr || result.stdout).toBe(0);
+      const port = await getPort();
+      app = await modernServe(appDir, port);
+      const html = await (
+        await fetch(`http://127.0.0.1:${port}/stages`)
+      ).text();
+      const report: Report = JSON.parse(
+        await readFile(path.join(appDir, 'dist/resource-stages.json'), 'utf-8'),
+      );
+      expect(html).toContain('Banner component');
+
+      const tags = html.match(/<link\b[^>]*>/g) ?? [];
+      const hrefOf = (tag: string) => tag.match(/\bhref="([^"]+)"/)?.[1];
+      const stylesheets = tags
+        .filter(tag => /\brel="stylesheet"/.test(tag))
+        .map(hrefOf);
+      const stylePreloads = tags
+        .filter(tag => /\brel="preload"/.test(tag) && /\bas="style"/.test(tag))
+        .map(hrefOf);
+      const bannerCss = report.declarations
+        .find(item => item.request === './Banner')!
+        .chunks.flatMap(chunk => chunk.files)
+        .filter(file => file.endsWith('.css'));
+      expect(bannerCss.length).toBeGreaterThan(0);
+      for (const href of bannerCss) {
+        // One tag per file: a stylesheet, or a preload when there is none.
+        expect(
+          stylesheets.filter(item => item === href).length +
+            stylePreloads.filter(item => item === href).length,
+        ).toBe(1);
+      }
+
+      const dialog = report.declarations.find(
+        item => item.request === './Dialog',
+      )!;
+      const dialogJs = dialog.chunks.flatMap(chunk =>
+        chunk.files.filter(file => file.endsWith('.js')),
+      );
+      const visible = payloads(html).flatMap(
+        payload => payload.s?.visible ?? [],
+      );
+      const dialogIds = dialog.chunks.map(chunk => chunk.id);
+      if (pageJsPreloaded) {
+        expect(preloads(html)).toEqual(expect.arrayContaining(dialogJs));
+        expect(visible).not.toEqual(expect.arrayContaining(dialogIds));
+      } else {
+        for (const file of dialogJs) {
+          expect(preloads(html)).not.toContain(file);
+        }
+        expect(visible).toEqual(expect.arrayContaining(dialogIds));
+      }
+    });
+  },
+);
+
+describe('resource stages (client rendered, declared in the route only)', () => {
+  let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>>;
+  let app: ChildProcess | undefined;
+  let browser: Browser | undefined;
+
+  afterAll(async () => {
+    await browser?.close();
+    if (app) {
+      await killApp(app);
+    }
+    await fixture?.cleanup?.();
+  });
+
+  // The only declaration is in the lazy module of the route; the lists of the
+  // route are in the HTML and are used when the route is matched.
+  test('preloads critical files of the route before its module arrives', async () => {
+    fixture = await createIsolatedTestApp(fixtureDir);
+    await rm(path.join(fixture.appDir, 'src/entry.server.tsx'));
+    await writeFile(
+      path.join(fixture.appDir, 'modern.config.ts'),
+      `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
+export default applyBaseConfig({
+  server: { ssr: false },
+  performance: { resourceStages: true },
+});`,
+    );
+    const dir = path.join(fixture.appDir, 'src/routes/stages');
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      path.join(dir, 'page.tsx'),
+      `import { Suspense, lazy } from 'react';
+import { stagedImport } from '@modern-js/runtime/resources';
+const Critical = lazy(stagedImport.critical(() => import('./Critical')));
+export default function Page() {
+  return <Suspense fallback="loading"><Critical /></Suspense>;
+}
+`,
+    );
+    await writeFile(path.join(dir, 'Critical.tsx'), component('Critical'));
+    const port = await getPort();
+    const result = await modernBuild(fixture.appDir);
+    expect(result.code, result.stderr || result.stdout).toBe(0);
+    const report: Report = JSON.parse(
+      await readFile(
+        path.join(fixture.appDir, 'dist/resource-stages.json'),
+        'utf-8',
+      ),
+    );
+    const criticalFiles = report.declarations
+      .find(item => item.request === './Critical')!
+      .chunks.flatMap(chunk => chunk.files);
+    app = await modernServe(fixture.appDir, port);
+    browser = await puppeteer.launch(launchOptions as any);
+    const page = await browser.newPage();
+    await page.setRequestInterception(true);
+    // The route module is held back; the critical file must not wait for it.
+    const events: string[] = [];
+    page.on('request', request => {
+      const url = request.url();
+      const isCritical = criticalFiles.some(file => url.endsWith(file));
+      if (isCritical) {
+        events.push('critical requested');
+      }
+      if (!isCritical && /\/page\.[^/]*\.js$/.test(url)) {
+        setTimeout(() => {
+          events.push('route module released');
+          request.continue();
+        }, 1000);
+      } else {
+        request.continue();
+      }
+    });
+    await page.goto(`http://127.0.0.1:${port}/stages`);
+    await page.waitForSelector('#critical');
+    expect(events).toEqual(['critical requested', 'route module released']);
+    // Executing the declaration later does not request the file again.
+    expect(
+      await page.evaluate(
+        files =>
+          performance
+            .getEntriesByType('resource')
+            .filter(entry => files.some(file => entry.name.endsWith(file)))
+            .length,
+        criticalFiles,
+      ),
+    ).toBe(1);
+  });
+});
+
 describe('resource stages (not used)', () => {
   let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>>;
   let app: ChildProcess | undefined;
@@ -513,8 +777,23 @@ describe('resource stages (not used)', () => {
     await fixture?.cleanup?.();
   });
 
-  test('adds nothing to an application without declarations and config', async () => {
+  // Off unless `performance.resourceStages` is set: nothing of it is bundled,
+  // and a declaration is the `import()` it wraps.
+  test('adds nothing to an application without the config', async () => {
     fixture = await createIsolatedTestApp(fixtureDir);
+    const dir = path.join(fixture.appDir, 'src/routes/stages');
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      path.join(dir, 'page.tsx'),
+      `import { Suspense, lazy } from 'react';
+import { stagedImport } from '@modern-js/runtime/resources';
+const Critical = lazy(stagedImport.critical(() => import('./Critical')));
+export default function Page() {
+  return <Suspense fallback="loading"><Critical /></Suspense>;
+}
+`,
+    );
+    await writeFile(path.join(dir, 'Critical.tsx'), component('Critical'));
     const port = await getPort();
     const result = await modernBuild(fixture.appDir);
     expect(result.code, result.stderr || result.stdout).toBe(0);
@@ -525,11 +804,15 @@ describe('resource stages (not used)', () => {
     );
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
-      // The flag the scheduler leaves on the chunk loader it wraps.
+      // The global of the stage lists, used by the scheduler and by what the
+      // runtime tells it.
       expect(await readFile(path.join(jsDir, file), 'utf-8')).not.toContain(
-        '__rs',
+        '__MODERN_RS__',
       );
     }
+    expect(
+      existsSync(path.join(fixture.appDir, 'dist/resource-stages.json')),
+    ).toBe(false);
 
     app = await modernServe(fixture.appDir, port);
     browser = await puppeteer.launch(launchOptions as any);
@@ -544,6 +827,8 @@ describe('resource stages (not used)', () => {
     expect(await page.evaluate(() => '__MODERN_RS__' in (window as any))).toBe(
       false,
     );
+    await page.goto(`http://127.0.0.1:${port}/stages`);
+    await page.waitForSelector('#critical');
   });
 });
 
@@ -573,7 +858,7 @@ export default function Page() {
       path.join(appDir, 'modern.config.ts'),
       `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 export default applyBaseConfig({
-  performance: { resourceStages: { idleQuietTime: 300 } },
+  performance: { resourceStages: {} },
   tools: {
     rspack(config) {
       const splitChunks = config.optimization?.splitChunks;
@@ -763,7 +1048,7 @@ export default function Page() {
       `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 export default applyBaseConfig({
   server: { ssr: true },
-  performance: { resourceStages: { idleQuietTime: 300 } },
+  performance: { resourceStages: {} },
 });`,
     );
     const dir = path.join(appDir, 'src/routes/stages');
@@ -809,7 +1094,7 @@ export default applyBaseConfig({
     ).toBeUndefined();
   });
 
-  test('does not preload route JS unless routes is set', () => {
+  test('does not preload route JS unless streamingRoutePreload is set', () => {
     expect(html).not.toMatch(/<link\b[^>]*\bfetchpriority="low"/);
     expect(html).toContain('__MODERN_RS__');
   });
@@ -834,6 +1119,7 @@ describe('resource stages (loadable with string SSR)', () => {
       `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 export default applyBaseConfig({
   server: { ssr: { mode: 'string' } },
+  performance: { resourceStages: true },
 });`,
     );
     await rm(path.join(appDir, 'src/entry.server.tsx'));
