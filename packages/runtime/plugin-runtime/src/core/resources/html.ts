@@ -95,6 +95,8 @@ export const renderRouteStages = (
     mode: 'string' | 'stream';
     template: string;
     loadedUrls: Set<string>;
+    /** Stylesheets the HTML of this request applies. */
+    appliedStyleUrls?: Set<string>;
     nonce?: string;
     crossorigin?: CrossOrigin;
   },
@@ -109,6 +111,7 @@ export const renderRouteStages = (
     routeIds,
     options.mode,
     options.loadedUrls,
+    options.appliedStyleUrls,
   );
   const lists: Record<string, ChunkId[]> = {};
   const cssFiles: Record<string, string[]> = {};
