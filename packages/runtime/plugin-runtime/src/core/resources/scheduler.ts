@@ -1,128 +1,34 @@
-import { RESOURCE_STAGES } from '@modern-js/utils/universal/constants';
-import { getChunkRequestSource } from './requestSource';
+import { RESOURCE_STAGES } from '@modern-js/utils/universal';
+import { type BundlerRuntime, getBundlerRuntime, getNonce } from './bundler';
+import { wrapChunkLoading } from './chunkLoading';
+import { isDiscardedPayload, loadExternalPayload } from './externalPayload';
+import { appendLink, isRequested, supportsPrefetch } from './link';
+import { isSavingData, now, watchFirstPaint, watchIdle } from './pageSignals';
 import type {
   ChunkId,
   ExternalStagePayload,
   ResourceStageRecord,
   ResourceStageReport,
   RuntimeStageConfig,
+  StageFile,
   StagePayload,
 } from './types';
-
-/**
- * The application's bundler runtime. These names are defines replaced with
- * `__webpack_chunk_load__` and friends when this package is built; the
- * application's Rspack build then resolves those to its own runtime.
- */
-declare const WEBPACK_CHUNK_LOAD:
-  ((chunkId: ChunkId, ...args: unknown[]) => Promise<unknown>) | undefined;
-declare const WEBPACK_SET_CHUNK_LOAD: (
-  fn: (chunkId: ChunkId, ...args: unknown[]) => Promise<unknown>,
-) => void;
-declare const WEBPACK_GET_SCRIPT_FILENAME:
-  ((chunkId: ChunkId) => string) | undefined;
-declare const WEBPACK_PUBLIC_PATH: string | undefined;
-declare const WEBPACK_NONCE: string | undefined;
-
-interface BundlerRuntime {
-  /** Load a chunk (`import()` calls it). */
-  load: (chunkId: ChunkId, ...args: unknown[]) => Promise<unknown>;
-  setLoad: (
-    fn: (chunkId: ChunkId, ...args: unknown[]) => Promise<unknown>,
-  ) => void;
-  /** Chunk id -> JS file name. */
-  filename: (chunkId: ChunkId) => string;
-  /** Read on each use: applications can change it at runtime (CDN switch). */
-  publicPath: () => string;
-  nonce?: string;
-}
-
-const getBundlerRuntime = (): BundlerRuntime | undefined => {
-  try {
-    if (
-      typeof WEBPACK_CHUNK_LOAD !== 'function' ||
-      typeof WEBPACK_GET_SCRIPT_FILENAME !== 'function'
-    ) {
-      return undefined;
-    }
-    return {
-      load: WEBPACK_CHUNK_LOAD,
-      setLoad: WEBPACK_SET_CHUNK_LOAD,
-      filename: WEBPACK_GET_SCRIPT_FILENAME,
-      publicPath: () => {
-        try {
-          return typeof WEBPACK_PUBLIC_PATH === 'string'
-            ? WEBPACK_PUBLIC_PATH
-            : '';
-        } catch {
-          return '';
-        }
-      },
-      nonce: typeof WEBPACK_NONCE === 'string' ? WEBPACK_NONCE : undefined,
-    };
-  } catch {
-    return undefined;
-  }
-};
-
-/**
- * Whether the scheduler wraps the chunk loading of the bundle this module is
- * in. A page can run several bundles (micro-frontend sub-applications, Module
- * Federation remotes) while the scheduler belongs to the first one.
- */
-export const isSchedulerRuntime = () => {
-  try {
-    return Boolean(
-      typeof WEBPACK_CHUNK_LOAD === 'function' &&
-      (WEBPACK_CHUNK_LOAD as { __rs?: true }).__rs,
-    );
-  } catch {
-    return false;
-  }
-};
 
 export const DEFAULT_STAGE_ORDER = ['visible', 'interactive', 'idle'];
 const ELEMENT_STAGES = ['viewport', 'interaction'];
 /** Stages that are not page stages in order: always arrived. */
 const UNORDERED_STAGES = ['critical', ...ELEMENT_STAGES];
 const DEFAULT_CONCURRENCY = 4;
-const DEFAULT_IDLE_QUIET_MS = 2000;
-/** Upper bound after `load`, for pages that never stop requesting. */
-const IDLE_MAX_WAIT_MS = 10000;
 /** A prefetch that reports neither load nor error stops holding its slot. */
 const PREFETCH_TIMEOUT_MS = 30000;
-const EXTERNAL_PAYLOAD_TIMEOUT_MS = 30000;
-const DISCARDED_PAYLOAD_ATTRIBUTE = 'data-resource-stages-discarded';
-
-/** Safari does not implement `<link rel="prefetch">` and fires no event for it. */
-const supportsPrefetch = () => {
-  try {
-    const { relList } = document.createElement('link');
-    // Old browsers without `supports` do implement prefetch.
-    return !relList?.supports || relList.supports('prefetch');
-  } catch {
-    return true;
-  }
-};
 
 type QueueItem = { chunkId: ChunkId; stage: string };
 
-const now = () =>
-  typeof performance !== 'undefined' ? Math.round(performance.now()) : 0;
+/** Owner of the chunks the entry level lists ask for. */
+const ENTRY_OWNER = '';
 
 const isAbsoluteUrl = (url: string) =>
   /^([a-z][a-z\d+\-.]*:)?\/\//i.test(url) || url.startsWith('/');
-
-/** The browser already fetched the URL, e.g. before the scheduler started. */
-const wasFetched = (url: string) => {
-  try {
-    return (
-      performance.getEntriesByName(new URL(url, location.href).href).length > 0
-    );
-  } catch {
-    return false;
-  }
-};
 
 export class ResourceStageScheduler {
   private config: RuntimeStageConfig = { o: DEFAULT_STAGE_ORDER };
@@ -148,6 +54,12 @@ export class ResourceStageScheduler {
   /** Routes whose lists were added, so a navigation adds only new ones. */
   private appliedRoutes = new Set<string>();
 
+  /**
+   * Chunk id -> what asked for it: the entry, or the ids of routes. A chunk
+   * only routes the user left asked for leaves the queue.
+   */
+  private owners = new Map<ChunkId, Set<string>>();
+
   private pendingRoutes?: string[];
 
   /** Bundle that owns this scheduler. */
@@ -166,6 +78,13 @@ export class ResourceStageScheduler {
 
   private arrived = new Map<string, number>();
 
+  /**
+   * Stages the application marks that did not arrive when the page became
+   * idle. Their files download then, as nothing else does, but the stage
+   * itself still waits for `mark()` or its timeout.
+   */
+  private released = new Set<string>();
+
   private records = new Map<ChunkId, ResourceStageRecord>();
 
   private skipped = new Set<string>();
@@ -174,7 +93,10 @@ export class ResourceStageScheduler {
 
   private bundler?: BundlerRuntime;
 
-  private capturing?: ChunkId[];
+  private nonce = getNonce();
+
+  /** Calls a loader without loading anything; the chunk ids it asked for. */
+  private captureChunkIds: (loader: () => unknown) => ChunkId[];
 
   private timers: ReturnType<typeof setTimeout>[] = [];
 
@@ -194,8 +116,13 @@ export class ResourceStageScheduler {
       this.add(payload);
     }
     this.initializing = false;
-    this.patchChunkLoading();
-    this.watchPageStages();
+    this.captureChunkIds = wrapChunkLoading(this.bundler, (chunkId, fromLink) =>
+      this.onChunkRequest(chunkId, fromLink),
+    );
+    if (typeof window !== 'undefined') {
+      watchFirstPaint(() => this.mark('visible', true));
+      watchIdle(() => this.mark('idle', true), this.config.i);
+    }
     this.watchPageHide();
     this.pump();
   }
@@ -216,7 +143,7 @@ export class ResourceStageScheduler {
       }
     }
     if (payload.s) {
-      this.addLists(payload.s, payload.k);
+      this.addLists(payload.s, payload.k, ENTRY_OWNER);
     }
     for (const [key, element] of Object.entries(payload.e ?? {})) {
       this.elements.set(key, element.s);
@@ -229,7 +156,7 @@ export class ResourceStageScheduler {
     }
     if (payload.u) {
       if (this.canPrefetch) {
-        this.loadExternalPayload(payload.u);
+        this.loadExternal(payload.u);
       } else {
         // Nothing of it would be prefetched; do not download it.
         this.skipped.add(this.externalStage(payload.u));
@@ -266,14 +193,71 @@ export class ResourceStageScheduler {
       }
       this.appliedRoutes.add(routeId);
       const list = this.routeLists[routeId];
+      if (list?.p) {
+        this.preloadCritical(list.p);
+      }
       if (list?.s) {
-        this.addLists(list.s, list.k);
+        this.addLists(list.s, list.k, routeId);
+      }
+    }
+    // After the new routes are added, so a chunk they share with a route the
+    // user left keeps its place in the queue.
+    for (const routeId of [...this.appliedRoutes]) {
+      if (!routeIds.includes(routeId)) {
+        this.appliedRoutes.delete(routeId);
+        this.dropRoute(routeId);
       }
     }
     this.pump();
   }
 
-  /** A stage arrived. Later stages imply that earlier ones arrived too. */
+  /**
+   * The user left the route: chunks only it asked for and that did not start
+   * downloading leave the queue. Coming back to the route queues them again.
+   */
+  private dropRoute(routeId: string) {
+    const lists = this.routeLists?.[routeId]?.s ?? {};
+    for (const chunkId of Object.values(lists).flat()) {
+      const owners = this.owners.get(chunkId);
+      if (!owners?.delete(routeId) || owners.size) {
+        continue;
+      }
+      this.owners.delete(chunkId);
+      if (this.isWaiting(chunkId)) {
+        this.removeQueued(chunkId);
+        this.queued.delete(chunkId);
+      }
+    }
+  }
+
+  /** Queued in a page stage list, and its download did not start. */
+  private isWaiting(chunkId: ChunkId) {
+    const stage = this.queued.get(chunkId);
+    return Boolean(
+      stage !== undefined && this.lists.get(stage)?.includes(chunkId),
+    );
+  }
+
+  /**
+   * `critical` declarations of a route on a client rendered page: the HTML
+   * cannot preload them, so they are preloaded as soon as the route matches,
+   * ahead of every stage.
+   */
+  private preloadCritical(
+    files: NonNullable<NonNullable<StagePayload['r']>[string]['p']>,
+  ) {
+    for (const [chunkId, items] of Object.entries(files)) {
+      if (this.request(chunkId, 'critical', items, 'preload')) {
+        this.queued.set(chunkId, 'critical');
+      }
+    }
+  }
+
+  /**
+   * A stage arrived. A stage the application marks, or one that timed out,
+   * implies that earlier ones arrived too. A stage the framework detects only
+   * stands for itself: earlier stages the application marks stay pending.
+   */
   mark(stage: string, auto = false, time = now()) {
     if (auto && this.config.m?.includes(stage)) {
       return;
@@ -284,10 +268,17 @@ export class ResourceStageScheduler {
     const order = this.config.o;
     const index = order.indexOf(stage);
     for (let i = 0; i <= index; i++) {
-      if (!this.arrived.has(order[i])) {
-        this.arrived.set(order[i], time);
-        this.onArrived(order[i]);
+      if (this.arrived.has(order[i])) {
+        continue;
       }
+      if (auto && i < index && this.config.m?.includes(order[i])) {
+        if (stage === 'idle') {
+          this.released.add(order[i]);
+        }
+        continue;
+      }
+      this.arrived.set(order[i], time);
+      this.onArrived(order[i]);
     }
     if (index === -1 && !UNORDERED_STAGES.includes(stage)) {
       this.arrived.set(stage, time);
@@ -315,7 +306,12 @@ export class ResourceStageScheduler {
     const chunkIds = mapped ?? this.captureChunkIds(loader);
     for (const chunkId of chunkIds) {
       if (this.queued.has(chunkId)) {
-        continue;
+        // The element triggers before the page stage that lists the chunk
+        // arrives or gets to it: the earliest of the two wins.
+        if (!this.isWaiting(chunkId)) {
+          continue;
+        }
+        this.removeQueued(chunkId);
       }
       this.queued.set(chunkId, stage);
       this.urgent.push({ chunkId, stage });
@@ -354,9 +350,14 @@ export class ResourceStageScheduler {
     const stages = order.slice(0, index + 1);
     return stages.every(
       item =>
-        !this.lists.get(item)?.length &&
-        !this.inFlight.get(item) &&
-        !this.pendingExternal.get(item),
+        // Left for the application to mark, and not downloaded at idle when
+        // saving data: later stages do not wait for it.
+        (!this.arrived.has(item) &&
+          this.released.has(item) &&
+          this.shouldSkip('idle')) ||
+        (!this.lists.get(item)?.length &&
+          !this.inFlight.get(item) &&
+          !this.pendingExternal.get(item)),
     );
   }
 
@@ -385,7 +386,8 @@ export class ResourceStageScheduler {
 
   private addLists(
     lists: Record<string, ChunkId[]>,
-    cssFiles?: Record<string, string[]>,
+    cssFiles: Record<string, string[]> | undefined,
+    owner: string,
   ) {
     for (const [chunkId, files] of Object.entries(cssFiles ?? {})) {
       this.cssFiles.set(chunkId, files);
@@ -397,6 +399,10 @@ export class ResourceStageScheduler {
     for (const [stage, chunkIds] of Object.entries(lists)) {
       const list = this.lists.get(stage) ?? [];
       for (const chunkId of chunkIds) {
+        this.owners.set(
+          chunkId,
+          (this.owners.get(chunkId) ?? new Set()).add(owner),
+        );
         const queuedStage = this.queued.get(chunkId);
         if (queuedStage !== undefined) {
           // A route can need a chunk earlier than the entry declared it.
@@ -438,8 +444,7 @@ export class ResourceStageScheduler {
     if (typeof setTimeout === 'undefined') {
       return;
     }
-    // The first stage counts from navigation start, also when the scheduler
-    // starts late with the first declaration.
+    // The first stage counts from navigation start.
     const start = index > 0 && previous ? this.arrived.get(previous)! : 0;
     const delay = Math.max(0, start + timeout - now());
     this.timers.push(setTimeout(() => this.mark(stage), delay));
@@ -453,17 +458,7 @@ export class ResourceStageScheduler {
     if (stage !== 'idle' && !ELEMENT_STAGES.includes(stage)) {
       return false;
     }
-    const connection = (
-      navigator as Navigator & {
-        connection?: { saveData?: boolean; effectiveType?: string };
-      }
-    ).connection;
-    const skip = Boolean(
-      connection &&
-      (connection.saveData ||
-        connection.effectiveType === '2g' ||
-        connection.effectiveType === 'slow-2g'),
-    );
+    const skip = isSavingData();
     if (skip) {
       this.skipped.add(stage);
     }
@@ -478,10 +473,19 @@ export class ResourceStageScheduler {
     for (const stage of this.config.o) {
       const list = this.lists.get(stage);
       const pending = (list?.length ?? 0) + (this.inFlight.get(stage) ?? 0);
-      if (!this.arrived.has(stage) || this.pendingExternal.get(stage)) {
+      const arrived = this.arrived.has(stage);
+      if (
+        (!arrived && !this.released.has(stage)) ||
+        this.pendingExternal.get(stage)
+      ) {
         return undefined;
       }
       if (list?.length) {
+        // Downloaded because the page is idle: same rule as `idle`. The list
+        // is kept for when the stage does arrive, and later stages go on.
+        if (!arrived && this.shouldSkip('idle')) {
+          continue;
+        }
         if (this.shouldSkip(stage)) {
           list.length = 0;
           continue;
@@ -518,32 +522,43 @@ export class ResourceStageScheduler {
     if (!bundler) {
       return false;
     }
-    const record = this.getRecord(chunkId);
-    if (record.requested !== undefined || record.prefetchStart !== undefined) {
-      // Already prefetched, or the application loads it at normal priority.
-      return false;
-    }
     const publicPath = bundler.publicPath();
-    const candidates: [string, string][] = [
+    const files: StageFile[] = [
       ...(this.noScript.has(String(chunkId))
         ? []
-        : [
-            [publicPath + bundler.filename(chunkId), 'script'] as [
-              string,
-              string,
-            ],
-          ]),
+        : [[publicPath + bundler.filename(chunkId), 'script'] as StageFile]),
       ...(this.cssFiles.get(String(chunkId)) ?? []).map(
         file =>
-          [isAbsoluteUrl(file) ? file : publicPath + file, 'style'] as [
-            string,
-            string,
-          ],
+          [
+            isAbsoluteUrl(file) ? file : publicPath + file,
+            'style',
+          ] as StageFile,
       ),
     ];
-    const urls = candidates.filter(
-      ([url]) => !this.isPreloaded(url) && !wasFetched(url),
-    );
+    return this.request(chunkId, stage, files, 'prefetch');
+  }
+
+  /** Download the files of a chunk with `<link>` tags, once per chunk. */
+  private request(
+    chunkId: ChunkId,
+    stage: string,
+    files: StageFile[],
+    rel: 'prefetch' | 'preload',
+  ) {
+    if (typeof document === 'undefined') {
+      return false;
+    }
+    const record = this.getRecord(chunkId);
+    if (
+      record.requested !== undefined ||
+      record.linkRequested !== undefined ||
+      record.prefetchStart !== undefined
+    ) {
+      // Already prefetched, or the application or the router loads it at
+      // normal priority.
+      return false;
+    }
+    const urls = files.filter(([url]) => !isRequested(url));
     if (!urls.length) {
       return false;
     }
@@ -563,8 +578,7 @@ export class ResourceStageScheduler {
     };
     // The worst result of the chunk's files.
     let status: NonNullable<ResourceStageRecord['prefetchStatus']> = 'ok';
-    for (const [url, as] of urls) {
-      const link = document.createElement('link');
+    for (const file of urls) {
       let settled = false;
       const timer = setTimeout(() => done('timeout'), PREFETCH_TIMEOUT_MS);
       const done = (result: 'ok' | 'error' | 'timeout') => {
@@ -577,38 +591,11 @@ export class ResourceStageScheduler {
           finish();
         }
       };
-      link.rel = 'prefetch';
-      link.as = as;
-      link.href = url;
-      // Same rule as the bundler runtime, so the cached response is reused.
-      if (this.shouldSetCrossOrigin(url)) {
-        link.crossOrigin = this.config.x!;
-      }
-      if (bundler.nonce) {
-        link.nonce = bundler.nonce;
-      }
-      (link as HTMLLinkElement & { fetchPriority?: string }).fetchPriority =
-        'low';
+      const link = appendLink(file, rel, this.config, this.nonce);
       link.onload = () => done('ok');
       link.onerror = () => done('error');
-      document.head.appendChild(link);
     }
     return true;
-  }
-
-  /**
-   * The bundler runtime always sets `use-credentials`, and `anonymous` only
-   * for files from another origin; with Subresource Integrity it sets
-   * `crossorigin` on every chunk.
-   */
-  private shouldSetCrossOrigin(url: string) {
-    const { x, z } = this.config;
-    return Boolean(
-      x &&
-      (z ||
-        x === 'use-credentials' ||
-        new URL(url, location.href).origin !== location.origin),
-    );
   }
 
   private getRecord(chunkId: ChunkId) {
@@ -620,66 +607,25 @@ export class ResourceStageScheduler {
     return record;
   }
 
-  /** A file the HTML already preloads is not prefetched again. */
-  private isPreloaded(url: string) {
-    const href = new URL(url, location.href).href;
-    const links = document.querySelectorAll('link[rel="preload"]');
-    for (let i = 0; i < links.length; i++) {
-      if ((links[i] as HTMLLinkElement).href === href) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   /**
-   * Wrap the bundler's chunk loading: a chunk the page needs now leaves the
-   * queue (the bundler loads it at normal priority), and the request and load
-   * time are recorded for the analysis.
+   * The page asks the bundler for a chunk: it leaves the queue (the bundler
+   * loads it at normal priority), and the request and load time are recorded
+   * for the analysis.
    */
-  private patchChunkLoading() {
-    const bundler = this.bundler;
-    const original = bundler?.load;
-    if (!bundler || !original || (original as { __rs?: true }).__rs) {
-      return;
+  private onChunkRequest(chunkId: ChunkId, fromLink: boolean) {
+    const record = this.getRecord(chunkId);
+    this.removeQueued(chunkId);
+    // The router prefetching a route for `<Link prefetch>` and the
+    // application's `import()` are recorded apart: a chunk the router
+    // fetched first is still recorded when the application asks for it.
+    if (fromLink) {
+      record.linkRequested ??= now();
+      return undefined;
     }
-    const patched = ((chunkId: ChunkId, ...args: unknown[]) => {
-      if (this.capturing) {
-        this.capturing.push(chunkId);
-        return new Promise(() => undefined);
-      }
-      const record = this.getRecord(chunkId);
-      if (record.requested === undefined) {
-        record.requested = now();
-        record.source = getChunkRequestSource() ?? 'app';
-        this.removeQueued(chunkId);
-      }
-      const result = original(chunkId, ...args);
-      result.then(
-        () => {
-          record.loaded ??= now();
-        },
-        () => undefined,
-      );
-      return result;
-    }) as BundlerRuntime['load'] & { __rs?: true };
-    patched.__rs = true;
-    bundler.setLoad(patched);
-  }
-
-  private captureChunkIds(loader: () => unknown) {
-    const chunkIds: ChunkId[] = [];
-    this.capturing = chunkIds;
-    try {
-      const result = loader() as Promise<unknown> | undefined;
-      // The captured promise never settles; nothing should observe it.
-      result?.catch?.(() => undefined);
-    } catch {
-      // A loader that throws synchronously has nothing to prefetch.
-    } finally {
-      this.capturing = undefined;
-    }
-    return chunkIds;
+    record.requested ??= now();
+    return () => {
+      record.loaded ??= now();
+    };
   }
 
   private removeQueued(chunkId: ChunkId) {
@@ -693,91 +639,6 @@ export class ResourceStageScheduler {
       list!.splice(index, 1);
     }
     this.urgent = this.urgent.filter(item => item.chunkId !== chunkId);
-  }
-
-  private watchPageStages() {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    this.watchFirstPaint();
-    this.watchIdle();
-  }
-
-  private watchFirstPaint() {
-    const onPaint = () => this.mark('visible', true);
-    try {
-      const observer = new PerformanceObserver(list => {
-        if (
-          list
-            .getEntries()
-            .some(entry => entry.name === 'first-contentful-paint')
-        ) {
-          observer.disconnect();
-          onPaint();
-        }
-      });
-      observer.observe({ type: 'paint', buffered: true });
-    } catch {
-      // No paint timing: treat the first frame after the DOM is ready as paint.
-      const afterFrame = () =>
-        requestAnimationFrame(() => setTimeout(onPaint, 0));
-      if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', afterFrame, {
-          once: true,
-        });
-      } else {
-        afterFrame();
-      }
-    }
-  }
-
-  /** `idle`: after `load`, once no new resource request starts for a while. */
-  private watchIdle() {
-    const quiet = this.config.i ?? DEFAULT_IDLE_QUIET_MS;
-    const start = () => {
-      const loadTime = now();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let observer: PerformanceObserver | undefined;
-      const fire = () => {
-        observer?.disconnect();
-        if (timer) clearTimeout(timer);
-        this.mark('idle', true);
-      };
-      const reset = () => {
-        if (timer) clearTimeout(timer);
-        const left = loadTime + IDLE_MAX_WAIT_MS - now();
-        if (left <= 0) {
-          fire();
-          return;
-        }
-        // Never later than the upper bound after `load`.
-        timer = setTimeout(fire, Math.min(quiet, left));
-      };
-      try {
-        observer = new PerformanceObserver(list => {
-          // Our own prefetches are not activity of the page.
-          if (
-            list
-              .getEntries()
-              .some(
-                entry =>
-                  (entry as PerformanceResourceTiming).initiatorType !== 'link',
-              )
-          ) {
-            reset();
-          }
-        });
-        observer.observe({ type: 'resource' });
-      } catch {
-        // Without resource timing, wait the quiet window once.
-      }
-      reset();
-    };
-    if (document.readyState === 'complete') {
-      start();
-    } else {
-      window.addEventListener('load', start, { once: true });
-    }
   }
 
   private watchPageHide() {
@@ -811,47 +672,27 @@ export class ResourceStageScheduler {
   }
 
   /** A payload too large for the HTML is fetched after first paint. */
-  private loadExternalPayload(payload: ExternalStagePayload) {
+  private loadExternal(payload: ExternalStagePayload) {
     const url = typeof payload === 'string' ? payload : payload[0];
     const stage = this.externalStage(payload);
     this.pendingExternal.set(stage, (this.pendingExternal.get(stage) ?? 0) + 1);
 
-    const load = () => {
-      const script = document.createElement('script');
-      // Relative to the public path with `assetPrefix: 'auto'`.
-      const src = isAbsoluteUrl(url)
-        ? url
-        : (this.bundler?.publicPath() ?? '') + url;
-      script.src = src;
-      script.async = true;
-      if (this.shouldSetCrossOrigin(src)) {
-        script.crossOrigin = this.config.x!;
-      }
-      if (this.bundler?.nonce) {
-        script.nonce = this.bundler.nonce;
-      }
-      (script as HTMLScriptElement & { fetchPriority?: string }).fetchPriority =
-        'low';
-      const finish = () => {
-        clearTimeout(timer);
-        script.onload = script.onerror = null;
-        const remaining = (this.pendingExternal.get(stage) ?? 1) - 1;
-        if (remaining) {
-          this.pendingExternal.set(stage, remaining);
-        } else {
-          this.pendingExternal.delete(stage);
-        }
-        this.pump();
-      };
-      const timer = setTimeout(() => {
-        script.setAttribute(DISCARDED_PAYLOAD_ATTRIBUTE, '');
-        script.remove();
-        finish();
-      }, EXTERNAL_PAYLOAD_TIMEOUT_MS);
-      script.onload = finish;
-      script.onerror = finish;
-      document.head.appendChild(script);
-    };
+    const load = () =>
+      loadExternalPayload(
+        // Relative to the public path with `assetPrefix: 'auto'`.
+        isAbsoluteUrl(url) ? url : (this.bundler?.publicPath() ?? '') + url,
+        this.config,
+        this.nonce,
+        () => {
+          const remaining = (this.pendingExternal.get(stage) ?? 1) - 1;
+          if (remaining) {
+            this.pendingExternal.set(stage, remaining);
+          } else {
+            this.pendingExternal.delete(stage);
+          }
+          this.pump();
+        },
+      );
     if (this.arrived.has('visible')) {
       load();
     } else {
@@ -905,7 +746,7 @@ export const getResourceStageScheduler = (
   const scheduler = new ResourceStageScheduler(current ?? [], bundleId);
   global[RESOURCE_STAGES] = {
     push: (payload: StagePayload) => {
-      if (!document.currentScript?.hasAttribute(DISCARDED_PAYLOAD_ATTRIBUTE)) {
+      if (!isDiscardedPayload()) {
         scheduler.add(payload);
       }
     },

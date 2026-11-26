@@ -10,7 +10,9 @@ export type PerformanceUserConfig = UnwrapBuilderConfig<
 > & {
   /**
    * Download `import()` chunks ahead of time by the stage they are needed in,
-   * declared with `stagedImport` from `@modern-js/runtime/resources`.
+   * declared with `stagedImport` from `@modern-js/runtime/resources`. Off by
+   * default: `true` enables it with the built-in stages, an object also
+   * configures it. Without it a declaration is loaded like a plain `import()`.
    */
-  resourceStages?: ResourceStagesUserConfig;
+  resourceStages?: boolean | ResourceStagesUserConfig;
 };

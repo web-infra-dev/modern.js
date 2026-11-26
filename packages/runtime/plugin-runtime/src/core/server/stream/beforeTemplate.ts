@@ -2,17 +2,13 @@
 import { matchRoutes } from '@modern-js/runtime-utils/router';
 import ReactHelmet, { type HelmetData } from 'react-helmet';
 import type { TInternalRuntimeContext } from '../../context';
-import { renderRouteStages } from '../../resources/html';
-import type { ResourceStagesManifest } from '../../resources/manifest';
+import { renderMatchedRouteStages } from '../../resources/server';
 import { CHUNK_CSS_PLACEHOLDER } from '../constants';
 import { createReplaceHelemt } from '../helmet';
 import type { HandleRequestConfig } from '../requestHandler';
 import { type BuildHtmlCb, buildHtml } from '../shared';
 import {
   checkIsNode,
-  getLoadedScriptUrls,
-  getLoadedStyleUrls,
-  getMatchedRouteIds,
   hasStylesheetLink,
   readAssetWithCache,
   safeReplace,
@@ -63,13 +59,12 @@ export async function buildShellBeforeTemplate(
 
   const callbacks: BuildHtmlCb[] = [
     createReplaceHelemt(helmetData),
-    template =>
-      injectRouteAssets(template, entryName, styledComponentsStyleTags),
+    template => injectCss(template, entryName, styledComponentsStyleTags),
   ];
 
   return buildHtml(beforeAppTemplate, callbacks);
 
-  async function injectRouteAssets(
+  async function injectCss(
     template: string,
     entryName: string,
     styledComponentsStyleTags?: string,
@@ -78,46 +73,28 @@ export async function buildShellBeforeTemplate(
     if (styledComponentsStyleTags) {
       css += styledComponentsStyleTags;
     }
-    return safeReplace(
-      template,
-      CHUNK_CSS_PLACEHOLDER,
-      `${css}${getResourceStages()}`,
-    );
-
-    /**
-     * Preloads and stage lists of the matched routes. Nothing is output, and
-     * no route JS is preloaded, unless the build wrote `resourceStages` into
-     * the route manifest (`performance.resourceStages`).
-     */
-    function getResourceStages() {
-      const stagesManifest = runtimeContext.routeManifest?.resourceStages as
-        ResourceStagesManifest | undefined;
-      if (!stagesManifest) {
-        return '';
-      }
-      const routeAssets = runtimeContext.routeManifest?.routeAssets ?? {};
-      return renderRouteStages(
-        stagesManifest,
-        getMatchedRouteIds(runtimeContext),
+    if (process.env.MODERN_RESOURCE_STAGES) {
+      const stages = renderMatchedRouteStages(
+        'stream',
+        template,
+        { css },
         {
           entryName,
-          mode: 'stream',
-          template,
-          // The entry assets (merged with `async-${entryName}` when async
-          // entry is enabled) are already loaded by the entry `<script>` tags,
-          // and the route CSS above is already applied as stylesheets.
-          loadedUrls: new Set<string>([
-            ...(routeAssets[entryName]?.assets ?? []),
-            ...(routeAssets[`async-${entryName}`]?.assets ?? []),
-            ...getLoadedScriptUrls(template),
-            ...getLoadedStyleUrls(template),
-            ...getLoadedStyleUrls(css),
-          ]),
+          runtimeContext,
+          routeManifest: runtimeContext.routeManifest,
           nonce: config.nonce,
           crossorigin: config.crossorigin,
         },
       );
+      if (stages) {
+        return safeReplace(
+          stages.template,
+          CHUNK_CSS_PLACEHOLDER,
+          `${css}${stages.html}`,
+        );
+      }
     }
+    return safeReplace(template, CHUNK_CSS_PLACEHOLDER, css);
 
     async function getCssChunks() {
       const { routeManifest, routerContext, routes } = runtimeContext;

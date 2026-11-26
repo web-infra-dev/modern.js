@@ -1,5 +1,7 @@
-import { selectMatchedResourcePreloads } from '@modern-js/utils/universal';
-import { RESOURCE_STAGES } from '@modern-js/utils/universal/constants';
+import {
+  RESOURCE_STAGES,
+  selectMatchedResourcePreloads,
+} from '@modern-js/utils/universal';
 import type { PreloadItem, ResourceStagesManifest } from './manifest';
 import type { ChunkId, ExternalStagePayload, StagePayload } from './types';
 
@@ -93,8 +95,9 @@ export const renderRouteStages = (
   options: {
     entryName?: string;
     mode: 'string' | 'stream';
-    template: string;
     loadedUrls: Set<string>;
+    /** Stylesheets the HTML of this request applies. */
+    appliedStyleUrls?: Set<string>;
     nonce?: string;
     crossorigin?: CrossOrigin;
   },
@@ -109,6 +112,7 @@ export const renderRouteStages = (
     routeIds,
     options.mode,
     options.loadedUrls,
+    options.appliedStyleUrls,
   );
   const lists: Record<string, ChunkId[]> = {};
   const cssFiles: Record<string, string[]> = {};

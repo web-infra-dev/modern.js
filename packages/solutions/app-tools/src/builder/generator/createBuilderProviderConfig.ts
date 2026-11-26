@@ -42,13 +42,16 @@ export function createBuilderProviderConfig(
     serverConfig.cors = resolveConfig.dev?.server?.cors;
   }
 
-  // Handled by Modern.js, not a builder option.
-  const performanceConfig = { ...resolveConfig.performance };
-  delete performanceConfig.resourceStages;
+  let { performance } = resolveConfig;
+  if (performance?.resourceStages !== undefined) {
+    // Handled by Modern.js, not a builder option.
+    performance = { ...performance };
+    delete performance.resourceStages;
+  }
 
   const config = {
     ...resolveConfig,
-    performance: performanceConfig,
+    performance,
     plugins: [],
     resolve: {
       ...resolveConfig.resolve,
