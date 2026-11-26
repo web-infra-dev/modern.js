@@ -45,7 +45,15 @@ export interface StagePayload {
    */
   r?: Record<
     string,
-    { s?: Record<string, ChunkId[]>; k?: Record<string, string[]> }
+    {
+      s?: Record<string, ChunkId[]>;
+      k?: Record<string, string[]>;
+      /**
+       * `critical` declarations of the route: chunk id -> its files, preloaded
+       * when the route matches.
+       */
+      p?: Record<string, [url: string, as: string, integrity?: string][]>;
+    }
   >;
   /** URL of a payload moved out of the HTML because it was too large. */
   u?: ExternalStagePayload;
@@ -102,15 +110,12 @@ export interface ResourceStageRecord {
    * reported nothing within 30 seconds. Only `ok` prefetches are in the cache.
    */
   prefetchStatus?: 'ok' | 'error' | 'timeout';
-  /**
-   * Who asked for the chunk first: the application (`import()`), or the
-   * router prefetching a route for `<Link prefetch>`.
-   */
-  source?: 'app' | 'link';
-  /** When the application asked for the chunk (`import()`). */
+  /** When the application first asked for the chunk (`import()`). */
   requested?: number;
   /** When the chunk finished loading for the application. */
   loaded?: number;
+  /** When the router first asked for the chunk for `<Link prefetch>`. */
+  linkRequested?: number;
 }
 
 export interface ResourceStageReport {
