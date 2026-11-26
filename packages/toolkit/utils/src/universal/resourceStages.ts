@@ -84,13 +84,20 @@ export interface ResourcePreloadPlan {
   routes: Record<string, RoutePreloadPlan>;
 }
 
-/** The same page budget applies to HTML preloads and to HTTP Early Hints. */
+/**
+ * The same page budget applies to HTML preloads and to HTTP Early Hints.
+ *
+ * `applied` are the stylesheets the HTML of this request applies. An entry
+ * preload of such a file adds no request to the page (the server leaves it
+ * out of the HTML), so it does not take a place in the budget.
+ */
 export const selectMatchedResourcePreloads = (
   plan: ResourcePreloadPlan,
   entryName: string | undefined,
   routeIds: string[],
   mode: 'stream' | 'string',
   loaded?: ReadonlySet<string>,
+  applied?: ReadonlySet<string>,
 ) => {
   const routes = routeIds.map(id => plan.routes[id]).filter(Boolean);
   const useRouteRule = plan.routeRule && mode === 'stream';
@@ -113,9 +120,12 @@ export const selectMatchedResourcePreloads = (
       ...routes.flatMap(route => route.shared ?? []),
     );
   }
+  const reserved = applied?.size
+    ? entry.filter(file => !applied.has(file.h))
+    : entry;
   return {
     entry,
-    ...selectResourcePreloads(groups, plan.budget, loaded, entry),
+    ...selectResourcePreloads(groups, plan.budget, loaded, reserved),
   };
 };
 
