@@ -211,6 +211,39 @@ export const getLoadedStyleUrls = (html: string) => {
   return urls;
 };
 
+/** `<link rel="stylesheet">` URLs of the HTML. */
+export const getStylesheetUrls = (html: string) => {
+  const urls = new Set<string>();
+  for (const linkTag of html.match(/<link\b[^>]*>/gi) ?? []) {
+    const attributes = getTagAttributes(linkTag);
+    const href = attributes.get('href');
+    if (href && hasRelToken(attributes.get('rel'), 'stylesheet')) {
+      urls.add(href);
+    }
+  }
+  return urls;
+};
+
+/**
+ * Remove `<link rel="preload" as="style">` of the given URLs. The build writes
+ * the `critical` preloads of an entry into the template; when the server also
+ * outputs the same file as a stylesheet, the preload is a second tag for the
+ * same response.
+ */
+export const removeStylePreloads = (html: string, urls: ReadonlySet<string>) =>
+  urls.size
+    ? html.replace(/<link\b[^>]*>/gi, linkTag => {
+        const attributes = getTagAttributes(linkTag);
+        const href = attributes.get('href');
+        return href &&
+          urls.has(href) &&
+          hasRelToken(attributes.get('rel'), 'preload') &&
+          attributes.get('as')?.toLowerCase() === 'style'
+          ? ''
+          : linkTag;
+      })
+    : html;
+
 /**
  * Ids of the routes matched by the current request, outermost first. Empty
  * when the entry has no router.

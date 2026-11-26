@@ -1,5 +1,6 @@
 import { getBundleId } from './bridge';
-import { getResourceStageScheduler, isSchedulerRuntime } from './scheduler';
+import { isSchedulerRuntime } from './bundler';
+import { getResourceStageScheduler } from './scheduler';
 import type { ElementStage, ResourceStage, ResourceStageReport } from './types';
 
 type Loader<T> = () => Promise<T>;
