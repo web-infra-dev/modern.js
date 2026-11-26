@@ -1,4 +1,4 @@
-import { RESOURCE_STAGES } from '@modern-js/utils/universal/constants';
+import { RESOURCE_STAGES } from '@modern-js/utils/universal';
 import type { StagePayload } from './types';
 
 /**
@@ -15,27 +15,25 @@ export const getBundleId = (): string | undefined => {
 };
 
 /**
- * What the framework runtime tells the resource stage scheduler. It goes
- * through the global the HTML payloads use instead of importing the scheduler,
- * so applications that do not use resource stages do not bundle it. Nothing is
- * done when the page has no payload and no scheduler.
+ * What the framework runtime tells the resource stage scheduler: the callers
+ * push to the global the HTML payloads use instead of importing the
+ * scheduler. Only called when `performance.resourceStages` is configured, so
+ * the scheduler is running.
  */
-const getGlobal = () =>
-  typeof window === 'undefined'
-    ? undefined
-    : (
-        window as unknown as Record<
-          string,
-          { push: (payload: StagePayload) => void } | undefined
-        >
-      )[RESOURCE_STAGES];
-
-/** Whether the page has resource stage payloads or a running scheduler. */
-export const hasResourceStages = () => Boolean(getGlobal());
+const push = (payload: StagePayload) => {
+  if (typeof window !== 'undefined') {
+    (
+      window as unknown as Record<
+        string,
+        { push: (payload: StagePayload) => void } | undefined
+      >
+    )[RESOURCE_STAGES]?.push(payload);
+  }
+};
 
 /** The first commit or hydration is done; `interactive` unless it is manual. */
 export const markInteractiveStage = () => {
-  getGlobal()?.push({
+  push({
     a: [
       'interactive',
       typeof performance !== 'undefined' ? Math.round(performance.now()) : 0,
@@ -49,5 +47,5 @@ export const markInteractiveStage = () => {
  * Client rendered entries pick the stage lists of these routes.
  */
 export const setResourceStageRoutes = (routeIds: string[]) => {
-  getGlobal()?.push({ q: routeIds, b: getBundleId() });
+  push({ q: routeIds, b: getBundleId() });
 };

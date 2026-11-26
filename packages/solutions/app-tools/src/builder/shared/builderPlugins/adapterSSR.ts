@@ -98,7 +98,11 @@ export const builderPluginAdapterSSR = (
         const isServiceWorker =
           environment.name === SERVICE_WORKER_ENVIRONMENT_NAME;
 
-        if (!isHtmlDisabled(builderConfig, target)) {
+        // Nothing is added to the build without `performance.resourceStages`.
+        if (
+          normalizedConfig.performance?.resourceStages &&
+          !isHtmlDisabled(builderConfig, target)
+        ) {
           applyResourceStagesPlugin(
             chain,
             options,
@@ -316,7 +320,9 @@ function applyResourceStagesPlugin(
   // Adds the declaration key to element stage declarations, so the runtime
   // prefetches their mapped files instead of calling the loader. Same files
   // as the plugin scans: application code, and packages listed in `include`.
-  const include = normalizedConfig.performance?.resourceStages?.include ?? [];
+  const userConfig = normalizedConfig.performance?.resourceStages;
+  const config = typeof userConfig === 'object' ? userConfig : {};
+  const include = config.include ?? [];
   const depExt = process.env.MODERN_LIB_FORMAT === 'esm' ? 'mjs' : 'js';
   chain.module
     .rule('resource-stages-element-key')
@@ -343,7 +349,7 @@ function applyResourceStagesPlugin(
   chain.plugin('resource-stages-plugin').use(ResourceStagesPlugin, [
     {
       HtmlBundlerPlugin,
-      config: normalizedConfig.performance?.resourceStages,
+      config,
       appDirectory: appContext.appDirectory,
       distDirectory: appContext.distDirectory,
       srcDirectory: appContext.srcDirectory,

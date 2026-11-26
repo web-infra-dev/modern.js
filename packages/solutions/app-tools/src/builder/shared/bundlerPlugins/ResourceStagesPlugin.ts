@@ -4,10 +4,10 @@ import path from 'path';
 import { gzipSync } from 'zlib';
 import { NESTED_ROUTE_SPEC_FILE, ROUTE_MANIFEST_FILE } from '@modern-js/utils';
 import {
+  RESOURCE_STAGES,
   type ResourcePreloadPlan,
   selectMatchedResourcePreloads,
 } from '@modern-js/utils/universal';
-import { RESOURCE_STAGES } from '@modern-js/utils/universal/constants';
 import type { Rspack } from '@rsbuild/core';
 import {
   ELEMENT_STAGES,
@@ -36,9 +36,6 @@ const PLUGIN_NAME = 'ModernjsResourceStagesPlugin';
 const PLACEHOLDER = '<!--modern-resource-stages-->';
 export const RESOURCE_STAGES_REPORT_FILE = 'resource-stages.json';
 
-/** The runtime module that implements `stagedImport`. */
-const RUNTIME_MODULE =
-  /[\\/]core[\\/]resources[\\/]stagedImport\.[cm]?[jt]sx?$/;
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 
 type Compiler = Rspack.Compiler;
@@ -48,8 +45,8 @@ type Module = Compilation['modules'] extends ReadonlySet<infer M> ? M : never;
 
 export interface ResourceStagesPluginOptions {
   HtmlBundlerPlugin: typeof Rspack.HtmlRspackPlugin;
-  /** `performance.resourceStages`; without it only declarations are handled. */
-  config?: ResourceStagesUserConfig;
+  /** `performance.resourceStages`; `true` is passed as `{}`. */
+  config: ResourceStagesUserConfig;
   appDirectory: string;
   /**
    * Generated code directory. A named chunk group is a route only when it is
@@ -254,19 +251,12 @@ export {};
     const { Compilation, sources, WebpackError } = compiler.rspack;
 
     compiler.hooks.thisCompilation.tap(PLUGIN_NAME, compilation => {
-      // Applications that neither configure `performance.resourceStages` nor
-      // import the runtime keep their HTML untouched.
-      let active: boolean | undefined;
-      const isActive = () => {
-        active ??= this.isActive(compilation);
-        return active;
-      };
       /** HTML file -> its entry chunks. */
       const htmlNames = new Map<string, string[]>();
       this.options.HtmlBundlerPlugin.getCompilationHooks(
         compilation,
       ).beforeEmit.tapAsync(PLUGIN_NAME, (data, callback) => {
-        if (isActive() && data.html.includes('</head>')) {
+        if (data.html.includes('</head>')) {
           htmlNames.set(data.outputName, getHtmlEntries(data.plugin.options));
           data.html = data.html.replace('</head>', `${PLACEHOLDER}</head>`);
         }
@@ -287,15 +277,11 @@ export {};
           };
           const htmlParts = new Map<string, string>();
           try {
-            const result = isActive()
-              ? this.run(compilation, report)
-              : undefined;
-            if (result) {
-              for (const [entry, html] of result.html) {
-                htmlParts.set(entry, html);
-              }
-              this.emitFiles(compilation, result, sources.RawSource);
+            const result = this.run(compilation, report);
+            for (const [entry, html] of result.html) {
+              htmlParts.set(entry, html);
             }
+            this.emitFiles(compilation, result, sources.RawSource);
           } finally {
             // Always remove the placeholder.
             for (const [htmlName, entries] of htmlNames) {
@@ -323,16 +309,6 @@ export {};
     });
   }
 
-  /** Configured, or some module imports `stagedImport`. */
-  private isActive(compilation: Compilation) {
-    return (
-      Boolean(this.options.config) ||
-      [...compilation.modules].some(module =>
-        RUNTIME_MODULE.test(getResourcePath(module) ?? ''),
-      )
-    );
-  }
-
   private run(compilation: Compilation, report: (message: string) => void) {
     const { publicPath } = compilation
       .getStats()
@@ -349,7 +325,7 @@ export {};
     }
     const routeManifest = this.readRouteManifest(compilation);
     const snapshot = this.collect(compilation, prefix, routeManifest, report);
-    const routes = this.options.config?.routes;
+    const routes = this.options.config.streamingRoutePreload;
     const routeRule =
       routes === true || (typeof routes === 'object' && routes !== null);
     const plan = planResourceStages(snapshot, this.stages, {
@@ -388,7 +364,6 @@ export {};
         );
       }
     }
-    this.compareBaseline(plan, report);
 
     const result = this.render(
       compilation,
@@ -458,6 +433,7 @@ export {};
         // Streaming SSR outputs the CSS of the matched routes and their async
         // chunks as stylesheets, which the server leaves out of the budget.
         const pageLoaded = new Set(loaded);
+        const pageStyles = new Set<string>();
         if (entry.streaming) {
           for (const id of ids) {
             const route = manifest.routes[id];
@@ -469,6 +445,7 @@ export {};
               for (const file of group.files) {
                 if (file.a === 'style') {
                   pageLoaded.add(file.h);
+                  pageStyles.add(file.h);
                 }
               }
             }
@@ -480,6 +457,7 @@ export {};
           ids,
           entry.streaming ? 'stream' : 'string',
           pageLoaded,
+          pageStyles,
         );
         const declared = new Set(
           ids.flatMap(id =>
@@ -790,7 +768,7 @@ export {};
     if (!/[\\/]node_modules[\\/]/.test(resource)) {
       return true;
     }
-    return (this.options.config?.include ?? []).some(pattern =>
+    return (this.options.config.include ?? []).some(pattern =>
       typeof pattern === 'string'
         ? resource.includes(pattern)
         : pattern.test(resource),
@@ -889,45 +867,6 @@ export {};
     return result;
   }
 
-  private compareBaseline(plan: Plan, report: (message: string) => void) {
-    const baselinePath = this.options.config?.baseline;
-    if (!baselinePath) {
-      return;
-    }
-    const file = path.resolve(this.options.appDirectory, baselinePath);
-    let baseline: {
-      targets?: {
-        kind: string;
-        name: string;
-        stats: Record<string, { bytes: number }>;
-      }[];
-    };
-    try {
-      baseline = JSON.parse(fs.readFileSync(file, 'utf-8'));
-    } catch {
-      report(`baseline ${baselinePath} could not be read, skipped.`);
-      return;
-    }
-    const threshold = this.options.config?.baselineThreshold ?? 10;
-    for (const target of plan.targets) {
-      const previous = baseline.targets?.find(
-        item => item.kind === target.kind && item.name === target.name,
-      );
-      for (const [stage, stats] of Object.entries(target.stats)) {
-        const before = previous?.stats?.[stage]?.bytes;
-        if (!before) {
-          continue;
-        }
-        const growth = ((stats.bytes - before) / before) * 100;
-        if (growth > threshold) {
-          report(
-            `${target.kind} "${target.name}": stage "${stage}" grew ${growth.toFixed(1)}% over the baseline (${formatBytes(before)} -> ${formatBytes(stats.bytes)}).`,
-          );
-        }
-      }
-    }
-  }
-
   private render(
     compilation: Compilation,
     snapshot: Snapshot,
@@ -955,12 +894,8 @@ export {};
       ...(options.bundleId ? { b: options.bundleId } : {}),
       ...(stages.manual.length ? { m: stages.manual } : {}),
       ...(Object.keys(stages.timeouts).length ? { t: stages.timeouts } : {}),
-      ...(stages.config.concurrency ? { n: stages.config.concurrency } : {}),
       ...(crossOriginLoading ? { x: crossOriginLoading } : {}),
       ...(integrity ? { z: 1 } : {}),
-      ...(stages.config.idleQuietTime !== undefined
-        ? { i: stages.config.idleQuietTime }
-        : {}),
     };
 
     const files = new Map<string, string>();
@@ -1112,31 +1047,41 @@ export {};
         for (const routeTarget of routeTargets) {
           if (routeTarget.entry !== entryName) continue;
           const merged = lists(routeTarget, false);
-          if (Object.keys(merged).length) {
-            stageLists.push(merged);
+          // The HTML of a client rendered page is the same for every route,
+          // so `critical` declarations of a route are preloaded by the
+          // browser when the route matches. What does not fit the budget is
+          // prefetched at `visible`, like on the server.
+          const selected = new Set(routeTarget.critical.map(item => item.h));
+          const critical: Record<string, [string, string, string?][]> = {};
+          const css: Record<string, string[]> = {};
+          for (const group of routeTarget.declaredCritical) {
+            if (group.files.every(file => selected.has(file.h))) {
+              critical[String(group.id)] = group.files.map(file =>
+                file.i ? [file.h, file.a, file.i] : [file.h, file.a],
+              );
+            } else {
+              (merged.visible ??= []).push(group.id);
+              if (group.css) {
+                css[String(group.id)] = group.css;
+              }
+            }
+          }
+          const hasCritical = Object.keys(critical).length > 0;
+          if (Object.keys(merged).length || hasCritical) {
+            if (Object.keys(merged).length) {
+              stageLists.push(merged);
+            }
             routeLists[routeTarget.name] = {
-              s: merged,
-              k: cssOf(routeTarget, merged),
+              ...(Object.keys(merged).length
+                ? { s: merged, k: { ...cssOf(routeTarget, merged), ...css } }
+                : {}),
+              ...(hasCritical ? { p: critical } : {}),
             };
           }
         }
         if (Object.keys(routeLists).length) {
           payload.r = routeLists;
         }
-      }
-      // The runtime config is needed whenever the entry has any declaration:
-      // route level ones are added by the server per request and still use
-      // `c` (e.g. `crossorigin`).
-      if (
-        !payload.s &&
-        !payload.r &&
-        !payload.d &&
-        !payload.e &&
-        !preloads.length &&
-        !this.options.config &&
-        !routeTargets.some(item => item.entry === entryName)
-      ) {
-        continue;
       }
       let inline: Record<string, unknown> = payload;
       if (!fits(payload)) {
