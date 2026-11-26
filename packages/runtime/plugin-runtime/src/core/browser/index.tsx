@@ -5,11 +5,9 @@ import { getGlobalInternalRuntimeContext } from '../context';
 import { type TRuntimeContext, getInitialContext } from '../context/runtime';
 import { wrapRuntimeContextProvider } from '../react/wrapper';
 import type { MemoryRouterConfig } from '../../router/runtime/types';
-import { hasResourceStages, markInteractiveStage } from '../resources/bridge';
-import { startResourceStages } from '../resources/start';
+import { startResourceStages, withInteractiveMark } from '../resources/start';
 import type { SSRContainer } from '../types';
 import { hydrateRoot, hydrateWithReact } from './hydrate';
-import { WithCallback } from './withCallback';
 
 export { hydrateWithReact };
 
@@ -87,8 +85,8 @@ export async function render(
   };
 
   if (isClientArgs(id)) {
-    // Replaced at build time, so the scheduler is only bundled when
-    // `performance.resourceStages` is configured.
+    // Replaced at build time: without `performance.resourceStages` nothing of
+    // resource stages is bundled.
     if (process.env.MODERN_RESOURCE_STAGES) {
       startResourceStages();
     }
@@ -110,13 +108,8 @@ export async function render(
         : document.getElementById(id || 'root')!;
 
     async function ModernRender(App: React.ReactElement) {
-      // The first commit of a client render is when the page becomes interactive.
       return renderWithReact(
-        hasResourceStages() ? (
-          <WithCallback callback={markInteractiveStage}>{App}</WithCallback>
-        ) : (
-          App
-        ),
+        process.env.MODERN_RESOURCE_STAGES ? withInteractiveMark(App) : App,
         rootElement,
       );
     }
