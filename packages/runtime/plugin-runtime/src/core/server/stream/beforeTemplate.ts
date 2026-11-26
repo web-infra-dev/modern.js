@@ -13,8 +13,10 @@ import {
   getLoadedScriptUrls,
   getLoadedStyleUrls,
   getMatchedRouteIds,
+  getStylesheetUrls,
   hasStylesheetLink,
   readAssetWithCache,
+  removeStylePreloads,
   safeReplace,
 } from '../utils';
 
@@ -78,10 +80,18 @@ export async function buildShellBeforeTemplate(
     if (styledComponentsStyleTags) {
       css += styledComponentsStyleTags;
     }
+    const stagesManifest = runtimeContext.routeManifest?.resourceStages as
+      ResourceStagesManifest | undefined;
+    // The route CSS above may include files the template already preloads as
+    // `critical` entry files.
+    const appliedStyleUrls = stagesManifest
+      ? getStylesheetUrls(css)
+      : new Set<string>();
+    const html = removeStylePreloads(template, appliedStyleUrls);
     return safeReplace(
-      template,
+      html,
       CHUNK_CSS_PLACEHOLDER,
-      `${css}${getResourceStages()}`,
+      `${css}${getResourceStages(html)}`,
     );
 
     /**
@@ -89,9 +99,7 @@ export async function buildShellBeforeTemplate(
      * no route JS is preloaded, unless the build wrote `resourceStages` into
      * the route manifest (`performance.resourceStages`).
      */
-    function getResourceStages() {
-      const stagesManifest = runtimeContext.routeManifest?.resourceStages as
-        ResourceStagesManifest | undefined;
+    function getResourceStages(template: string) {
       if (!stagesManifest) {
         return '';
       }
@@ -113,6 +121,7 @@ export async function buildShellBeforeTemplate(
             ...getLoadedStyleUrls(template),
             ...getLoadedStyleUrls(css),
           ]),
+          appliedStyleUrls,
           nonce: config.nonce,
           crossorigin: config.crossorigin,
         },

@@ -23,6 +23,8 @@ import {
   getLoadedStyleUrls,
   getMatchedRouteIds,
   getSSRConfigByEntry,
+  getStylesheetUrls,
+  removeStylePreloads,
   safeReplace,
 } from '../utils';
 import { LoadableCollector } from './loadable';
@@ -78,15 +80,17 @@ export const renderString: RenderString = async (
   ];
 
   // Resource stages of the matched routes, after the loadable chunks so the
-  // scripts loadable outputs are not preloaded again.
-  const appendResourceStages = () => {
+  // scripts loadable outputs are not preloaded again. Returns the template
+  // edit that removes entry preloads of the stylesheets loadable output.
+  const appendResourceStages = (): BuildHtmlCb | undefined => {
     const stagesManifest = routeManifest?.resourceStages as
       ResourceStagesManifest | undefined;
     // Without `performance.resourceStages` there is nothing to add.
     if (!stagesManifest) {
-      return;
+      return undefined;
     }
     const routeAssets = routeManifest?.routeAssets ?? {};
+    const appliedStyleUrls = getStylesheetUrls(chunkSet.cssChunk);
     chunkSet.cssChunk += renderRouteStages(
       stagesManifest,
       getMatchedRouteIds(runtimeContext),
@@ -103,10 +107,12 @@ export const renderString: RenderString = async (
           ...getLoadedStyleUrls(htmlTemplate),
           ...getLoadedStyleUrls(chunkSet.cssChunk),
         ]),
+        appliedStyleUrls,
         nonce: config.nonce,
         crossorigin: config.crossorigin,
       },
     );
+    return template => removeStylePreloads(template, appliedStyleUrls);
   };
 
   const internalRuntimeContext = getGlobalInternalRuntimeContext();
@@ -145,7 +151,7 @@ async function generateHtml(
   collectors: Collector[],
   htmlModifiers: BuildHtmlCb[],
   { onError, onTiming }: Tracer,
-  afterCollect?: () => void,
+  afterCollect?: () => BuildHtmlCb | undefined,
 ): Promise<string> {
   let html = '';
   let helmetData;
@@ -172,7 +178,7 @@ async function generateHtml(
 
   // collectors do effect
   await Promise.all(collectors.map(component => component.effect()));
-  afterCollect?.();
+  const editTemplate = afterCollect?.();
 
   const { ssrScripts, cssChunk, jsChunk } = chunkSet;
 
@@ -189,6 +195,7 @@ async function generateHtml(
     !hasTitleTagBefore(htmlTemplate, htmlTemplate.indexOf(HTML_PLACEHOLDER));
 
   const finalHtml = await buildHtml(htmlTemplate, [
+    ...(editTemplate ? [editTemplate] : []),
     ...(appHtmlMayHaveFirstTitle
       ? [
           createReplaceHtml(html),

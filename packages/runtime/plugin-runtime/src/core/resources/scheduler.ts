@@ -519,8 +519,13 @@ export class ResourceStageScheduler {
       return false;
     }
     const record = this.getRecord(chunkId);
-    if (record.requested !== undefined || record.prefetchStart !== undefined) {
-      // Already prefetched, or the application loads it at normal priority.
+    if (
+      record.requested !== undefined ||
+      record.linkRequested !== undefined ||
+      record.prefetchStart !== undefined
+    ) {
+      // Already prefetched, or the application or the router loads it at
+      // normal priority.
       return false;
     }
     const publicPath = bundler.publicPath();
@@ -649,18 +654,25 @@ export class ResourceStageScheduler {
         return new Promise(() => undefined);
       }
       const record = this.getRecord(chunkId);
-      if (record.requested === undefined) {
-        record.requested = now();
-        record.source = getChunkRequestSource() ?? 'app';
-        this.removeQueued(chunkId);
+      // The router prefetching a route for `<Link prefetch>` and the
+      // application's `import()` are recorded apart: a chunk the router
+      // fetched first is still recorded when the application asks for it.
+      const fromLink = getChunkRequestSource() === 'link';
+      if (fromLink) {
+        record.linkRequested ??= now();
+      } else {
+        record.requested ??= now();
       }
+      this.removeQueued(chunkId);
       const result = original(chunkId, ...args);
-      result.then(
-        () => {
-          record.loaded ??= now();
-        },
-        () => undefined,
-      );
+      if (!fromLink) {
+        result.then(
+          () => {
+            record.loaded ??= now();
+          },
+          () => undefined,
+        );
+      }
       return result;
     }) as BundlerRuntime['load'] & { __rs?: true };
     patched.__rs = true;
