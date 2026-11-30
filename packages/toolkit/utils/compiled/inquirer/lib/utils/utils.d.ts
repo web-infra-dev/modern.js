@@ -1,4 +1,4 @@
-import { Observable } from "../../rxjs";
+import { Observable } from "rxjs";
 import { Answers, DistinctQuestion, KeyUnion, UnionToIntersection } from "../..";
 
 /**

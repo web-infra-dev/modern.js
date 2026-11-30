@@ -1,5 +1,5 @@
 import { Interface as ReadlineInterface } from "readline";
-import { Subject, Subscription } from "../../rxjs";
+import { Subject, Subscription } from "rxjs";
 import inquirer = require("../..");
 import Prompt = require("./base");
 

@@ -1,5 +1,5 @@
 import { Interface as ReadlineInterface } from "readline";
-import { Observable } from "./rxjs";
+import { Observable } from "rxjs";
 import { ThroughStream } from "./through";
 import Choice = require("./lib/objects/choice");
 import Choices = require("./lib/objects/choices");

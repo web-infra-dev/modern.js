@@ -1,8 +1,7 @@
 import { dirname, join, relative, sep } from 'path';
 import glob from 'fast-glob';
-import { copyFileSync } from 'fs-extra';
+import { copyFileSync, copySync } from 'fs-extra';
 import { replaceFileContent } from './helper';
-import { emitInquirerTypes } from './inquirer';
 import type { TaskConfig } from './types';
 
 export const ROOT_DIR = join(__dirname, '..', '..', '..');
@@ -119,8 +118,27 @@ export const TASKS: TaskConfig[] = [
       {
         name: 'inquirer',
         emitDts: false,
-        afterBundle: emitInquirerTypes,
+        afterBundle(task) {
+          // Preserve side-effect imports and the public RxJS Observable type.
+          const typesRoot = dirname(
+            require.resolve('@types/inquirer/package.json'),
+          );
+          copySync(join(typesRoot, 'lib'), join(task.distPath, 'lib'));
+          const entry = join(task.distPath, 'index.d.ts');
+          copyFileSync(join(typesRoot, 'index.d.ts'), entry);
+          replaceFileContent(entry, content =>
+            content.replace('from "through"', 'from "./through"'),
+          );
+          copySync(
+            require.resolve('@types/through/index.d.ts', {
+              paths: [typesRoot],
+            }),
+            join(task.distPath, 'through/index.d.ts'),
+          );
+        },
         externals: {
+          rxjs: 'rxjs',
+          '/^rxjs(/.*)/': 'rxjs$1',
           ora: '../ora',
           chalk: '../chalk',
           'strip-ansi': '../strip-ansi',

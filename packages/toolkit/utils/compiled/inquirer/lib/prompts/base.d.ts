@@ -1,5 +1,5 @@
 import { Interface as ReadLineInterface } from "readline";
-import { Observable } from "../../rxjs";
+import { Observable } from "rxjs";
 import inquirer = require("../..");
 import ScreenManager = require("../utils/screen-manager");
 
