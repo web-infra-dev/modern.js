@@ -1,5 +1,16 @@
 # @modern-js/builder
 
+## 3.14.0
+
+### Patch Changes
+
+- 3fb216e: Upgrade @rsbuild/core to 2.3.4.
+
+  将 @rsbuild/core 升级至 2.3.4。
+
+- Updated dependencies [6b8fe32]
+  - @modern-js/utils@3.14.0
+
 ## 3.13.0
 
 ### Patch Changes

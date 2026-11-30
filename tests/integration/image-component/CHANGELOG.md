@@ -1,5 +1,12 @@
 # @integration-test/image-component
 
+## 2.66.10
+
+### Patch Changes
+
+- @modern-js/image@3.14.0
+- @modern-js/runtime@3.14.0
+
 ## 2.66.9
 
 ### Patch Changes

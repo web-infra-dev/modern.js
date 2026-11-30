@@ -1,5 +1,12 @@
 # styled-components-stream
 
+## 2.66.10
+
+### Patch Changes
+
+- @modern-js/plugin-styled-components@3.14.0
+- @modern-js/runtime@3.14.0
+
 ## 2.66.9
 
 ### Patch Changes

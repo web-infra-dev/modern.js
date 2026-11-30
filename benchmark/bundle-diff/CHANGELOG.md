@@ -1,5 +1,11 @@
 # @modern-js/bundle-diff-benchmark
 
+## 3.14.0
+
+### Patch Changes
+
+- @modern-js/runtime@3.14.0
+
 ## 3.13.0
 
 ### Patch Changes
