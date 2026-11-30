@@ -359,7 +359,7 @@ export async function startLab(
         isDir ? (process.platform === 'win32' ? 'junction' : 'dir') : 'file',
       );
     }
-    const rootTypes = path.resolve(root, '../../../node_modules/@types');
+    const rootTypes = path.resolve(fixtureRoot, '../../../node_modules/@types');
     if (
       existsSync(rootTypes) &&
       !existsSync(path.join(nodeModulesTarget, '@types'))

@@ -1,8 +1,6 @@
 import React from 'react';
 import type { DataRouter, RouteObject } from '@modern-js/runtime-utils/router';
 import { parsedJSONFromElement } from '@modern-js/runtime-utils/parsed';
-import type { RuntimePlugin } from '../../core';
-import type { RouterExtendsHooks } from '../../router/runtime/hooks';
 import { ApplicationsReactContext } from './context';
 import {
   getActiveApplicationsStore,
@@ -25,6 +23,12 @@ export interface ApplicationsRuntimePluginConfig {
   autoGenerateRoute?: boolean;
   maxDepth?: number;
   timeoutMs?: number;
+}
+
+export interface ApplicationsRuntimePlugin {
+  name: string;
+  post?: string[];
+  setup: (api: any) => void;
 }
 
 function readHydratedApplicationsState():
@@ -143,7 +147,7 @@ function attachRouterIntegration(
 /** Root browser runtime plugin registered when `moduleFederation.applications` is enabled. */
 export const mfApplicationsPlugin = (
   config: ApplicationsRuntimePluginConfig = {},
-): RuntimePlugin<{ extendHooks: RouterExtendsHooks }> => ({
+): ApplicationsRuntimePlugin => ({
   name: '@modern-js/plugin-mf-applications',
   post: ['@modern-js/plugin-router'],
   setup: api => {
@@ -230,7 +234,7 @@ export const mfApplicationsPlugin = (
       }
     };
 
-    api.onBeforeRender(async context => {
+    api.onBeforeRender(async (context: any) => {
       const activeStore = ensureStore(context);
       if (!activeStore) return;
       boundMountId = mountIdOf(context);
@@ -252,7 +256,12 @@ export const mfApplicationsPlugin = (
           prevOnRouterCreated?.(router);
         };
         const prevPatch = scope.patchRoutesOnNavigation;
-        scope.patchRoutesOnNavigation = async args => {
+        scope.patchRoutesOnNavigation = async (args: {
+          path: string;
+          signal: AbortSignal;
+          matches: unknown[];
+          patch: (routeId: string | null, children: RouteObject[]) => void;
+        }) => {
           if (prevPatch) {
             await prevPatch(args);
           }
@@ -277,12 +286,12 @@ export const mfApplicationsPlugin = (
       }
     });
 
-    api.modifyRoutes(routes => {
+    api.modifyRoutes((routes: RouteObject[]) => {
       baseRoutes = routes;
       return computeMergedRoutes(routes);
     });
 
-    api.wrapRoot(App => {
+    api.wrapRoot((App: React.ComponentType<any> | undefined) => {
       return function ApplicationsRootWrapper(props: Record<string, unknown>) {
         const content = App ? (
           <App {...props} />
@@ -319,14 +328,14 @@ export const mfApplicationsPlugin = (
 export function createChildApplicationsPlugin(
   mountId: string,
   explicitStore?: ApplicationsStore,
-): RuntimePlugin<{ extendHooks: RouterExtendsHooks }> {
+): ApplicationsRuntimePlugin {
   return {
     name: '@modern-js/plugin-mf-applications-child',
     post: ['@modern-js/plugin-router'],
-    setup: api => {
+    setup: (api: any) => {
       const store = explicitStore ?? getActiveApplicationsStore();
       if (!store) return;
-      api.onBeforeRender(context => {
+      api.onBeforeRender((context: any) => {
         context.applications = store.service;
       });
       attachRouterIntegration(api, store, mountId, true);

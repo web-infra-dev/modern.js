@@ -1,8 +1,6 @@
 import React from 'react';
 import type { RouteObject } from '@modern-js/runtime-utils/router';
 import { serializeJson } from '@modern-js/runtime-utils/node';
-import type { RuntimePlugin } from '../../core';
-import type { RouterExtendsHooks } from '../../router/runtime/hooks';
 import { ApplicationsReactContext } from './context';
 import {
   getActiveApplicationsStore,
@@ -27,6 +25,12 @@ export interface ApplicationsRuntimePluginConfig {
   timeoutMs?: number;
 }
 
+export interface ApplicationsRuntimePlugin {
+  name: string;
+  post?: string[];
+  setup: (api: any) => void;
+}
+
 function buildApplicationsScriptTag(
   store: ApplicationsStore,
   nonce?: string,
@@ -40,7 +44,7 @@ function buildApplicationsScriptTag(
 /** Node SSR runtime plugin registered when `moduleFederation.applications` is enabled. */
 export const mfApplicationsPlugin = (
   config: ApplicationsRuntimePluginConfig = {},
-): RuntimePlugin<{ extendHooks: RouterExtendsHooks }> => ({
+): ApplicationsRuntimePlugin => ({
   name: '@modern-js/plugin-mf-applications',
   post: ['@modern-js/plugin-router'],
   setup: api => {
@@ -91,7 +95,7 @@ export const mfApplicationsPlugin = (
       return store;
     };
 
-    api.onBeforeRender(async context => {
+    api.onBeforeRender(async (context: any) => {
       const activeStore = ensureStore(context);
       if (!activeStore) return;
       boundMountId = context.application?.mountId || 'root';
@@ -112,7 +116,7 @@ export const mfApplicationsPlugin = (
         // Inject hydration script for string SSR via htmlModifiers.
         if (context.ssrContext?.htmlModifiers) {
           const nonce = context.ssrContext.nonce;
-          context.ssrContext.htmlModifiers.push(html => {
+          context.ssrContext.htmlModifiers.push((html: string) => {
             if (html.includes(`id="${APPLICATIONS_DATA_SCRIPT_ID}"`)) {
               return html;
             }
@@ -129,7 +133,7 @@ export const mfApplicationsPlugin = (
     api.extendStreamSSR?.(() => {
       let nonce: string | undefined;
       return {
-        init(params) {
+        init(params: { nonce?: string }) {
           nonce = params.nonce;
         },
         getBootstrapScripts() {
@@ -152,7 +156,7 @@ export const mfApplicationsPlugin = (
       return injectApplicationsIntoLoaders(merged, store.service);
     });
 
-    api.wrapRoot(App => {
+    api.wrapRoot((App: React.ComponentType<any> | undefined) => {
       return function ApplicationsRootWrapper(props: Record<string, unknown>) {
         const content = App ? (
           <App {...props} />
@@ -184,16 +188,16 @@ export const mfApplicationsPlugin = (
 export function createChildApplicationsPlugin(
   mountId: string,
   explicitStore?: ApplicationsStore,
-): RuntimePlugin<{ extendHooks: RouterExtendsHooks }> {
+): ApplicationsRuntimePlugin {
   return {
     name: '@modern-js/plugin-mf-applications-child',
     post: ['@modern-js/plugin-router'],
-    setup: api => {
+    setup: (api: any) => {
       const store = explicitStore ?? getActiveApplicationsStore();
       if (!store) return;
       const buildDynamicRoutes = createServerDynamicRoutesBuilder(store);
 
-      api.onBeforeRender(context => {
+      api.onBeforeRender((context: any) => {
         context.applications = store.service;
         if (context.ssrContext?.loaderContext instanceof Map) {
           context.ssrContext.loaderContext.set('applications', store.service);
@@ -209,7 +213,7 @@ export function createChildApplicationsPlugin(
         return injectApplicationsIntoLoaders(merged, store.service);
       });
 
-      api.wrapRoot(App => {
+      api.wrapRoot((App: React.ComponentType<any> | undefined) => {
         return function ChildApplicationsWrapper(
           props: Record<string, unknown>,
         ) {
