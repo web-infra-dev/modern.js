@@ -1,5 +1,12 @@
 # @modern-js/i18n-utils
 
+## 3.14.0
+
+### Patch Changes
+
+- Updated dependencies [6b8fe32]
+  - @modern-js/utils@3.14.0
+
 ## 3.13.0
 
 ### Patch Changes
