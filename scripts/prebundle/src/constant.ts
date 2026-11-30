@@ -1,7 +1,8 @@
-import { join } from 'path';
+import { dirname, join, relative, sep } from 'path';
 import glob from 'fast-glob';
 import { copyFileSync } from 'fs-extra';
 import { replaceFileContent } from './helper';
+import { emitInquirerTypes } from './inquirer';
 import type { TaskConfig } from './types';
 
 export const ROOT_DIR = join(__dirname, '..', '..', '..');
@@ -36,16 +37,16 @@ export const TASKS: TaskConfig[] = [
     packageName: '@modern-js/utils',
     dependencies: [
       // zero dependency
-      'address',
+      { name: 'address' },
       'filesize',
       'minimist',
-      'commander',
+      { name: 'commander' },
       'import-lazy',
       'dotenv',
       'dotenv-expand',
       'url-join',
       'slash',
-      'nanoid',
+      { name: 'nanoid' },
       {
         name: 'upath',
         afterBundle(task) {
@@ -85,9 +86,23 @@ export const TASKS: TaskConfig[] = [
       },
       'execa',
       'fs-extra',
-      'browserslist',
-      'chokidar',
-      'fast-glob',
+      { name: 'browserslist' },
+      { name: 'chokidar' },
+      {
+        name: 'fast-glob',
+        afterBundle(task) {
+          // dts-packer assumes nested dependencies have a root index.d.ts.
+          for (const file of glob.sync('**/*.d.ts', { cwd: task.distPath })) {
+            const root = relative(dirname(file), '.').split(sep).join('/');
+            replaceFileContent(join(task.distPath, file), content =>
+              content.replace(
+                /(?:\.\.\/)+(@nodelib\/[\w.]+)'/g,
+                `${root}/$1/out'`,
+              ),
+            );
+          }
+        },
+      },
       {
         name: 'globby',
         externals: {
@@ -103,6 +118,8 @@ export const TASKS: TaskConfig[] = [
       },
       {
         name: 'inquirer',
+        emitDts: false,
+        afterBundle: emitInquirerTypes,
         externals: {
           ora: '../ora',
           chalk: '../chalk',
@@ -111,6 +128,14 @@ export const TASKS: TaskConfig[] = [
       },
       {
         name: 'tsconfig-paths',
+        emitFiles: [
+          {
+            path: 'index.mjs',
+            content:
+              "import tsConfigPaths from './index.js';\n" +
+              'export const { register, createMatchPath, matchFromAbsolutePaths, createMatchPathAsync, matchFromAbsolutePathsAsync } = tsConfigPaths;\n',
+          },
+        ],
         externals: {
           json5: '../json5',
           minimist: '../minimist',
