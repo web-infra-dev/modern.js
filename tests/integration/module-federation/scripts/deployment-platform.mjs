@@ -3,7 +3,7 @@ import { rename, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-export const SNAPSHOT_EXPIRED_CODE = 'MODERN_APPLICATIONS_SNAPSHOT_EXPIRED';
+export const SNAPSHOT_EXPIRED_CODE = 'MF_DEPLOYMENT_SNAPSHOT_EXPIRED';
 
 function normalizeExpose(expose) {
   const trimmed = String(expose || '').trim();

@@ -4,7 +4,7 @@ import {
   getClientTelemetry,
   subscribeTelemetry,
   type ClientRuntimeTelemetry,
-} from '../applications';
+} from '../telemetry';
 
 export default function ConsumerHomePage() {
   const [telemetry, setTelemetry] = useState<ClientRuntimeTelemetry>({

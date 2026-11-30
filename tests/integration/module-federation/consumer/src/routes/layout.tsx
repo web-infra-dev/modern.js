@@ -14,7 +14,7 @@ import {
   setExpiredPolicy,
   subscribeTelemetry,
   type ClientRuntimeTelemetry,
-} from '../applications';
+} from '../telemetry';
 
 export default function ConsumerLayout() {
   const apps = useApplications();

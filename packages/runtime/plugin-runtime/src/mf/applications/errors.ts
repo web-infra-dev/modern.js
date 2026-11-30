@@ -1,6 +1,6 @@
 import type { ApplicationRef } from './types';
 
-export const SNAPSHOT_EXPIRED_CODE = 'MODERN_APPLICATIONS_SNAPSHOT_EXPIRED';
+export const SNAPSHOT_EXPIRED_CODE = 'MF_DEPLOYMENT_SNAPSHOT_EXPIRED';
 
 export interface SnapshotExpiredErrorOptions {
   source?: string;
