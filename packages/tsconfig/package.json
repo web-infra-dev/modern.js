@@ -1,6 +1,6 @@
 {
   "name": "@modern-js/tsconfig",
-  "version": "3.12.0",
+  "version": "3.14.0",
   "description": "A Progressive React Framework for modern web development.",
   "homepage": "https://modernjs.dev",
   "bugs": "https://github.com/web-infra-dev/modern.js/issues",
@@ -10,6 +10,14 @@
     "directory": "packages/review/tsconfig"
   },
   "license": "MIT",
+  "files": [
+    "base.json",
+    "server.json",
+    "legacy.json",
+    "react.json",
+    "README.md",
+    "LICENSE"
+  ],
   "keywords": [
     "react",
     "framework",

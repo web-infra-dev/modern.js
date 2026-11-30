@@ -1,5 +1,21 @@
 # @modern-js/utils
 
+## 3.14.0
+
+### Patch Changes
+
+- 6b8fe32: feat: move the tsconfig baseline to bundler mode, and compile server code with the project's own tsc command
+
+  feat: tsconfig 基线切换到 bundler 模式，服务端代码改用项目自己的 tsc 命令行编译
+
+## 3.13.0
+
+### Patch Changes
+
+- 2d22b2c: fix(utils): update the prebundled `browserslist` to 4.29.5, so queries such as `not dead` no longer return IE 11.
+
+  fix(utils): 将预打包的 `browserslist` 更新到 4.29.5，`not dead` 等查询不再返回 IE 11。
+
 ## 3.12.0
 
 ### Patch Changes

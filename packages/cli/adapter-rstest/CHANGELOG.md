@@ -1,5 +1,21 @@
 # @modern-js/adapter-rstest
 
+## 3.14.0
+
+### Patch Changes
+
+- Updated dependencies [3fb216e]
+- Updated dependencies [6b8fe32]
+  - @modern-js/app-tools@3.14.0
+
+## 3.13.0
+
+### Patch Changes
+
+- Updated dependencies [e950060]
+- Updated dependencies [b5752e3]
+  - @modern-js/app-tools@3.13.0
+
 ## 3.12.0
 
 ### Patch Changes
