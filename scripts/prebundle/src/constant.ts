@@ -39,7 +39,17 @@ export const TASKS: TaskConfig[] = [
       { name: 'address' },
       'filesize',
       'minimist',
-      { name: 'commander' },
+      {
+        name: 'commander',
+        emitFiles: [
+          {
+            path: 'index.mjs',
+            content:
+              "import commander from './index.js';\n" +
+              'export const { Command, program } = commander;\n',
+          },
+        ],
+      },
       'import-lazy',
       'dotenv',
       'dotenv-expand',
