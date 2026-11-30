@@ -21,7 +21,7 @@
     "build": "rs doc build",
     "preview": "rs doc preview"
   },
-  "version": "3.14.0",
+  "version": "0.0.0-canary-20261130165659",
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",
     "access": "public"
