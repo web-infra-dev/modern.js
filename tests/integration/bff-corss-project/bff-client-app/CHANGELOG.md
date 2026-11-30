@@ -1,5 +1,16 @@
 # bff-client-app
 
+## 2.66.10
+
+### Patch Changes
+
+- Updated dependencies [6b8fe32]
+- Updated dependencies [6b8fe32]
+  - @modern-js/plugin-bff@3.14.0
+  - @modern-js/runtime@3.14.0
+  - bff-api-app@2.66.10
+  - @modern-js/server-runtime@3.14.0
+
 ## 2.66.9
 
 ### Patch Changes

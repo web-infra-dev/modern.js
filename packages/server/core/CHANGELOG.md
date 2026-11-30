@@ -1,5 +1,15 @@
 # @modern-js/server-plugin
 
+## 3.14.0
+
+### Patch Changes
+
+- Updated dependencies [3fb216e]
+- Updated dependencies [6b8fe32]
+  - @modern-js/plugin@3.14.0
+  - @modern-js/utils@3.14.0
+  - @modern-js/runtime-utils@3.14.0
+
 ## 3.13.0
 
 ### Patch Changes
