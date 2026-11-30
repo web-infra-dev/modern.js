@@ -7,7 +7,7 @@ import { builtinModuleFederationPlugin } from './index';
 
 const directories: string[] = [];
 function createTempApp() {
-  const dir = mkdtempSync(path.join(tmpdir(), 'modern-mf-apps-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'modern-mf-discovery-'));
   directories.push(dir);
   return dir;
 }
@@ -18,14 +18,14 @@ afterEach(() => {
   }
 });
 
-describe('moduleFederation.applications public CLI setup', () => {
-  it('requires moduleFederation.name when activating applications without module-federation.config.ts', async () => {
+describe('moduleFederation.discovery public CLI setup', () => {
+  it('requires moduleFederation.name when activating discovery without module-federation.config.ts', async () => {
     const dir = createTempApp();
     const plugin = builtinModuleFederationPlugin();
     const api = {
       getConfig: () => ({
         moduleFederation: {
-          applications: { hooks: './applications.ts' },
+          discovery: './discovery.ts',
         },
       }),
       getAppContext: () => ({
@@ -42,10 +42,67 @@ describe('moduleFederation.applications public CLI setup', () => {
     );
   });
 
-  it('registers runtime plugin wrapper and dynamic service plugin when applications.hooks is configured', async () => {
+  it('supports shorthand string discovery config', async () => {
     const dir = createTempApp();
     writeFileSync(
-      path.join(dir, 'applications.ts'),
+      path.join(dir, 'discovery.ts'),
+      'export default async function load() { return { routes: [] }; }\n',
+    );
+
+    const runtimePlugins: any[] = [];
+    const watched: string[] = [];
+
+    const configPlugin = moduleFederationConfigPlugin({
+      originPluginOptions: {
+        name: 'portal',
+        config: { name: 'portal' },
+        discovery: './discovery',
+      },
+      userConfig: {
+        name: 'portal',
+        config: { name: 'portal' },
+        discovery: './discovery',
+      },
+      distOutputDir: '',
+      assetFileNames: {},
+      assetResources: {},
+    });
+
+    const api = {
+      getConfig: () => ({}),
+      getAppContext: () => ({
+        appDirectory: dir,
+        distDirectory: path.join(dir, 'dist'),
+        internalDirectory: path.join(dir, '.modern-js'),
+        metaName: 'modern-js',
+      }),
+      addWatchFiles: (fn: () => string[]) => watched.push(...fn()),
+      _internalRuntimePlugins: (fn: (arg: any) => any) => {
+        const res = fn({ entrypoint: { entryName: 'index' }, plugins: [] });
+        runtimePlugins.push(...res.plugins);
+      },
+      _internalServerPlugins: rs.fn(),
+      modifyBundlerChain: rs.fn(),
+      config: rs.fn(),
+      onAfterBuild: rs.fn(),
+      onDevCompileDone: rs.fn(),
+      isPluginExists: () => false,
+    } as any;
+
+    await configPlugin.setup!(api);
+
+    expect(watched).toContain(path.join(dir, 'discovery.ts'));
+    const discoveryPlugin = runtimePlugins.find(
+      item => item.name === 'mfDiscovery',
+    );
+    expect(discoveryPlugin).toBeDefined();
+    expect(discoveryPlugin.config).toEqual({ autoRoutes: true });
+  });
+
+  it('registers runtime plugin wrapper and dynamic service plugin when discovery.resolver is configured', async () => {
+    const dir = createTempApp();
+    writeFileSync(
+      path.join(dir, 'discovery.ts'),
       'export default async function load() { return { routes: [] }; }\n',
     );
 
@@ -57,18 +114,18 @@ describe('moduleFederation.applications public CLI setup', () => {
       originPluginOptions: {
         name: 'portal',
         config: { name: 'portal' },
-        applications: {
-          hooks: './applications',
-          autoGenerateRoute: false,
+        discovery: {
+          resolver: './discovery',
+          autoRoutes: false,
           maxDepth: 4,
         },
       },
       userConfig: {
         name: 'portal',
         config: { name: 'portal' },
-        applications: {
-          hooks: './applications',
-          autoGenerateRoute: false,
+        discovery: {
+          resolver: './discovery',
+          autoRoutes: false,
           maxDepth: 4,
         },
       },
@@ -103,19 +160,19 @@ describe('moduleFederation.applications public CLI setup', () => {
 
     await configPlugin.setup!(api);
 
-    expect(watched).toContain(path.join(dir, 'applications.ts'));
-    const appRuntimePlugin = runtimePlugins.find(
-      item => item.name === 'mfApplications',
+    expect(watched).toContain(path.join(dir, 'discovery.ts'));
+    const discoveryRuntimePlugin = runtimePlugins.find(
+      item => item.name === 'mfDiscovery',
     );
-    expect(appRuntimePlugin).toBeDefined();
-    expect(appRuntimePlugin.config).toEqual({
-      autoGenerateRoute: false,
+    expect(discoveryRuntimePlugin).toBeDefined();
+    expect(discoveryRuntimePlugin.config).toEqual({
+      autoRoutes: false,
       maxDepth: 4,
     });
-    const content = readFileSync(appRuntimePlugin.path, 'utf8');
-    expect(content).toContain(`import * as hooks from`);
+    const content = readFileSync(discoveryRuntimePlugin.path, 'utf8');
+    expect(content).toContain(`import * as resolver from`);
     expect(content).toContain(`@modern-js/runtime/mf`);
-    expect(content).toContain(`export const mfApplicationsPlugin`);
+    expect(content).toContain(`export const mfDiscoveryPlugin`);
 
     // Service server plugin must be auto-registered with allowDynamicRemotes: true
     const serviceServerPlugin = serverPlugins.find(item =>
@@ -124,18 +181,18 @@ describe('moduleFederation.applications public CLI setup', () => {
     expect(serviceServerPlugin?.options?.allowDynamicRemotes).toBe(true);
   });
 
-  it('throws a clear error when applications.hooks points to a missing file', async () => {
+  it('throws a clear error when discovery.resolver points to a missing file', async () => {
     const dir = createTempApp();
     const configPlugin = moduleFederationConfigPlugin({
       originPluginOptions: {
         name: 'portal',
         config: { name: 'portal' },
-        applications: { hooks: './missing-hooks' },
+        discovery: { resolver: './missing-resolver' },
       },
       userConfig: {
         name: 'portal',
         config: { name: 'portal' },
-        applications: { hooks: './missing-hooks' },
+        discovery: { resolver: './missing-resolver' },
       },
       distOutputDir: '',
       assetFileNames: {},
@@ -160,7 +217,7 @@ describe('moduleFederation.applications public CLI setup', () => {
     } as any;
 
     await expect(configPlugin.setup!(api)).rejects.toThrow(
-      /Applications hooks module not found/,
+      /Discovery resolver module not found/,
     );
   });
 });

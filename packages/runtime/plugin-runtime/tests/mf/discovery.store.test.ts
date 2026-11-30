@@ -1,7 +1,7 @@
 import { describe, expect, it, rs } from '@rstest/core';
 import {
-  ApplicationsDiscoveryError,
-  createApplicationsStore,
+  DiscoveryError,
+  createDiscoveryStore,
   createSnapshotExpiredError,
   isSnapshotExpiredError,
   type DiscoveryContext,
@@ -39,10 +39,10 @@ describe('MF applications discovery store', () => {
     }> = [];
     const committed: string[] = [];
 
-    const store = createApplicationsStore({
+    const store = createDiscoveryStore({
       isBrowser: true,
       getInstance: () => instance as any,
-      hooks: {
+      resolver: {
         default: async (ctx: DiscoveryContext) => {
           calls.push({
             consumer: ctx.consumer?.moduleName ?? null,
@@ -89,7 +89,7 @@ describe('MF applications discovery store', () => {
       },
     });
 
-    const result = await store.discoverApplications({
+    const result = await store.discover({
       pathname: '/shops/42/recommend/detail',
       search: '?tab=specs',
     });
@@ -123,7 +123,7 @@ describe('MF applications discovery store', () => {
     ]);
 
     // Second default query for same target uses cache with 0 hook calls.
-    await store.discoverApplications({
+    await store.discover({
       pathname: '/shops/42/recommend/detail',
       search: '?tab=specs',
     });
@@ -134,10 +134,10 @@ describe('MF applications discovery store', () => {
     const instance = createMockMFInstance();
     let shopEnabled = true;
 
-    const store = createApplicationsStore({
+    const store = createDiscoveryStore({
       isBrowser: true,
       getInstance: () => instance as any,
-      hooks: {
+      resolver: {
         default: async ctx => {
           if (ctx.pathname.startsWith('/shop')) {
             return {
@@ -174,8 +174,8 @@ describe('MF applications discovery store', () => {
       },
     });
 
-    await store.discoverApplications({ pathname: '/shop/home' });
-    await store.discoverApplications({ pathname: '/orders/list' });
+    await store.discover({ pathname: '/shop/home' });
+    await store.discover({ pathname: '/orders/list' });
     expect(
       store
         .getRoutesForMount('root')
@@ -184,7 +184,7 @@ describe('MF applications discovery store', () => {
     ).toEqual(['orders', 'shop']);
 
     shopEnabled = false;
-    await store.discoverApplications({
+    await store.discover({
       pathname: '/shop/home',
       cache: 'reload',
     });
@@ -196,10 +196,10 @@ describe('MF applications discovery store', () => {
   it('rejects missing discoverChildren, conflicting versions, unresolved semver, and cycles', async () => {
     const instance = createMockMFInstance();
 
-    const missingFlagStore = createApplicationsStore({
+    const missingFlagStore = createDiscoveryStore({
       isBrowser: true,
       getInstance: () => instance as any,
-      hooks: {
+      resolver: {
         default: async () => ({
           routes: [
             {
@@ -213,13 +213,13 @@ describe('MF applications discovery store', () => {
       },
     });
     await expect(
-      missingFlagStore.discoverApplications({ pathname: '/shop' }),
+      missingFlagStore.discover({ pathname: '/shop' }),
     ).rejects.toMatchObject({ code: 'MISSING_DISCOVER_CHILDREN' });
 
-    const conflictStore = createApplicationsStore({
+    const conflictStore = createDiscoveryStore({
       isBrowser: true,
       getInstance: () => instance as any,
-      hooks: {
+      resolver: {
         default: async () => ({
           routes: [
             {
@@ -241,13 +241,13 @@ describe('MF applications discovery store', () => {
       },
     });
     await expect(
-      conflictStore.discoverApplications({ pathname: '/shop-a' }),
+      conflictStore.discover({ pathname: '/shop-a' }),
     ).rejects.toMatchObject({ code: 'MODULE_CONFLICT' });
 
-    const unresolvedVersionStore = createApplicationsStore({
+    const unresolvedVersionStore = createDiscoveryStore({
       isBrowser: true,
       getInstance: () => instance as any,
-      hooks: {
+      resolver: {
         default: async () => ({
           routes: [
             {
@@ -262,13 +262,13 @@ describe('MF applications discovery store', () => {
       },
     });
     await expect(
-      unresolvedVersionStore.discoverApplications({ pathname: '/shop' }),
+      unresolvedVersionStore.discover({ pathname: '/shop' }),
     ).rejects.toMatchObject({ code: 'UNRESOLVED_VERSION' });
 
-    const cycleStore = createApplicationsStore({
+    const cycleStore = createDiscoveryStore({
       isBrowser: true,
       getInstance: () => instance as any,
-      hooks: {
+      resolver: {
         default: async () => ({
           routes: [
             {
@@ -284,7 +284,7 @@ describe('MF applications discovery store', () => {
       maxDepth: 3,
     });
     await expect(
-      cycleStore.discoverApplications({ pathname: '/loop/loop/loop/loop' }),
+      cycleStore.discover({ pathname: '/loop/loop/loop/loop' }),
     ).rejects.toMatchObject({ code: 'MAX_DEPTH_EXCEEDED' });
   });
 
@@ -293,10 +293,10 @@ describe('MF applications discovery store', () => {
     let resolveLoad!: (routes: RemoteRoute[]) => void;
     let loadCount = 0;
 
-    const store = createApplicationsStore({
+    const store = createDiscoveryStore({
       isBrowser: true,
       getInstance: () => instance as any,
-      hooks: {
+      resolver: {
         default: async () => {
           loadCount += 1;
           const routes = await new Promise<RemoteRoute[]>(resolve => {
@@ -310,11 +310,11 @@ describe('MF applications discovery store', () => {
     const controller1 = new AbortController();
     const controller2 = new AbortController();
 
-    const p1 = store.discoverApplications({
+    const p1 = store.discover({
       pathname: '/shop',
       signal: controller1.signal,
     });
-    const p2 = store.discoverApplications({
+    const p2 = store.discover({
       pathname: '/shop',
       signal: controller2.signal,
     });
@@ -338,10 +338,10 @@ describe('MF applications discovery store', () => {
 
   it('enforces timeout even when load() ignores AbortSignal and calls onDiscard', async () => {
     const discarded: string[] = [];
-    const store = createApplicationsStore({
+    const store = createDiscoveryStore({
       isBrowser: true,
       timeoutMs: 30,
-      hooks: {
+      resolver: {
         default: () => new Promise(() => {}),
         lifecycle: {
           onDiscard(txId) {
@@ -351,9 +351,9 @@ describe('MF applications discovery store', () => {
       },
     });
 
-    await expect(
-      store.discoverApplications({ pathname: '/hang' }),
-    ).rejects.toBeInstanceOf(ApplicationsDiscoveryError);
+    await expect(store.discover({ pathname: '/hang' })).rejects.toBeInstanceOf(
+      DiscoveryError,
+    );
     expect(discarded).toHaveLength(1);
   });
 
@@ -365,46 +365,46 @@ describe('MF applications discovery store', () => {
     });
     expect(isSnapshotExpiredError(expiredErr)).toBe(true);
 
-    const ssrStore = createApplicationsStore({
+    const ssrStore = createDiscoveryStore({
       isBrowser: false,
-      hooks: {
+      resolver: {
         default: async () => {
           throw expiredErr;
         },
       },
     });
-    await expect(
-      ssrStore.discoverApplications({ pathname: '/shop' }),
-    ).rejects.toThrow('Deployment changed');
+    await expect(ssrStore.discover({ pathname: '/shop' })).rejects.toThrow(
+      'Deployment changed',
+    );
 
     const reloadFn = rs.fn();
-    const browserDeferStore = createApplicationsStore({
+    const browserDeferStore = createDiscoveryStore({
       isBrowser: true,
       reloadPage: reloadFn,
-      hooks: {
+      resolver: {
         default: async () => {
           throw expiredErr;
         },
         onSnapshotExpired: async () => 'defer',
       },
     });
-    const deferred = await browserDeferStore.discoverApplications({
+    const deferred = await browserDeferStore.discover({
       pathname: '/shop',
     });
     expect(deferred.target.pathname).toBe('/shop');
     expect(reloadFn).not.toHaveBeenCalled();
 
-    const browserReloadStore = createApplicationsStore({
+    const browserReloadStore = createDiscoveryStore({
       isBrowser: true,
       reloadPage: reloadFn,
-      hooks: {
+      resolver: {
         default: async () => {
           throw expiredErr;
         },
       },
     });
     await expect(
-      browserReloadStore.discoverApplications({ pathname: '/shop' }),
+      browserReloadStore.discover({ pathname: '/shop' }),
     ).rejects.toThrow('Deployment changed');
     expect(reloadFn).toHaveBeenCalledTimes(1);
   });
@@ -414,13 +414,13 @@ describe('MF applications discovery store', () => {
     const browserInstance = createMockMFInstance();
     let lifecycleHydrated: unknown;
 
-    const serverStore = createApplicationsStore({
+    const serverStore = createDiscoveryStore({
       isBrowser: false,
       request: new Request('https://portal.test/shop/item', {
         headers: { cookie: 'secret=token' },
       }),
       getInstance: () => serverInstance as any,
-      hooks: {
+      resolver: {
         default: async ctx => {
           expect(ctx.request?.headers.get('cookie')).toBe('secret=token');
           return {
@@ -441,7 +441,7 @@ describe('MF applications discovery store', () => {
       },
     });
 
-    await serverStore.discoverApplications({ pathname: '/shop/item' });
+    await serverStore.discover({ pathname: '/shop/item' });
     const serialized = serverStore.dehydrate()!;
     expect(JSON.stringify(serialized)).not.toContain('secret=token');
     expect(serialized.lifecycleState).toEqual({
@@ -449,10 +449,10 @@ describe('MF applications discovery store', () => {
     });
 
     const browserLoad = rs.fn(async () => ({ routes: [] }));
-    const browserStore = createApplicationsStore({
+    const browserStore = createDiscoveryStore({
       isBrowser: true,
       getInstance: () => browserInstance as any,
-      hooks: {
+      resolver: {
         default: browserLoad,
         lifecycle: {
           hydrate(state) {
@@ -471,7 +471,7 @@ describe('MF applications discovery store', () => {
       },
     ]);
 
-    const res = await browserStore.discoverApplications({
+    const res = await browserStore.discover({
       pathname: '/shop/item',
     });
     expect(browserLoad).not.toHaveBeenCalled();

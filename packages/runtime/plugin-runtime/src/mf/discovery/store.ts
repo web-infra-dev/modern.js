@@ -5,7 +5,7 @@ import {
 } from '@module-federation/enhanced/runtime';
 import { normalizeBasename } from '../location';
 import {
-  ApplicationsDiscoveryError,
+  DiscoveryError,
   isSnapshotExpiredError,
   type SnapshotExpiredError,
 } from './errors';
@@ -18,17 +18,17 @@ import {
 } from './match';
 import type {
   ApplicationRef,
-  ApplicationsHooksModule,
-  ApplicationsLifecycle,
-  ApplicationsService,
-  ApplicationsStoreOptions,
-  DiscoverApplicationsOptions,
-  DiscoverApplicationsResult,
+  DiscoverOptions,
+  DiscoverResult,
   DiscoveredContext,
   DiscoveryContext,
+  DiscoveryLifecycle,
+  DiscoveryResolverModule,
+  DiscoveryService,
+  DiscoveryStoreOptions,
   GlobalModuleInfo,
   RemoteRoute,
-  SerializedApplicationsState,
+  SerializedDiscoveryState,
 } from './types';
 
 const DEFAULT_MAX_DEPTH = 8;
@@ -38,7 +38,7 @@ const DEFAULT_RELOAD_WINDOW_MS = 15_000;
 const RELOAD_STORAGE_PREFIX = '__modern_mf_app_reload__:';
 
 const DYNAMIC_SERVICE_REMOTES_SYMBOL = Symbol.for(
-  'modern-js.mf.applications.service-remotes',
+  'modern-js.mf.discovery.service-remotes',
 );
 
 export interface DynamicServiceRemoteRecord {
@@ -77,7 +77,7 @@ interface MountState {
 interface InFlightTask {
   controller: AbortController;
   callers: number;
-  promise: Promise<DiscoverApplicationsResult>;
+  promise: Promise<DiscoverResult>;
 }
 
 interface StagedLayer {
@@ -91,7 +91,7 @@ interface StagedLayer {
 }
 
 function normalizeTarget(
-  options: DiscoverApplicationsOptions | undefined,
+  options: DiscoverOptions | undefined,
   getLocation: () => { pathname: string; search: string },
 ): { pathname: string; search: string; key: string } {
   const current = getLocation();
@@ -124,23 +124,23 @@ function consumerKey(consumer: ApplicationRef | null): string {
 }
 
 function resolveLifecycle(
-  hooks?: ApplicationsHooksModule,
-): ApplicationsLifecycle {
-  if (!hooks) return {};
+  resolver?: DiscoveryResolverModule,
+): DiscoveryLifecycle {
+  if (!resolver) return {};
   return {
-    onCommit: hooks.lifecycle?.onCommit ?? hooks.onCommit,
-    onDiscard: hooks.lifecycle?.onDiscard ?? hooks.onDiscard,
-    dehydrate: hooks.lifecycle?.dehydrate ?? hooks.dehydrate,
-    hydrate: hooks.lifecycle?.hydrate ?? hooks.hydrate,
+    onCommit: resolver.lifecycle?.onCommit ?? resolver.onCommit,
+    onDiscard: resolver.lifecycle?.onDiscard ?? resolver.onDiscard,
+    dehydrate: resolver.lifecycle?.dehydrate ?? resolver.dehydrate,
+    hydrate: resolver.lifecycle?.hydrate ?? resolver.hydrate,
   };
 }
 
-function resolveLoadFn(hooks?: ApplicationsHooksModule) {
-  if (!hooks) return undefined;
-  return typeof hooks.default === 'function'
-    ? hooks.default
-    : typeof hooks.load === 'function'
-      ? hooks.load
+function resolveLoadFn(resolver?: DiscoveryResolverModule) {
+  if (!resolver) return undefined;
+  return typeof resolver.default === 'function'
+    ? resolver.default
+    : typeof resolver.load === 'function'
+      ? resolver.load
       : undefined;
 }
 
@@ -211,7 +211,7 @@ function registerMFModules(
     for (const route of layer.routes) {
       const existing = remotesToRegister.get(route.moduleName);
       if (existing && existing.rawVersionOrUrl !== route.versionOrUrl) {
-        throw new ApplicationsDiscoveryError(
+        throw new DiscoveryError(
           `Conflicting versions for module "${route.moduleName}" across discovered layers ("${existing.rawVersionOrUrl}" vs "${route.versionOrUrl}").`,
           {
             code: 'MODULE_CONFLICT',
@@ -235,7 +235,7 @@ function registerMFModules(
             route.versionOrUrl,
           )
         ) {
-          throw new ApplicationsDiscoveryError(
+          throw new DiscoveryError(
             `Cannot resolve version "${route.versionOrUrl}" for module "${route.moduleName}": missing snapshot metadata in moduleInfo.`,
             {
               code: 'UNRESOLVED_VERSION',
@@ -268,7 +268,7 @@ function registerMFModules(
         registered.entry &&
         registered.entry !== candidate.entry
       ) {
-        throw new ApplicationsDiscoveryError(
+        throw new DiscoveryError(
           `Module "${candidate.name}" is already registered with entry "${registered.entry}" and conflicts with "${candidate.entry}".`,
           { code: 'MODULE_CONFLICT', target },
         );
@@ -280,7 +280,7 @@ function registerMFModules(
         registered.version !== '*' &&
         registered.version !== candidate.version
       ) {
-        throw new ApplicationsDiscoveryError(
+        throw new DiscoveryError(
           `Module "${candidate.name}" is already registered with version "${registered.version}" and conflicts with "${candidate.version}".`,
           { code: 'MODULE_CONFLICT', target },
         );
@@ -319,27 +319,25 @@ function registerMFModules(
   }
 }
 
-export interface ApplicationsStore {
-  readonly autoGenerateRoute: boolean;
-  readonly service: ApplicationsService;
+export interface DiscoveryStore {
+  readonly autoRoutes: boolean;
+  readonly service: DiscoveryService;
   getFederationInstance(): ModuleFederation | null | undefined;
-  discoverApplications(
-    options?: DiscoverApplicationsOptions,
-  ): Promise<DiscoverApplicationsResult>;
+  discover(options?: DiscoverOptions): Promise<DiscoverResult>;
   getRoutesForMount(mountId: string): readonly RemoteRoute[];
   getMountContext(mountId: string): DiscoveredContext | undefined;
   subscribe(listener: (mountIds: readonly string[]) => void): () => void;
-  dehydrate(): SerializedApplicationsState | undefined;
-  hydrate(state: SerializedApplicationsState): void;
+  dehydrate(): SerializedDiscoveryState | undefined;
+  hydrate(state: SerializedDiscoveryState): void;
   dispose(): void;
 }
 
-export function createApplicationsStore(
-  options: ApplicationsStoreOptions,
-): ApplicationsStore {
+export function createDiscoveryStore(
+  options: DiscoveryStoreOptions,
+): DiscoveryStore {
   const {
-    hooks,
-    autoGenerateRoute = true,
+    resolver,
+    autoRoutes = true,
     isBrowser,
     rootBasename = '/',
     maxDepth = DEFAULT_MAX_DEPTH,
@@ -360,8 +358,8 @@ export function createApplicationsStore(
     onDiagnostic,
   } = options;
 
-  const loadFn = resolveLoadFn(hooks);
-  const lifecycle = resolveLifecycle(hooks);
+  const loadFn = resolveLoadFn(resolver);
+  const lifecycle = resolveLifecycle(resolver);
   const mounts = new Map<string, MountState>();
   const committedModuleInfo: GlobalModuleInfo = {};
   let hasCommittedModuleInfo = false;
@@ -492,7 +490,7 @@ export function createApplicationsStore(
       hookCalls: number;
       startedAt: number;
     },
-  ): Promise<DiscoverApplicationsResult> => {
+  ): Promise<DiscoverResult> => {
     if (!isBrowser) {
       onDiagnostic?.({
         target: ctx.targetKey,
@@ -508,8 +506,8 @@ export function createApplicationsStore(
     }
 
     const reloadCount = readReloadCounter(ctx.targetKey);
-    const decision = hooks?.onSnapshotExpired
-      ? await hooks.onSnapshotExpired({
+    const decision = resolver?.onSnapshotExpired
+      ? await resolver.onSnapshotExpired({
           reason: error.message,
           error,
           source: error.source,
@@ -555,7 +553,7 @@ export function createApplicationsStore(
         outcome: 'error',
         reason: 'reload-loop-prevented',
       });
-      throw new ApplicationsDiscoveryError(
+      throw new DiscoveryError(
         `Snapshot expired repeatedly (${reloadCount} reloads within ${reloadWindowMs}ms); aborting reload to prevent an infinite loop.`,
         {
           code: 'RELOAD_LOOP',
@@ -589,7 +587,7 @@ export function createApplicationsStore(
     cacheMode: 'default' | 'reload',
     controller: AbortController,
     timeoutMs: number,
-  ): Promise<DiscoverApplicationsResult> => {
+  ): Promise<DiscoverResult> => {
     const startedAt = Date.now();
     const transactionId = `tx_${++txCounter}_${startedAt}`;
     const epoch = (targetEpoch.get(target.key) || 0) + 1;
@@ -607,13 +605,13 @@ export function createApplicationsStore(
 
     const assertActive = () => {
       if (disposed) {
-        throw new ApplicationsDiscoveryError(
-          'Applications store has been disposed.',
-          { code: 'ABORTED', target: target.key },
-        );
+        throw new DiscoveryError('Discovery store has been disposed.', {
+          code: 'ABORTED',
+          target: target.key,
+        });
       }
       if (timedOut) {
-        throw new ApplicationsDiscoveryError(
+        throw new DiscoveryError(
           `Application discovery timed out after ${timeoutMs}ms for "${target.key}".`,
           {
             code: 'TIMEOUT',
@@ -627,7 +625,7 @@ export function createApplicationsStore(
       if (controller.signal.aborted) {
         throw (
           controller.signal.reason ??
-          new ApplicationsDiscoveryError(
+          new DiscoveryError(
             `Application discovery aborted for "${target.key}".`,
             {
               code: 'ABORTED',
@@ -655,7 +653,7 @@ export function createApplicationsStore(
           new Promise<never>((_resolve, reject) => {
             timer = setTimeout(() => {
               timedOut = true;
-              const timeoutError = new ApplicationsDiscoveryError(
+              const timeoutError = new DiscoveryError(
                 `Application discovery timed out after ${timeoutMs}ms for "${target.key}".`,
                 {
                   code: 'TIMEOUT',
@@ -679,7 +677,7 @@ export function createApplicationsStore(
       while (true) {
         assertActive();
         if (depth >= maxDepth) {
-          throw new ApplicationsDiscoveryError(
+          throw new DiscoveryError(
             `Application discovery exceeded max depth (${maxDepth}) while resolving "${target.key}".`,
             {
               code: 'MAX_DEPTH_EXCEEDED',
@@ -693,7 +691,7 @@ export function createApplicationsStore(
 
         const visitKey = `${consumerKey(currentConsumer)}@${currentBasename}`;
         if (visitedChain.has(visitKey)) {
-          throw new ApplicationsDiscoveryError(
+          throw new DiscoveryError(
             `Detected cyclic application discovery at "${visitKey}" while resolving "${target.key}".`,
             {
               code: 'CYCLE_DETECTED',
@@ -707,10 +705,10 @@ export function createApplicationsStore(
         visitedChain.add(visitKey);
 
         if (!loadFn) {
-          throw new ApplicationsDiscoveryError(
-            `Application discovery requires a load() hook to resolve "${target.key}" (mount "${currentMountId}").`,
+          throw new DiscoveryError(
+            `Application discovery requires a resolver load() function to resolve "${target.key}" (mount "${currentMountId}").`,
             {
-              code: 'HOOK_MISSING',
+              code: 'RESOLVER_MISSING',
               target: target.key,
               consumer: currentConsumer,
               mountId: currentMountId,
@@ -738,7 +736,7 @@ export function createApplicationsStore(
         assertActive();
 
         if (!rawResult || typeof rawResult !== 'object') {
-          throw new ApplicationsDiscoveryError(
+          throw new DiscoveryError(
             'Application discovery load() must return an object containing routes.',
             {
               code: 'INVALID_RESULT',
@@ -778,7 +776,7 @@ export function createApplicationsStore(
 
         const nextBasename = matched.matchedBasename;
         if (nextBasename === currentBasename && depth > 0) {
-          throw new ApplicationsDiscoveryError(
+          throw new DiscoveryError(
             `Application discovery did not advance basename ("${currentBasename}") at module "${matched.route.moduleName}".`,
             {
               code: 'CYCLE_DETECTED',
@@ -810,7 +808,7 @@ export function createApplicationsStore(
 
       // Superseded by a newer discovery on the same target: discard late results.
       if (targetEpoch.get(target.key) !== epoch) {
-        throw new ApplicationsDiscoveryError(
+        throw new DiscoveryError(
           `Superseded discovery result for "${target.key}".`,
           { code: 'ABORTED', target: target.key, depth },
         );
@@ -934,9 +932,9 @@ export function createApplicationsStore(
     }
   };
 
-  const discoverApplications = async (
-    callOptions?: DiscoverApplicationsOptions,
-  ): Promise<DiscoverApplicationsResult> => {
+  const discover = async (
+    callOptions?: DiscoverOptions,
+  ): Promise<DiscoverResult> => {
     const target = normalizeTarget(callOptions, getLocation);
     const cacheMode = callOptions?.cache ?? 'default';
     const callerSignal = callOptions?.signal;
@@ -945,7 +943,7 @@ export function createApplicationsStore(
     if (callerSignal?.aborted) {
       throw (
         callerSignal.reason ??
-        new ApplicationsDiscoveryError(
+        new DiscoveryError(
           `Application discovery aborted for "${target.key}".`,
           { code: 'ABORTED', target: target.key },
         )
@@ -1006,7 +1004,7 @@ export function createApplicationsStore(
       });
     }
 
-    return new Promise<DiscoverApplicationsResult>((resolve, reject) => {
+    return new Promise<DiscoverResult>((resolve, reject) => {
       let settled = false;
       const cleanup = () => {
         callerSignal.removeEventListener('abort', onAbort);
@@ -1021,7 +1019,7 @@ export function createApplicationsStore(
         }
         reject(
           callerSignal.reason ??
-            new ApplicationsDiscoveryError(
+            new DiscoveryError(
               `Application discovery aborted for "${target.key}".`,
               { code: 'ABORTED', target: target.key },
             ),
@@ -1057,13 +1055,13 @@ export function createApplicationsStore(
     return mount ? buildDiscoveredContext(mount) : undefined;
   };
 
-  const service: ApplicationsService = {
-    discoverApplications,
+  const service: DiscoveryService = {
+    discover,
     getRoutesForMount,
     getMountContext,
   };
 
-  const dehydrate = (): SerializedApplicationsState | undefined => {
+  const dehydrate = (): SerializedDiscoveryState | undefined => {
     if (!mounts.size) return undefined;
     const target = lastTarget ?? getLocation();
     const targetKey = `${target.pathname}${target.search}`;
@@ -1092,7 +1090,7 @@ export function createApplicationsStore(
     };
   };
 
-  const hydrate = (state: SerializedApplicationsState): void => {
+  const hydrate = (state: SerializedDiscoveryState): void => {
     if (!state || state.version !== 1 || !Array.isArray(state.contexts)) {
       return;
     }
@@ -1140,17 +1138,17 @@ export function createApplicationsStore(
   const dispose = () => {
     disposed = true;
     for (const task of inFlight.values()) {
-      task.controller.abort(new Error('Applications store disposed'));
+      task.controller.abort(new Error('Discovery store disposed'));
     }
     inFlight.clear();
     listeners.clear();
   };
 
   return {
-    autoGenerateRoute,
+    autoRoutes,
     service,
     getFederationInstance: () => resolveInstance(),
-    discoverApplications,
+    discover,
     getRoutesForMount,
     getMountContext,
     subscribe(listener) {

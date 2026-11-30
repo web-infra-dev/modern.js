@@ -41,7 +41,7 @@ export default {
       exclude: [
         'tests/application/browser.test.tsx',
         'tests/mf/browser.test.tsx',
-        'tests/mf/applications.browser.test.tsx',
+        'tests/mf/discovery.browser.test.tsx',
         'tests/ssr/browserHydration.test.tsx',
         'tests/router/prefetch.test.tsx',
         'tests/router/routeScopeBrowser.test.tsx',
@@ -84,7 +84,7 @@ export default {
       include: [
         'tests/application/browser.test.tsx',
         'tests/mf/browser.test.tsx',
-        'tests/mf/applications.browser.test.tsx',
+        'tests/mf/discovery.browser.test.tsx',
         'tests/ssr/browserHydration.test.tsx',
         'tests/router/prefetch.test.tsx',
         'tests/router/routeScopeBrowser.test.tsx',

@@ -1,48 +1,44 @@
 import React from 'react';
 import type { DataRouter, RouteObject } from '@modern-js/runtime-utils/router';
 import { parsedJSONFromElement } from '@modern-js/runtime-utils/parsed';
-import { ApplicationsReactContext } from './context';
-import {
-  getActiveApplicationsStore,
-  setActiveApplicationsStore,
-} from './registry';
+import { DiscoveryReactContext } from './context';
+import { getActiveDiscoveryStore, setActiveDiscoveryStore } from './registry';
 import { createBrowserDynamicRoutesBuilder } from './routes';
 import {
-  injectApplicationsIntoLoaders,
+  injectDiscoveryIntoLoaders,
   mergeDynamicRoutes,
 } from './routes.shared';
-import { createApplicationsStore, type ApplicationsStore } from './store';
+import { createDiscoveryStore, type DiscoveryStore } from './store';
 import {
-  APPLICATIONS_DATA_SCRIPT_ID,
-  type ApplicationsHooksModule,
-  type SerializedApplicationsState,
+  DISCOVERY_DATA_SCRIPT_ID,
+  type DiscoveryResolverModule,
+  type SerializedDiscoveryState,
 } from './types';
 
-export interface ApplicationsRuntimePluginConfig {
-  hooks?: ApplicationsHooksModule;
-  autoGenerateRoute?: boolean;
+export interface DiscoveryRuntimePluginConfig {
+  resolver?: DiscoveryResolverModule;
+  autoRoutes?: boolean;
   maxDepth?: number;
   timeoutMs?: number;
 }
 
-export interface ApplicationsRuntimePlugin {
+export interface DiscoveryRuntimePlugin {
   name: string;
   post?: string[];
   setup: (api: any) => void;
 }
 
-function readHydratedApplicationsState():
-  SerializedApplicationsState | undefined {
+function readHydratedDiscoveryState(): SerializedDiscoveryState | undefined {
   if (typeof window === 'undefined') return undefined;
   const globalState = (
-    window as unknown as Record<string, SerializedApplicationsState | undefined>
-  )[APPLICATIONS_DATA_SCRIPT_ID];
+    window as unknown as Record<string, SerializedDiscoveryState | undefined>
+  )[DISCOVERY_DATA_SCRIPT_ID];
   if (globalState && globalState.version === 1) {
     return globalState;
   }
   if (typeof document !== 'undefined') {
-    const parsed = parsedJSONFromElement(APPLICATIONS_DATA_SCRIPT_ID) as
-      SerializedApplicationsState | undefined;
+    const parsed = parsedJSONFromElement(DISCOVERY_DATA_SCRIPT_ID) as
+      SerializedDiscoveryState | undefined;
     if (parsed && parsed.version === 1) {
       return parsed;
     }
@@ -52,20 +48,20 @@ function readHydratedApplicationsState():
 
 function attachRouterIntegration(
   api: any,
-  store: ApplicationsStore,
+  store: DiscoveryStore,
   mountId: string,
-  autoGenerateRoute: boolean,
+  autoRoutes: boolean,
 ) {
   const buildDynamicRoutes = createBrowserDynamicRoutesBuilder(store);
   let baseRoutes: RouteObject[] | undefined;
   let activeRouter: DataRouter | undefined;
 
   const computeMergedRoutes = (routes: RouteObject[]): RouteObject[] => {
-    const dynamicRoutes = autoGenerateRoute
+    const dynamicRoutes = autoRoutes
       ? buildDynamicRoutes(store.getRoutesForMount(mountId), mountId)
       : [];
     const merged = mergeDynamicRoutes(routes, dynamicRoutes);
-    return injectApplicationsIntoLoaders(merged, store.service);
+    return injectDiscoveryIntoLoaders(merged, store.service);
   };
 
   const syncRouterRoutes = () => {
@@ -117,7 +113,7 @@ function attachRouterIntegration(
       }
       const search =
         typeof window !== 'undefined' ? window.location.search : '';
-      await store.discoverApplications({
+      await store.discover({
         pathname: args.path,
         search,
         signal: args.signal,
@@ -127,53 +123,51 @@ function attachRouterIntegration(
   });
 
   api.wrapRoot((App: React.ComponentType<any> | undefined) => {
-    return function ApplicationsContextProvider(
-      props: Record<string, unknown>,
-    ) {
+    return function DiscoveryContextProvider(props: Record<string, unknown>) {
       const content = App ? (
         <App {...props} />
       ) : (
         (props.children as React.ReactNode)
       );
       return (
-        <ApplicationsReactContext.Provider value={store.service}>
+        <DiscoveryReactContext.Provider value={store.service}>
           {content}
-        </ApplicationsReactContext.Provider>
+        </DiscoveryReactContext.Provider>
       );
     };
   });
 }
 
-/** Root browser runtime plugin registered when `moduleFederation.applications` is enabled. */
-export const mfApplicationsPlugin = (
-  config: ApplicationsRuntimePluginConfig = {},
-): ApplicationsRuntimePlugin => ({
-  name: '@modern-js/plugin-mf-applications',
+/** Root browser runtime plugin registered when `moduleFederation.discovery` is enabled. */
+export const mfDiscoveryPlugin = (
+  config: DiscoveryRuntimePluginConfig = {},
+): DiscoveryRuntimePlugin => ({
+  name: '@modern-js/plugin-mf-discovery',
   post: ['@modern-js/plugin-router'],
   setup: api => {
-    let store: ApplicationsStore | undefined;
+    let store: DiscoveryStore | undefined;
     let ownsStore = false;
 
-    const ensureStore = (context: any): ApplicationsStore | undefined => {
+    const ensureStore = (context: any): DiscoveryStore | undefined => {
       if (store) return store;
       const isFragment = context.application?.output === 'fragment';
       if (isFragment) {
-        const existing = getActiveApplicationsStore();
+        const existing = getActiveDiscoveryStore();
         if (existing) {
           store = existing;
           return store;
         }
       }
-      if (!config.hooks && !isFragment) {
+      if (!config.resolver && !isFragment) {
         return undefined;
       }
       const initialUrl = context.application?.initialUrl;
       const parsedInitial = initialUrl
         ? new URL(initialUrl, 'http://localhost')
         : undefined;
-      store = createApplicationsStore({
-        hooks: config.hooks,
-        autoGenerateRoute: config.autoGenerateRoute ?? true,
+      store = createDiscoveryStore({
+        resolver: config.resolver,
+        autoRoutes: config.autoRoutes ?? true,
         isBrowser: true,
         rootBasename: context.application?.basename || '/',
         maxDepth: config.maxDepth,
@@ -191,14 +185,14 @@ export const mfApplicationsPlugin = (
       });
       ownsStore = true;
       if (!isFragment) {
-        setActiveApplicationsStore(store);
+        setActiveDiscoveryStore(store);
       }
       return store;
     };
 
     const mountIdOf = (context: any) => context.application?.mountId || 'root';
 
-    const autoGenerateRoute = config.autoGenerateRoute ?? true;
+    const autoRoutes = config.autoRoutes ?? true;
     let buildDynamicRoutes:
       ReturnType<typeof createBrowserDynamicRoutesBuilder> | undefined;
     let baseRoutes: RouteObject[] | undefined;
@@ -209,14 +203,14 @@ export const mfApplicationsPlugin = (
     const computeMergedRoutes = (routes: RouteObject[]): RouteObject[] => {
       if (!store) return routes;
       buildDynamicRoutes ||= createBrowserDynamicRoutesBuilder(store);
-      const dynamicRoutes = autoGenerateRoute
+      const dynamicRoutes = autoRoutes
         ? buildDynamicRoutes(
             store.getRoutesForMount(boundMountId),
             boundMountId,
           )
         : [];
       const merged = mergeDynamicRoutes(routes, dynamicRoutes);
-      return injectApplicationsIntoLoaders(merged, store.service);
+      return injectDiscoveryIntoLoaders(merged, store.service);
     };
 
     const syncRouterRoutes = () => {
@@ -238,7 +232,7 @@ export const mfApplicationsPlugin = (
       const activeStore = ensureStore(context);
       if (!activeStore) return;
       boundMountId = mountIdOf(context);
-      context.applications = activeStore.service;
+      context.discovery = activeStore.service;
 
       if (!unsubscribe) {
         unsubscribe = activeStore.subscribe(touched => {
@@ -267,7 +261,7 @@ export const mfApplicationsPlugin = (
           }
           const search =
             typeof window !== 'undefined' ? window.location.search : '';
-          await activeStore.discoverApplications({
+          await activeStore.discover({
             pathname: args.path,
             search,
             signal: args.signal,
@@ -277,11 +271,11 @@ export const mfApplicationsPlugin = (
       }
 
       if (ownsStore) {
-        const hydrated = readHydratedApplicationsState();
+        const hydrated = readHydratedDiscoveryState();
         if (hydrated) {
           activeStore.hydrate(hydrated);
         } else {
-          await activeStore.discoverApplications();
+          await activeStore.discover();
         }
       }
     });
@@ -292,7 +286,7 @@ export const mfApplicationsPlugin = (
     });
 
     api.wrapRoot((App: React.ComponentType<any> | undefined) => {
-      return function ApplicationsRootWrapper(props: Record<string, unknown>) {
+      return function DiscoveryRootWrapper(props: Record<string, unknown>) {
         const content = App ? (
           <App {...props} />
         ) : (
@@ -300,9 +294,9 @@ export const mfApplicationsPlugin = (
         );
         if (!store) return content as React.ReactElement;
         return (
-          <ApplicationsReactContext.Provider value={store.service}>
+          <DiscoveryReactContext.Provider value={store.service}>
             {content}
-          </ApplicationsReactContext.Provider>
+          </DiscoveryReactContext.Provider>
         );
       };
     });
@@ -311,8 +305,8 @@ export const mfApplicationsPlugin = (
       unsubscribe?.();
       unsubscribe = undefined;
       if (ownsStore && store) {
-        if (getActiveApplicationsStore() === store) {
-          setActiveApplicationsStore(undefined);
+        if (getActiveDiscoveryStore() === store) {
+          setActiveDiscoveryStore(undefined);
         }
         store.dispose();
       }
@@ -325,18 +319,18 @@ export const mfApplicationsPlugin = (
  * Lightweight child Bridge runtime plugin attached automatically when a host
  * mounts a child Modern application with a discovered `mountId`.
  */
-export function createChildApplicationsPlugin(
+export function createChildDiscoveryPlugin(
   mountId: string,
-  explicitStore?: ApplicationsStore,
-): ApplicationsRuntimePlugin {
+  explicitStore?: DiscoveryStore,
+): DiscoveryRuntimePlugin {
   return {
-    name: '@modern-js/plugin-mf-applications-child',
+    name: '@modern-js/plugin-mf-discovery-child',
     post: ['@modern-js/plugin-router'],
     setup: (api: any) => {
-      const store = explicitStore ?? getActiveApplicationsStore();
+      const store = explicitStore ?? getActiveDiscoveryStore();
       if (!store) return;
       api.onBeforeRender((context: any) => {
-        context.applications = store.service;
+        context.discovery = store.service;
       });
       attachRouterIntegration(api, store, mountId, true);
     },

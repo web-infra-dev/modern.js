@@ -28,40 +28,41 @@ export type {
   RemoteUpdateResult,
 } from './mf/update';
 
-export { useApplications } from './mf/applications/context';
+export { useDiscovery } from './mf/discovery/context';
 export {
   createSnapshotExpiredError,
   isSnapshotExpiredError,
   SnapshotExpiredError,
-  ApplicationsDiscoveryError,
+  DiscoveryError,
   SNAPSHOT_EXPIRED_CODE,
-} from './mf/applications/errors';
+} from './mf/discovery/errors';
 export {
-  createApplicationsStore,
+  createDiscoveryStore,
   getDynamicServiceRemotes,
-  type ApplicationsStore,
+  type DiscoveryStore,
   type DynamicServiceRemoteRecord,
-} from './mf/applications/store';
+} from './mf/discovery/store';
 export {
-  mfApplicationsPlugin,
-  type ApplicationsRuntimePluginConfig,
-} from './mf/applications/plugin';
+  mfDiscoveryPlugin,
+  type DiscoveryRuntimePluginConfig,
+  type DiscoveryRuntimePlugin,
+} from './mf/discovery/plugin';
 export type {
   GlobalModuleInfo,
   RemoteRoute,
   ApplicationRef,
   DiscoveryContext,
-  ApplicationsLoadResult,
-  LoadApplications,
+  DiscoveryLoadResult,
+  DiscoveryLoadFn,
   SnapshotExpiredEvent,
   OnSnapshotExpired,
-  ApplicationsLifecycle,
-  ApplicationsHooksModule,
-  DiscoverApplicationsOptions,
+  DiscoveryLifecycle,
+  DiscoveryResolverModule,
+  DiscoverOptions,
   DiscoveredContext,
-  DiscoverApplicationsResult,
-  ApplicationsService,
-  SerializedApplicationsState,
+  DiscoverResult,
+  DiscoveryService,
+  SerializedDiscoveryState,
   DiscoveryDiagnostic,
-  ApplicationsStoreOptions,
-} from './mf/applications/types';
+  DiscoveryStoreOptions,
+} from './mf/discovery/types';

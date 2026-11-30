@@ -10,7 +10,7 @@ import {
   applicationURL,
   extractMountMetadata,
 } from './shared';
-import { createChildApplicationsPlugin } from './applications/plugin';
+import { createChildDiscoveryPlugin } from './discovery/plugin';
 import type {
   BridgeHydrateInfo,
   BridgeRenderInfo,
@@ -51,7 +51,7 @@ function containerElement(container?: HTMLElement | string): HTMLElement {
 }
 
 function options(info: BridgeRenderInfo) {
-  const { mountId, consumer, applicationsStore } = extractMountMetadata(info);
+  const { mountId, consumer, discoveryStore } = extractMountMetadata(info);
   return {
     url: applicationURL(info, window.location.href),
     basename: info.memoryRoute ? '/' : info.basename,
@@ -63,7 +63,7 @@ function options(info: BridgeRenderInfo) {
       ? {
           mountId,
           consumer,
-          plugins: [createChildApplicationsPlugin(mountId, applicationsStore)],
+          plugins: [createChildDiscoveryPlugin(mountId, discoveryStore)],
         }
       : {}),
     signal: info.signal,
@@ -119,7 +119,7 @@ function initialize(
           ? {
               mountId: effectiveMountId,
               consumer: meta.consumer ?? snapshot?.consumer,
-              plugins: [createChildApplicationsPlugin(effectiveMountId)],
+              plugins: [createChildDiscoveryPlugin(effectiveMountId)],
             }
           : {}),
       });

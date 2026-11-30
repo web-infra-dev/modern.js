@@ -298,7 +298,7 @@ import type { ServiceRemote } from '../serviceRemotes';
 import type { ModuleFederationRuntimePlugin } from '@module-federation/enhanced/runtime';
 
 const DYNAMIC_SERVICE_REMOTES_SYMBOL = Symbol.for(
-  'modern-js.mf.applications.service-remotes',
+  'modern-js.mf.discovery.service-remotes',
 );
 
 function getDynamicServiceRemotes(): ServiceRemote[] {

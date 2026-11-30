@@ -14,10 +14,10 @@ import {
   registerRuntimeDefinition,
 } from '../../src/core/plugin';
 import { createRequestHandler } from '../../src/core/server/server';
-import { mfApplicationsPlugin, useApplications } from '../../src/mf.node';
+import { mfDiscoveryPlugin, useDiscovery } from '../../src/mf.node';
 import routerPlugin from '../../src/router/internal';
 
-const APPLICATIONS_DATA_SCRIPT_ID = '__MODERN_APPLICATIONS_DATA__';
+const DISCOVERY_DATA_SCRIPT_ID = '__MODERN_DISCOVERY_DATA__';
 
 afterEach(() => {
   helpers.global.resetFederationGlobalInfo();
@@ -57,7 +57,7 @@ describe('MF applications SSR integration', () => {
     createServerMFHost({
       'shop/App': {
         default: function ShopSSR({ tag }: { tag?: string }) {
-          const apps = useApplications();
+          const apps = useDiscovery();
           return (
             <div>{`SSR-Shop:${tag}:${apps.getRoutesForMount('root').length}`}</div>
           );
@@ -106,7 +106,7 @@ describe('MF applications SSR integration', () => {
           component: RootLayout,
           loader: ({ context }: any) => {
             loaderSawApplications =
-              typeof context?.applications?.discoverApplications === 'function';
+              typeof context?.discovery?.discover === 'function';
             return { ready: loaderSawApplications };
           },
         },
@@ -114,7 +114,7 @@ describe('MF applications SSR integration', () => {
     });
     registerRuntimeDefinition((context, instancePlugins) =>
       createRuntime(
-        [mfApplicationsPlugin({ hooks: { default: load } }), routerPlugin({})],
+        [mfDiscoveryPlugin({ resolver: { default: load } }), routerPlugin({})],
         undefined,
         context,
         instancePlugins,
@@ -185,7 +185,7 @@ describe('MF applications SSR integration', () => {
     expect(loaderSawApplications).toBe(true);
     expect(html).toContain('Layout:true');
     expect(html).toContain('SSR-Shop:prod:1');
-    expect(html).toContain(`id="${APPLICATIONS_DATA_SCRIPT_ID}"`);
+    expect(html).toContain(`id="${DISCOVERY_DATA_SCRIPT_ID}"`);
     expect(html).toContain('"moduleName":"shop"');
     expect(html).not.toContain('top-secret');
   });
@@ -203,7 +203,7 @@ describe('MF applications SSR integration', () => {
           isRoot: true,
           path: '/',
           component: () => {
-            const apps = useApplications();
+            const apps = useDiscovery();
             const routes = apps.getRoutesForMount('root');
             return (
               <div>{`Routes:${routes.map(r => r.moduleName).join(',')}`}</div>
@@ -215,8 +215,8 @@ describe('MF applications SSR integration', () => {
     registerRuntimeDefinition((context, instancePlugins) =>
       createRuntime(
         [
-          mfApplicationsPlugin({
-            hooks: {
+          mfDiscoveryPlugin({
+            resolver: {
               default: async ctx => {
                 const delay = ctx.pathname === '/alpha' ? 30 : 5;
                 await new Promise(resolve => setTimeout(resolve, delay));

@@ -1,7 +1,7 @@
 import React from 'react';
 import { getInstance } from '@module-federation/enhanced/runtime';
 import type { RouteObject } from '@modern-js/runtime-utils/router';
-import { createModernReactRemote, useRemoteBasename } from '../remote.node';
+import { createModernReactRemote, useRemoteBasename } from '../remote';
 import { composeRemoteId, deriveMountId, normalizeRoutePattern } from './match';
 import { isClientOnlyRemoteSnapshot, tagDynamicRoute } from './routes.shared';
 import {
@@ -10,22 +10,23 @@ import {
   INTERNAL_STORE_KEY,
   type RemoteRoute,
 } from './types';
-import type { ApplicationsStore } from './store';
+import type { DiscoveryStore } from './store';
 
 function createDynamicRouteComponent(
   route: RemoteRoute,
   parentMountId: string,
-  store?: ApplicationsStore,
+  store?: DiscoveryStore,
 ): React.ComponentType {
   const requestId = composeRemoteId(route.moduleName, route.expose);
   const resolvedInstance = store?.getFederationInstance?.() ?? undefined;
   const noSSR = isClientOnlyRemoteSnapshot(route);
   const Remote = createModernReactRemote({
     ...(resolvedInstance ? { instance: resolvedInstance } : {}),
-    // Forward optional render hint for legacy Bridge producers lacking
-    // manifest `exposes[i].render` metadata.
+    // Forward optional render hint so legacy Bridge producers lacking
+    // manifest `exposes[i].render` metadata are still mounted via Bridge.
     ...(route.render ? { render: route.render } : {}),
-    // Skip Node execution for pure CSR producers without an `ssrRemoteEntry`.
+    // Match server-side noSSR placeholder for pure CSR producers to avoid
+    // hydration mismatches on initial SSR documents.
     ...(noSSR ? { noSSR: true } : {}),
     remote: () => {
       const instance = store?.getFederationInstance?.() ?? getInstance();
@@ -60,18 +61,21 @@ function createDynamicRouteComponent(
   };
 }
 
-export function createServerDynamicRoutesBuilder(store?: ApplicationsStore) {
+export function createBrowserDynamicRoutesBuilder(store?: DiscoveryStore) {
+  const componentCache = new Map<string, React.ComponentType>();
+
   return (
     routes: readonly RemoteRoute[],
     parentMountId: string,
   ): RouteObject[] =>
     routes.map(route => {
       const normalizedPath = normalizeRoutePattern(route.route) || '/';
-      const Component = createDynamicRouteComponent(
-        route,
-        parentMountId,
-        store,
-      );
+      const cacheKey = `${parentMountId}::${normalizedPath}::${route.moduleName}::${route.expose}::${route.versionOrUrl}::${route.render || ''}::${JSON.stringify(route.props || null)}`;
+      let Component = componentCache.get(cacheKey);
+      if (!Component) {
+        Component = createDynamicRouteComponent(route, parentMountId, store);
+        componentCache.set(cacheKey, Component);
+      }
       return tagDynamicRoute({
         id: `mf_app_${parentMountId}_${normalizedPath}`,
         path: normalizedPath,

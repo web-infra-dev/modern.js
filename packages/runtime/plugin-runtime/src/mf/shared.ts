@@ -5,8 +5,8 @@ import {
   INTERNAL_MOUNT_ID_KEY,
   INTERNAL_STORE_KEY,
   type ApplicationRef,
-} from './applications/types';
-import type { ApplicationsStore } from './applications/store';
+} from './discovery/types';
+import type { DiscoveryStore } from './discovery/store';
 
 export function applicationDefinition(
   info: Pick<BridgeRenderInfo, 'rootComponent'>,
@@ -60,7 +60,7 @@ export function extractMountMetadata(
 ): {
   mountId?: string;
   consumer?: ApplicationRef;
-  applicationsStore?: ApplicationsStore;
+  discoveryStore?: DiscoveryStore;
   props: Record<string, unknown>;
 } {
   if (!source) return { props: {} };
@@ -73,9 +73,9 @@ export function extractMountMetadata(
     typeof source[INTERNAL_CONSUMER_KEY] === 'object'
       ? (source[INTERNAL_CONSUMER_KEY] as ApplicationRef)
       : undefined;
-  const applicationsStore =
+  const discoveryStore =
     source[INTERNAL_STORE_KEY] && typeof source[INTERNAL_STORE_KEY] === 'object'
-      ? (source[INTERNAL_STORE_KEY] as ApplicationsStore)
+      ? (source[INTERNAL_STORE_KEY] as DiscoveryStore)
       : undefined;
   const props = Object.fromEntries(
     Object.entries(source).filter(
@@ -85,5 +85,5 @@ export function extractMountMetadata(
         key !== INTERNAL_STORE_KEY,
     ),
   );
-  return { mountId, consumer, applicationsStore, props };
+  return { mountId, consumer, discoveryStore, props };
 }

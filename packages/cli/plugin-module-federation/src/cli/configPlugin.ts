@@ -22,9 +22,9 @@ import { serviceProviderBasePaths } from '../serviceProvider';
 import { configureServiceRuntimePlugins } from './serviceRuntimePlugins';
 import { createDevManifestPublication } from './devManifest';
 import {
-  resolveApplicationsOptions,
-  writeApplicationsRuntimePlugin,
-} from './applications';
+  resolveDiscoveryOptions,
+  writeDiscoveryRuntimePlugin,
+} from './discovery';
 
 import type { InternalModernPluginOptions } from '../types';
 import type { Rspack, RspackChain } from '@rsbuild/core';
@@ -466,33 +466,33 @@ export const moduleFederationConfigPlugin = (
     const services = userConfig.originPluginOptions.services || {};
     const remotes = serviceRemotes(mfConfig.remotes);
     const appContext = api.getAppContext();
-    const applications = resolveApplicationsOptions(
-      userConfig.originPluginOptions.applications,
+    const discovery = resolveDiscoveryOptions(
+      userConfig.originPluginOptions.discovery,
       appContext.appDirectory,
     );
-    if (applications.enabled) {
-      if (applications.hooksPath) {
-        const watched = applications.hooksPath;
+    if (discovery.enabled) {
+      if (discovery.resolverPath) {
+        const watched = discovery.resolverPath;
         api.addWatchFiles(() => [watched]);
       }
       api._internalRuntimePlugins(({ entrypoint, plugins }) => {
         const currentAppContext = api.getAppContext();
-        const pluginPath = writeApplicationsRuntimePlugin({
+        const pluginPath = writeDiscoveryRuntimePlugin({
           appDirectory: currentAppContext.appDirectory,
           internalDirectory: currentAppContext.internalDirectory,
           metaName: currentAppContext.metaName,
-          hooksPath: applications.hooksPath,
+          resolverPath: discovery.resolverPath,
         });
         plugins.push({
-          name: 'mfApplications',
+          name: 'mfDiscovery',
           path: pluginPath,
           config: {
-            autoGenerateRoute: applications.autoGenerateRoute,
-            ...(applications.maxDepth !== undefined
-              ? { maxDepth: applications.maxDepth }
+            autoRoutes: discovery.autoRoutes,
+            ...(discovery.maxDepth !== undefined
+              ? { maxDepth: discovery.maxDepth }
               : {}),
-            ...(applications.timeoutMs !== undefined
-              ? { timeoutMs: applications.timeoutMs }
+            ...(discovery.timeoutMs !== undefined
+              ? { timeoutMs: discovery.timeoutMs }
               : {}),
           },
         });
@@ -543,11 +543,7 @@ export const moduleFederationConfigPlugin = (
         return { plugins };
       });
     }
-    if (
-      remotes.length ||
-      Object.keys(services).length ||
-      applications.enabled
-    ) {
+    if (remotes.length || Object.keys(services).length || discovery.enabled) {
       const runtimePlugins = configureServiceRuntimePlugins(
         api,
         mfConfig.runtimePlugins,
@@ -578,7 +574,7 @@ export const moduleFederationConfigPlugin = (
             name: ssrConfig.name,
             remotes,
             services,
-            allowDynamicRemotes: applications.enabled,
+            allowDynamicRemotes: discovery.enabled,
             runtimePluginsFile: runtimePlugins?.filename,
             waitForRuntimePlugins: runtimePlugins?.waitForBuild,
             origin: userConfig.originPluginOptions.serviceOrigin,

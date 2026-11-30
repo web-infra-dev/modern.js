@@ -28,10 +28,10 @@ export function resolveActivation(
     );
   }
   if (!config.config && !fs.existsSync(watchPath)) {
-    if (config.applications) {
+    if (config.discovery) {
       if (!config.name) {
         throw new Error(
-          '[Modern.js Module Federation] moduleFederation.name is required when enabling moduleFederation.applications without module-federation.config.ts.',
+          '[Modern.js Module Federation] moduleFederation.name is required when enabling moduleFederation.discovery without module-federation.config.ts.',
         );
       }
       config.config = {

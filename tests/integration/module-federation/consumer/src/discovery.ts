@@ -1,8 +1,8 @@
 import {
   SNAPSHOT_EXPIRED_CODE,
   createSnapshotExpiredError,
-  type ApplicationsLoadResult,
   type DiscoveryContext,
+  type DiscoveryLoadResult,
   type GlobalModuleInfo,
   type RemoteRoute,
   type SnapshotExpiredEvent,
@@ -251,7 +251,7 @@ function traceResult(
 
 export default async function load(
   ctx: DiscoveryContext,
-): Promise<ApplicationsLoadResult> {
+): Promise<DiscoveryLoadResult> {
   const started = Date.now();
 
   // 1) Root layer discovery

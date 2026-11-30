@@ -1,4 +1,4 @@
-import { useApplications } from '@modern-js/runtime/mf';
+import { useDiscovery } from '@modern-js/runtime/mf';
 import {
   Link,
   Outlet,
@@ -17,7 +17,7 @@ import {
 } from '../telemetry';
 
 export default function ConsumerLayout() {
-  const apps = useApplications();
+  const discovery = useDiscovery();
   const location = useLocation();
   const navigate = useNavigate();
   const [telemetry, setTelemetry] = useState<ClientRuntimeTelemetry>({
@@ -53,7 +53,7 @@ export default function ConsumerLayout() {
     setStatusMessage('');
     try {
       markForceNetworkReload();
-      const result = await apps.discoverApplications({
+      const result = await discovery.discover({
         pathname: targetPath || location.pathname,
         cache: 'reload',
       });

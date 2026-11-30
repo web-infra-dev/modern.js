@@ -5,7 +5,7 @@ import {
   applicationURL,
   extractMountMetadata,
 } from './shared';
-import { createChildApplicationsPlugin } from './applications/plugin.node';
+import { createChildDiscoveryPlugin } from './discovery/plugin.node';
 import type {
   BridgeHydrateInfo,
   BridgeRenderInfo,
@@ -31,7 +31,7 @@ export async function renderStream(
     headers: info.headers,
     signal: info.signal,
   });
-  const { mountId, consumer, applicationsStore, props } = extractMountMetadata(
+  const { mountId, consumer, discoveryStore, props } = extractMountMetadata(
     info.props,
   );
   const result = await renderApplication(request, {
@@ -47,7 +47,7 @@ export async function renderStream(
       ? {
           mountId,
           consumer,
-          plugins: [createChildApplicationsPlugin(mountId, applicationsStore)],
+          plugins: [createChildDiscoveryPlugin(mountId, discoveryStore)],
         }
       : {}),
     memoryRoute: info.memoryRoute,

@@ -5,7 +5,7 @@ import { createBridgeServiceHandler } from '@module-federation/bridge-react/serv
 import { createBridgeServiceIngressMiddleware } from './service';
 
 const DYNAMIC_SERVICE_REMOTES_SYMBOL = Symbol.for(
-  'modern-js.mf.applications.service-remotes',
+  'modern-js.mf.discovery.service-remotes',
 );
 const protocol = 'module-federation/bridge-ssr/producer/v1' as const;
 const servers: Server[] = [];

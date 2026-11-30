@@ -50,8 +50,8 @@ export function isSnapshotExpiredError(
   );
 }
 
-export type ApplicationsDiscoveryErrorCode =
-  | 'HOOK_MISSING'
+export type DiscoveryErrorCode =
+  | 'RESOLVER_MISSING'
   | 'INVALID_RESULT'
   | 'INVALID_ROUTE'
   | 'MISSING_DISCOVER_CHILDREN'
@@ -63,8 +63,8 @@ export type ApplicationsDiscoveryErrorCode =
   | 'ABORTED'
   | 'RELOAD_LOOP';
 
-export interface ApplicationsDiscoveryErrorDetails {
-  code: ApplicationsDiscoveryErrorCode;
+export interface DiscoveryErrorDetails {
+  code: DiscoveryErrorCode;
   target?: string;
   consumer?: ApplicationRef | null;
   mountId?: string;
@@ -72,19 +72,19 @@ export interface ApplicationsDiscoveryErrorDetails {
   cause?: unknown;
 }
 
-export class ApplicationsDiscoveryError extends Error {
-  readonly code: ApplicationsDiscoveryErrorCode;
+export class DiscoveryError extends Error {
+  readonly code: DiscoveryErrorCode;
   readonly target?: string;
   readonly consumer?: ApplicationRef | null;
   readonly mountId?: string;
   readonly depth?: number;
 
-  constructor(message: string, details: ApplicationsDiscoveryErrorDetails) {
+  constructor(message: string, details: DiscoveryErrorDetails) {
     super(
       message,
       details.cause !== undefined ? { cause: details.cause } : undefined,
     );
-    this.name = 'ApplicationsDiscoveryError';
+    this.name = 'DiscoveryError';
     this.code = details.code;
     this.target = details.target;
     this.consumer = details.consumer;

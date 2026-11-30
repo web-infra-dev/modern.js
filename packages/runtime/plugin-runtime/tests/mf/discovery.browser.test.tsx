@@ -18,14 +18,14 @@ import {
   type ScopedRootDefinition,
 } from '../../src/core/react/scope';
 import {
-  mfApplicationsPlugin,
+  mfDiscoveryPlugin,
   render as bridgeRender,
-  useApplications,
+  useDiscovery,
   type SerializedApplicationsState,
 } from '../../src/mf';
 import routerPlugin from '../../src/router/internal';
 
-const APPLICATIONS_DATA_SCRIPT_ID = '__MODERN_APPLICATIONS_DATA__';
+const DISCOVERY_DATA_SCRIPT_ID = '__MODERN_DISCOVERY_DATA__';
 const INTERNAL_MOUNT_ID_KEY = '__modern_mf_mount_id__';
 const INTERNAL_CONSUMER_KEY = '__modern_mf_consumer__';
 
@@ -43,8 +43,8 @@ afterEach(() => {
   delete (globalThis as Record<symbol, unknown>)[
     Symbol.for('modern-js.mf.applications.browser-store')
   ];
-  document.getElementById(APPLICATIONS_DATA_SCRIPT_ID)?.remove();
-  delete (window as any)[APPLICATIONS_DATA_SCRIPT_ID];
+  document.getElementById(DISCOVERY_DATA_SCRIPT_ID)?.remove();
+  delete (window as any)[DISCOVERY_DATA_SCRIPT_ID];
   helpers.global.resetFederationGlobalInfo();
 });
 
@@ -70,16 +70,16 @@ function setupMockFederationHost(
 }
 
 describe('MF applications browser integration', () => {
-  it('discovers dynamic routes on CSR mount, supports client navigation, and exposes useApplications + loader context', async () => {
+  it('discovers dynamic routes on CSR mount, supports client navigation, and exposes useDiscovery + loader context', async () => {
     window.history.replaceState(null, '', '/');
 
     setupMockFederationHost({
       'shop/App': {
         default: function ShopPage({ region }: { region?: string }) {
-          const apps = useApplications();
+          const apps = useDiscovery();
           return (
             <div data-testid="shop-page">
-              {`Shop:${region || 'default'}:${String(typeof apps.discoverApplications === 'function')}`}
+              {`Shop:${region || 'default'}:${String(typeof apps.discover === 'function')}`}
             </div>
           );
         },
@@ -138,8 +138,7 @@ describe('MF applications browser integration', () => {
               component: HomePage,
               loader: ({ context }: any) => {
                 loaderHadApplications =
-                  typeof context?.applications?.discoverApplications ===
-                  'function';
+                  typeof context?.discovery?.discover === 'function';
                 return { hasApps: loaderHadApplications };
               },
             },
@@ -149,7 +148,7 @@ describe('MF applications browser integration', () => {
     });
     registerRuntimeDefinition((context, instancePlugins) =>
       createRuntime(
-        [mfApplicationsPlugin({ hooks: { default: load } }), routerPlugin({})],
+        [mfDiscoveryPlugin({ resolver: { default: load } }), routerPlugin({})],
         undefined,
         context,
         instancePlugins,
@@ -176,7 +175,7 @@ describe('MF applications browser integration', () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
-  it('respects autoGenerateRoute=false by preparing metadata without installing routes', async () => {
+  it('respects autoRoutes=false by preparing metadata without installing routes', async () => {
     window.history.replaceState(null, '', '/shop/item');
 
     const instance = setupMockFederationHost({});
@@ -193,7 +192,7 @@ describe('MF applications browser integration', () => {
     }));
 
     function RootLayout() {
-      const apps = useApplications();
+      const apps = useDiscovery();
       const routes = apps.getRoutesForMount('root');
       return (
         <div>
@@ -227,9 +226,9 @@ describe('MF applications browser integration', () => {
     registerRuntimeDefinition((context, instancePlugins) =>
       createRuntime(
         [
-          mfApplicationsPlugin({
-            hooks: { default: load },
-            autoGenerateRoute: false,
+          mfDiscoveryPlugin({
+            resolver: { default: load },
+            autoRoutes: false,
           }),
           routerPlugin({}),
         ],
@@ -284,7 +283,7 @@ describe('MF applications browser integration', () => {
       ],
     };
     const script = document.createElement('script');
-    script.id = APPLICATIONS_DATA_SCRIPT_ID;
+    script.id = DISCOVERY_DATA_SCRIPT_ID;
     script.type = 'application/json';
     script.textContent = JSON.stringify(serialized);
     document.head.append(script);
@@ -305,7 +304,7 @@ describe('MF applications browser integration', () => {
     });
     registerRuntimeDefinition((context, instancePlugins) =>
       createRuntime(
-        [mfApplicationsPlugin({ hooks: { default: load } }), routerPlugin({})],
+        [mfDiscoveryPlugin({ resolver: { default: load } }), routerPlugin({})],
         undefined,
         context,
         instancePlugins,
@@ -388,7 +387,7 @@ describe('MF applications browser integration', () => {
       return { routes: [] };
     };
 
-    let appsService!: ReturnType<typeof useApplications>;
+    let appsService!: ReturnType<typeof useDiscovery>;
     setGlobalContext({
       entryName: 'index',
       basename: '/',
@@ -399,7 +398,7 @@ describe('MF applications browser integration', () => {
           isRoot: true,
           path: '/',
           component: () => {
-            appsService = useApplications();
+            appsService = useDiscovery();
             return <div>HostShell</div>;
           },
         },
@@ -408,9 +407,9 @@ describe('MF applications browser integration', () => {
     registerRuntimeDefinition((context, instancePlugins) =>
       createRuntime(
         [
-          mfApplicationsPlugin({
-            hooks: { default: load },
-            autoGenerateRoute: false,
+          mfDiscoveryPlugin({
+            resolver: { default: load },
+            autoRoutes: false,
           }),
           routerPlugin({}),
         ],
@@ -430,10 +429,10 @@ describe('MF applications browser integration', () => {
     });
     await tick(50);
 
-    const cnRes = await appsService.discoverApplications({
+    const cnRes = await appsService.discover({
       pathname: '/cn-shop/rec',
     });
-    const usRes = await appsService.discoverApplications({
+    const usRes = await appsService.discover({
       pathname: '/us-shop/rec',
     });
     const cnMountId = cnRes.contexts[1].mountId;

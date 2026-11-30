@@ -1,6 +1,6 @@
 import { matchRoutes, type RouteObject } from '@modern-js/runtime-utils/router';
 import { addBasename, normalizeBasename } from '../location';
-import { ApplicationsDiscoveryError } from './errors';
+import { DiscoveryError } from './errors';
 import type { ApplicationRef, RemoteRoute } from './types';
 
 export function normalizeRoutePattern(route: string): string {
@@ -50,7 +50,7 @@ export function validateRemoteRoutes(
   target?: string,
 ): RemoteRoute[] {
   if (!Array.isArray(rawRoutes)) {
-    throw new ApplicationsDiscoveryError(
+    throw new DiscoveryError(
       'Application discovery load() must return a routes array.',
       { code: 'INVALID_RESULT', consumer, mountId, target },
     );
@@ -61,14 +61,14 @@ export function validateRemoteRoutes(
 
   for (const item of rawRoutes) {
     if (!item || typeof item !== 'object') {
-      throw new ApplicationsDiscoveryError(
+      throw new DiscoveryError(
         'Each discovered RemoteRoute must be an object.',
         { code: 'INVALID_ROUTE', consumer, mountId, target },
       );
     }
     const candidate = item as Record<string, unknown>;
     if (typeof candidate.route !== 'string' || !candidate.route.trim()) {
-      throw new ApplicationsDiscoveryError(
+      throw new DiscoveryError(
         'Discovered RemoteRoute requires a non-empty route string.',
         { code: 'INVALID_ROUTE', consumer, mountId, target },
       );
@@ -77,13 +77,13 @@ export function validateRemoteRoutes(
       typeof candidate.moduleName !== 'string' ||
       !candidate.moduleName.trim()
     ) {
-      throw new ApplicationsDiscoveryError(
+      throw new DiscoveryError(
         `Discovered route "${candidate.route}" requires a non-empty moduleName.`,
         { code: 'INVALID_ROUTE', consumer, mountId, target },
       );
     }
     if (typeof candidate.expose !== 'string' || !candidate.expose.trim()) {
-      throw new ApplicationsDiscoveryError(
+      throw new DiscoveryError(
         `Discovered route "${candidate.route}" requires a non-empty expose.`,
         { code: 'INVALID_ROUTE', consumer, mountId, target },
       );
@@ -92,13 +92,13 @@ export function validateRemoteRoutes(
       typeof candidate.versionOrUrl !== 'string' ||
       !candidate.versionOrUrl.trim()
     ) {
-      throw new ApplicationsDiscoveryError(
+      throw new DiscoveryError(
         `Discovered route "${candidate.route}" requires a non-empty versionOrUrl.`,
         { code: 'INVALID_ROUTE', consumer, mountId, target },
       );
     }
     if (typeof candidate.discoverChildren !== 'boolean') {
-      throw new ApplicationsDiscoveryError(
+      throw new DiscoveryError(
         `Discovered route "${candidate.route}" for module "${candidate.moduleName}" must explicitly declare boolean discoverChildren.`,
         { code: 'MISSING_DISCOVER_CHILDREN', consumer, mountId, target },
       );
@@ -109,7 +109,7 @@ export function validateRemoteRoutes(
         typeof candidate.props !== 'object' ||
         Array.isArray(candidate.props))
     ) {
-      throw new ApplicationsDiscoveryError(
+      throw new DiscoveryError(
         `Discovered route "${candidate.route}" props must be a plain object.`,
         { code: 'INVALID_ROUTE', consumer, mountId, target },
       );
@@ -120,7 +120,7 @@ export function validateRemoteRoutes(
       candidate.render !== 'bridge' &&
       candidate.render !== 'component'
     ) {
-      throw new ApplicationsDiscoveryError(
+      throw new DiscoveryError(
         `Discovered route "${candidate.route}" render hint must be "bridge" or "component".`,
         { code: 'INVALID_ROUTE', consumer, mountId, target },
       );
@@ -128,7 +128,7 @@ export function validateRemoteRoutes(
 
     const normalizedPattern = normalizeRoutePattern(candidate.route);
     if (seenRoutes.has(normalizedPattern)) {
-      throw new ApplicationsDiscoveryError(
+      throw new DiscoveryError(
         `Duplicate discovered route pattern "${candidate.route}" in mount "${mountId}".`,
         { code: 'INVALID_ROUTE', consumer, mountId, target },
       );
@@ -139,7 +139,7 @@ export function validateRemoteRoutes(
     const versionOrUrl = candidate.versionOrUrl.trim();
     const existingVersion = moduleVersions.get(moduleName);
     if (existingVersion && existingVersion !== versionOrUrl) {
-      throw new ApplicationsDiscoveryError(
+      throw new DiscoveryError(
         `Module "${moduleName}" has conflicting versions ("${existingVersion}" vs "${versionOrUrl}") within the same consumer.`,
         { code: 'MODULE_CONFLICT', consumer, mountId, target },
       );

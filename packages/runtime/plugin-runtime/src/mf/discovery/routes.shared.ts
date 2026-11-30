@@ -5,12 +5,12 @@ import type {
 } from '@modern-js/runtime-utils/router';
 import {
   DYNAMIC_ROUTE_SYMBOL,
-  type ApplicationsService,
+  type DiscoveryService,
   type RemoteRoute,
 } from './types';
 
 const WRAPPED_LOADER_SYMBOL = Symbol.for(
-  'modern-js.mf.applications.wrapped-loader',
+  'modern-js.mf.discovery.wrapped-loader',
 );
 
 function isCatchAllRoute(route: RouteObject): boolean {
@@ -117,12 +117,12 @@ export function mergeDynamicRoutes(
 }
 
 /**
- * Attach `context.applications` to every route loader without clobbering
+ * Attach `context.discovery` to every route loader without clobbering
  * existing server RequestContext (`get`/`set`) properties.
  */
-export function injectApplicationsIntoLoaders(
+export function injectDiscoveryIntoLoaders(
   routes: RouteObject[],
-  service: ApplicationsService,
+  service: DiscoveryService,
 ): RouteObject[] {
   for (const route of routes) {
     if (typeof route.loader === 'function') {
@@ -136,8 +136,8 @@ export function injectApplicationsIntoLoaders(
           const baseContext = args.context;
           const nextContext =
             baseContext && typeof baseContext === 'object'
-              ? Object.assign(baseContext, { applications: service })
-              : { applications: service };
+              ? Object.assign(baseContext, { discovery: service })
+              : { discovery: service };
           return original({
             ...args,
             context: nextContext as LoaderFunctionArgs['context'],
@@ -149,7 +149,7 @@ export function injectApplicationsIntoLoaders(
       }
     }
     if (Array.isArray(route.children) && route.children.length > 0) {
-      injectApplicationsIntoLoaders(route.children, service);
+      injectDiscoveryIntoLoaders(route.children, service);
     }
   }
   return routes;

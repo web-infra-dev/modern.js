@@ -29,10 +29,7 @@ export default defineConfig({
   performance: { buildCache: false },
   moduleFederation: {
     name: 'lab_dynamic_consumer',
-    applications: {
-      hooks: './src/applications.ts',
-      autoGenerateRoute: true,
-    },
+    discovery: './src/discovery.ts',
   },
   plugins: [appTools()],
 });

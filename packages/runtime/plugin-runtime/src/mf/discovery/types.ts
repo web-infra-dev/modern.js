@@ -9,11 +9,11 @@ export const DYNAMIC_ROUTE_SYMBOL = Symbol.for(
   'modern-js.router.dynamic-route',
 );
 
-export const APPLICATIONS_DATA_SCRIPT_ID = '__MODERN_APPLICATIONS_DATA__';
+export const DISCOVERY_DATA_SCRIPT_ID = '__MODERN_DISCOVERY_DATA__';
 
 export const INTERNAL_MOUNT_ID_KEY = '__modern_mf_mount_id__';
 export const INTERNAL_CONSUMER_KEY = '__modern_mf_consumer__';
-export const INTERNAL_STORE_KEY = '__modern_mf_applications_store__';
+export const INTERNAL_STORE_KEY = '__modern_mf_discovery_store__';
 
 export interface RemoteRoute {
   route: string;
@@ -48,14 +48,14 @@ export interface DiscoveryContext {
   request?: Request;
 }
 
-export interface ApplicationsLoadResult {
+export interface DiscoveryLoadResult {
   routes: RemoteRoute[];
   moduleInfo?: GlobalModuleInfo;
 }
 
-export type LoadApplications = (
+export type DiscoveryLoadFn = (
   ctx: DiscoveryContext,
-) => Promise<ApplicationsLoadResult> | ApplicationsLoadResult;
+) => Promise<DiscoveryLoadResult> | DiscoveryLoadResult;
 
 export interface SnapshotExpiredEvent {
   reason: string;
@@ -74,25 +74,25 @@ export type OnSnapshotExpired = (
   event: SnapshotExpiredEvent,
 ) => 'reload' | 'defer' | Promise<'reload' | 'defer'>;
 
-export interface ApplicationsLifecycle {
+export interface DiscoveryLifecycle {
   onCommit?: (transactionId: string) => void;
   onDiscard?: (transactionId: string, reason?: unknown) => void;
   dehydrate?: () => unknown;
   hydrate?: (state: unknown) => void;
 }
 
-export interface ApplicationsHooksModule {
-  default?: LoadApplications;
-  load?: LoadApplications;
+export interface DiscoveryResolverModule {
+  default?: DiscoveryLoadFn;
+  load?: DiscoveryLoadFn;
   onSnapshotExpired?: OnSnapshotExpired;
-  lifecycle?: ApplicationsLifecycle;
-  onCommit?: ApplicationsLifecycle['onCommit'];
-  onDiscard?: ApplicationsLifecycle['onDiscard'];
-  dehydrate?: ApplicationsLifecycle['dehydrate'];
-  hydrate?: ApplicationsLifecycle['hydrate'];
+  lifecycle?: DiscoveryLifecycle;
+  onCommit?: DiscoveryLifecycle['onCommit'];
+  onDiscard?: DiscoveryLifecycle['onDiscard'];
+  dehydrate?: DiscoveryLifecycle['dehydrate'];
+  hydrate?: DiscoveryLifecycle['hydrate'];
 }
 
-export interface DiscoverApplicationsOptions {
+export interface DiscoverOptions {
   pathname?: string;
   search?: string;
   cache?: 'default' | 'reload';
@@ -109,7 +109,7 @@ export interface DiscoveredContext {
   matchedRoute?: RemoteRoute;
 }
 
-export interface DiscoverApplicationsResult {
+export interface DiscoverResult {
   target: {
     pathname: string;
     search: string;
@@ -117,15 +117,13 @@ export interface DiscoverApplicationsResult {
   contexts: readonly DiscoveredContext[];
 }
 
-export interface ApplicationsService {
-  discoverApplications(
-    options?: DiscoverApplicationsOptions,
-  ): Promise<DiscoverApplicationsResult>;
+export interface DiscoveryService {
+  discover(options?: DiscoverOptions): Promise<DiscoverResult>;
   getRoutesForMount(mountId: string): readonly RemoteRoute[];
   getMountContext(mountId: string): DiscoveredContext | undefined;
 }
 
-export interface SerializedApplicationsState {
+export interface SerializedDiscoveryState {
   version: 1;
   target: {
     pathname: string;
@@ -155,9 +153,9 @@ export interface DiscoveryDiagnostic {
   reason?: string;
 }
 
-export interface ApplicationsStoreOptions {
-  hooks?: ApplicationsHooksModule;
-  autoGenerateRoute?: boolean;
+export interface DiscoveryStoreOptions {
+  resolver?: DiscoveryResolverModule;
+  autoRoutes?: boolean;
   isBrowser: boolean;
   rootBasename?: string;
   maxDepth?: number;
