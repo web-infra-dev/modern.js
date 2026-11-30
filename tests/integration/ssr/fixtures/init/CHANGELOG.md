@@ -1,5 +1,15 @@
 # init
 
+## 2.66.10
+
+### Patch Changes
+
+- Updated dependencies [3fb216e]
+- Updated dependencies [6b8fe32]
+  - @modern-js/app-tools@3.14.0
+  - @modern-js/tsconfig@3.14.0
+  - @modern-js/runtime@3.14.0
+
 ## 2.66.9
 
 ### Patch Changes

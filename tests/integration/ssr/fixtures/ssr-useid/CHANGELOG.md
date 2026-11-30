@@ -1,5 +1,12 @@
 # ssr-useid-test
 
+## 2.66.10
+
+### Patch Changes
+
+- @modern-js/runtime@3.14.0
+- @modern-js/server-runtime@3.14.0
+
 ## 2.66.9
 
 ### Patch Changes
