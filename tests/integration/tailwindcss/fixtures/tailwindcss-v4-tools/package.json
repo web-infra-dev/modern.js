@@ -2,7 +2,7 @@
   "private": true,
   "type": "module",
   "name": "integration-tailwindcss-v4-tools",
-  "version": "2.66.10",
+  "version": "0.0.0-canary-20261130155900",
   "scripts": {
     "dev": "modern dev",
     "build": "modern build",
