@@ -56,7 +56,7 @@ node -v
 
 ### Module compile cache
 
-The Modern.js CLI enables the Node.js [module compile cache](https://nodejs.org/api/module.html#module-compile-cache) automatically. It caches the compiled code of the CLI and its dependencies in the system temporary directory, so later runs of commands such as `modern dev` and `modern build` start faster. It is not enabled in CI environments (where the `CI` environment variable is set).
+The Modern.js CLI enables the Node.js [module compile cache](https://nodejs.org/api/module.html#module-compile-cache) automatically. It caches the compiled code of the CLI and its dependencies in the system temporary directory, so later runs of commands such as `modern dev` and `modern build` start faster. It is not enabled in CI environments (where the `CI` environment variable is set to a value other than `false`).
 
 - Set the `NODE_COMPILE_CACHE` environment variable to choose the cache directory.
 - Set `NODE_DISABLE_COMPILE_CACHE=1` to turn the cache off.

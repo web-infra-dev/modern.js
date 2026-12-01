@@ -56,7 +56,7 @@ node -v
 
 ### 模块编译缓存
 
-Modern.js 的命令行会自动开启 Node.js 的[模块编译缓存](https://nodejs.org/api/module.html#module-compile-cache)，将命令行及其依赖的编译结果缓存到系统临时目录中，从而加快后续执行 `modern dev`、`modern build` 等命令时的启动速度。在 CI 环境（设置了 `CI` 环境变量）中不会开启。
+Modern.js 的命令行会自动开启 Node.js 的[模块编译缓存](https://nodejs.org/api/module.html#module-compile-cache)，将命令行及其依赖的编译结果缓存到系统临时目录中，从而加快后续执行 `modern dev`、`modern build` 等命令时的启动速度。在 CI 环境中（设置了 `CI` 环境变量且值不为 `false`）不会开启。
 
 - 设置环境变量 `NODE_COMPILE_CACHE` 可以指定缓存目录。
 - 设置环境变量 `NODE_DISABLE_COMPILE_CACHE=1` 可以关闭该缓存。

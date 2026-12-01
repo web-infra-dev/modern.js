@@ -24,28 +24,26 @@ export async function createRunOptions({
   configFile,
 }: RunOptions) {
   const nodeVersion = process.versions.node;
-  const versionArr = nodeVersion.split('.').map(Number);
+  const [major, minor] = nodeVersion.split('.').map(Number);
 
-  if (versionArr[0] <= 16) {
+  // Keep in sync with `engines.node` (`^22.18.0 || >=24.3.0`).
+  if (major < 22 || (major === 22 && minor < 18)) {
     console.warn(`
-  ${chalk.bgRed.white.bold(' ⚠️ CRITICAL NODE.JS VERSION ALERT ⚠️ ')}
-
-  ${chalk.red.bold('Node.js 16 End-of-Life Notice:')}
-  ${chalk.red('- Security updates and support have ended for Node.js 16')}
+  ${chalk.bgRed.white.bold(' ⚠️ UNSUPPORTED NODE.JS VERSION ⚠️ ')}
 
   ${chalk.yellow('▸ Detected Runtime:')}  ${chalk.yellow.bold(`Node.js v${nodeVersion}`)}
-  ${chalk.green('▸ Required Minimum:')} ${chalk.green.bold('Node.js LTS (v18.x or higher)')}
-  ${chalk.green('▸ Recommended:')} ${chalk.green.bold('Node.js LTS (v22.x or higher)')}
+  ${chalk.green('▸ Required Minimum:')} ${chalk.green.bold('Node.js v22.18.0')}
+  ${chalk.green('▸ Recommended:')} ${chalk.green.bold('Node.js 26 LTS')}
 
-  ${chalk.cyan('Immediate Action Required:')}
-    ${chalk.gray('├──')} ${chalk.yellow('Recommended Upgrade')}
-       ${chalk.bold('nvm install 22 --lts && nvm use 22')}
+  ${chalk.cyan('Upgrade Node.js:')}
+    ${chalk.gray('├──')} ${chalk.yellow('With nvm')}
+       ${chalk.bold('nvm install 26 --lts && nvm use 26')}
     ${chalk.gray('├──')} ${chalk.yellow('Manual Installation')}
-       ${chalk.underline('https://nodejs.org/download/release/lts-hydrogen/')}
-     ${chalk.gray('└──')} ${chalk.yellow('Environment Verification')}
-       ${chalk.bold('node -v && npm -v')}
+       ${chalk.underline('https://nodejs.org/en/download')}
+    ${chalk.gray('└──')} ${chalk.yellow('Environment Verification')}
+       ${chalk.bold('node -v')}
 
-  ${chalk.hex('#AAAAAA').italic('[Security Advisory] Node.js 16 is no longer supported. Upgrade immediately for security and compatibility.')}
+  ${chalk.hex('#AAAAAA').italic('Modern.js may fail to start on this Node.js version.')}
       `);
   }
   const command = process.argv[2];

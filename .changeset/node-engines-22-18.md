@@ -9,6 +9,6 @@
 '@modern-js/server-core': minor
 ---
 
-chore: raise `engines.node` to `^22.18.0 || >=24.3.0`, matching the documented Node.js requirement
+chore: drop Node.js 20 support by raising `engines.node` to `^22.18.0 || >=24.3.0`, and warn in the `modern` CLI below Node.js 22.18.0
 
-chore: 将 `engines.node` 提升至 `^22.18.0 || >=24.3.0`，与文档中的 Node.js 版本要求保持一致
+chore: 不再支持 Node.js 20，将 `engines.node` 提升至 `^22.18.0 || >=24.3.0`，并在低于 Node.js 22.18.0 时由 `modern` 命令行给出警告
