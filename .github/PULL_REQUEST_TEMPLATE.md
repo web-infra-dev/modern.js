@@ -1,7 +1,7 @@
 ## Summary
 
 <!-- Briefly explain the problem this PR solves, its main approach, and the resulting changes, including only the context reviewers need. Ground the summary in the actual diff, distinguish this PR's changes from existing capabilities, and do not invent unsupported motivations or conclusions. -->
-<!-- Provide both English and Chinese summaries by default (English first; English-only is fine for non-Chinese contributors). Keep both concise. -->
+<!-- Provide both English and Chinese summaries (English first). Keep both concise. -->
 
 ## Related Links
 
