@@ -20,12 +20,12 @@ Modern.js 默认对构建性能进行了充分优化，但是随着业务场景�
 
 通常来说，将 Node.js 更新到最新的 [LTS 版本](https://github.com/nodejs/release#release-schedule)，有助于提升构建性能。
 
-Modern.js 要求 Node.js 版本 >= 20.19.5，我们强烈推荐使用最新的 LTS 版本（如 Node.js 22 LTS）以获得最佳构建性能。
+Modern.js 要求 Node.js 版本 >= 22.18.0，我们强烈推荐使用最新的 LTS 版本（如 Node.js 26 LTS）以获得最佳构建性能。
 
 你可以通过以下步骤来切换到最新的 LTS 版本：
 
 ```bash
-# 安装最新的 LTS 版本（例如 Node.js 22）
+# 安装最新的 LTS 版本（例如 Node.js 26）
 nvm install --lts
 
 # 切换到最新 LTS 版本
@@ -38,21 +38,28 @@ nvm alias default lts/*
 node -v
 ```
 
-或者指定安装 Node.js 22 LTS：
+或者指定安装 Node.js 26 LTS：
 
 ```bash
-# 安装 Node.js 22 LTS
-nvm install 22 --lts
+# 安装 Node.js 26 LTS
+nvm install 26 --lts
 
-# 切换到 Node.js 22
-nvm use 22
+# 切换到 Node.js 26
+nvm use 26
 
-# 将 Node.js 22 设置为默认版本
-nvm alias default 22
+# 将 Node.js 26 设置为默认版本
+nvm alias default 26
 
 # 查看 Node 版本
 node -v
 ```
+
+### 模块编译缓存
+
+Modern.js 的命令行会自动开启 Node.js 的[模块编译缓存](https://nodejs.org/api/module.html#module-compile-cache)，将命令行及其依赖的编译结果缓存到系统临时目录中，从而加快后续执行 `modern dev`、`modern build` 等命令时的启动速度。在 CI 环境（设置了 `CI` 环境变量）中不会开启。
+
+- 设置环境变量 `NODE_COMPILE_CACHE` 可以指定缓存目录。
+- 设置环境变量 `NODE_DISABLE_COMPILE_CACHE=1` 可以关闭该缓存。
 
 ## 开发环境优化策略
 
