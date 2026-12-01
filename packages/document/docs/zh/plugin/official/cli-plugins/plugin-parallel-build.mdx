@@ -2,7 +2,7 @@
 
 SSR 应用默认在同一个 Node.js 进程里用两个 Rspack 编译器分别构建 `client` 和 `server` 两个环境。两个编译器共用一条主线程和一个 V8 堆，一个编译器的 JavaScript loader、插件钩子和垃圾回收会让另一个编译器排队等待。
 
-`@modern-js/plugin-parallel-build` 让主进程只构建 client，子进程构建 server，两边都结束后把 server 产物移入 `dist/bundles`。产物与单进程构建完全一致。
+`@modern-js/plugin-parallel-build` 让主进程只构建 client，子进程构建 server，两边都结束后把 server 产物移入 `dist/bundles`。合并发生在 Rsbuild 的构建结束钩子上、早于框架把事件转发给自己的插件，所以 SSG、deploy 和自定义的后置步骤看到的都是完整产物。client 产物与单进程构建完全一致，server bundle 只有模块 ID 和路径注释不同。
 
 ## 使用
 
@@ -25,15 +25,15 @@ MODERN_BUILD_PROCESS_MODE=multi modern build
 
 遇到以下任一情况，插件回退到原来的单进程构建，产物不变：
 
-| 条件                                            | 说明                                       |
-| ----------------------------------------------- | ------------------------------------------ |
-| 命令不是 `build` 或 `deploy`                    | `dev` 永远不拆分                           |
-| 传入了 `--watch`、`--analyze` 或 `--skip-build` |                                            |
-| `RSDOCTOR=true`                                 | 否则 Rsdoctor 会启动两次                   |
-| 没有 server 环境                                | CSR 应用                                   |
-| 存在 client 和 server 以外的环境                | 例如 worker SSR                            |
-| 开启了 SSG 或 RSC                               |                                            |
-| `mode` 为 `auto` 且可用内存低于 `minMemoryGiB`  | 可用内存取主机总内存与 cgroup 上限的较小值 |
+| 条件                                            | 说明                                                                                                                 |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| 命令不是 `build` 或 `deploy`                    | `dev` 永远不拆分                                                                                                     |
+| 传入了 `--watch`、`--analyze` 或 `--skip-build` |                                                                                                                      |
+| `RSDOCTOR=true`                                 | 否则 Rsdoctor 会启动两次                                                                                             |
+| 没有 server 环境                                | CSR 应用                                                                                                             |
+| 存在 client 和 server 以外的环境                | 例如 worker SSR                                                                                                      |
+| 开启了 SSG 或 RSC                               | server 构建进程会走完整的 CLI 生命周期，SSG 会在没有 client 产物的情况下再预渲染一次；RSC 的引用清单要跨两次构建生成 |
+| `mode` 为 `auto` 且可用内存低于 `minMemoryGiB`  | 可用内存取主机总内存与 cgroup 上限的较小值                                                                           |
 
 ## 配置项
 

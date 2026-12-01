@@ -2,7 +2,7 @@
 
 By default, an SSR application builds its `client` and `server` environments with two Rspack compilers inside one Node.js process. The two compilers share a single main thread and a single V8 heap, so JavaScript loaders, plugin hooks and garbage collection of one compiler stall the other.
 
-`@modern-js/plugin-parallel-build` builds the client in the main process and the server in a child process, then moves the server bundles into `dist/bundles` once both finish. The emitted files are identical to a single-process build.
+`@modern-js/plugin-parallel-build` builds the client in the main process and the server in a child process, then moves the server bundles into `dist/bundles` once both finish. The merge runs at Rsbuild's after-build hook, before the framework hands the event to its own plugins, so SSG, deploy and custom post-build steps always see the complete output. Client files are identical to a single-process build; server bundles differ only in module ids and path comments.
 
 ## Usage
 
@@ -25,15 +25,15 @@ MODERN_BUILD_PROCESS_MODE=multi modern build
 
 The plugin falls back to the regular single-process build, with the same output, in any of these cases:
 
-| Condition                                                         | Note                                                                   |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| The command is not `build` or `deploy`                            | `dev` is never split                                                   |
-| `--watch`, `--analyze` or `--skip-build` is passed                |                                                                        |
-| `RSDOCTOR=true`                                                   | Rsdoctor would otherwise start twice                                   |
-| There is no server environment                                    | CSR applications                                                       |
-| There are environments other than client and server               | worker SSR and similar setups                                          |
-| SSG or RSC is enabled                                             |                                                                        |
-| `mode` is `auto` and the available memory is below `minMemoryGiB` | Available memory is the smaller of the host total and the cgroup limit |
+| Condition                                                         | Note                                                                                                                                                                    |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The command is not `build` or `deploy`                            | `dev` is never split                                                                                                                                                    |
+| `--watch`, `--analyze` or `--skip-build` is passed                |                                                                                                                                                                         |
+| `RSDOCTOR=true`                                                   | Rsdoctor would otherwise start twice                                                                                                                                    |
+| There is no server environment                                    | CSR applications                                                                                                                                                        |
+| There are environments other than client and server               | worker SSR and similar setups                                                                                                                                           |
+| SSG or RSC is enabled                                             | the server build process runs the whole CLI lifecycle, so SSG would prerender a second time without the client output; RSC manifests are produced across the two builds |
+| `mode` is `auto` and the available memory is below `minMemoryGiB` | Available memory is the smaller of the host total and the cgroup limit                                                                                                  |
 
 ## Options
 

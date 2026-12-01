@@ -1,5 +1,5 @@
 import path from 'path';
-import type { AppTools, CliPlugin } from '@modern-js/app-tools';
+import type { AppTools, AppUserConfig, CliPlugin } from '@modern-js/app-tools';
 import {
   SERVER_BUNDLE_DIRECTORY,
   ensureAbsolutePath,
@@ -21,6 +21,7 @@ import {
   findServerEnvironment,
   getServerStageRoot,
   getServerTempDir,
+  isSSGEnabled,
   isServerChildProcess,
   mergeServerStageBundles,
   resolveBuildProcessMode,
@@ -41,6 +42,7 @@ export {
   MODE_ENV,
   ROLE_ENV,
   canRunParallelBuild,
+  isSSGEnabled,
   isServerChildProcess,
 } from './core';
 
@@ -106,6 +108,43 @@ export const parallelBuildPlugin = (
     let activeServerBuild:
       { stageDir: string; promise: Promise<ServerBuildOutcome> } | undefined;
 
+    // Wait for the server build and move its bundles into dist. Runs once;
+    // later calls are no-ops.
+    const finishServerBuild = async () => {
+      if (!activeServerBuild) {
+        return;
+      }
+      const { stageDir, promise } = activeServerBuild;
+      activeServerBuild = undefined;
+
+      const outcome = await promise;
+      if (!outcome.ok) {
+        fs.removeSync(stageDir);
+        throw outcome.error;
+      }
+      mergeServerStageBundles({
+        stageDir,
+        distDirectory: api.getAppContext().distDirectory,
+        bundleDirName: SERVER_BUNDLE_DIRECTORY,
+      });
+      logger.info(`${LOG_PREFIX} Merged the server bundles into dist.`);
+    };
+
+    // The merge is anchored at Rsbuild's own after-build hook with `pre`
+    // order, which runs before the framework forwards the event to its
+    // plugins. Every consumer of the server bundles (SSG, deploy, custom
+    // plugins) therefore sees the merged dist, whatever its position in the
+    // plugin list.
+    const mergePlugins: NonNullable<AppUserConfig['builderPlugins']> = [
+      {
+        name: 'parallel-build-merge',
+        setup(rsbuild) {
+          rsbuild.onAfterBuild({ order: 'pre', handler: finishServerBuild });
+        },
+      },
+    ];
+    api.config(() => ({ builderPlugins: mergePlugins }));
+
     // Child: redirect every output before entries or routes are generated.
     api.modifyResolvedConfig(resolved => {
       if (!isChild) {
@@ -157,7 +196,7 @@ export const parallelBuildPlugin = (
         argv: process.argv.slice(2),
         environmentNames: Object.keys(environments),
         serverEnvironmentName: serverName,
-        ssg: Boolean(config.output?.ssg),
+        ssg: isSSGEnabled(config.output),
         rsc: Boolean(config.server?.rsc),
         rsdoctor: process.env.RSDOCTOR === 'true',
         memoryLimitBytes,
@@ -226,24 +265,8 @@ export const parallelBuildPlugin = (
       return config;
     });
 
-    api.onAfterBuild(async () => {
-      if (!activeServerBuild) {
-        return;
-      }
-      const { stageDir, promise } = activeServerBuild;
-      activeServerBuild = undefined;
-
-      const outcome = await promise;
-      if (!outcome.ok) {
-        throw outcome.error;
-      }
-      mergeServerStageBundles({
-        stageDir,
-        distDirectory: api.getAppContext().distDirectory,
-        bundleDirName: SERVER_BUNDLE_DIRECTORY,
-      });
-      logger.info(`${LOG_PREFIX} Merged the server bundles into dist.`);
-    });
+    // Safety net for builds that bypass the Rsbuild hook (api-only builds).
+    api.onAfterBuild(finishServerBuild);
   },
 });
 

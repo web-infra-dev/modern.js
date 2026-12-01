@@ -238,7 +238,7 @@ describe('parallelBuildPlugin', () => {
     );
   });
 
-  it('falls back when Rsdoctor, SSG or an extra environment is present', async () => {
+  it('falls back when Rsdoctor, SSG, RSC or an extra environment is present', async () => {
     process.env.RSDOCTOR = 'true';
     let setup = await setupPlugin({ options: { mode: 'multi' }, appDirectory });
     let envs = environments();
@@ -247,15 +247,20 @@ describe('parallelBuildPlugin', () => {
     ).toEqual({ environments: envs });
     delete process.env.RSDOCTOR;
 
-    setup = await setupPlugin({
-      options: { mode: 'multi' },
-      appDirectory,
-      normalizedConfig: { output: { ssg: true }, server: {} },
-    });
-    envs = environments();
-    expect(
-      await setup.hooks.modifyBuilderEnvironments({ environments: envs }),
-    ).toEqual({ environments: envs });
+    for (const normalizedConfig of [
+      { output: { ssg: false, ssgByEntries: { index: true } }, server: {} },
+      { output: {}, server: { rsc: true } },
+    ]) {
+      setup = await setupPlugin({
+        options: { mode: 'multi' },
+        appDirectory,
+        normalizedConfig,
+      });
+      envs = environments();
+      expect(
+        await setup.hooks.modifyBuilderEnvironments({ environments: envs }),
+      ).toEqual({ environments: envs });
+    }
 
     setup = await setupPlugin({ options: { mode: 'multi' }, appDirectory });
     const withWorker = {
