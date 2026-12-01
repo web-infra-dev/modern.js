@@ -38,75 +38,90 @@ const strategy: CacheControl = {
   staleWhileRevalidate: 300_000,
 };
 
-describe('public SSR cache', () => {
+async function read(response: Response) {
+  return [response.headers.get('x-render-cache'), await response.text()];
+}
+
+describe.each([
+  ['a custom container', () => new MyContainer()],
+  ['the default storage', () => undefined],
+])('public SSR cache in %s', (_, createContainer) => {
   it('returns cached HTML without rendering again', async () => {
-    const container = new MyContainer();
+    const page = (n: number) => `Hello_${n} ${'😀'.repeat(30_000)}`;
     let counter = 0;
     const { render } = await createCachedRender(
-      { strategy, container },
-      async () => new Response(`Hello_${counter++}`),
+      { strategy, container: createContainer() },
+      async () => {
+        // A page of about 120 KB in chunks of different sizes that split an
+        // emoji: the bytes must reach every response.
+        const html = new TextEncoder().encode(page(counter++));
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              let start = 0;
+              for (const end of [2, 20_003, html.byteLength]) {
+                controller.enqueue(html.slice(start, end));
+                start = end;
+              }
+              controller.close();
+            },
+          }),
+        );
+      },
     );
     const req = new Request('http://localhost/a');
 
-    const first = await render(req);
-    expect(first.headers.get('x-render-cache')).toBe('miss');
-    expect(await first.text()).toBe('Hello_0');
-    await expect.poll(() => container.has('/a')).toBe(true);
-
-    for (let i = 0; i < 2; i++) {
-      const cached = await render(req);
-      expect(cached.headers.get('x-render-cache')).toBe('hit');
-      expect(await cached.text()).toBe('Hello_0');
-    }
+    expect(await read(await render(req))).toEqual(['miss', page(0)]);
+    await expect
+      .poll(async () => read(await render(req)))
+      .toEqual(['hit', page(0)]);
+    expect(await read(await render(req))).toEqual(['hit', page(0)]);
     expect(counter).toBe(1);
   });
 
   it('serves stale HTML while revalidating the cache', async () => {
-    const container = new MyContainer();
     let counter = 0;
     const { render } = await createCachedRender(
-      { strategy, container },
+      { strategy, container: createContainer() },
       async () => new Response(`Hello_${counter++}`),
     );
     const req = new Request('http://localhost/b');
     expect(await (await render(req)).text()).toBe('Hello_0');
-    await expect.poll(() => container.has('/b')).toBe(true);
-    const previous = await container.get('/b');
+    await expect
+      .poll(async () => read(await render(req)))
+      .toEqual(['hit', 'Hello_0']);
 
     elapsed += 60_000;
-    const stale = await render(req);
-    expect(stale.headers.get('x-render-cache')).toBe('stale');
-    expect(await stale.text()).toBe('Hello_0');
-    await expect.poll(() => container.get('/b')).not.toBe(previous);
-
-    const fresh = await render(req);
-    expect(fresh.headers.get('x-render-cache')).toBe('hit');
-    expect(await fresh.text()).toBe('Hello_1');
+    expect(await read(await render(req))).toEqual(['stale', 'Hello_0']);
+    await expect
+      .poll(async () => read(await render(req)))
+      .toEqual(['hit', 'Hello_1']);
     expect(counter).toBe(2);
   });
 
   it('renders again after the cache expires', async () => {
-    const container = new MyContainer();
     let counter = 0;
     const { render } = await createCachedRender(
-      { strategy, container },
+      { strategy, container: createContainer() },
       async () => new Response(`Hello_${counter++}`),
     );
     const req = new Request('http://localhost/c');
 
     for (let i = 0; i < 3; i++) {
-      const previous = await container.get('/c');
-      const response = await render(req);
-      expect(response.headers.get('x-render-cache')).toBe(
+      expect(await read(await render(req))).toEqual([
         i === 0 ? 'miss' : 'expired',
-      );
-      expect(await response.text()).toBe(`Hello_${i}`);
-      await expect.poll(() => container.get('/c')).not.toBe(previous);
+        `Hello_${i}`,
+      ]);
+      await expect
+        .poll(async () => read(await render(req)))
+        .toEqual(['hit', `Hello_${i}`]);
       elapsed += 400_000;
     }
     expect(counter).toBe(3);
   });
+});
 
+describe('public SSR cache', () => {
   it.each([
     ['shares a render with concurrent requests', '', ['miss', 'hit', 'hit']],
     [
