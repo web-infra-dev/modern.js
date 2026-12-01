@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "init",
-  "version": "2.66.10",
+  "version": "0.0.0-canary-20261201164933",
   "scripts": {
     "dev": "modern dev"
   },
