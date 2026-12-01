@@ -25,27 +25,27 @@ MODERN_BUILD_PROCESS_MODE=multi modern build
 
 遇到以下任一情况，插件回退到原来的单进程构建，产物不变：
 
-| 条件 | 说明 |
-| --- | --- |
-| 命令不是 `build` 或 `deploy` | `dev` 永远不拆分 |
-| 传入了 `--watch`、`--analyze` 或 `--skip-build` | |
-| `RSDOCTOR=true` | 否则 Rsdoctor 会启动两次 |
-| 没有 server 环境 | CSR 应用 |
-| 存在 client 和 server 以外的环境 | 例如 worker SSR |
-| 开启了 SSG 或 RSC | |
-| `mode` 为 `auto` 且可用内存低于 `minMemoryGiB` | 可用内存取主机总内存与 cgroup 上限的较小值 |
+| 条件                                            | 说明                                       |
+| ----------------------------------------------- | ------------------------------------------ |
+| 命令不是 `build` 或 `deploy`                    | `dev` 永远不拆分                           |
+| 传入了 `--watch`、`--analyze` 或 `--skip-build` |                                            |
+| `RSDOCTOR=true`                                 | 否则 Rsdoctor 会启动两次                   |
+| 没有 server 环境                                | CSR 应用                                   |
+| 存在 client 和 server 以外的环境                | 例如 worker SSR                            |
+| 开启了 SSG 或 RSC                               |                                            |
+| `mode` 为 `auto` 且可用内存低于 `minMemoryGiB`  | 可用内存取主机总内存与 cgroup 上限的较小值 |
 
 ## 配置项
 
-| 配置项 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `mode` | `'single' \| 'multi' \| 'auto'` | `'auto'` | `single` 不拆分，`multi` 总是拆分，`auto` 内存足够时拆分 |
-| `minMemoryGiB` | `number` | `28` | `auto` 模式拆分所需的最低可用内存 |
-| `childMaxOldSpaceMB` | `number` | `16384` | server 构建进程的 `--max-old-space-size` |
-| `clientThreadShare` | `number` | `0.65` | client 构建占用的 Rspack 线程池比例，其余给 server 构建 |
-| `maxEffectiveCores` | `number` | `24` | 参与线程分配的核数上限 |
-| `childExcludePlugins` | `string[]` | `[]` | 在 server 构建进程中按构造函数名剔除的 Rspack 插件 |
-| `cliPath` | `string` | `process.argv[1]` | 启动 server 构建进程所用的 CLI 入口 |
+| 配置项                | 类型                            | 默认值            | 说明                                                     |
+| --------------------- | ------------------------------- | ----------------- | -------------------------------------------------------- |
+| `mode`                | `'single' \| 'multi' \| 'auto'` | `'auto'`          | `single` 不拆分，`multi` 总是拆分，`auto` 内存足够时拆分 |
+| `minMemoryGiB`        | `number`                        | `28`              | `auto` 模式拆分所需的最低可用内存                        |
+| `childMaxOldSpaceMB`  | `number`                        | `16384`           | server 构建进程的 `--max-old-space-size`                 |
+| `clientThreadShare`   | `number`                        | `0.65`            | client 构建占用的 Rspack 线程池比例，其余给 server 构建  |
+| `maxEffectiveCores`   | `number`                        | `24`              | 参与线程分配的核数上限                                   |
+| `childExcludePlugins` | `string[]`                      | `[]`              | 在 server 构建进程中按构造函数名剔除的 Rspack 插件       |
+| `cliPath`             | `string`                        | `process.argv[1]` | 启动 server 构建进程所用的 CLI 入口                      |
 
 ## 只能执行一次的插件
 

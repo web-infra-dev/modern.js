@@ -157,7 +157,8 @@ describe('parallelBuildPlugin', () => {
     const { hooks } = await setupPlugin({
       options: {
         mode: 'multi',
-        maxEffectiveCores: 4,
+        // Two effective cores whatever the host has, so the split is fixed.
+        maxEffectiveCores: 2,
         clientThreadShare: 0.75,
         childMaxOldSpaceMB: 4096,
       },
@@ -168,7 +169,7 @@ describe('parallelBuildPlugin', () => {
       environments: environments(),
     });
     expect(Object.keys(result.environments)).toEqual(['client']);
-    expect(process.env.RAYON_NUM_THREADS).toBe('3');
+    expect(process.env.RAYON_NUM_THREADS).toBe('2');
     expect(fs.existsSync(path.join(stageDir, 'leftover.txt'))).toBe(false);
 
     await hooks.onAfterBuild({});
@@ -297,7 +298,9 @@ describe('parallelBuildPlugin', () => {
       };
       const result = await hooks.modifyResolvedConfig(resolved);
       expect(result.output.distPath.root).toBe('dist.server-stage');
-      expect(result.output.tempDir).toBe('node_modules/.modern-js-server');
+      expect(result.output.tempDir).toBe(
+        path.join('node_modules', '.modern-js-server'),
+      );
       expect(updates[0]).toEqual({
         distDirectory: path.join(appDirectory, 'dist.server-stage'),
         internalDirectory: path.join(
