@@ -8,7 +8,7 @@ title: parallelBuild
 - **默认值：** `false`
 - **状态：** 实验性
 
-是否在生产构建时把 SSR 应用的 server 环境放到 worker 进程中编译。
+是否在生产构建时把 `server` 构建环境放到 worker 进程中编译。凡是构建中包含 `server` 环境的应用都适用，即开启了 SSR（`server.ssr`、`server.ssrByEntries`）或 SSG（`output.ssg`、`output.ssgByEntries`）的应用。
 
 默认情况下，`client` 与 `server` 两个环境由同一个 Node.js 进程里的两个 Rspack 编译器编译，共用一条主线程和一个 V8 堆，一个编译器的 JavaScript loader、插件钩子和垃圾回收会让另一个排队。开启后，主进程编译 client，worker 进程同时编译 server。规划（入口、路由、生成代码）以及编译之后的步骤（`server/` 与 `api/` 目录编译、SSG、deploy）仍然只在主进程执行一次，产物与普通构建完全一致。
 
@@ -39,9 +39,27 @@ export default defineConfig({
 
 上述数据可以用 Modern.js 仓库的 `scripts/parallel-build-benchmark` 复现。
 
+## 各步骤在哪个进程执行
+
+| 步骤                                                                                                      | 进程                                                                  |
+| --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| 读取配置、入口、路由、生成入口代码                                                                        | 主进程，一次。worker 会重新加载配置，但入口与路由直接使用主进程的结果 |
+| `client` 环境的 Rspack 编译（浏览器端 bundle、HTML、静态资源）                                            | 主进程                                                                |
+| `server` 环境的 Rspack 编译（`dist/bundles` 下的 Node.js bundle：服务端渲染 bundle 与服务端 data loader） | worker 进程                                                           |
+| `server/` 目录（自定义 Web Server）与 `api/` 目录（BFF）的编译                                            | 主进程，一次                                                          |
+| SSG 预渲染、`route.json`、deploy 产物                                                                     | 主进程，一次                                                          |
+
 ## 生效范围
 
-仅在同时拥有 client 与 server 环境的应用执行 `build` 和 `deploy` 时生效。`dev`、`--watch`、`--analyze`、开启 Rsdoctor 时使用普通的单进程构建；RSC 应用不支持。
+| 应用                                                 | 开启后的行为                                    |
+| ---------------------------------------------------- | ----------------------------------------------- |
+| SSR，包括用 `server.ssrByEntries` 配置的部分入口 SSR | `server` 环境在 worker 中编译                   |
+| SSG                                                  | `server` 环境在 worker 中编译，预渲染仍在主进程 |
+| 纯 CSR，无论是否使用 BFF 或自定义 Web Server         | 没有 `server` 环境，单进程                      |
+| RSC（`server.rsc`）                                  | 不支持，单进程                                  |
+| Worker SSR（`deploy.worker.ssr`）                    | 涉及第三个环境，单进程                          |
+
+该配置只影响 `build` 与 `deploy`。`dev`、`--watch`、`--analyze` 以及开启 Rsdoctor 的构建使用单进程。
 
 ## 插件作者须知
 
