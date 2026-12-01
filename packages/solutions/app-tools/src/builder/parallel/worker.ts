@@ -1,4 +1,5 @@
 import { createCli } from '@modern-js/plugin/run';
+import { setupBuildTsRuntime } from '../../commands/build';
 import { createRunOptions } from '../../run';
 import type { AppTools } from '../../types';
 import {
@@ -30,7 +31,10 @@ const compile = async (payload: WorkerPayload) => {
     command: 'build',
   } as Parameters<typeof cli.init>[0]);
 
-  const { builder } = context.pluginAPI!.getAppContext();
+  const api = context.pluginAPI!;
+  await setupBuildTsRuntime(api);
+
+  const { builder } = api.getAppContext();
   if (!builder) {
     throw new Error('the builder was not created in the worker process');
   }
