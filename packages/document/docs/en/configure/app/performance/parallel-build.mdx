@@ -30,12 +30,15 @@ The gain comes from JavaScript work on the main thread, then from the number of 
 | Default toolchain                        | 5k      | 17.9 s        | 16.8 s         | -6%  | -12%        |
 | Default toolchain                        | 10k     | 31.6 s        | 29.4 s         | -7%  | -14%        |
 | Default toolchain                        | 20k     | 62.4 s        | 57.5 s         | -8%  | -18%        |
+| Default toolchain                        | 40k     | 144.5 s       | 137.9 s        | -5%  | -6%         |
+| Default toolchain                        | 60k     | 255.0 s       | 244.4 s        | -4%  | 0%          |
 | With a JavaScript loader on every module | 5k      | 33.1 s        | 25.0 s         | -24% | -10%        |
 | With a JavaScript loader on every module | 10k     | 61.0 s        | 44.9 s         | -26% | -15%        |
 | With a JavaScript loader on every module | 20k     | 120.5 s       | 85.6 s         | -29% | -7%         |
+| With a JavaScript loader on every module | 40k     | 262.3 s       | 192.9 s        | -26% | -16%        |
 
 - Enable it when a production build takes longer than about 30 seconds and the project uses JavaScript loaders or Rspack plugins written in JavaScript (Babel, custom instrumentation, code generation): the build gets about a quarter faster.
-- With the default toolchain only, the time gain stays in single digits (5% to 8%); the main benefit is lower peak memory, 9% to 18% in these measurements.
+- With the default toolchain only, the time gain stays in single digits (4% to 8%). Peak memory drops by 9% to 18% up to 20k modules; the drop narrows beyond that and is gone at 60k modules.
 - For small applications that build in a few seconds the difference is within noise; leave it off.
 
 The numbers can be reproduced with `scripts/parallel-build-benchmark` in the Modern.js repository.
