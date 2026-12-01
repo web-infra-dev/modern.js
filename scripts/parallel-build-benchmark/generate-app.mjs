@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Generates a synthetic Modern.js SSR app whose module count scales with the
+// Generates a synthetic Modern.js app with a server environment (SSR is
+// enabled as the example) whose module count scales with the
 // `--routes` and `--components` arguments: every route page imports its own
 // set of components (a .tsx and a .css module each), half of the routes have
 // a data loader, and a handful of util modules are shared.

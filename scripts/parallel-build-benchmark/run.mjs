@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds generated SSR apps of increasing size in single-process and
+// Builds generated apps with a server environment, of increasing size, in single-process and
 // two-process mode and reports wall time, module counts and the peak RSS of
 // the whole process tree (Linux /proc sampling).
 //

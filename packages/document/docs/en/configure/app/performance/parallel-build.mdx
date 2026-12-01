@@ -22,7 +22,7 @@ export default defineConfig({
 
 ## When to enable it
 
-The gain comes from JavaScript work on the main thread, then from the number of modules. Measured on generated SSR applications (module count per compiler, median of several runs, 64-core machine):
+The gain comes from JavaScript work on the main thread, then from the number of modules. Measured on generated applications that have a `server` environment (SSR is used as the example) (module count per compiler, median of several runs, 64-core machine):
 
 | Application                              | Modules | Regular build | Parallel build | Time | Peak memory |
 | ---------------------------------------- | ------- | ------------- | -------------- | ---- | ----------- |

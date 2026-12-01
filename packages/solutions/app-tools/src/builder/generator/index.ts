@@ -76,7 +76,7 @@ export async function generateBuilder(
     builderConfig.environments = modifiedEnvironments;
   }
 
-  // An SSR production build can compile the server environment in a worker
+  // A production build with a server environment (SSR or SSG) can compile it in a worker
   // process: the worker is created with `environmentNames`, and the process
   // that delegates drops those environments from its own builder.
   const allEnvironments = builderConfig.environments as Record<
