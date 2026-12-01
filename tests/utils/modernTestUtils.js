@@ -268,6 +268,7 @@ async function createIsolatedTestApp(sourceAppDir, options = {}) {
   const fse = require('fs-extra');
   const {
     parentDir = path.dirname(sourceAppDir),
+    nodeModulesDir = path.join(sourceAppDir, 'node_modules'),
     prefix = `.isolated-${path.basename(sourceAppDir)}-`,
     exclude = [],
   } = options;
@@ -293,15 +294,14 @@ async function createIsolatedTestApp(sourceAppDir, options = {}) {
     },
   });
 
-  const sourceNodeModules = path.join(sourceAppDir, 'node_modules');
   const appNodeModules = path.join(appDir, 'node_modules');
   await fse.ensureDir(appNodeModules);
-  if (await fse.pathExists(sourceNodeModules)) {
-    for (const entry of await fse.readdir(sourceNodeModules)) {
+  if (await fse.pathExists(nodeModulesDir)) {
+    for (const entry of await fse.readdir(nodeModulesDir)) {
       if (entry === '.cache' || entry === '.modern-js') {
         continue;
       }
-      const target = path.join(sourceNodeModules, entry);
+      const target = path.join(nodeModulesDir, entry);
       // stat (not lstat): pnpm's top-level entries are themselves symlinks,
       // and the link type must describe what they finally point to.
       let isDirectory = true;

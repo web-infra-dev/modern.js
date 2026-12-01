@@ -22,7 +22,9 @@ Rsbuild 提供了 [Storybook Rsbuild](https://storybook.rsbuild.rs/index.html)�
 
 ## 安装
 
-<PackageManagerTabs command="install storybook@~10.6.7 storybook-react-rsbuild@~3.6.3 storybook-builder-rsbuild@~3.6.3 @rsbuild/core@^2.3.2 @modern-js/storybook-addon -D" />
+<PackageManagerTabs command="install storybook@~10.6.7 storybook-react-rsbuild@~3.6.4 storybook-builder-rsbuild@~3.6.4 @rsbuild/core@^2.3.2 @modern-js/storybook-addon -D" />
+
+使用 Storybook `11.0.0-rc.3` 时，将 `storybook-react-rsbuild` 和 `storybook-builder-rsbuild` 都固定为 `4.0.0-beta.0`，并选择已在 peerDependencies 中声明支持该 beta 的 Modern.js addon 版本。
 
 请使用与项目 `@modern-js/app-tools` 一致的 `@rsbuild/core` 版本。旧版 Modern.js 项目可以继续使用 [storybook-addon-modernjs](https://storybook.rsbuild.rs/guide/integrations/modernjs)。
 
