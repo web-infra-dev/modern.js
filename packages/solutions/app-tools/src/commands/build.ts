@@ -46,6 +46,30 @@ async function copyEnvFiles(
   }
 }
 
+/**
+ * Setup swc hooks and tsconfig paths for TypeScript runtime support.
+ * Compilation loads project code in the current process (the BFF loader
+ * imports the API modules), so every process that compiles needs it.
+ */
+export const setupBuildTsRuntime = async (api: CLIPluginAPI<AppTools>) => {
+  const resolvedConfig = api.getNormalizedConfig();
+  const appContext = api.getAppContext();
+
+  const combinedAlias = ([] as unknown[])
+    .concat(resolvedConfig?.resolve?.alias ?? [])
+    .concat(resolvedConfig?.source?.alias ?? []) as ConfigChain<Alias>;
+
+  await setupTsRuntime(
+    appContext.appDirectory,
+    appContext.distDirectory,
+    combinedAlias,
+    {
+      moduleType: appContext.moduleType,
+      tsconfigPath: resolvedConfig?.server?.tsconfigPath,
+    },
+  );
+};
+
 export const build = async (
   api: CLIPluginAPI<AppTools>,
   options?: BuildOptions,
@@ -59,23 +83,10 @@ export const build = async (
   const appContext = api.getAppContext();
   const hooks = api.getHooks();
 
-  const combinedAlias = ([] as unknown[])
-    .concat(resolvedConfig?.resolve?.alias ?? [])
-    .concat(resolvedConfig?.source?.alias ?? []) as ConfigChain<Alias>;
-
   // we need load server plugin to appContext for ssg & deploy commands.
   await loadServerPlugins(api, appContext.appDirectory, appContext.metaName);
 
-  // Setup swc hooks and tsconfig paths for TypeScript runtime support
-  await setupTsRuntime(
-    appContext.appDirectory,
-    appContext.distDirectory,
-    combinedAlias,
-    {
-      moduleType: appContext.moduleType,
-      tsconfigPath: resolvedConfig?.server?.tsconfigPath,
-    },
-  );
+  await setupBuildTsRuntime(api);
 
   const { apiOnly } = appContext;
 

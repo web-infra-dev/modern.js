@@ -25,5 +25,8 @@ export default applyBaseConfig({
       root: process.env.TEST_DIST || 'dist',
     },
   },
+  performance: {
+    parallelBuild: process.env.TEST_PARALLEL_BUILD === 'true',
+  },
   plugins: [bffPlugin()],
 });
