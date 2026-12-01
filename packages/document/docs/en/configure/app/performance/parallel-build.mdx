@@ -1,0 +1,52 @@
+---
+title: parallelBuild
+---
+
+# performance.parallelBuild
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Status:** experimental
+
+Whether to compile the server environment of an SSR application in a worker process during production builds.
+
+By default the `client` and `server` environments are compiled by two Rspack compilers inside one Node.js process. They share one main thread and one V8 heap, so JavaScript loaders, plugin hooks and garbage collection of one compiler stall the other. With this option the main process compiles the client and a worker process compiles the server at the same time. Planning (entries, routes, generated code) and everything after the compile (`server/` and `api/` compilation, SSG, deploy) still run once, in the main process, and the output is identical to a regular build.
+
+```ts title="modern.config.ts"
+export default defineConfig({
+  performance: {
+    parallelBuild: true,
+  },
+});
+```
+
+## When to enable it
+
+The gain comes from JavaScript work on the main thread, then from the number of modules. Measured on generated SSR applications (module count per compiler, median of several runs, 64-core machine):
+
+| Application                              | Modules | Regular build | Parallel build | Time | Peak memory |
+| ---------------------------------------- | ------- | ------------- | -------------- | ---- | ----------- |
+| Default toolchain                        | 2.6k    | 10.1 s        | 10.0 s         | same | -5%         |
+| Default toolchain                        | 10k     | 31.5 s        | 30.5 s         | -3%  | -20%        |
+| Default toolchain                        | 20k     | 62.5 s        | 56.6 s         | -9%  | -19%        |
+| With a JavaScript loader on every module | 5k      | 33.5 s        | 25.7 s         | -23% | -10%        |
+| With a JavaScript loader on every module | 10k     | 62.0 s        | 45.2 s         | -27% | -17%        |
+| With a JavaScript loader on every module | 20k     | 120.1 s       | 86.2 s         | -28% | -6%         |
+
+- Enable it when a production build takes longer than about 30 seconds and the project uses JavaScript loaders or Rspack plugins written in JavaScript (Babel, custom instrumentation, code generation).
+- With the default toolchain only, expect a benefit from roughly 10k modules per compiler, mostly in memory.
+- Below about 5k modules there is nothing to gain; leave it off.
+
+The numbers can be reproduced with `scripts/parallel-build-benchmark` in the Modern.js repository.
+
+## Scope
+
+The option only takes effect for `build` and `deploy` of an application that has both a client and a server environment. The regular single-process build is used for `dev`, `--watch`, `--analyze`, when Rsdoctor is enabled, and for RSC applications, which are not supported.
+
+## Notes for plugin authors
+
+The worker process loads the configuration and sets up plugins again, because functions in the build configuration cannot be sent to another process. In the worker:
+
+- `config`, `modifyResolvedConfig`, `onPrepare` and the hooks that modify the build configuration run; `onBeforeBuild`, `onAfterBuild` and the deploy hooks do not.
+- State kept in a plugin instance or closure exists once per process.
+- The parts of the configuration that both builds must agree on (`source.define`, `source.globalVars`, output paths, SSR settings, entries) are compared with the main process; the build fails if they differ, for example when a value depends on `Date.now()`.

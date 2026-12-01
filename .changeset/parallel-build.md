@@ -1,0 +1,8 @@
+---
+'@modern-js/app-tools': minor
+'@modern-js/server-utils': patch
+---
+
+feat: add the experimental `performance.parallelBuild` option, which compiles the server environment of an SSR app in a worker process while the client environment is compiled in the main process; the server compile now writes its generated tsconfig per output directory, so two compiles of the same app can run at the same time
+
+feat: 新增实验性配置 `performance.parallelBuild`，SSR 应用的 server 环境在 worker 进程中编译，client 环境留在主进程；服务端编译生成的临时 tsconfig 改为按输出目录命名，同一应用的两次编译可以同时进行

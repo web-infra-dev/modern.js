@@ -11,6 +11,11 @@ import {
 } from '@modern-js/utils';
 import { getMeta } from '@modern-js/utils';
 import { createBuilderGenerator } from '../../builder';
+import {
+  createConfigDigest,
+  getBuildWorkerPayload,
+  waitForParallelBuild,
+} from '../../builder/parallel';
 import { initialNormalizedConfig } from '../../config';
 import type { AppNormalizedConfig, AppTools, CliPlugin } from '../../types';
 import { emitResolvedConfig } from '../../utils/config';
@@ -36,6 +41,56 @@ export default (): CliPlugin<AppTools> => ({
       let appContext = api.getAppContext();
       const resolvedConfig = api.getNormalizedConfig() as AppNormalizedConfig;
       const hooks = api.getHooks();
+
+      const workerPayload = getBuildWorkerPayload();
+      if (workerPayload) {
+        // Build worker: planning already ran in the main process. Take its
+        // results, check that this process evaluated the shared parts of the
+        // configuration to the same values, and create a builder for the
+        // delegated environments only.
+        api.updateAppContext(workerPayload.snapshot as any);
+        const snapshotContext = api.getAppContext();
+        const digest = createConfigDigest(resolvedConfig, snapshotContext);
+        const mismatched = Object.keys(workerPayload.digest).filter(
+          key => workerPayload.digest[key] !== digest[key],
+        );
+        if (mismatched.length > 0) {
+          throw new Error(
+            `The configuration evaluated differently in the build worker: ${mismatched.join(', ')}. Values shared by the client and server builds must not depend on the time or on random values.`,
+          );
+        }
+        const createBuilderForWorker = await createBuilderGenerator();
+        const workerBuilder = await createBuilderForWorker({
+          normalizedConfig: resolvedConfig as any,
+          appContext: snapshotContext as any,
+          eagerRouteComponentFilesByEntry:
+            snapshotContext.eagerRouteComponentFilesByEntry,
+          environmentNames: workerPayload.environments,
+        });
+        workerBuilder.onBeforeCreateCompiler(
+          async ({ bundlerConfigs, environments }) => {
+            await hooks.onBeforeCreateCompiler.call({
+              environments,
+              bundlerConfigs,
+            });
+          },
+        );
+        workerBuilder.onAfterCreateCompiler(
+          async ({ compiler, environments }) => {
+            await hooks.onAfterCreateCompiler.call({ environments, compiler });
+          },
+        );
+        if (resolvedConfig.builderPlugins) {
+          const plugins = (
+            await Promise.all(
+              ([] as unknown[]).concat(resolvedConfig.builderPlugins),
+            )
+          ).flat(Number.POSITIVE_INFINITY as 1) as RsbuildPlugin[];
+          workerBuilder.addPlugins(plugins.filter(Boolean));
+        }
+        api.updateAppContext({ builder: workerBuilder });
+        return;
+      }
 
       try {
         if (checkIsBuildCommands()) {
@@ -223,6 +278,10 @@ export default (): CliPlugin<AppTools> => ({
 
         builder.onAfterBuild(
           async ({ stats, environments, isFirstCompile, isWatch }) => {
+            // With `performance.parallelBuild` the server environment is
+            // compiled by a worker process; the build is complete only when
+            // it has finished too.
+            await waitForParallelBuild();
             await hooks.onAfterBuild.call({
               stats,
               environments,

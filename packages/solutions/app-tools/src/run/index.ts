@@ -2,6 +2,7 @@ import { initAppDir } from '@modern-js/plugin/cli';
 import { run as CLIPluginRun } from '@modern-js/plugin/run';
 import type { InternalPlugins } from '@modern-js/types';
 import { chalk, minimist } from '@modern-js/utils';
+import { rememberRunOptions } from '../builder/parallel';
 import { handleSetupResult } from '../compat/hooks';
 import { getConfigFile } from '../utils/getConfigFile';
 import { loadInternalPlugins } from '../utils/loadPlugins';
@@ -95,6 +96,7 @@ export async function createRunOptions({
 }
 
 export async function run(options: RunOptions) {
+  rememberRunOptions(options);
   const runOptions = await createRunOptions(options);
   await CLIPluginRun(runOptions);
 }
