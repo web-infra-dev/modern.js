@@ -8,7 +8,7 @@ title: parallelBuild
 - **Default:** `false`
 - **Status:** experimental
 
-Whether to compile the server environment of an SSR application in a worker process during production builds.
+Whether to compile the `server` build environment in a worker process during production builds. It applies to every application whose build has a `server` environment, which means SSR (`server.ssr`, `server.ssrByEntries`) and SSG (`output.ssg`, `output.ssgByEntries`).
 
 By default the `client` and `server` environments are compiled by two Rspack compilers inside one Node.js process. They share one main thread and one V8 heap, so JavaScript loaders, plugin hooks and garbage collection of one compiler stall the other. With this option the main process compiles the client and a worker process compiles the server at the same time. Planning (entries, routes, generated code) and everything after the compile (`server/` and `api/` compilation, SSG, deploy) still run once, in the main process, and the output is identical to a regular build.
 
@@ -39,9 +39,27 @@ The gain comes from JavaScript work on the main thread, then from the number of 
 
 The numbers can be reproduced with `scripts/parallel-build-benchmark` in the Modern.js repository.
 
+## What runs in which process
+
+| Step                                                                                                                                 | Process                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| Loading the configuration, entries, routes, generated entry code                                                                     | Main, once. The worker loads the configuration again but takes entries and routes from the main process |
+| Rspack compile of the `client` environment (browser bundles, HTML, static assets)                                                    | Main                                                                                                    |
+| Rspack compile of the `server` environment (the Node.js bundles under `dist/bundles`: server render bundles and server data loaders) | Worker                                                                                                  |
+| Compilation of the `server/` directory (custom web server) and the `api/` directory (BFF)                                            | Main, once                                                                                              |
+| SSG prerendering, `route.json`, deploy output                                                                                        | Main, once                                                                                              |
+
 ## Scope
 
-The option only takes effect for `build` and `deploy` of an application that has both a client and a server environment. The regular single-process build is used for `dev`, `--watch`, `--analyze`, when Rsdoctor is enabled, and for RSC applications, which are not supported.
+| Application                                           | Behaviour with the option on                                                        |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| SSR, including partial SSR with `server.ssrByEntries` | `server` environment compiled in the worker                                         |
+| SSG                                                   | `server` environment compiled in the worker; prerendering stays in the main process |
+| CSR only, with or without BFF or a custom web server  | No `server` environment; single process                                             |
+| RSC (`server.rsc`)                                    | Not supported; single process                                                       |
+| Worker SSR (`deploy.worker.ssr`)                      | A third environment is involved; single process                                     |
+
+The option only affects `build` and `deploy`. `dev`, `--watch`, `--analyze` and builds with Rsdoctor enabled use the single process.
 
 ## Notes for plugin authors
 
