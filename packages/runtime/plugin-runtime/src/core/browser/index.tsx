@@ -29,10 +29,7 @@ function isClientArgs(id: unknown): id is HTMLElement | string {
 export type RenderFunc = typeof render;
 
 export async function render(
-  App: React.ReactElement<{
-    basename?: string;
-    memoryRoute?: MemoryRouterConfig;
-  }>,
+  App: React.ReactElement,
   id?: HTMLElement | string,
 ) {
   if (isClientArgs(id)) {
@@ -77,8 +74,18 @@ export async function render(
           routeManifest: (window as any)[ROUTE_MANIFEST],
           assetBase: (window as any).__webpack_public_path__ || '/',
           // garfish plugin params
-          _internalRouterBaseName: App.props.basename,
-          _internalMemoryRoute: App.props.memoryRoute,
+          _internalRouterBaseName: (
+            App.props as {
+              basename?: string;
+              memoryRoute?: MemoryRouterConfig;
+            }
+          ).basename,
+          _internalMemoryRoute: (
+            App.props as {
+              basename?: string;
+              memoryRoute?: MemoryRouterConfig;
+            }
+          ).memoryRoute,
           ssrContext: createBrowserRequestContext(
             new URL(location.href),
             ssrData?.context,
