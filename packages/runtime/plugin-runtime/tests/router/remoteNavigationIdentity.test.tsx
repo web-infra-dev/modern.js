@@ -113,19 +113,19 @@ it.each([false, true])(
       view.rerender(
         element({ basename: '/inventory', navigation: custom }, 'custom'),
       );
-      await waitFor(() =>
-        expect(view.getByTestId('counter').textContent).toBe('custom: 1'),
-      );
-      expect(view.getByTestId('location').textContent).toBe('/custom');
-      expect(listeners.size).toBe(1);
+      await waitFor(() => {
+        expect(view.getByTestId('counter').textContent).toBe('custom: 1');
+        expect(view.getByTestId('location').textContent).toBe('/custom');
+        expect(listeners.size).toBe(1);
+      });
       view.rerender(element({ basename: '/inventory' }, 'automatic'));
-      await waitFor(() =>
-        expect(view.getByTestId('counter').textContent).toBe('automatic: 1'),
-      );
-      expect(view.getByTestId('location').textContent).toBe(
-        '/inventory/detail/42',
-      );
-      expect(listeners.size).toBe(0);
+      await waitFor(() => {
+        expect(view.getByTestId('counter').textContent).toBe('automatic: 1');
+        expect(view.getByTestId('location').textContent).toBe(
+          '/inventory/detail/42',
+        );
+        expect(listeners.size).toBe(0);
+      });
       view.rerender(
         element(
           { basename: '/inventory', memoryRoute: { entryPath: '/' } },
@@ -153,12 +153,12 @@ it.each([false, true])(
       );
       await waitFor(() => expect(listeners.size).toBe(1));
       view.rerender(element({ basename: '/warehouse' }, 'new mount'));
-      await waitFor(() =>
-        expect(view.getByTestId('counter').textContent).toBe('new mount: 0'),
-      );
+      await waitFor(() => {
+        expect(view.getByTestId('counter').textContent).toBe('new mount: 0');
+        expect(listeners.size).toBe(0);
+      });
       expect(factory).toHaveBeenCalledTimes(2);
       expect(destroyed).toHaveBeenCalledTimes(1);
-      expect(listeners.size).toBe(0);
     } finally {
       await act(async () => {
         view.unmount();
