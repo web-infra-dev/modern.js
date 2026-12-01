@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { rs } from '@rstest/core';
-import { markRootExposes } from './rootExposes';
+import { markRootExposes } from '../../../../packages/cli/plugin-module-federation/src/cli/rootExposes';
 
 it('marks only Modern root candidates and leaves the caller config and ordinary exposes intact', () => {
   const directory = fs.mkdtempSync(

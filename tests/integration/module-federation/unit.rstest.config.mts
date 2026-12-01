@@ -16,15 +16,24 @@ const root = path.join(
     ? 'packages/cli/plugin-module-federation'
     : 'packages/runtime/plugin-runtime',
 );
+const targetFile = path.join(repoRoot, unitFiles[name]);
 const config: RstestConfig = name === 'rootExposes' ? producer : runtime;
 export default defineConfig({
   ...config,
   root,
   // Retain each package's transforms, setup, resolution and project selection.
   ...(config.projects
-    ? { projects: config.projects.map(project => ({ ...project, root })) }
-    : {}),
-  include: [path.join(repoRoot, unitFiles[name])],
+    ? {
+        projects: config.projects
+          .filter(project => project.name === 'plugin-runtime-node')
+          .map(project => ({
+            ...project,
+            root,
+            include: [targetFile],
+            exclude: [],
+          })),
+      }
+    : { include: [targetFile] }),
   pool: { maxWorkers: 1 },
   retry: 0,
   passWithNoTests: false,

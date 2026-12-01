@@ -2243,21 +2243,21 @@
   ],
   "rootExposes": [
     [
-      "packages/cli/plugin-module-federation/src/cli/rootExposes.test.ts",
+      "tests/integration/module-federation/unit/rootExposes.test.ts",
       "common",
       [],
       "does no filesystem work for empty exposes or requests with an existing query",
       "rstest"
     ],
     [
-      "packages/cli/plugin-module-federation/src/cli/rootExposes.test.ts",
+      "tests/integration/module-federation/unit/rootExposes.test.ts",
       "common",
       [],
       "keeps discovery of 1,000 real expose files within its startup budget",
       "rstest"
     ],
     [
-      "packages/cli/plugin-module-federation/src/cli/rootExposes.test.ts",
+      "tests/integration/module-federation/unit/rootExposes.test.ts",
       "common",
       [],
       "marks only Modern root candidates and leaves the caller config and ordinary exposes intact",
@@ -2266,210 +2266,210 @@
   ],
   "routeScope": [
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "allows runtime decoration but rejects attempts to bring sibling routes back into a scope",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "isolates loaded module metadata for equal route IDs in different scopes",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "keeps a real transparent definition after the ordinary route optimizer folds it away",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "keeps ancestor behavior and absolute descendant definitions in a local nested selection",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "keeps ancestors, index, pathless shells, errors and dynamic descendants without mutating the entry",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "keeps every branch when selecting an optimized transparent root with index false",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "keeps every branch when selecting an optimized transparent root with index true",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "keeps parallel index/pathless descendants inside an unambiguous range",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "rejects independent same-path branches but accepts layout/index chains",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "rejects invalid selector ",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "rejects invalid selector //product",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "rejects invalid selector /product?tab=x",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "rejects invalid selector /product#x",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "rejects invalid selector /stores/:id",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "rejects invalid selector /stores/:id/product",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "rejects invalid selector /stores/[id]",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "rejects invalid selector /stores/*",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "rejects invalid selector product",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern producer route selection"],
       "selects definitions rather than matching a concrete dynamic URL or a string prefix",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern root expose analysis"],
       "accepts the existing Core Bridge entry and shorthand rootComponent syntax",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern root expose analysis"],
       "accepts whole applications and local static constants",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern root expose analysis"],
       "diagnoses missing or ambiguous registry imports",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern root expose analysis"],
       "does not mistake a business function or a legacy component overload for the runtime API",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern root expose analysis"],
       "follows imported aliases and provider bindings",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern root expose analysis"],
       "keeps SWC analysis of 100 large expose modules within its build budget",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern root expose analysis"],
       "rejects multiple independently created Roots in one module",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern root expose analysis"],
       "rejects unsupported options { ...options }",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern root expose analysis"],
       "rejects unsupported options { includeChildren: false }",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern root expose analysis"],
       "rejects unsupported options { route: '/stores/:id' }",
       "plugin-runtime-node"
     ],
     [
-      "packages/runtime/plugin-runtime/tests/router/routeScope.test.ts",
+      "tests/integration/module-federation/unit/routeScope.test.ts",
       "common",
       ["Modern root expose analysis"],
       "rejects unsupported options { route: getPath() }",

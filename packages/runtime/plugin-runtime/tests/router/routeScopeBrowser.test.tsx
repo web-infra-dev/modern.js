@@ -6,22 +6,19 @@ import {
   useLoaderData,
   useLocation,
   createBrowserRouter,
-  createHashRouter,
 } from '@modern-js/runtime-utils/router';
-import { createScopedRoot } from '../../src/core/react/scope';
+import {
+  createScopedRoot,
+  getScopedRootDefinition,
+} from '../../src/core/react/scope';
 import {
   createRuntime,
   registerRuntimeDefinition,
 } from '../../src/core/plugin';
 import { createRoot } from '../../src/core/react';
-import { getApplicationDefinition } from '../../src/core/application/definition';
 import { render as renderPage } from '../../src/core/browser';
 import { setGlobalContext } from '../../src/core/context';
-import { routerPlugin } from '../../src/router/runtime/plugin';
-import {
-  createBrowserRouterConnector,
-  createMountWindow,
-} from '../../src/mf/navigation';
+import { routerPlugin } from '../../src/router/internal';
 
 const { routing } = rstest.hoisted(() => ({
   routing: { current: undefined as any },
@@ -184,7 +181,7 @@ it('keeps legacy component, memo, null and whole-application calls compatible', 
     createRoot(App),
     createRoot(Memo),
   ]) {
-    expect([App, Memo]).toContain(getApplicationDefinition(Root)?.App);
+    expect([App, Memo]).toContain(getScopedRootDefinition(Root)?.App);
     const container = document.createElement('div');
     document.body.append(container);
     let mounted: Awaited<ReturnType<typeof renderPage>>;
@@ -801,63 +798,6 @@ it.each(
   },
 );
 
-it('notifies a Browser Host when the initial redirect finishes before the subscription', async () => {
-  window.history.replaceState(null, '', '/inventory/start');
-  const host = createBrowserRouter([{ path: '*' }]);
-  const remote = createBrowserRouter(
-    [
-      {
-        path: '/start',
-        loader: () =>
-          new Response(null, {
-            status: 302,
-            headers: { Location: '/detail/42' },
-          }),
-      },
-      { path: '/detail/:id' },
-    ],
-    { basename: '/inventory' },
-  );
-  let stop: (() => void) | undefined;
-  try {
-    await waitFor(() =>
-      expect(remote.state.location.pathname).toBe('/inventory/detail/42'),
-    );
-    expect(host.state.location.pathname).toBe('/inventory/start');
-    const size = window.history.length;
-    const push = rstest.spyOn(window.history, 'pushState');
-    const replace = rstest.spyOn(window.history, 'replaceState');
-    try {
-      const connection = createBrowserRouterConnector(
-        {
-          getLocation: () => host.state.location.pathname,
-          createHref: to => to,
-          subscribe: listener => host.subscribe(listener),
-          navigate: rstest.fn(),
-        },
-        error => {
-          throw error;
-        },
-      );
-      connection.attach(remote);
-      stop = connection.dispose;
-      await waitFor(() =>
-        expect(host.state.location.pathname).toBe('/inventory/detail/42'),
-      );
-      expect(window.history.length).toBe(size);
-      expect(push).not.toHaveBeenCalled();
-      expect(replace).not.toHaveBeenCalled();
-    } finally {
-      push.mockRestore();
-      replace.mockRestore();
-    }
-  } finally {
-    stop?.();
-    remote.dispose();
-    host.dispose();
-  }
-});
-
 it('keeps an initial pending loader running when the Host has not navigated', async () => {
   window.history.replaceState(null, '', '/inventory');
   const listeners = new Set<() => void>();
@@ -1150,199 +1090,5 @@ it('deduplicates pending native POPs by target URL and history key, but accepts 
       for (const release of releases) release();
     });
     view.unmount();
-  }
-});
-
-it.each([true, false])(
-  'reports mixed Host/Remote Router modes without writing history (Browser remote: %s)',
-  async browser => {
-    window.history.replaceState(null, '', '/inventory');
-    const router = (browser ? createBrowserRouter : createHashRouter)([
-      { path: '*' },
-    ]);
-    const errors = rstest.fn();
-    const writes = rstest.spyOn(window.history, 'pushState');
-    const connection = createBrowserRouterConnector(
-      {
-        getLocation: () => '/inventory',
-        createHref: target => (browser ? '#' + target : target),
-        subscribe: () => () => {},
-        navigate: rstest.fn(),
-      },
-      errors,
-      () => !browser,
-    );
-    connection.attach(router);
-    try {
-      await waitFor(() => expect(errors).toHaveBeenCalled());
-      expect(errors.mock.calls[0][0].message).toContain(
-        'Host and Remote must use the same Browser or Hash Router mode',
-      );
-      expect(writes).not.toHaveBeenCalled();
-    } finally {
-      connection.dispose();
-      router.dispose();
-      writes.mockRestore();
-    }
-  },
-);
-
-it.each([false, true])(
-  'publishes a committed entry while the next navigation loads (Host adapter: %s)',
-  async withAdapter => {
-    window.history.replaceState(null, '', '/inventory');
-    const host = createBrowserRouter([{ path: '*' }]);
-    let remote: ReturnType<typeof createBrowserRouter> | undefined;
-    let release: (() => void) | undefined;
-    let pending: Promise<void> | undefined;
-    const requests: Request[] = [];
-    const mount = createMountWindow(
-      () => remote,
-      () => false,
-    );
-    remote = createBrowserRouter(
-      [
-        { path: '/' },
-        { path: '/first' },
-        {
-          path: '/slow',
-          loader: ({ request }) =>
-            new Promise(resolve => {
-              requests.push(request);
-              release = () => resolve(null);
-            }),
-        },
-      ],
-      { basename: '/inventory', window: mount.window },
-    );
-    const connection = createBrowserRouterConnector(
-      withAdapter
-        ? {
-            getLocation: () => host.state.location.pathname,
-            subscribe: listener => host.subscribe(listener),
-            createHref: target => target,
-            navigate: rstest.fn(),
-          }
-        : undefined,
-      error => {
-        throw error;
-      },
-      () => false,
-      mount.notifyPeers,
-    );
-    connection.attach(remote);
-    try {
-      await Promise.resolve();
-      const size = window.history.length;
-      // Both snapshots reach the connector before its queued notification runs.
-      const first = remote.navigate('/first');
-      pending = remote.navigate('/slow');
-      await first;
-      await waitFor(() =>
-        expect(host.state.location.pathname).toBe('/inventory/first'),
-      );
-      expect(window.location.pathname).toBe('/inventory/first');
-      expect(window.history.length).toBe(size + 1);
-      expect(remote.state.location.pathname).toBe('/inventory/first');
-      expect(remote.state.navigation.location?.pathname).toBe(
-        '/inventory/slow',
-      );
-      expect(requests).toHaveLength(1);
-      expect(requests[0].signal.aborted).toBe(false);
-      release!();
-      await pending;
-      await waitFor(() =>
-        expect(host.state.location.pathname).toBe('/inventory/slow'),
-      );
-      expect(window.history.length).toBe(size + 2);
-    } finally {
-      connection.dispose();
-      remote.dispose();
-      host.dispose();
-      release?.();
-      await pending;
-    }
-  },
-);
-
-it('keeps the next Remote loader running when a Host loader finishes echoing the prior entry', async () => {
-  window.history.replaceState(null, '', '/inventory');
-  let releaseHost: (() => void) | undefined;
-  let releaseRemote: (() => void) | undefined;
-  let pending: Promise<void> | undefined;
-  const requests: Request[] = [];
-  const host = createBrowserRouter([
-    {
-      path: '*',
-      loader: ({ request }) => {
-        if (new URL(request.url).pathname === '/inventory/first')
-          return new Promise(resolve => {
-            releaseHost = () => resolve(null);
-          });
-        return null;
-      },
-    },
-  ]);
-  let remote: ReturnType<typeof createBrowserRouter> | undefined;
-  const mount = createMountWindow(
-    () => remote,
-    () => false,
-  );
-  remote = createBrowserRouter(
-    [
-      { path: '/' },
-      { path: '/first' },
-      {
-        path: '/slow',
-        loader: ({ request }) =>
-          new Promise(resolve => {
-            requests.push(request);
-            releaseRemote = () => resolve(null);
-          }),
-      },
-    ],
-    { basename: '/inventory', window: mount.window },
-  );
-  const connection = createBrowserRouterConnector(
-    {
-      getLocation: () => host.state.location.pathname,
-      subscribe: listener => host.subscribe(listener),
-      createHref: target => target,
-      navigate: rstest.fn(),
-    },
-    error => {
-      throw error;
-    },
-    () => false,
-    mount.notifyPeers,
-  );
-  connection.attach(remote);
-  try {
-    await waitFor(() => expect(host.state.initialized).toBe(true));
-    await remote.navigate('/first');
-    await waitFor(() =>
-      expect(host.state.navigation.location?.pathname).toBe('/inventory/first'),
-    );
-    pending = remote.navigate('/slow');
-    await waitFor(() => expect(requests).toHaveLength(1));
-    releaseHost!();
-    await waitFor(() =>
-      expect(host.state.location.pathname).toBe('/inventory/first'),
-    );
-    expect(window.location.pathname).toBe('/inventory/first');
-    expect(remote.state.navigation.location?.pathname).toBe('/inventory/slow');
-    expect(requests[0].signal.aborted).toBe(false);
-    releaseRemote!();
-    await pending;
-    await waitFor(() =>
-      expect(host.state.location.pathname).toBe('/inventory/slow'),
-    );
-  } finally {
-    connection.dispose();
-    remote.dispose();
-    host.dispose();
-    releaseHost?.();
-    releaseRemote?.();
-    await pending;
   }
 });

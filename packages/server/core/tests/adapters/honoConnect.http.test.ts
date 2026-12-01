@@ -1,13 +1,13 @@
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { createServerBase } from '../../src/serverBase';
-import { createSSRApplication } from '../../src/adapters/node/application';
+import { createServerBase } from '../../src';
 import {
   connectMid2HonoMid,
   connectMockMid2HonoMid,
+  createNodeServer,
+  createSSRApplication,
   httpCallBack2HonoMid,
-} from '../../src/adapters/node/hono';
-import { createNodeServer } from '../../src/adapters/node/node';
+} from '../../src/adapters/node';
 import { getDefaultAppContext, getDefaultConfig } from '../helpers';
 
 function deferred() {

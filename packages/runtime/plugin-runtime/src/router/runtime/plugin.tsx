@@ -295,7 +295,9 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     scope?.hydrationData ||
     (process.env.MODERN_ENABLE_RSC ? rscPayload : undefined);
 
-  const shareScopeRouter = Boolean(scope && (!normalizedMemory || scope.memory));
+  const shareScopeRouter = Boolean(
+    scope && (!normalizedMemory || scope.memory),
+  );
 
   const createRouter = () => {
     if (shareScopeRouter && scope?.router)

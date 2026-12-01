@@ -3,7 +3,7 @@ import {
   type SSRRequestCoordinatorOptions,
   type SSRRequestPolicyContext,
   createSSRRequestCoordinator,
-} from '../../src/adapters/node/requestCoordinator';
+} from '../../src/adapters/node';
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;

@@ -82,8 +82,13 @@ export const rewriteBundledServerPluginImports = async (
 
   const rewritten = original.replace(
     /((?:const\s+plugin_\d+_ns\s*=\s*require\(|import\s+\*\s+as\s+plugin_\d+_ns\s+from\s+)(['"]))([^'"]+)(\2)/g,
-    (_match, prefix: string, _quote: string, specifier: string, quote: string) =>
-      `${prefix}${rewriteSpecifier(specifier)}${quote}`,
+    (
+      _match,
+      prefix: string,
+      _quote: string,
+      specifier: string,
+      quote: string,
+    ) => `${prefix}${rewriteSpecifier(specifier)}${quote}`,
   );
 
   if (rewritten !== original) {

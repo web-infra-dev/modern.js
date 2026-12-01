@@ -13,13 +13,13 @@ import {
   createDefaultPlugins,
   renderPlugin,
 } from '../../src';
-import { injectResourcePlugin } from '../../src/adapters/node/plugins/resource';
-import { serverStaticPlugin } from '../../src/adapters/node/plugins/static';
-import type { SSRRequestPolicy } from '../../src/adapters/node/requestCoordinator';
-import type {
-  SSRApplication,
-  SSRApplicationResources,
-} from '../../src/adapters/node/application';
+import {
+  type SSRApplication,
+  type SSRApplicationResources,
+  type SSRRequestPolicy,
+  injectResourcePlugin,
+  serverStaticPlugin,
+} from '../../src/adapters/node';
 import { getDefaultConfig, getDefaultAppContext } from '../helpers';
 
 const directories: string[] = [];

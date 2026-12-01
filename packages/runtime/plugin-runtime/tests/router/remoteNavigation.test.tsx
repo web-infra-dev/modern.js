@@ -6,7 +6,7 @@ import {
   RouterProvider,
   Outlet,
 } from '@modern-js/runtime-utils/router';
-import { ReactRemote, useRemoteBasename } from '../../src/mf/remote';
+import { ReactRemote, useRemoteBasename } from '../../src/mf';
 
 const { bridgeRender } = rstest.hoisted(() => ({
   bridgeRender: rstest.fn((_props: ReactRemoteProps) => null),

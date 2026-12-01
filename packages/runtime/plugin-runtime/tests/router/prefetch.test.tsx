@@ -8,10 +8,10 @@ import {
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import React, { act } from 'react';
 import { renderToString } from 'react-dom/server';
-import { InternalRuntimeContext } from '../../src/core/context';
-import { createScopeRuntime } from '../../src/core/react/scopeDefinition';
-import { createRuntime } from '../../src/core/plugin';
-import { getInitialContext } from '../../src/core/context/runtime';
+import {
+  InternalRuntimeContext,
+  getInitialContext,
+} from '../../src/core/context';
 import { Link } from '../../src/router';
 
 declare global {
@@ -63,29 +63,41 @@ function application({
   const manifest = {
     routeAssets: { detail: { chunkIds: [`${origin}/detail`] } },
   };
-  const instance = scope
-    ? createScopeRuntime(
-        {
-          selected: true,
-          routes: [],
-          basename: '/standalone',
-          dataRoute: '/product',
-          serverLoaders,
-          getDataBase: () => origin,
-          getRouteManifest: () => manifest,
-          loadRouteChunk,
-          createRuntime: (context, instancePlugins) =>
-            createRuntime([], undefined, context, instancePlugins),
-        },
-        { isBrowser: true, basename, initialUrl: `${basename}/` },
-      )
-    : undefined;
-  if (instance) void instance.runtime;
-  const context = instance?.context || getInitialContext(true, manifest);
+  const context = getInitialContext(true, manifest);
   context.routes = routes;
   // Legacy CSR also has a synthetic ssrContext, but no SSR capability marker.
   context.ssrContext = {} as any;
-  if (!scope) {
+  if (scope) {
+    const getDataUrl = serverLoaders
+      ? (input: URL) => {
+          const url = new URL(input);
+          const producer = new URL(origin);
+          url.protocol = producer.protocol;
+          url.hostname = producer.hostname;
+          url.port = producer.port;
+          const stripped = url.pathname.startsWith(basename)
+            ? url.pathname.slice(basename.length) || '/'
+            : url.pathname;
+          url.pathname = `/standalone/product${stripped === '/' ? '' : stripped}`;
+          return url;
+        }
+      : undefined;
+    context.application = {
+      output: 'fragment',
+      config: { routes: [] },
+      initialUrl: `${basename}/`,
+      basename,
+      definition: {
+        selected: true,
+        routes: [],
+        basename: '/standalone',
+        serverLoaders,
+        getRouteManifest: () => manifest,
+        loadRouteChunk,
+      },
+      getDataUrl,
+    };
+  } else {
     context.ssr = serverLoaders;
     context.application = {
       output: 'document',

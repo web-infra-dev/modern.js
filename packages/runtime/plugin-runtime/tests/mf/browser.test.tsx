@@ -5,11 +5,14 @@ import {
   useLocation,
 } from '@modern-js/runtime-utils/router';
 import { createRuntime } from '../../src/core/plugin';
-import { createScopedRoot } from '../../src/core/react/scope';
-import type { ScopedRootDefinition } from '../../src/core/react/scopeDefinition';
-import { routerPlugin } from '../../src/router/runtime/plugin';
-import { hydrate, render } from '../../src/mf/callbacks';
-import { APPLICATION_SNAPSHOT_PROTOCOL } from '../../src/application/constants';
+import {
+  type ScopedRootDefinition,
+  createScopedRoot,
+} from '../../src/core/react/scope';
+import { routerPlugin } from '../../src/router/internal';
+import { hydrate, render } from '../../src/mf';
+
+const APPLICATION_SNAPSHOT_PROTOCOL = 'modern-application/2' as const;
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 20));
 

@@ -106,16 +106,6 @@ export function matchRoute(
   }
 }
 
-function getHeadersWithoutCookie(headers: Record<string, any>) {
-  const _headers = {
-    ...headers,
-    cookie: undefined,
-  };
-  delete _headers.cookie;
-
-  return _headers;
-}
-
 /** Render only a published HTML shell, without selecting SSR bundles or loaders. */
 export function createCSRRender(routes: ServerRoute[], metaName = 'modern-js') {
   const router = getRouter(routes);
