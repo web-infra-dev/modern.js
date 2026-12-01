@@ -23,13 +23,9 @@ const ignoreDeps = [
 
 // examples/ intentionally track the published packages (`latest`) and mirror
 // real user apps, so they are exempt from workspace version consistency.
-// The v4 fixture pins a second Storybook stack to exercise the addon's v4 peer.
-const command = [
-  'npx check-dependency-version-consistency .',
-  ...ignoreDeps.map(dep => `--ignore-dep "${dep}"`),
-  '--ignore-package-pattern "^@examples/"',
-  '--ignore-package "@integration-test/storybook-v4"',
-].join(' ');
+const command = `npx check-dependency-version-consistency . ${ignoreDeps
+  .map(dep => `--ignore-dep "${dep}"`)
+  .join(' ')} --ignore-package-pattern "^@examples/"`;
 
 console.log(`> ${command}`);
 

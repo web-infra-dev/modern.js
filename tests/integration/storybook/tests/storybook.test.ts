@@ -5,15 +5,7 @@ import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  test,
-} from '@rstest/core';
-import crossSpawn from 'cross-spawn';
+import { afterEach, beforeEach, expect, test } from '@rstest/core';
 import puppeteer from 'puppeteer';
 import {
   createIsolatedTestApp,
@@ -22,80 +14,33 @@ import {
 } from '../../../utils/modernTestUtils';
 
 const fixture = path.resolve(__dirname, '..');
+const storybook = createRequire(path.join(fixture, 'package.json')).resolve(
+  'storybook/internal/bin/dispatcher',
+);
 const env = { ...process.env, CI: 'true', STORYBOOK_DISABLE_TELEMETRY: '1' };
+let app: Awaited<ReturnType<typeof createIsolatedTestApp>>;
 
-beforeAll(() => {
-  // A clean install injects the addon before dist exists. Nx may restore dist
-  // from cache, so ask pnpm to sync the build into the v4 peer context here.
-  const build = crossSpawn.sync(
-    'pnpm',
-    [
-      '--config.sync-injected-deps-after-scripts=build',
-      '--filter',
-      '@modern-js/storybook-addon',
-      'run',
-      'build',
-    ],
-    { cwd: fixture, stdio: 'inherit' },
-  );
-  if (build.error) throw build.error;
-  expect(build.status).toBe(0);
+beforeEach(async () => {
+  app = await createIsolatedTestApp(fixture, {
+    prefix: 'modern-storybook-',
+    exclude: ['storybook-static'],
+  });
 });
 
-describe.each([
-  ['v3', fixture],
-  ['v4 beta', path.join(fixture, 'v4')],
-])('Storybook Rsbuild %s', (_version, dependencies) => {
-  const resolve = createRequire(
-    path.join(dependencies, 'package.json'),
-  ).resolve;
-  const storybook = resolve('storybook/internal/bin/dispatcher');
-  let app: Awaited<ReturnType<typeof createIsolatedTestApp>>;
-
-  beforeAll(() => {
-    // Both packages must exercise the builder selected by this consumer.
-    const builder = 'storybook-builder-rsbuild/package.json';
-    for (const pkg of [
-      '@modern-js/storybook-addon',
-      'storybook-react-rsbuild',
-    ]) {
-      expect(
-        createRequire(resolve(`${pkg}/package.json`)).resolve(builder),
-      ).toBe(resolve(builder));
-    }
-  });
-
-  beforeEach(async () => {
-    app = await createIsolatedTestApp(fixture, {
-      prefix: 'modern-storybook-',
-      exclude: ['storybook-static', 'v4'],
-      nodeModulesDir: path.join(dependencies, 'node_modules'),
-    });
-  });
-
-  afterEach(async () => {
-    await app?.cleanup();
-  });
-
-  test('renders component docs and hot-updates a newly added story', async () => {
-    await checkDevPreview(app.appDir, storybook);
-  }, 180_000);
-
-  test('builds the client preview and preserves the application output', async () => {
-    await checkStaticBuild(app.appDir, storybook);
-  }, 300_000);
+afterEach(async () => {
+  await app?.cleanup();
 });
 
-function addButtonStory(appDir: string, componentImport: string) {
+function addButtonStory(componentImport: string) {
   return writeFile(
-    path.join(appDir, 'src/Design.stories.js'),
+    path.join(app.appDir, 'src/Design.stories.js'),
     `import { Button } from '${componentImport}';
      export default { title: 'Design', component: Button };
      export const Preview = { args: { buttonLabel: 'New preview' } };`,
   );
 }
 
-async function checkDevPreview(appDir: string, storybook: string) {
+test('renders component docs and hot-updates a newly added story', async () => {
   const port = await getPort();
   const url = `http://127.0.0.1:${port}`;
   const server = spawn(
@@ -112,7 +57,7 @@ async function checkDevPreview(appDir: string, storybook: string) {
       String(port),
     ],
     {
-      cwd: appDir,
+      cwd: app.appDir,
       env: { ...env, NODE_ENV: 'development' },
       stdio: 'inherit',
     },
@@ -143,7 +88,7 @@ async function checkDevPreview(appDir: string, storybook: string) {
           document.body.innerText.includes('buttonLabel'),
       );
 
-      await addButtonStory(appDir, '@components/Button');
+      await addButtonStory('@components/Button');
       await expect
         .poll(
           async () =>
@@ -162,7 +107,7 @@ async function checkDevPreview(appDir: string, storybook: string) {
       await page.evaluate(() => {
         document.documentElement.dataset.hmr = 'mounted';
       });
-      const componentPath = path.join(appDir, 'src/Button.tsx');
+      const componentPath = path.join(app.appDir, 'src/Button.tsx');
       const component = await readFile(componentPath, 'utf8');
       await writeFile(
         componentPath,
@@ -185,10 +130,10 @@ async function checkDevPreview(appDir: string, storybook: string) {
     }
     await closed;
   }
-}
+}, 180_000);
 
-async function checkStaticBuild(appDir: string, storybook: string) {
-  const file = (name: string) => path.join(appDir, name);
+test('builds the client preview and preserves the application output', async () => {
+  const file = (name: string) => path.join(app.appDir, name);
   await rename(file('modern.config.ts'), file('base.config.ts'));
   await writeFile(
     file('modern.config.mjs'),
@@ -217,11 +162,11 @@ async function checkStaticBuild(appDir: string, storybook: string) {
     };
   `,
   );
-  await addButtonStory(appDir, '@preview-button');
+  await addButtonStory('@preview-button');
   await mkdir(file('dist'));
   await writeFile(file('dist/sentinel.txt'), 'existing application build');
   await promisify(execFile)(process.execPath, [storybook, 'build'], {
-    cwd: appDir,
+    cwd: app.appDir,
     env: { ...env, NODE_ENV: 'production' },
     timeout: 240_000,
     maxBuffer: 10 * 1024 * 1024,
@@ -237,4 +182,4 @@ async function checkStaticBuild(appDir: string, storybook: string) {
   const html = await readFile(file('storybook-static/iframe.html'), 'utf8');
   expect(html).not.toContain('host-only-');
   expect(html).toContain('iframe.bundle.js');
-}
+}, 300_000);
