@@ -11,11 +11,126 @@ import type {
   RequestHandler,
   RequestHandlerOptions,
 } from '../../types/requestHandler';
-import { createTransformStream, getPathname } from '../../utils';
+import { getPathname } from '../../utils';
 
+/** A page in a custom container, stored as JSON. */
 interface CacheStruct {
   val: string;
   cursor: number;
+}
+
+/** A cached page: its HTML, or the bytes it was rendered as. */
+type CacheBody = string | Uint8Array<ArrayBuffer>;
+
+interface CacheEntry {
+  body: CacheBody;
+  /** When the page was cached, from `Date.now()`. */
+  cursor: number;
+}
+
+const CACHE_NAMESPACE = '__ssr__cache';
+
+/**
+ * The default storage keeps each page as one byte array: the cursor as a
+ * float64, followed by the bytes of the page as they were rendered. A cache
+ * hit sends them without parsing JSON or encoding the HTML again, and the
+ * memory container sizes them by their byte length. Custom containers keep
+ * the JSON of `CacheStruct`, which other processes may read.
+ */
+const storage = createMemoryStorage<Uint8Array<ArrayBuffer>>(CACHE_NAMESPACE);
+
+const CURSOR_BYTES = 8;
+
+type CacheContainer = Container | typeof storage;
+
+function readEntry(container: CacheContainer, value: CacheBody): CacheEntry {
+  // The default storage may also hold the JSON of an older version.
+  if (container === storage && value instanceof Uint8Array) {
+    return {
+      body: value.subarray(CURSOR_BYTES),
+      cursor: new DataView(value.buffer, value.byteOffset).getFloat64(0),
+    };
+  }
+  const { val, cursor }: CacheStruct = JSON.parse(value as string);
+  return { body: val, cursor };
+}
+
+const FIRST_SLAB_BYTES = 16 * 1024;
+
+/**
+ * Collects copies of the chunks of a render, as the client may transfer the
+ * buffers it reads. The copies go into a few slabs of growing size: one array
+ * per chunk costs much more for streams of many small chunks.
+ */
+function createByteCollector() {
+  const full: Uint8Array[] = [];
+  let slab = new Uint8Array(FIRST_SLAB_BYTES);
+  let used = 0;
+  return {
+    push(chunk: Uint8Array) {
+      let rest = chunk;
+      while (rest.byteLength > slab.byteLength - used) {
+        const room = slab.byteLength - used;
+        slab.set(rest.subarray(0, room), used);
+        full.push(slab);
+        rest = rest.subarray(room);
+        slab = new Uint8Array(Math.max(slab.byteLength * 2, rest.byteLength));
+        used = 0;
+      }
+      slab.set(rest, used);
+      used += rest.byteLength;
+    },
+    /** Returns `offset` zero bytes followed by the collected bytes. */
+    toArray(offset: number) {
+      let byteLength = offset + used;
+      for (const bytes of full) byteLength += bytes.byteLength;
+      const array = new Uint8Array(byteLength);
+      for (const bytes of full) {
+        array.set(bytes, offset);
+        offset += bytes.byteLength;
+      }
+      array.set(slab.subarray(0, used), offset);
+      return array;
+    },
+  };
+}
+
+type ByteCollector = ReturnType<typeof createByteCollector>;
+
+/**
+ * Returns a chunk of the render as a Uint8Array. Streams should only yield
+ * those, but the cache used to decode and encode any BufferSource.
+ */
+function toUint8Array(chunk: BufferSource): Uint8Array {
+  if (chunk instanceof Uint8Array) return chunk;
+  if (ArrayBuffer.isView(chunk)) {
+    return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+  }
+  // Decoding throws for anything else, as it used to.
+  return chunk instanceof ArrayBuffer ? new Uint8Array(chunk) : chunk;
+}
+
+/**
+ * Stores a page, given its HTML and, for the default storage, its bytes.
+ * Returns the body that cache hits send.
+ */
+async function writeEntry(
+  container: CacheContainer,
+  key: string,
+  ttl: number,
+  html: string,
+  bytes: ByteCollector | undefined,
+): Promise<CacheBody> {
+  const cursor = Date.now();
+  if (bytes) {
+    const entry = bytes.toArray(CURSOR_BYTES);
+    new DataView(entry.buffer).setFloat64(0, cursor);
+    await storage.set(key, entry);
+    return entry.subarray(CURSOR_BYTES);
+  }
+  const cache: CacheStruct = { val: html, cursor };
+  await (container as Container).set(key, JSON.stringify(cache), { ttl });
+  return html;
 }
 
 const removeTailSlash = (s: string): string => s.replace(/\/+$/, '');
@@ -32,14 +147,14 @@ interface ProcessCacheOptions {
   requestHandler: RequestHandler;
   requestHandlerOptions: RequestHandlerOptions;
   ttl: number;
-  container: Container;
+  container: CacheContainer;
   cacheStatus?: CacheStatus;
   /**
-   * Called once caching is done: with the HTML once it is stored, or with
-   * `undefined` once it won't be. It may not be called if `processCache()`
-   * rejects.
+   * Called once caching is done: with the body that cache hits send once the
+   * page is stored, or with `undefined` once it won't be. It may not be called
+   * if `processCache()` rejects.
    */
-  onSettled?: (html?: string) => void;
+  onSettled?: (body?: CacheBody) => void;
 }
 
 async function processCache({
@@ -65,7 +180,8 @@ async function processCache({
   const decoder: TextDecoder = new TextDecoder();
 
   if (response.body) {
-    const stream = createTransformStream();
+    // Pass the bytes of the render through as they are.
+    const stream = new TransformStream<Uint8Array, Uint8Array>();
 
     const reader = response.body.getReader();
     const writer = stream.writable.getWriter();
@@ -87,18 +203,22 @@ async function processCache({
     request.signal.addEventListener('abort', onAbort, { once: true });
     if (request.signal.aborted) onAbort();
 
-    let stored: string | undefined;
+    // The default storage keeps the bytes of the page.
+    const bytes = container === storage ? createByteCollector() : undefined;
+    let stored: CacheBody | undefined;
     const pumping = (async () => {
       try {
         for (;;) {
           const { done, value } = await reader.read();
           if (cancelled) return;
           if (done) break;
-          html += decoder.decode(value, { stream: true });
+          const chunk = toUint8Array(value);
+          html += decoder.decode(chunk, { stream: true });
+          bytes?.push(chunk);
           // Read the render at its own pace, not the client's: the HTML is
           // kept whole for the cache anyway, and requests sharing this render
           // wait for the cache. Write failures reach `writer.closed`.
-          writer.write(value).catch(noop);
+          writer.write(chunk).catch(noop);
         }
         html += decoder.decode();
         // Finish the response without waiting for the cache backend.
@@ -108,10 +228,8 @@ async function processCache({
           !ZERO_RENDER_LEVEL.test(html) &&
           !NO_SSR_CACHE.test(html)
         ) {
-          const cache: CacheStruct = { val: html, cursor: Date.now() };
           try {
-            await container.set(key, JSON.stringify(cache), { ttl });
-            stored = html;
+            stored = await writeEntry(container, key, ttl, html, bytes);
           } catch (error) {
             if (onError) onError(error, 'render-cache');
             else
@@ -158,15 +276,15 @@ interface Flight {
   /** Whether caching is done. */
   settled: boolean;
   /**
-   * Resolves with the HTML that the render stored in the cache, or with
-   * `undefined` if it stored nothing before the deadline.
+   * Resolves with the body of the page that the render stored in the cache,
+   * or with `undefined` if it stored nothing before the deadline.
    */
-  wait: () => Promise<string | undefined>;
+  wait: () => Promise<CacheBody | undefined>;
 }
 
-const flightsByContainer = new WeakMap<Container, Map<string, Flight>>();
+const flightsByContainer = new WeakMap<CacheContainer, Map<string, Flight>>();
 
-function getFlights(container: Container) {
+function getFlights(container: CacheContainer) {
   let flights = flightsByContainer.get(container);
   if (!flights) {
     flights = new Map();
@@ -193,8 +311,8 @@ function startFlight(flights: Map<string, Flight>, key: string) {
     if (expired.deadline > now) break;
     flights.delete(expiredKey);
   }
-  let resolve!: (html?: string) => void;
-  const html = new Promise<string | undefined>(done => {
+  let resolve!: (body?: CacheBody) => void;
+  const body = new Promise<CacheBody | undefined>(done => {
     resolve = done;
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -209,12 +327,12 @@ function startFlight(flights: Map<string, Flight>, key: string) {
         resolve();
         remove();
       }, flight.deadline - performance.now());
-      return html;
+      return body;
     },
   };
   flights.delete(key);
   flights.set(key, flight);
-  return (stored?: string) => {
+  return (stored?: CacheBody) => {
     if (flight.settled) return;
     flight.settled = true;
     resolve(stored);
@@ -233,7 +351,7 @@ function startFlight(flights: Map<string, Flight>, key: string) {
 
 /**
  * Renders a page that is not cached once for concurrent requests: they wait
- * for the render of the key in flight and get the HTML it stored as a cache
+ * for the render of the key in flight and get the page it stored as a cache
  * hit, or render on their own if it stored nothing before the deadline.
  */
 async function renderOnce(options: ProcessCacheOptions): Promise<Response> {
@@ -251,10 +369,10 @@ async function renderOnce(options: ProcessCacheOptions): Promise<Response> {
     }
   }
   if (!flight.settled) {
-    const html = await flight.wait();
-    if (html !== undefined) {
+    const body = await flight.wait();
+    if (body !== undefined) {
       const cacheStatus: CacheStatus = 'hit';
-      return new Response(html, {
+      return new Response(body, {
         headers: {
           [X_RENDER_CACHE]: cacheStatus,
         },
@@ -268,10 +386,6 @@ async function renderOnce(options: ProcessCacheOptions): Promise<Response> {
   }
   return processCache(options);
 }
-
-const CACHE_NAMESPACE = '__ssr__cache';
-
-const storage = createMemoryStorage<string>(CACHE_NAMESPACE);
 
 function computedKey(req: Request, cacheControl: CacheControl): string {
   const pathname = getPathname(req);
@@ -380,7 +494,7 @@ export async function getCacheResult(
 
   const key = computedKey(request, cacheControl);
 
-  let value: string | undefined;
+  let value: CacheBody | undefined;
   try {
     value = await container.get(key);
   } catch {
@@ -396,13 +510,13 @@ export async function getCacheResult(
 
   if (value) {
     // has cache
-    const cache: CacheStruct = JSON.parse(value);
+    const cache = readEntry(container, value);
     const interval = Date.now() - cache.cursor;
 
     if (interval <= maxAge) {
       // the cache is validate
       const cacheStatus: CacheStatus = 'hit';
-      return new Response(cache.val, {
+      return new Response(cache.body, {
         headers: {
           [X_RENDER_CACHE]: cacheStatus,
         },
@@ -441,7 +555,7 @@ export async function getCacheResult(
       }
 
       const cacheStatus: CacheStatus = 'stale';
-      return new Response(cache.val, {
+      return new Response(cache.body, {
         headers: {
           [X_RENDER_CACHE]: cacheStatus,
         },
