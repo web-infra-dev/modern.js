@@ -9,12 +9,10 @@ import {
 } from './configPlugin';
 import { logger } from '@modern-js/utils';
 import { createInstance } from '@module-federation/enhanced/runtime';
-import * as originalUtils from './utils' with { rstest: 'importActual' };
 
-rs.mock('./utils', () => ({
-  ...originalUtils,
-  resolveInternalPlugin: (relativePath: string) => `/built/${relativePath}`,
-}));
+const serviceRuntimePluginPath = expect.stringMatching(
+  /serviceRuntimePlugin(\.[cm]?[jt]s)?$/,
+);
 
 const mfConfig = {
   name: 'host',
@@ -116,7 +114,7 @@ describe('patchMFConfig', async () => {
       shareStrategy: 'loaded-first',
       runtimePlugins: [
         require.resolve('@module-federation/node/runtimePlugin'),
-        ['/built/../server/serviceRuntimePlugin', {}],
+        [serviceRuntimePluginPath, {}],
       ],
       shared: {
         react: {
@@ -527,7 +525,7 @@ it('preserves version-first with request policies until actual Service capabilit
   expect(state.ssrConfig.shareStrategy).toBe('version-first');
   expect(state.csrConfig.shareStrategy).toBe('version-first');
   expect(state.ssrConfig.runtimePlugins).toContainEqual([
-    '/built/../server/serviceRuntimePlugin',
+    serviceRuntimePluginPath,
     { name: 'ordinary-host-with-policy' },
   ]);
 });
@@ -588,7 +586,7 @@ it('keeps the Node Service guard without deployment bindings and preserves ordin
   } as any);
   patchMFConfig(state.ssrConfig, true);
   expect(state.ssrConfig.runtimePlugins).toContainEqual([
-    '/built/../server/serviceRuntimePlugin',
+    serviceRuntimePluginPath,
     {},
   ]);
   expect(state.ssrConfig.shareStrategy).toBe('version-first');

@@ -1,4 +1,4 @@
-import { createSSRRequestCoordinator } from '../../src/adapters/node/requestCoordinator';
+import { createSSRRequestCoordinator } from '../../src/adapters/node';
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;

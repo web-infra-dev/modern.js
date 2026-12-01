@@ -1,7 +1,23 @@
-import { createAsyncInterruptHook, createSyncHook } from '../src/hooks';
-import { createRuntime } from '../src/runtime/run/create';
-import type { RuntimePluginAPI } from '../src/types/runtime/api';
-import type { RuntimePlugin } from '../src/types/runtime/plugin';
+import {
+  type RuntimePlugin,
+  type RuntimePluginAPI,
+  createAsyncInterruptHook,
+  createSyncHook,
+} from '../src';
+import { runtime as runtimeEngine } from '../src/runtime';
+
+const createRuntime = <_Extends = any>() =>
+  runtimeEngine as unknown as {
+    run: (options: {
+      config?: any;
+      plugins: RuntimePlugin<any>[];
+      runtimeContext?: any;
+      handleSetupResult?: (
+        value: unknown,
+        api: RuntimePluginAPI<any>,
+      ) => unknown;
+    }) => { runtimeContext: any };
+  };
 
 const deferred = () => {
   let resolve!: () => void;

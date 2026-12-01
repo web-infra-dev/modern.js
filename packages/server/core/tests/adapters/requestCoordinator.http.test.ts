@@ -1,6 +1,8 @@
 import type { AddressInfo } from 'node:net';
-import { createNodeServer } from '../../src/adapters/node/node';
-import { createSSRRequestCoordinator } from '../../src/adapters/node/requestCoordinator';
+import {
+  createNodeServer,
+  createSSRRequestCoordinator,
+} from '../../src/adapters/node';
 
 it('keeps a disconnected producer leased and publishes on the same HTTP server', async () => {
   const gate = createSSRRequestCoordinator({

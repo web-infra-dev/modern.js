@@ -1,5 +1,5 @@
 import { createServerBase, useHonoContext } from '../src';
-import { createSSRApplication } from '../src/adapters/node/application';
+import { createSSRApplication } from '../src/adapters/node';
 import {
   createDefaultServer,
   getDefaultAppContext,

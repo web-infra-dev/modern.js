@@ -1,6 +1,6 @@
 import { rstest } from '@rstest/core';
 import { Hono } from 'hono';
-import { createSSRApplication } from '../../src/adapters/node/application';
+import { createSSRApplication } from '../../src/adapters/node';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function deferred() {

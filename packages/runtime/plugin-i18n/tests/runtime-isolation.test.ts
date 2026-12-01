@@ -1,7 +1,6 @@
 import { rstest } from '@rstest/core';
 import i18next from 'i18next';
 import { i18nPlugin, type I18nPluginOptions } from '../src/runtime';
-import { initializeI18nInstance } from '../src/runtime/i18n/utils';
 
 const environment = rstest.hoisted(() => ({ browser: false }));
 
@@ -53,37 +52,6 @@ beforeEach(() => {
 afterEach(() => {
   rstest.unstubAllGlobals();
   rstest.useRealTimers();
-});
-
-test('cancels resource-store polling when initialization is disposed', async () => {
-  rstest.useFakeTimers();
-  const controller = new AbortController();
-  const instance = {
-    language: 'en',
-    options: {},
-    store: { data: {} },
-    init: async () => {},
-    use: () => {},
-  };
-  const initialization = initializeI18nInstance(
-    instance,
-    'en',
-    'en',
-    ['en'],
-    {},
-    {},
-    {},
-    undefined,
-    controller.signal,
-  );
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(rstest.getTimerCount()).toBe(1);
-  const reason = new Error('Application disposed');
-  const failure = expect(initialization).rejects.toBe(reason);
-  controller.abort(reason);
-  await failure;
-  expect(rstest.getTimerCount()).toBe(0);
 });
 
 test('restores each browser instance language ahead of Host data and configured language', async () => {

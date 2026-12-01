@@ -2,10 +2,13 @@ import React from 'react';
 import { useLoaderData } from '@modern-js/runtime-utils/router';
 import { createRuntime } from '../../src/core/plugin';
 import { createScopedRoot } from '../../src/core/react/scope.node';
-import { routerPlugin } from '../../src/router/runtime/plugin.node';
-import { renderStream } from '../../src/mf/callbacks.node';
-import { render, hydrate } from '../../src/mf/callbacks.node';
-import { createModernBridgeComponent } from '../../src/mf/provider.node';
+import { routerPlugin } from '../../src/router/internal';
+import {
+  createModernBridgeComponent,
+  hydrate,
+  render,
+  renderStream,
+} from '../../src/mf.node';
 import { createBridgeComponent } from '@module-federation/bridge-react/server';
 
 it('runs the selected Root at the consumer basename and transports loader data without restoring the selection prefix', async () => {

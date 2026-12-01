@@ -1,20 +1,20 @@
 import { matchRoutes, type RouteObject } from '@modern-js/runtime-utils/router';
 import { performance } from 'node:perf_hooks';
-import { analyzeRootExport } from '../../src/cli/federation/analyze';
+import { analyzeRootExport } from '../../../../packages/runtime/plugin-runtime/src/cli/federation/analyze';
 import {
   normalizeScopePath,
   selectRouteScope,
-} from '../../src/cli/federation/select';
+} from '../../../../packages/runtime/plugin-runtime/src/cli/federation/select';
 import type { NestedRouteForCli } from '@modern-js/types';
 import {
   createShouldRevalidate,
   handleRouteModule,
-} from '../../src/router/runtime/routerHelper';
-import { optimizeRoute } from '../../src/router/cli/code/nestedRoutes';
+} from '../../../../packages/runtime/plugin-runtime/src/router/runtime/routerHelper';
+import { optimizeRoute } from '../../../../packages/runtime/plugin-runtime/src/router/cli/code/nestedRoutes';
 import {
   scopeTopology,
   assertScopeTopology,
-} from '../../src/router/runtime/scope';
+} from '../../../../packages/runtime/plugin-runtime/src/router/runtime/scope';
 
 const tree = (): NestedRouteForCli[] => [
   {

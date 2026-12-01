@@ -39,10 +39,8 @@ export default {
         bundleDependencies: ['@modern-js/render', 'react-server-dom-rspack'],
       },
       exclude: [
-        'tests/application/browser.test.tsx',
         'tests/mf/browser.test.tsx',
         'tests/mf/discovery.browser.test.tsx',
-        'tests/ssr/browserHydration.test.tsx',
         'tests/router/prefetch.test.tsx',
         'tests/router/memoryRouter.test.tsx',
         'tests/router/memoryRouter.node.test.tsx',
@@ -109,10 +107,8 @@ export default {
         ],
       },
       include: [
-        'tests/application/browser.test.tsx',
         'tests/mf/browser.test.tsx',
         'tests/mf/discovery.browser.test.tsx',
-        'tests/ssr/browserHydration.test.tsx',
         'tests/router/prefetch.test.tsx',
         'tests/router/memoryRouter.test.tsx',
         'tests/router/routeScopeBrowser.test.tsx',

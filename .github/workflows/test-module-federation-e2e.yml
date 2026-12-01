@@ -47,11 +47,11 @@ jobs:
           node-version: 22.x
           cache: pnpm
 
-      - name: Validate MF scheduling contracts
-        run: node --test tests/integration/module-federation/scripts/parallelism.test.mjs tests/integration/module-federation/scripts/process-tracker.test.mjs
-
       - name: Install dependencies
         run: pnpm install --ignore-scripts --frozen-lockfile
+
+      - name: Validate MF scheduling contracts
+        run: pnpm --filter mf-lab-tests exec rstest run --include "scripts/*.test.mjs"
 
       - name: Restore Nx cache
         id: nx-cache

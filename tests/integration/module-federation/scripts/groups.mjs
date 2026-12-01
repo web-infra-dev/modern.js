@@ -58,9 +58,8 @@ export const jobs = {
 };
 
 export const unitFiles = {
-  rootExposes:
-    'packages/cli/plugin-module-federation/src/cli/rootExposes.test.ts',
-  routeScope: 'packages/runtime/plugin-runtime/tests/router/routeScope.test.ts',
+  rootExposes: 'tests/integration/module-federation/unit/rootExposes.test.ts',
+  routeScope: 'tests/integration/module-federation/unit/routeScope.test.ts',
 };
 
 export function discoverFiles(directory = path.join(labRoot, 'tests')) {

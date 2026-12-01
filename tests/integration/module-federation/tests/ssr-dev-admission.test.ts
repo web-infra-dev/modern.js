@@ -1,20 +1,11 @@
 import { afterEach, expect, it, rs } from '@rstest/core';
 import { createDevManifestPublication } from '../../../../packages/cli/plugin-module-federation/src/cli/devManifest';
-import { startDevRemoteUpdates } from '../../../../packages/cli/plugin-module-federation/src/server/devRemoteUpdates';
-import updatePlugin from '../../../../packages/cli/plugin-module-federation/src/server/updatePlugin';
+import {
+  DevRemoteUnavailableError,
+  startDevRemoteUpdates,
+} from '../../../../packages/cli/plugin-module-federation/src/server/devRemoteUpdates';
 import { createRemoteManifestReader } from '../../../../packages/cli/plugin-module-federation/src/server/remoteUpdate';
 import { DEV_MANIFEST_WAIT_HEADER } from '../../../../packages/cli/plugin-module-federation/src/ssr-runtime/devManifestWait';
-
-const transport = rs.hoisted(() => ({ options: undefined as any }));
-rs.mock(
-  '../../../../packages/cli/plugin-module-federation/src/server/ssrUpdate',
-  () => ({
-    createSSRUpdateServerPlugin: (options: unknown) => {
-      transport.options = options;
-      return { name: 'test-ssr-owner', setup() {} };
-    },
-  }),
-);
 
 const remote = (name = 'weather') => ({
   name,
@@ -191,9 +182,6 @@ it('rechecks the latest manifest when another hint arrives during an update', as
 });
 
 it('maps unavailable manifests to 503 without reloading or revalidating the browser', async () => {
-  const { createSSRUpdateOwner, releaseSSRUpdateOwner } =
-    await import('../../../../packages/cli/plugin-module-federation/src/server/ssrUpdateOwner');
-  const owner = createSSRUpdateOwner('admission-test');
   const dev = { reload: rs.fn(), send: rs.fn() };
   let unavailable = true;
   rs.spyOn(globalThis, 'fetch').mockImplementation(async () =>
@@ -201,27 +189,18 @@ it('maps unavailable manifests to 503 without reloading or revalidating the brow
       ? new Response('not ready', { status: 503 })
       : Response.json(manifest()),
   );
-  updatePlugin({ name: 'host', remotes: [remote()] });
-  const manager = {
-    shouldUpdateRemote: rs.fn(async () => true),
-    updateRemotes: rs.fn(async () => ({ changed: true })),
-  };
-  const cleanup = transport.options.onReady(manager, {
-    dev,
-    ssrUpdateOwnerId: owner.id,
-  });
+  const f = fixture();
   try {
-    const failed = await transport.options.beforeRequest(request());
-    expect(failed.status).toBe(503);
-    expect(failed.headers.get('cache-control')).toBe('no-store');
+    await expect(f.watcher.check(request())).rejects.toBeInstanceOf(
+      DevRemoteUnavailableError,
+    );
     unavailable = false;
-    expect(await transport.options.beforeRequest(request())).toBeUndefined();
-    expect(manager.updateRemotes).toHaveBeenCalledTimes(1);
+    expect(await f.watcher.check(request())).toBeUndefined();
+    expect(f.updateRemotes).toHaveBeenCalledTimes(1);
     expect(dev.reload).not.toHaveBeenCalled();
     expect(dev.send).not.toHaveBeenCalled();
   } finally {
-    await cleanup();
-    releaseSSRUpdateOwner(owner);
+    await f.watcher.close();
   }
 });
 

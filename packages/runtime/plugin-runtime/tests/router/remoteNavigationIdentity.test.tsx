@@ -7,7 +7,7 @@ import {
   type BridgeNavigation,
   type CreateReactRemoteOptions,
 } from '@module-federation/bridge-react/base';
-import { ReactRemote } from '../../src/mf/remote';
+import { ReactRemote } from '../../src/mf';
 
 it.each([false, true])(
   'preserves props and adapter updates but replaces the provider when basename changes (Modern Router: %s)',
