@@ -295,8 +295,10 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     scope?.hydrationData ||
     (process.env.MODERN_ENABLE_RSC ? rscPayload : undefined);
 
+  const shareScopeRouter = Boolean(scope && (!normalizedMemory || scope.memory));
+
   const createRouter = () => {
-    if (scope?.router)
+    if (shareScopeRouter && scope?.router)
       return { router: scope.router, routes: scope.routes || [], memoryState };
     if (hydrationData?.errors) {
       hydrationData = {
@@ -387,7 +389,7 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
               window: scope?.getWindow?.(),
               patchRoutesOnNavigation: scope?.patchRoutesOnNavigation,
             });
-    if (scope) {
+    if (shareScopeRouter && scope) {
       scope.router = router;
       scope.routes = modifiedRoutes;
     }

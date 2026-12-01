@@ -63,7 +63,7 @@ export const routerPlugin = (
           memory,
           routesConfig,
           createRoutes,
-        } = merge(pluginConfig.router || {}, userConfig) as RouterConfig;
+        } = merge(pluginConfig.router || {}, userConfig);
         const application = context.application!;
         const selected = application.definition.selected;
         const finalRouteConfig = {

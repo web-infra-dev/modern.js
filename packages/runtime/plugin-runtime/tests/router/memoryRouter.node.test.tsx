@@ -7,7 +7,7 @@ import {
   getInitialContext,
   setGlobalContext,
 } from '../../src/core/context';
-import { registerPlugin } from '../../src/core/plugin';
+import { createRuntime } from '../../src/core/plugin';
 import { useMemoryRoute } from '../../src/router';
 import { type RouterConfig, routerPlugin } from '../../src/router/internal';
 
@@ -48,10 +48,16 @@ describe('Modern.js memory router SSR (Node)', () => {
     };
 
     setGlobalContext({ routes: serverRoutes });
-    const serverRuntime = registerPlugin([routerPlugin(routerConfig)], {
-      router: routerConfig,
-    });
     const serverContext = getInitialContext(false);
+    serverContext.application = {
+      definition: { routes: serverRoutes, selected: false } as any,
+      output: 'document',
+    } as any;
+    const serverRuntime = createRuntime(
+      [routerPlugin(routerConfig)],
+      { router: routerConfig },
+      serverContext,
+    );
     serverContext.ssrContext = {
       mode: 'string',
       baseUrl: '/',
@@ -59,7 +65,6 @@ describe('Modern.js memory router SSR (Node)', () => {
         raw: new Request('http://localhost/host-page'),
       },
     } as any;
-    serverRuntime.pluginAPI.updateRuntimeContext(serverContext);
     await storage.run(
       { headers: new Headers(), activeDeferreds: new Map() } as any,
       () => serverRuntime.hooks.onBeforeRender.call(serverContext),
@@ -111,10 +116,16 @@ describe('Modern.js memory router SSR (Node)', () => {
     };
 
     setGlobalContext({ routes });
-    const serverRuntime = registerPlugin([routerPlugin(routerConfig)], {
-      router: routerConfig,
-    });
     const serverContext = getInitialContext(false);
+    serverContext.application = {
+      definition: { routes, selected: false } as any,
+      output: 'document',
+    } as any;
+    const serverRuntime = createRuntime(
+      [routerPlugin(routerConfig)],
+      { router: routerConfig },
+      serverContext,
+    );
     serverContext.ssrContext = {
       mode: 'string',
       baseUrl: '/',
@@ -122,7 +133,6 @@ describe('Modern.js memory router SSR (Node)', () => {
         raw: new Request('http://localhost/host-page'),
       },
     } as any;
-    serverRuntime.pluginAPI.updateRuntimeContext(serverContext);
     await serverRuntime.hooks.onBeforeRender.call(serverContext);
     const ServerRoot = serverRuntime.hooks.wrapRoot.call(undefined as any);
     const html = renderToString(
