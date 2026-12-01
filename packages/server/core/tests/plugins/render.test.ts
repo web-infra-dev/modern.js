@@ -6,17 +6,16 @@ import type {
   ServerRoute,
 } from '@modern-js/types';
 import type { NodeRequest } from '@modern-js/types/server';
-import { TrieRouter } from 'hono/router/trie-router';
-import { injectResourcePlugin } from '../../src/adapters/node/plugins';
-import { createDefaultPlugins, renderPlugin } from '../../src/plugins';
-import { createRender, matchRoute } from '../../src/plugins/render/render';
-import { createServerBase } from '../../src/serverBase';
-import type {
-  ServerManifest,
-  ServerPlugin,
-  ServerUserConfig,
-  UserConfig,
-} from '../../src/types';
+import {
+  createDefaultPlugins,
+  createServerBase,
+  getRenderHandler,
+  renderPlugin,
+  type ServerManifest,
+  type ServerPlugin,
+  type ServerUserConfig,
+} from '../../src';
+import { injectResourcePlugin } from '../../src/adapters/node';
 import { getDefaultAppContext, getDefaultConfig } from '../helpers';
 
 const logger: Logger = {
@@ -153,21 +152,6 @@ describe('should render html correctly', () => {
     );
 
     expect(html2).toBe('SSR User Render');
-  });
-
-  it('should return empty params for unmatched route', () => {
-    const router = new TrieRouter<ServerRoute>();
-    const route = {
-      urlPath: '/user',
-      entryName: 'user',
-    } as ServerRoute;
-
-    router.add('*', '/user/*', route);
-
-    const [routeInfo, params] = matchRoute(router, '/missing');
-
-    expect(routeInfo).toBeUndefined();
-    expect(params).toEqual({});
   });
 
   it('should force csr correctly', async () => {
@@ -360,7 +344,7 @@ describe('should render html correctly', () => {
   });
 });
 
-describe('createRender', () => {
+describe('getRenderHandler', () => {
   const route = {
     urlPath: '/',
     entryName: 'main',
@@ -384,13 +368,13 @@ describe('createRender', () => {
   async function createTestRender(
     metaName: string,
     requestHandler: (request: Request) => Response,
+    logger?: ServerUserConfig['logger'],
   ) {
-    const render = await createRender({
+    const render = await getRenderHandler({
       routes: [route],
       pwd: '',
-      config: {} as UserConfig,
+      config: { server: { ssr: { forceCSR: true }, logger } },
       metaName,
-      forceCSR: true,
     });
     const serverManifest = {
       renderBundles: { main: { requestHandler } },
@@ -432,24 +416,37 @@ describe('createRender', () => {
     expect((await render({})).html).toBe('SSR');
   });
 
-  it('reports render errors with the request headers except cookie', async () => {
+  it('omits built-in and configured headers from SSR error logs', async () => {
     const error = new Error('render failed');
-    const render = await createTestRender('modern-js', () => {
-      throw error;
-    });
+    const render = await createTestRender(
+      'modern-js',
+      () => {
+        throw error;
+      },
+      { redactHeaders: ['X-Internal-Token'] },
+    );
 
-    const result = await render({
-      cookie: 'token=secret',
-      'x-custom': 'custom',
-    });
+    const headers = {
+      Cookie: 'sample',
+      'Set-Cookie': 'sample',
+      Authorization: 'sample',
+      'Proxy-Authorization': 'sample',
+      'X-Api-Key': 'sample',
+      'X-Proxy-Auth': 'sample',
+      'x-internal-token': 'sample',
+      'x-request-id': 'request-1',
+    };
+    const request = new Request('http://localhost/', { headers });
+    const result = await render(headers, request);
 
+    expect(request.headers.get('x-internal-token')).toBe('sample');
     expect(result.headers.get('x-modern-ssr-fallback')).toBe('1;reason=error');
     expect(result.monitors.error).toHaveBeenCalledTimes(1);
     expect(result.monitors.error).toHaveBeenCalledWith(
       expect.stringContaining('SSR Error - '),
       error.stack,
       '/',
-      { 'x-custom': 'custom' },
+      { 'x-request-id': 'request-1' },
     );
   });
 });

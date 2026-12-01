@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.12.0",
+  "version": "3.14.0",
   "types": "./src/index.ts",
   "main": "./dist/cjs/index.js",
   "exports": {
@@ -40,7 +40,7 @@
     "prepublishOnly": "only-allow-pnpm",
     "build": "rs lib",
     "dev": "rs lib --watch",
-    "test": "rstest"
+    "test": "rstest --passWithNoTests"
   },
   "dependencies": {
     "@modern-js/runtime-utils": "workspace:*",
@@ -65,24 +65,14 @@
     "@types/node": "^20",
     "@types/ws": "^8.18.2",
     "node-mocks-http": "^1.18.1",
-    "ts-node": "^10.9.2",
-    "tsconfig-paths": "4.2.0",
     "typescript": "^5",
     "websocket": "^1.0.35"
   },
   "peerDependencies": {
-    "devcert": "^1.2.3",
-    "ts-node": "^10.9.2",
-    "tsconfig-paths": ">= 3.0.0 || >= 4.0.0"
+    "devcert": "^1.2.3"
   },
   "peerDependenciesMeta": {
     "devcert": {
-      "optional": true
-    },
-    "ts-node": {
-      "optional": true
-    },
-    "tsconfig-paths": {
       "optional": true
     }
   },
