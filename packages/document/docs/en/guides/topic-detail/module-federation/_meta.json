@@ -5,6 +5,7 @@
   "ssr",
   "bridge-ssr",
   "service-app",
+  "discovery",
   "deploy",
   "i18n"
 ]

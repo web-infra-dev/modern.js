@@ -527,6 +527,7 @@
   }
   .lab-sidebar nav {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
   }
   .lab-sidebar nav a {

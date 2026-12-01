@@ -102,3 +102,10 @@ You can preview this build by node .output/index
 ```
 
 此时，开发者只需要运行 `node .output/index` 即可在本地预览部署后的效果。无论是 CSR 应用或是 SSR 应用，所有的 Module Federation 产物都能够被正确的访问。
+
+## 动态路由与部署平台接入
+
+如果你希望在运行时通过部署平台动态管理远程应用路由、支持零改动多层嵌套与全量/分层按需下发，而无需在 `module-federation.config.ts` 中写死远程地址并重建宿主，可以参考：
+
+- [动态应用发现与多层路由](/guides/topic-detail/module-federation/discovery)：在 Modern.js 中开启 `moduleFederation.discovery`；
+- [Module Federation Deployment SDK 指南](https://module-federation.io/zh/guide/deployment/deployment-sdk.html)：使用 `@module-federation/sdk` 搭建配套的云端部署发现服务。

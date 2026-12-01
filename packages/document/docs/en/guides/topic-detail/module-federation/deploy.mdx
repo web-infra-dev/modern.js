@@ -102,3 +102,10 @@ You can preview this build by node .output/index
 ```
 
 At this point, the developer only needs to run `node .output/index` to preview the effect locally. Whether it is a CSR or an SSR application, all Module Federation files can be accessed correctly.
+
+## Dynamic Routing & Deployment Platform Integration
+
+If you want to manage remote application routes dynamically from a deployment platform — with zero-edit multi-layer nesting and Full/Layered delivery instead of hardcoding remote URLs in `module-federation.config.ts` — see:
+
+- [Dynamic Application Discovery & Multi-Layer Routing](/guides/topic-detail/module-federation/discovery): Enable `moduleFederation.discovery` in Modern.js;
+- [Module Federation Deployment SDK Guide](https://module-federation.io/guide/deployment/deployment-sdk.html): Build a dynamic deployment discovery service with `@module-federation/sdk`.
