@@ -1,0 +1,62 @@
+# Parallel Build Plugin
+
+By default, an SSR application builds its `client` and `server` environments with two Rspack compilers inside one Node.js process. The two compilers share a single main thread and a single V8 heap, so JavaScript loaders, plugin hooks and garbage collection of one compiler stall the other.
+
+`@modern-js/plugin-parallel-build` builds the client in the main process and the server in a child process, then moves the server bundles into `dist/bundles` once both finish. The emitted files are identical to a single-process build.
+
+## Usage
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+import { parallelBuildPlugin } from '@modern-js/plugin-parallel-build';
+
+export default defineConfig({
+  plugins: [appTools(), parallelBuildPlugin({ mode: 'auto' })],
+});
+```
+
+The `MODERN_BUILD_PROCESS_MODE` environment variable overrides the `mode` option, which is convenient in CI:
+
+```bash
+MODERN_BUILD_PROCESS_MODE=multi modern build
+```
+
+## When the build stays in one process
+
+The plugin falls back to the regular single-process build, with the same output, in any of these cases:
+
+| Condition | Note |
+| --- | --- |
+| The command is not `build` or `deploy` | `dev` is never split |
+| `--watch`, `--analyze` or `--skip-build` is passed | |
+| `RSDOCTOR=true` | Rsdoctor would otherwise start twice |
+| There is no server environment | CSR applications |
+| There are environments other than client and server | worker SSR and similar setups |
+| SSG or RSC is enabled | |
+| `mode` is `auto` and the available memory is below `minMemoryGiB` | Available memory is the smaller of the host total and the cgroup limit |
+
+## Options
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `mode` | `'single' \| 'multi' \| 'auto'` | `'auto'` | `single` never splits, `multi` always splits, `auto` splits when memory allows |
+| `minMemoryGiB` | `number` | `28` | Minimum available memory for `auto` mode |
+| `childMaxOldSpaceMB` | `number` | `16384` | `--max-old-space-size` of the server build process |
+| `clientThreadShare` | `number` | `0.65` | Share of the Rspack thread pool kept by the client build; the rest goes to the server build |
+| `maxEffectiveCores` | `number` | `24` | Upper bound of cores considered when splitting the thread pool |
+| `childExcludePlugins` | `string[]` | `[]` | Constructor names of Rspack plugins to drop from the server build process |
+| `cliPath` | `string` | `process.argv[1]` | CLI entry used to start the server build process |
+
+## Plugins that must run once per build
+
+The server build process evaluates `modern.config.ts` again and runs every registered plugin again. Bundle analyzers and reporters that must run once per build can be dropped from the child with `childExcludePlugins`, or guarded in the configuration:
+
+```ts title="modern.config.ts"
+import { isServerChildProcess } from '@modern-js/plugin-parallel-build';
+
+const reporter = isServerChildProcess() ? {} : reporterConfig;
+```
+
+The child process also carries `MODERN_BUILD_PROCESS_ROLE=server` in its environment.
+
+Values computed while evaluating the configuration, such as `Date.now()` or a random build id, differ between the two processes. Pass such values in from the outside when the client and server must agree on them.
