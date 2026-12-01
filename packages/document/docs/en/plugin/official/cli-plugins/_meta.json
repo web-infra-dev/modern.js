@@ -1,6 +1,1 @@
-[
-  "plugin-bff",
-  "plugin-ssg",
-  "plugin-parallel-build",
-  "plugin-styled-components"
-]
+["plugin-bff", "plugin-ssg", "plugin-styled-components"]

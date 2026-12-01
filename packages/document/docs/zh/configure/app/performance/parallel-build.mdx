@@ -1,0 +1,52 @@
+---
+title: parallelBuild
+---
+
+# performance.parallelBuild
+
+- **类型：** `boolean`
+- **默认值：** `false`
+- **状态：** 实验性
+
+是否在生产构建时把 SSR 应用的 server 环境放到 worker 进程中编译。
+
+默认情况下，`client` 与 `server` 两个环境由同一个 Node.js 进程里的两个 Rspack 编译器编译，共用一条主线程和一个 V8 堆，一个编译器的 JavaScript loader、插件钩子和垃圾回收会让另一个排队。开启后，主进程编译 client，worker 进程同时编译 server。规划（入口、路由、生成代码）以及编译之后的步骤（`server/` 与 `api/` 目录编译、SSG、deploy）仍然只在主进程执行一次，产物与普通构建完全一致。
+
+```ts title="modern.config.ts"
+export default defineConfig({
+  performance: {
+    parallelBuild: true,
+  },
+});
+```
+
+## 什么时候开启
+
+收益首先取决于主线程上的 JavaScript 工作量，其次是模块数量。以下为生成的 SSR 应用上的实测（模块数为每个编译器的数量，多轮取中位数，64 核机器）：
+
+| 应用                               | 模块数 | 普通构建 | 并行构建 | 耗时 | 峰值内存 |
+| ---------------------------------- | ------ | -------- | -------- | ---- | -------- |
+| 默认工具链                         | 2.6k   | 10.1 s   | 10.0 s   | 持平 | -5%      |
+| 默认工具链                         | 10k    | 31.5 s   | 30.5 s   | -3%  | -20%     |
+| 默认工具链                         | 20k    | 62.5 s   | 56.6 s   | -9%  | -19%     |
+| 每个模块经过一个 JavaScript loader | 5k     | 33.5 s   | 25.7 s   | -23% | -10%     |
+| 每个模块经过一个 JavaScript loader | 10k    | 62.0 s   | 45.2 s   | -27% | -17%     |
+| 每个模块经过一个 JavaScript loader | 20k    | 120.1 s  | 86.2 s   | -28% | -6%      |
+
+- 生产构建超过约 30 秒，并且项目使用了 JavaScript 编写的 loader 或 Rspack 插件（Babel、自定义插桩、代码生成）时，建议开启。
+- 只使用默认工具链时，每个编译器约 10k 模块以上才有收益，且主要体现在内存。
+- 约 5k 模块以下没有收益，保持关闭。
+
+上述数据可以用 Modern.js 仓库的 `scripts/parallel-build-benchmark` 复现。
+
+## 生效范围
+
+仅在同时拥有 client 与 server 环境的应用执行 `build` 和 `deploy` 时生效。`dev`、`--watch`、`--analyze`、开启 Rsdoctor 时使用普通的单进程构建；RSC 应用不支持。
+
+## 插件作者须知
+
+构建配置中的函数无法传给另一个进程，所以 worker 进程会重新加载配置并初始化插件。在 worker 中：
+
+- `config`、`modifyResolvedConfig`、`onPrepare` 以及修改构建配置的钩子会执行；`onBeforeBuild`、`onAfterBuild` 和 deploy 相关钩子不会执行。
+- 保存在插件实例或闭包里的状态，每个进程各有一份。
+- 两次编译必须一致的配置（`source.define`、`source.globalVars`、输出路径、SSR 设置、入口）会与主进程比对，不一致时构建失败，例如取值依赖 `Date.now()`。
