@@ -163,15 +163,12 @@ describe('MF applications browser integration', () => {
       root.unmount();
       container.remove();
     });
-    await tick(60);
-
-    expect(container.textContent).toContain('Home:true');
+    await expect.poll(() => container.textContent).toContain('Home:true');
     expect(loaderHadApplications).toBe(true);
     expect(load).toHaveBeenCalledTimes(1);
 
     await nav('/shop/welcome');
-    await tick(80);
-    expect(container.textContent).toContain('Shop:cn:true');
+    await expect.poll(() => container.textContent).toContain('Shop:cn:true');
     expect(load).toHaveBeenCalledTimes(2);
   });
 

@@ -601,6 +601,7 @@ it.each(['fragment', 'lazy fragment', 'in-flight Host navigation'])(
       await pending;
       if (scenario === 'lazy fragment') {
         expect(button.textContent).toBe('server:42:/detail/42?tab=stock:0');
+        await expect.poll(() => typeof releasePage).toBe('function');
         releasePage();
       }
       const destination =
