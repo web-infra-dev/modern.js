@@ -988,6 +988,31 @@ importers:
         specifier: ^5
         version: 5.9.3
 
+  packages/cli/plugin-parallel-build:
+    dependencies:
+      '@modern-js/utils':
+        specifier: workspace:*
+        version: link:../../toolkit/utils
+      '@swc/helpers':
+        specifier: ^0.5.17
+        version: 0.5.24
+    devDependencies:
+      '@modern-js/app-tools':
+        specifier: workspace:*
+        version: link:../../solutions/app-tools
+      '@modern-js/rslib':
+        specifier: workspace:*
+        version: link:../../../scripts/rslib
+      '@scripts/rstest-config':
+        specifier: workspace:*
+        version: link:../../../scripts/rstest-config
+      '@types/node':
+        specifier: ^20
+        version: 20.19.43
+      typescript:
+        specifier: ^5
+        version: 5.9.3
+
   packages/cli/plugin-ssg:
     dependencies:
       '@modern-js/prod-server':
