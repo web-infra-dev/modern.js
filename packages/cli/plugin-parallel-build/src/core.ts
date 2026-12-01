@@ -170,6 +170,8 @@ export const canRunParallelBuild = (
     return { enabled: false, reason: 'unsupported-environments' };
   }
   if (input.ssg) {
+    // The server build process runs the whole CLI lifecycle, so SSG would
+    // prerender a second time there, with the client output missing.
     return { enabled: false, reason: 'ssg' };
   }
   if (input.rsc) {
@@ -179,6 +181,21 @@ export const canRunParallelBuild = (
     return { enabled: false, reason: 'insufficient-memory' };
   }
   return { enabled: true };
+};
+
+/**
+ * SSG is on when `output.ssgByEntries` enables any entry, or, without
+ * per-entry settings, when `output.ssg` is set (the framework's own rule).
+ */
+export const isSSGEnabled = (output?: {
+  ssg?: unknown;
+  ssgByEntries?: Record<string, unknown>;
+}): boolean => {
+  const byEntries = output?.ssgByEntries;
+  if (byEntries && Object.keys(byEntries).length > 0) {
+    return Object.values(byEntries).some(Boolean);
+  }
+  return Boolean(output?.ssg);
 };
 
 export interface EnvironmentLike {

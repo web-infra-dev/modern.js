@@ -1,5 +1,10 @@
 import { describe, expect, it } from '@rstest/core';
-import { ROLE_ENV, canRunParallelBuild, isServerChildProcess } from '../src';
+import {
+  ROLE_ENV,
+  canRunParallelBuild,
+  isSSGEnabled,
+  isServerChildProcess,
+} from '../src';
 
 const GIB = 1024 ** 3;
 
@@ -111,5 +116,20 @@ describe('canRunParallelBuild', () => {
     expect(canRunParallelBuild({ ...lowMemory, mode: 'multi' })).toEqual({
       enabled: true,
     });
+  });
+});
+
+describe('isSSGEnabled', () => {
+  it('follows the per-entry settings first, then the global switch', () => {
+    expect(isSSGEnabled(undefined)).toBe(false);
+    expect(isSSGEnabled({ ssg: true })).toBe(true);
+    expect(isSSGEnabled({ ssg: { routes: ['/'] } })).toBe(true);
+    expect(isSSGEnabled({ ssg: false, ssgByEntries: { index: true } })).toBe(
+      true,
+    );
+    expect(isSSGEnabled({ ssg: true, ssgByEntries: { index: false } })).toBe(
+      false,
+    );
+    expect(isSSGEnabled({ ssg: false, ssgByEntries: {} })).toBe(false);
   });
 });
