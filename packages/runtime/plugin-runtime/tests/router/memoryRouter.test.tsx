@@ -12,7 +12,10 @@ import {
   getInitialContext,
   setGlobalContext,
 } from '../../src/core/context';
-import { registerPlugin } from '../../src/core/plugin';
+import {
+  createRuntime,
+  registerRuntimeDefinition,
+} from '../../src/core/plugin';
 import { createRoot } from '../../src/core/react';
 import {
   MemoryRouteProvider,
@@ -40,11 +43,22 @@ function createBrowserApp(
   routerConfig: Partial<RouterConfig> = {},
 ) {
   setGlobalContext({ routes });
-  const runtime = registerPlugin([routerPlugin(routerConfig)], {
-    router: routerConfig,
+  registerRuntimeDefinition({
+    plugins: [routerPlugin(routerConfig)],
+    config: { router: routerConfig },
   });
   const context = getInitialContext(true);
-  runtime.pluginAPI.updateRuntimeContext(context);
+  context.application = {
+    definition: { routes, selected: false } as any,
+    output: 'document',
+    hydrationData: window._ROUTER_DATA,
+  } as any;
+  const runtime = createRuntime(
+    [routerPlugin(routerConfig)],
+    { router: routerConfig },
+    context,
+  );
+  context.application!.Root = runtime.hooks.wrapRoot.call(undefined as any);
   const Root = createRoot();
   return { Root, context, runtime };
 }
