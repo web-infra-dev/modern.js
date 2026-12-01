@@ -1,6 +1,5 @@
 import { type ChildProcess, fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import os from 'node:os';
 import path from 'node:path';
 import { getArgv, getCommand, isUseRsc, logger } from '@modern-js/utils';
 import type { AppNormalizedConfig } from '../../types';
@@ -9,10 +8,6 @@ import type { RunOptions } from '../../run';
 
 const LOG_PREFIX = '[parallel-build]';
 const WORKER_LOG_PREFIX = '[server]';
-// Both compilers default to one Rayon thread per core; sharing the cores
-// keeps the two processes from oversubscribing the machine.
-const MAX_SHARED_CORES = 24;
-const MAIN_THREAD_SHARE = 0.65;
 
 /** The app context fields produced by planning that the compile needs. */
 const SNAPSHOT_KEYS = [
@@ -44,7 +39,6 @@ export type WorkerResult = { ok: true } | { ok: false; message: string };
 
 interface ParallelBuildPlan {
   workerEnvironments: string[];
-  workerThreads?: string;
 }
 
 let runOptions: RunOptions | undefined;
@@ -148,17 +142,7 @@ export const planParallelBuild = (
     return [];
   }
 
-  const cores = Math.max(
-    2,
-    Math.min(os.availableParallelism(), MAX_SHARED_CORES),
-  );
-  const mainThreads = Math.max(1, Math.round(cores * MAIN_THREAD_SHARE));
-  let workerThreads: string | undefined;
-  if (!process.env.RAYON_NUM_THREADS) {
-    process.env.RAYON_NUM_THREADS = String(mainThreads);
-    workerThreads = String(Math.max(1, cores - mainThreads));
-  }
-  plan = { workerEnvironments: ['server'], workerThreads };
+  plan = { workerEnvironments: ['server'] };
   return plan.workerEnvironments;
 };
 
@@ -210,10 +194,6 @@ export const startParallelBuild = (
   const ext = process.env.MODERN_LIB_FORMAT === 'esm' ? 'mjs' : 'js';
   const child: ChildProcess = fork(path.join(__dirname, `worker.${ext}`), [], {
     cwd: appContext.appDirectory,
-    env: {
-      ...process.env,
-      ...(plan.workerThreads ? { RAYON_NUM_THREADS: plan.workerThreads } : {}),
-    },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     serialization: 'advanced',
   });

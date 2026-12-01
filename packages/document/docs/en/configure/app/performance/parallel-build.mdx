@@ -68,4 +68,5 @@ The worker process loads the configuration and sets up plugins again, because fu
 
 - `config`, `modifyResolvedConfig`, `onPrepare` and the hooks that modify the build configuration run; `onBeforeBuild`, `onAfterBuild` and the deploy hooks do not.
 - State kept in a plugin instance or closure exists once per process.
+- The `stats` passed to `onAfterBuild` in the main process covers the `client` environment only. Errors and warnings of the `server` compile are printed by the worker, and a failure there fails the build.
 - The parts of the configuration that both builds must agree on (`source.define`, `source.globalVars`, output paths, SSR settings, entries) are compared with the main process; the build fails if they differ, for example when a value depends on `Date.now()`.

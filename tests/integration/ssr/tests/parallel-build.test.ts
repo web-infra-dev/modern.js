@@ -42,12 +42,16 @@ describe('performance.parallelBuild', () => {
     await cleanup?.();
   });
 
+  const run = (parallel: boolean, scenario = '') =>
+    modernBuild(appDir, ['-c', 'modern.parallel-build.config.ts'], {
+      env: {
+        TEST_PARALLEL_BUILD: String(parallel),
+        TEST_PARALLEL_BUILD_CASE: scenario,
+      },
+    });
+
   const build = async (parallel: boolean) => {
-    const result = await modernBuild(
-      appDir,
-      ['-c', 'modern.parallel-build.config.ts'],
-      { env: { TEST_PARALLEL_BUILD: String(parallel) } },
-    );
+    const result = await run(parallel);
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
     const digests = await digestDirectory(path.join(appDir, 'dist'));
     // The resolved config dump records the option itself.
@@ -67,5 +71,21 @@ describe('performance.parallelBuild', () => {
     expect(parallel.digests).toEqual(single.digests);
     // The server directory is compiled once, by the main process only.
     expect(parallel.output.match(/Compiling server code/g)).toHaveLength(1);
+  });
+
+  test('fails the build when the server environment fails in the worker', async () => {
+    const result = await run(true, 'server-error');
+    const output = `${result.stdout}\n${result.stderr}`;
+    expect(result.code).not.toBe(0);
+    expect(output).toContain('server environment config error');
+    expect(output).toContain('The server environment failed to compile');
+  });
+
+  test('fails the build when the two processes evaluate the config differently', async () => {
+    const result = await run(true, 'unstable-config');
+    const output = `${result.stdout}\n${result.stderr}`;
+    expect(result.code).not.toBe(0);
+    expect(output).toContain('evaluated differently');
+    expect(output).toContain('source.globalVars');
   });
 });

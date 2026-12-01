@@ -88,7 +88,9 @@ const build = (appDir, mode) =>
           ...process.env,
           BENCH_PARALLEL_BUILD: mode === 'multi' ? 'true' : 'false',
           NODE_ENV: 'production',
-          RAYON_NUM_THREADS: '',
+          // Empty lets the framework split the thread pool; set BENCH_RAYON_THREADS
+          // to give both processes a fixed pool instead.
+          RAYON_NUM_THREADS: process.env.BENCH_RAYON_THREADS ?? '',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
