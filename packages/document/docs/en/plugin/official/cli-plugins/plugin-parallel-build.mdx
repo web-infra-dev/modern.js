@@ -25,27 +25,27 @@ MODERN_BUILD_PROCESS_MODE=multi modern build
 
 The plugin falls back to the regular single-process build, with the same output, in any of these cases:
 
-| Condition | Note |
-| --- | --- |
-| The command is not `build` or `deploy` | `dev` is never split |
-| `--watch`, `--analyze` or `--skip-build` is passed | |
-| `RSDOCTOR=true` | Rsdoctor would otherwise start twice |
-| There is no server environment | CSR applications |
-| There are environments other than client and server | worker SSR and similar setups |
-| SSG or RSC is enabled | |
+| Condition                                                         | Note                                                                   |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| The command is not `build` or `deploy`                            | `dev` is never split                                                   |
+| `--watch`, `--analyze` or `--skip-build` is passed                |                                                                        |
+| `RSDOCTOR=true`                                                   | Rsdoctor would otherwise start twice                                   |
+| There is no server environment                                    | CSR applications                                                       |
+| There are environments other than client and server               | worker SSR and similar setups                                          |
+| SSG or RSC is enabled                                             |                                                                        |
 | `mode` is `auto` and the available memory is below `minMemoryGiB` | Available memory is the smaller of the host total and the cgroup limit |
 
 ## Options
 
-| Option | Type | Default | Description |
-| --- | --- | --- | --- |
-| `mode` | `'single' \| 'multi' \| 'auto'` | `'auto'` | `single` never splits, `multi` always splits, `auto` splits when memory allows |
-| `minMemoryGiB` | `number` | `28` | Minimum available memory for `auto` mode |
-| `childMaxOldSpaceMB` | `number` | `16384` | `--max-old-space-size` of the server build process |
-| `clientThreadShare` | `number` | `0.65` | Share of the Rspack thread pool kept by the client build; the rest goes to the server build |
-| `maxEffectiveCores` | `number` | `24` | Upper bound of cores considered when splitting the thread pool |
-| `childExcludePlugins` | `string[]` | `[]` | Constructor names of Rspack plugins to drop from the server build process |
-| `cliPath` | `string` | `process.argv[1]` | CLI entry used to start the server build process |
+| Option                | Type                            | Default           | Description                                                                                 |
+| --------------------- | ------------------------------- | ----------------- | ------------------------------------------------------------------------------------------- |
+| `mode`                | `'single' \| 'multi' \| 'auto'` | `'auto'`          | `single` never splits, `multi` always splits, `auto` splits when memory allows              |
+| `minMemoryGiB`        | `number`                        | `28`              | Minimum available memory for `auto` mode                                                    |
+| `childMaxOldSpaceMB`  | `number`                        | `16384`           | `--max-old-space-size` of the server build process                                          |
+| `clientThreadShare`   | `number`                        | `0.65`            | Share of the Rspack thread pool kept by the client build; the rest goes to the server build |
+| `maxEffectiveCores`   | `number`                        | `24`              | Upper bound of cores considered when splitting the thread pool                              |
+| `childExcludePlugins` | `string[]`                      | `[]`              | Constructor names of Rspack plugins to drop from the server build process                   |
+| `cliPath`             | `string`                        | `process.argv[1]` | CLI entry used to start the server build process                                            |
 
 ## Plugins that must run once per build
 
