@@ -106,6 +106,50 @@ describe('public SSR cache', () => {
     }
     expect(counter).toBe(3);
   });
+
+  it.each([
+    ['shares a render with concurrent requests', '', ['miss', 'hit', 'hit']],
+    [
+      'never shares HTML that is not cached',
+      '<meta name="no-ssr-cache">',
+      ['miss', 'miss', 'miss'],
+    ],
+  ])('%s', async (_, meta, cacheStatus) => {
+    let counter = 0;
+    let finish!: () => void;
+    const rendering = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    const { render } = await createCachedRender(
+      { strategy, container: new MyContainer() },
+      async () => {
+        const html = `${meta}Hello_${counter++}`;
+        await rendering;
+        return new Response(html);
+      },
+    );
+    const responses = Promise.all(
+      Array.from({ length: 3 }, () =>
+        render(new Request('http://localhost/d')),
+      ),
+    );
+    // Let every request reach the cache before the first render finishes.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    finish();
+    // Read no body before every request has its response: a shared render
+    // must not wait for its first client to read.
+    const results = await Promise.all(
+      (await responses).map(async response => [
+        response.headers.get('x-render-cache'),
+        await response.text(),
+      ]),
+    );
+    const htmls = meta
+      ? [0, 1, 2].map(i => `${meta}Hello_${i}`)
+      : Array(3).fill('Hello_0');
+    expect(results).toEqual(cacheStatus.map((status, i) => [status, htmls[i]]));
+    expect(counter).toBe(meta ? 3 : 1);
+  });
 });
 
 describe('public SSR cache strategy matching', () => {
