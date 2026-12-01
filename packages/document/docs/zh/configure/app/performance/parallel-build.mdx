@@ -68,4 +68,5 @@ export default defineConfig({
 
 - `config`、`modifyResolvedConfig`、`onPrepare` 以及修改构建配置的钩子会执行；`onBeforeBuild`、`onAfterBuild` 和 deploy 相关钩子不会执行。
 - 保存在插件实例或闭包里的状态，每个进程各有一份。
+- 主进程 `onAfterBuild` 收到的 `stats` 只包含 `client` 环境。`server` 编译的错误与警告由 worker 直接输出，worker 失败则整次构建失败。
 - 两次编译必须一致的配置（`source.define`、`source.globalVars`、输出路径、SSR 设置、入口）会与主进程比对，不一致时构建失败，例如取值依赖 `Date.now()`。
