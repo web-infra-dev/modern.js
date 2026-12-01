@@ -139,8 +139,10 @@ it.each([true, false])(
       await waitFor(() =>
         expect(first.container.textContent).toContain('Detail page'),
       );
-      expect(second.container.textContent).toContain(
-        memory ? 'List' : 'Detail page',
+      await waitFor(() =>
+        expect(second.container.textContent).toContain(
+          memory ? 'List' : 'Detail page',
+        ),
       );
       expect(second.container.textContent).toContain('Count 0');
       first.rerender(<Root label="Updated" />);
