@@ -44,10 +44,13 @@ jobs:
       - name: Log skip CI result
         run: echo "${{steps.skip-ci.outputs.RESULT}}"
 
-      - name: Setup Node.js ${{ matrix.node-version }}
+      # Dependencies, builds and browsers are set up on Node.js 22: on Node.js 26
+      # Puppeteer's browser installer stops partway through extracting Chrome
+      # and still exits with 0. The tests switch to the matrix version below.
+      - name: Setup Node.js 22.x
         uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 22.x
           cache: 'pnpm'
 
       - name: Nx Cache
@@ -72,9 +75,15 @@ jobs:
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
         run: cd ./tests/node_modules/puppeteer && npm run postinstall && cd ../..
 
+      - name: Setup Node.js ${{ matrix.node-version }}
+        if: ${{ steps.skip-ci.outputs.RESULT != 'true' && matrix.node-version != '22.x' }}
+        uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
+        with:
+          node-version: ${{ matrix.node-version }}
+
       - name: Test
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
-        run: pnpm run test:framework
+        run: node -v && pnpm run test:framework
 
       - name: Test - Adapter Rstest
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
