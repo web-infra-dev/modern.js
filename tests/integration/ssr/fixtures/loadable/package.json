@@ -1,6 +1,6 @@
 {
   "name": "ssr-base-loadable",
-  "version": "2.66.10",
+  "version": "0.0.0-canary-20261202175124",
   "private": true,
   "scripts": {
     "dev": "modern dev"
