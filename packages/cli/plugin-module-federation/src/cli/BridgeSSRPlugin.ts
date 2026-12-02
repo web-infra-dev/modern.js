@@ -55,15 +55,15 @@ const resolveBridgeModules = (appDirectory: string, metaName: string) => {
     packageDir,
     exports['./ssr']?.import,
   )!;
-  const baseServerModule = resolveExportTarget(
+  const baseEdgeModule = resolveExportTarget(
     packageDir,
-    exports['./base']?.node?.import,
+    exports['./base']?.workerd?.import ?? exports['./base']?.node?.import,
   );
-  const indexServerModule = resolveExportTarget(
+  const indexEdgeModule = resolveExportTarget(
     packageDir,
-    exports['.']?.node?.import,
+    exports['.']?.workerd?.import ?? exports['.']?.node?.import,
   );
-  return { contextModule, baseServerModule, indexServerModule };
+  return { contextModule, baseEdgeModule, indexEdgeModule };
 };
 
 /** Select producer and consumer server lifecycles inside Node and Edge (webworker) builds. */
@@ -82,11 +82,11 @@ export class BridgeSSRPlugin {
     const resolved = this.contextModule
       ? {
           contextModule: this.contextModule,
-          baseServerModule: undefined,
-          indexServerModule: undefined,
+          baseEdgeModule: undefined,
+          indexEdgeModule: undefined,
         }
       : resolveBridgeModules(compiler.context, this.metaName);
-    const { contextModule, baseServerModule, indexServerModule } = resolved;
+    const { contextModule, baseEdgeModule, indexEdgeModule } = resolved;
 
     compiler.hooks.normalModuleFactory.tap('ModernBridgeSSRPlugin', factory => {
       factory.hooks.beforeResolve.tap('ModernBridgeSSRPlugin', data => {
@@ -107,20 +107,28 @@ export class BridgeSSRPlugin {
         ) {
           // An expose's server/worker artifact uses the stream producer, even when its
           // source names the React-version browser entry. Web builds keep it.
-          data.request = '@module-federation/bridge-react/server';
+          data.request = isWorker
+            ? '@module-federation/bridge-react/server-edge'
+            : '@module-federation/bridge-react/server';
         } else if (
           isWorker &&
-          baseServerModule &&
+          data.request === '@module-federation/bridge-react/server'
+        ) {
+          // Edge / webworker builds select the WinterTC server producer entry (zero node:*).
+          data.request = '@module-federation/bridge-react/server-edge';
+        } else if (
+          isWorker &&
+          baseEdgeModule &&
           data.request === '@module-federation/bridge-react/base'
         ) {
-          // WebWorker export conditions omit "node"; explicitly select the DOM-free server consumer.
-          data.request = baseServerModule;
+          // Edge / webworker builds select the WinterTC DOM-free consumer entry.
+          data.request = baseEdgeModule;
         } else if (
           isWorker &&
-          indexServerModule &&
+          indexEdgeModule &&
           data.request === '@module-federation/bridge-react'
         ) {
-          data.request = indexServerModule;
+          data.request = indexEdgeModule;
         } else if (
           data.request === `@${this.metaName}/runtime/mf` ||
           data.request === '@modern-js/runtime/mf'

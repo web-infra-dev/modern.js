@@ -16,9 +16,9 @@ import {
   type BridgeServicePolicy,
   type BridgeServiceRequestContext,
   type BridgeServices,
-} from '@module-federation/bridge-react/service-node';
+} from '@module-federation/bridge-react/service-edge';
 import type { BridgeProviderInstance } from '@module-federation/bridge-react/ssr';
-import { normalizeBridgeSSR } from '@module-federation/bridge-react/ssr-server';
+import { normalizeBridgeSSR } from '@module-federation/bridge-react/ssr-edge';
 import type {
   MiddlewareHandler,
   ServerPlugin,

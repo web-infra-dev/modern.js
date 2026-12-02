@@ -1,7 +1,7 @@
 import React from 'react';
 import type { RuntimePlugin, RuntimePluginExtends } from '@modern-js/plugin';
 import { BridgeSSRContext } from '@module-federation/bridge-react/ssr';
-import { createBridgeSSRController } from '@module-federation/bridge-react/ssr-server';
+import { createBridgeSSRController } from '@module-federation/bridge-react/ssr-edge';
 
 /** Edge / webworker builds compose Web ReadableStreams without node:stream. */
 export const bridgeStreamPlugin = (): RuntimePlugin<
