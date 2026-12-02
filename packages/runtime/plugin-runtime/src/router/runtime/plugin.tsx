@@ -267,11 +267,23 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
       : baseUrl);
 
   const currentBrowserPath = `${location.pathname}${location.search}${location.hash}`;
-  const normalizedMemory = normalizeMemoryRouterConfig(
-    memoryInput,
-    currentBrowserPath,
-    defaultBasename,
-  );
+  const scopeMemory = scope?.memory
+    ? (scope.memoryRoute ??
+      normalizeMemoryRouterConfig(
+        { entryPath: scope.initialUrl, basename: scope.basename },
+        scope.initialUrl,
+        scope.basename || '/',
+      ))
+    : undefined;
+  const normalizedMemory =
+    scopeMemory ??
+    (scope?.output === 'fragment'
+      ? undefined
+      : normalizeMemoryRouterConfig(
+          memoryInput,
+          currentBrowserPath,
+          defaultBasename,
+        ));
   const _basename = normalizedMemory?.basename ?? defaultBasename;
   if (scope) scope.basename = _basename;
   const memoryState: MemoryRouteState = normalizedMemory
@@ -364,33 +376,27 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     if (topology) assertScopeTopology(modifiedRoutes, topology);
 
     if (scope) scope.hash = !supportHtml5History;
-    const router = scope?.memory
+    const router = normalizedMemory
       ? createMemoryRouter(modifiedRoutes, {
-          initialEntries: [scope.initialUrl],
+          basename: _basename,
+          initialEntries: normalizedMemory.initialEntries,
+          initialIndex: normalizedMemory.initialIndex,
           hydrationData,
           patchRoutesOnNavigation: scope?.patchRoutesOnNavigation,
         })
-      : normalizedMemory
-        ? createMemoryRouter(modifiedRoutes, {
+      : supportHtml5History
+        ? createBrowserRouter(modifiedRoutes, {
             basename: _basename,
-            initialEntries: normalizedMemory.initialEntries,
-            initialIndex: normalizedMemory.initialIndex,
             hydrationData,
+            window: scope?.getWindow?.(),
             patchRoutesOnNavigation: scope?.patchRoutesOnNavigation,
           })
-        : supportHtml5History
-          ? createBrowserRouter(modifiedRoutes, {
-              basename: _basename,
-              hydrationData,
-              window: scope?.getWindow?.(),
-              patchRoutesOnNavigation: scope?.patchRoutesOnNavigation,
-            })
-          : createHashRouter(modifiedRoutes, {
-              basename: _basename,
-              hydrationData,
-              window: scope?.getWindow?.(),
-              patchRoutesOnNavigation: scope?.patchRoutesOnNavigation,
-            });
+        : createHashRouter(modifiedRoutes, {
+            basename: _basename,
+            hydrationData,
+            window: scope?.getWindow?.(),
+            patchRoutesOnNavigation: scope?.patchRoutesOnNavigation,
+          });
     if (shareScopeRouter && scope) {
       scope.router = router;
       scope.routes = modifiedRoutes;
