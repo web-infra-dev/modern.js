@@ -63,11 +63,31 @@ export default defineConfig({
 
 该配置只影响 `build` 与 `deploy`。`dev`、`--watch`、`--analyze` 以及开启 Rsdoctor 的构建使用单进程。
 
-## 插件作者须知
+## 注意事项
 
-构建配置中的函数无法传给另一个进程，所以 worker 进程会重新加载配置并初始化插件。在 worker 中：
+构建配置中的函数无法传给另一个进程，所以 worker 进程会重新加载配置并初始化插件。项目中的自定义插件，以及写在生命周期钩子里的逻辑，按下表执行：
 
-- `config`、`modifyResolvedConfig`、`onPrepare` 以及修改构建配置的钩子会执行；`onBeforeBuild`、`onAfterBuild` 和 deploy 相关钩子不会执行。
-- 保存在插件实例或闭包里的状态，每个进程各有一份。
-- 主进程 `onBeforeBuild` 收到的 `bundlerConfigs` 和 `onAfterBuild` 收到的 `stats` 都只包含 `client` 环境。需要 `server` 环境构建配置的逻辑，应改为读取解析后的应用配置，或放到修改构建配置的钩子里。`server` 编译的错误与警告由 worker 直接输出，worker 失败则整次构建失败。
-- 两次编译必须一致的配置（`source.define`、`source.globalVars`、输出路径、SSR 设置、入口）会与主进程比对，不一致时构建失败，例如取值依赖 `Date.now()`。
+| 钩子                                                                                                                                                                                                                               | 主进程 | worker 进程                  |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ---------------------------- |
+| `config`、`modifyResolvedConfig`、`onPrepare`、修改构建配置的钩子（`modifyBundlerChain`、`modifyRsbuildConfig`、`modifyRspackConfig`）、`onBeforeCreateCompiler`、`onAfterCreateCompiler`，以及 `builderPlugins` 中的 Rsbuild 插件 | 执行   | 执行                         |
+| `modifyServerRoutes` 等计算入口与路由的钩子                                                                                                                                                                                        | 执行   | 不执行，直接使用主进程的结果 |
+| `onBeforeBuild`、`onAfterBuild`、deploy 相关钩子                                                                                                                                                                                   | 执行   | 不执行                       |
+
+只修改配置的逻辑不受影响。`server` 编译的错误与警告由 worker 直接输出，日志带 `[server]` 前缀；worker 失败则整次构建失败。
+
+### 确认项目可以开启
+
+1. 关闭该配置构建一次，保留 `dist` 目录。
+2. 开启该配置构建一次，对比两次的 `dist` 目录，重点是 `dist/bundles` 下的 `server` 产物，内容应一致。
+3. 查看开启后的构建日志：项目自己的上报、文件写入、汇总输出是否出现了两次，其中一次带 `[server]` 前缀。
+
+产物一致、没有重复执行的逻辑，即可开启。
+
+### 常见问题与修复
+
+| 问题                                                                                                                                         | 现象                                                                                             | 修复                                                                                                                |
+| -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| 在两个进程都会执行的钩子里做只应执行一次的事，例如上报、写文件、发起请求                                                                     | 该逻辑执行两次，不报错                                                                           | 把这段逻辑移到 `onBeforeBuild` 或 `onAfterBuild`                                                                    |
+| 在 `onBeforeBuild` 中读取 `server` 环境的 `bundlerConfigs`，或在 `onAfterBuild` 中读取 `server` 环境的 `stats`                               | 这两个参数只包含 `client` 环境，`server` 的部分为 `undefined`                                    | 改为通过 `api.getNormalizedConfig()` 读取解析后的应用配置，或把逻辑放到 `modifyRspackConfig` 等修改构建配置的钩子里 |
+| 用插件实例或闭包里的变量在 `client` 与 `server` 两次编译之间传递数据                                                                         | 每个进程各有一份状态，`server` 编译读不到主进程写入的值，不报错                                  | 让两次编译各自从配置或文件得到该数据；无法改造时保持关闭                                                            |
+| 两次编译必须一致的配置（`source.define`、`source.globalVars`、输出路径、SSR 设置、入口）在两个进程中取值不同，例如依赖 `Date.now()` 或随机数 | 构建失败，报错 `The configuration evaluated differently in the build worker`，并列出不一致的字段 | 把该值改为确定的值，例如从环境变量读取                                                                              |

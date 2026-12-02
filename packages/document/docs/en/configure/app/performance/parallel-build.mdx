@@ -63,11 +63,31 @@ The gain comes from JavaScript work on the main thread, then from the number of 
 
 The option only affects `build` and `deploy`. `dev`, `--watch`, `--analyze` and builds with Rsdoctor enabled use the single process.
 
-## Notes for plugin authors
+## Notes
 
-The worker process loads the configuration and sets up plugins again, because functions in the build configuration cannot be sent to another process. In the worker:
+The worker process loads the configuration and sets up plugins again, because functions in the build configuration cannot be sent to another process. Custom plugins in the project, and any logic written in lifecycle hooks, run as follows:
 
-- `config`, `modifyResolvedConfig`, `onPrepare` and the hooks that modify the build configuration run; `onBeforeBuild`, `onAfterBuild` and the deploy hooks do not.
-- State kept in a plugin instance or closure exists once per process.
-- In the main process, the `bundlerConfigs` passed to `onBeforeBuild` and the `stats` passed to `onAfterBuild` cover the `client` environment only. Logic that needs the build configuration of the `server` environment should read the resolved app config instead, or run in a hook that modifies the build configuration. Errors and warnings of the `server` compile are printed by the worker, and a failure there fails the build.
-- The parts of the configuration that both builds must agree on (`source.define`, `source.globalVars`, output paths, SSR settings, entries) are compared with the main process; the build fails if they differ, for example when a value depends on `Date.now()`.
+| Hook                                                                                                                                                                                                                                                             | Main process | Worker process                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ---------------------------------------------------- |
+| `config`, `modifyResolvedConfig`, `onPrepare`, the hooks that modify the build configuration (`modifyBundlerChain`, `modifyRsbuildConfig`, `modifyRspackConfig`), `onBeforeCreateCompiler`, `onAfterCreateCompiler`, and the Rsbuild plugins in `builderPlugins` | Runs         | Runs                                                 |
+| `modifyServerRoutes` and the other hooks that compute entries and routes                                                                                                                                                                                         | Runs         | Does not run; the result of the main process is used |
+| `onBeforeBuild`, `onAfterBuild` and the deploy hooks                                                                                                                                                                                                             | Runs         | Does not run                                         |
+
+Logic that only modifies the configuration is not affected. Errors and warnings of the `server` compile are printed by the worker with a `[server]` prefix, and a failure there fails the build.
+
+### Checking that a project can enable it
+
+1. Build once with the option disabled and keep the `dist` directory.
+2. Build once with the option enabled and compare the two `dist` directories, in particular the `server` output under `dist/bundles`. The contents should be the same.
+3. Read the log of the build with the option enabled: check whether the project's own reporting, file writes or summaries appear twice, once with the `[server]` prefix.
+
+If the output is the same and nothing runs twice, the option can be enabled.
+
+### Common problems and fixes
+
+| Problem                                                                                                                                                                                                                                            | Symptom                                                                                                                    | Fix                                                                                                                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A hook that runs in both processes does something that should happen once, such as reporting, writing a file or sending a request                                                                                                                  | The logic runs twice, without an error                                                                                     | Move it to `onBeforeBuild` or `onAfterBuild`                                                                                                                              |
+| `onBeforeBuild` reads the `bundlerConfigs` of the `server` environment, or `onAfterBuild` reads its `stats`                                                                                                                                        | Both arguments cover the `client` environment only; the `server` part is `undefined`                                       | Read the resolved app config through `api.getNormalizedConfig()` instead, or move the logic to a hook that modifies the build configuration, such as `modifyRspackConfig` |
+| A variable in a plugin instance or closure passes data between the `client` and `server` compiles                                                                                                                                                  | Each process has its own state, so the `server` compile cannot read a value written in the main process; there is no error | Let each compile derive the data from the configuration or from a file; keep the option disabled if that is not possible                                                  |
+| A part of the configuration that both compiles must agree on (`source.define`, `source.globalVars`, output paths, SSR settings, entries) evaluates differently in the two processes, for example when it depends on `Date.now()` or a random value | The build fails with `The configuration evaluated differently in the build worker` and lists the fields that differ        | Make the value deterministic, for example by reading it from an environment variable                                                                                      |
