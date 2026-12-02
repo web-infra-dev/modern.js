@@ -14,12 +14,34 @@ export const isWebTarget = (target: unknown) => {
   return false;
 };
 
-export const skipByTarget = (target: unknown) => {
-  const IGNORE_TARGET = 'webworker';
+export const isWebWorkerTarget = (target: unknown) => {
+  const isWorkerValue = (value: unknown) =>
+    value === 'webworker' || value === 'web-worker';
   if (Array.isArray(target)) {
-    return target.includes(IGNORE_TARGET) || target.includes('web-worker');
-  } else if (typeof target === 'string') {
-    return target === IGNORE_TARGET || target === 'web-worker';
+    return target.some(isWorkerValue);
+  }
+  return isWorkerValue(target);
+};
+
+export const isNodeTarget = (target: unknown) => {
+  const isNodeValue = (value: unknown) =>
+    typeof value === 'string' && /^(?:async-)?node(?:\d.*)?$/.test(value);
+  if (Array.isArray(target)) {
+    return target.some(isNodeValue);
+  }
+  return isNodeValue(target);
+};
+
+export const skipByTarget = (target: unknown) => {
+  if (target === undefined || target === null) {
+    return false;
+  }
+  if (
+    isWebTarget(target) ||
+    isNodeTarget(target) ||
+    isWebWorkerTarget(target)
+  ) {
+    return false;
   }
   return false;
 };

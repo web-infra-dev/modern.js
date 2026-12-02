@@ -11,6 +11,9 @@ export function registerServiceConfig(name: string, services: BridgeServices) {
 export function unregisterServiceConfig(ownerId: string) {
   registry.delete(ownerId);
 }
+export function hasServiceConfig(name: string): boolean {
+  return registry.has(name);
+}
 export function getServiceConfig(name: string): BridgeServices {
   const services = registry.get(name);
   if (!services)

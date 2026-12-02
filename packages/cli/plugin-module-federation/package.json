@@ -55,6 +55,7 @@
     },
     "./service": {
       "types": "./dist/types/server/service.d.ts",
+      "worker": "./dist/esm/server/edgeService.mjs",
       "import": "./dist/esm-node/server/service.mjs",
       "require": "./dist/cjs/server/service.js"
     }

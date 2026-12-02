@@ -1,11 +1,16 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { it, expect, describe, rs, afterEach } from '@rstest/core';
 import {
   moduleFederationConfigPlugin,
   patchMFConfig,
+  patchWorkerMFConfig,
   setDefaultOptimizationTarget,
   cloneConfig,
   getMFConfig,
+  isWebWorkerTarget,
+  skipByTarget,
 } from './configPlugin';
 import { logger } from '@modern-js/utils';
 import { createInstance } from '@module-federation/enhanced/runtime';
@@ -594,4 +599,147 @@ it('keeps the Node Service guard without deployment bindings and preserves ordin
     'service-runtime-plugin',
   );
   expect(serverPlugins).not.toHaveBeenCalled();
+});
+
+describe('Edge / webworker Service mode configuration', () => {
+  it('recognizes webworker and web-worker targets without skipping MF setup', () => {
+    expect(isWebWorkerTarget('webworker')).toBe(true);
+    expect(isWebWorkerTarget('web-worker')).toBe(true);
+    expect(isWebWorkerTarget(['web-worker', 'es2022'])).toBe(true);
+    expect(isWebWorkerTarget('web')).toBe(false);
+    expect(isWebWorkerTarget('node')).toBe(false);
+    expect(skipByTarget('webworker')).toBe(false);
+    expect(skipByTarget('web-worker')).toBe(false);
+  });
+
+  it('sets optimization.target to webworker for Edge SSR builds', () => {
+    const config: any = { name: 'edge_host' };
+    setDefaultOptimizationTarget(config, true, false, true, true);
+    expect(config.experiments.optimization.target).toBe('webworker');
+  });
+
+  it('patches worker MF config without nodeRuntimePlugin, commonjs-module, or ssrRemoteEntry', () => {
+    const config: any = {
+      name: 'edge_app',
+      exposes: { './App': './src/ServiceApp.tsx' },
+      remotes: { weather: 'weather@https://weather.example/mf-manifest.json' },
+      library: { type: 'commonjs-module', name: 'edge_app' },
+    };
+    patchWorkerMFConfig(config);
+    expect(config.exposes).toBeUndefined();
+    expect(config.library).toBeUndefined();
+    expect(config.manifest).toBe(false);
+    expect(config.dts).toBe(false);
+    expect(config.dev).toBe(false);
+    expect(config.shareStrategy).toBe('loaded-first');
+    expect(config.remotes).toEqual({
+      weather: 'weather@https://weather.example/mf-manifest.json',
+    });
+    expect(JSON.stringify(config.runtimePlugins)).not.toContain(
+      '@module-federation/node',
+    );
+    expect(config.runtimePlugins).toContainEqual([
+      expect.stringMatching(/edgeServiceRuntimePlugin(\.[cm]?[jt]s)?$/),
+      { name: 'edge_app' },
+    ]);
+  });
+
+  it('preserves native webworker target, disables asyncChunks, generates static producer entry, and rejects non-isService exposes', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-edge-cfg-'));
+    try {
+      const internalDir = path.join(tmpDir, '.modern-js');
+      const state: any = {
+        originPluginOptions: {
+          config: {
+            name: 'edge_producer',
+            exposes: { './App': './src/ServiceApp.tsx' },
+          },
+          serviceProvider: {
+            origin: 'https://edge.example.com',
+            cache: { maxAgeMs: 5000 },
+          },
+        },
+        userConfig: { ssr: true },
+      };
+      const chainCallbacks: Array<(chain: any) => void> = [];
+      await moduleFederationConfigPlugin(state).setup!({
+        getConfig: () => ({ server: { ssr: { mode: 'stream' } } }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: internalDir,
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: (cb: (chain: any) => void) =>
+          chainCallbacks.push(cb),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+
+      const outputValues = new Map<string, unknown>();
+      const fakeChain = {
+        get: (key: string) => (key === 'target' ? 'web-worker' : undefined),
+        target: rs.fn(),
+        externals: rs.fn(),
+        watchOptions: rs.fn(),
+        ignoreWarnings: rs.fn(),
+        optimization: {
+          delete: rs.fn(),
+          splitChunks: { entries: () => undefined },
+          usedExports: rs.fn(),
+        },
+        output: {
+          get: (key: string) => outputValues.get(key),
+          set: (key: string, value: unknown) => outputValues.set(key, value),
+          chunkLoadingGlobal: rs.fn(),
+          uniqueName: rs.fn(),
+        },
+      };
+      chainCallbacks[0](fakeChain);
+
+      expect(fakeChain.target).not.toHaveBeenCalled();
+      expect(outputValues.get('asyncChunks')).toBe(false);
+      expect(state.workerConfig.experiments.optimization.target).toBe(
+        'webworker',
+      );
+      expect(state.workerConfig.exposes).toBeUndefined();
+      expect(state.edgeServiceEntryPath).toBe(
+        path.join(internalDir, 'mf-edge-service-provider.ts'),
+      );
+      const generated = fs.readFileSync(state.edgeServiceEntryPath, 'utf8');
+      expect(generated).toContain('createStaticBridgeServiceProvider');
+      expect(generated).toContain('__MODERN_MF_EDGE_MANIFEST_JSON__');
+      expect(generated).toContain('./App');
+
+      const additionalData = state.csrConfig.manifest.additionalData;
+      // Non-isService expose must fail at build time when webworker SSR is present.
+      await expect(
+        additionalData({
+          stats: {
+            metaData: {},
+            exposes: [{ name: 'Button', path: './Button', isService: false }],
+          },
+        }),
+      ).rejects.toThrow(/must set 'isService: true'/);
+
+      // Valid isService: true expose succeeds even without a Node server build.
+      const updated = await additionalData({
+        stats: {
+          metaData: {},
+          exposes: [
+            {
+              name: 'App',
+              path: './App',
+              render: 'bridge',
+              isService: true,
+            },
+          ],
+        },
+      });
+      expect(updated.metaData.serviceBaseUrl).toBe('https://edge.example.com/');
+      expect(updated.exposes[0].servicePath).toBe('_modern/mf/service/App');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

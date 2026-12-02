@@ -1,9 +1,7 @@
 import { cancellationPlugin } from '../core/application/cancellation';
 import { disposeAfterError } from '../core/application/cleanup';
-import { PassThrough, Readable, finished } from 'node:stream';
 import type { RequestHandlerOptions } from '@modern-js/app-tools';
 import React from 'react';
-import { renderToPipeableStream } from 'react-dom/server.node';
 import { createScopedRoot } from '../core/react/scope.node';
 import {
   createScopeRuntime,
@@ -14,11 +12,15 @@ import { wrapRuntimeContextProvider } from '../core/react/wrapper';
 import { createRequestHandler } from '../core/server/requestHandler';
 import { serializeErrors } from '../router/runtime/utils';
 import { ApplicationShell } from './ApplicationShell';
-import { createApplicationData } from './data.server';
 import { APPLICATION_SNAPSHOT_PROTOCOL } from './constants';
 import type { ApplicationDataPatch, ApplicationSnapshot } from './types';
 
 export type { ApplicationDataPatch, ApplicationSnapshot } from './types';
+
+const loadRenderApplicationTree = () =>
+  process.env.MODERN_SSR_ENV === 'edge'
+    ? import('./renderTree.worker').then(m => m.renderApplicationTree)
+    : import('./renderTree.node').then(m => m.renderApplicationTree);
 
 export interface RenderApplicationOptions {
   /** Complete producer work owned by the invoking SSR request. */
@@ -91,6 +93,7 @@ export async function renderApplication(
     ],
   });
   const Root = createScopedRoot(options.definition);
+  const renderTree = await loadRenderApplicationTree();
 
   const handler = await createRequestHandler(
     async (_request, Root, context) => {
@@ -129,90 +132,18 @@ export async function renderApplication(
             : undefined,
         };
       };
-      let applicationData: ReturnType<typeof createApplicationData> | undefined;
-      const output = new PassThrough();
-      if (options.work) {
-        options.work.track(
-          new Promise<void>(resolve => {
-            const cleanup = finished(output, () => {
-              cleanup();
-              resolve();
-            });
-          }),
-        );
-      }
-      let abortRender: (reason?: unknown) => void = () => {};
-      let failed = false;
-      const fail = (reason: unknown) => {
-        if (failed) return;
-        failed = true;
-        const error =
-          reason instanceof Error ? reason : new Error(String(reason));
-        applicationData?.cancel(error);
-        // Close transport before aborting React: abort can synchronously write
-        // client-render instructions, which must not escape a cancelled task.
-        output.destroy(error);
-        abortRender(error);
-      };
-      const abort = () =>
-        fail(signal.reason || new Error('Application render aborted'));
-      signal.addEventListener('abort', abort, { once: true });
-      output.once('close', () => {
-        try {
-          prepared.dispose();
-        } catch (error) {
-          (options.onError || console.error)(error);
-        }
-        signal.removeEventListener('abort', abort);
-        if (!output.writableFinished)
-          fail(new Error('Application stream was cancelled'));
+      result = await renderTree({
+        element,
+        identifierPrefix: options.identifierPrefix,
+        nonce: options.nonce,
+        shellMarker,
+        signal,
+        work: options.work,
+        onError: options.onError,
+        getSnapshot,
+        dispose: () => prepared.dispose(),
       });
-      const stream = Readable.toWeb(output) as ReadableStream<Uint8Array>;
-      await new Promise<void>((resolve, reject) => {
-        const rendered = renderToPipeableStream(element, {
-          identifierPrefix: options.identifierPrefix,
-          nonce: options.nonce,
-          onShellReady() {
-            try {
-              applicationData = createApplicationData(
-                getSnapshot(),
-                options.work,
-              );
-              result = {
-                stream,
-                hydration: {
-                  snapshot: Promise.resolve(applicationData.snapshot),
-                  updates: applicationData.updates,
-                  shellMarker,
-                },
-                cancel: fail,
-              };
-              rendered.pipe(output);
-              resolve();
-            } catch (error) {
-              fail(error);
-              reject(error);
-            }
-          },
-          onShellError(error) {
-            fail(error);
-            reject(error);
-          },
-          onError(error) {
-            options.onError?.(error);
-            // Do not publish a successful hydration snapshot after React aborted
-            // a boundary; the transport can now apply its failure policy.
-            fail(error);
-            reject(error);
-          },
-        });
-        abortRender = rendered.abort;
-        if (signal.aborted) {
-          abort();
-          reject(signal.reason);
-        }
-      });
-      return new Response(stream);
+      return new Response(result.stream);
     },
     { instance: prepared, root: Root },
   );

@@ -1,6 +1,7 @@
 import type { Rspack } from '@rsbuild/core';
 import path from 'node:path';
 import fs from 'node:fs';
+import { isNodeTarget, isWebWorkerTarget } from './utils';
 
 export const getBridgeSSRRuntimePlugin = (cliDirectory: string) => ({
   name: 'bridgeStream',
@@ -12,7 +13,7 @@ export const getBridgeSSRRuntimePlugin = (cliDirectory: string) => ({
   config: {},
 });
 
-const resolveContextModule = (appDirectory: string, metaName: string) => {
+const resolveBridgePackage = (appDirectory: string, metaName: string) => {
   let consumerDirectory = appDirectory;
   try {
     consumerDirectory = path.dirname(
@@ -29,17 +30,43 @@ const resolveContextModule = (appDirectory: string, metaName: string) => {
     '@module-federation/bridge-react/package.json',
     { paths: [consumerDirectory, __dirname] },
   );
-  const { exports } = JSON.parse(fs.readFileSync(bridgePackage, 'utf8'));
-  const entry = exports['./ssr'].import;
-  return require.resolve(
-    path.resolve(
-      path.dirname(bridgePackage),
-      typeof entry === 'string' ? entry : entry.default,
-    ),
-  );
+  const pkg = JSON.parse(fs.readFileSync(bridgePackage, 'utf8'));
+  const packageDir = path.dirname(bridgePackage);
+  return { packageDir, exports: pkg.exports };
 };
 
-/** Select producer and consumer server lifecycles only inside a Node build. */
+const resolveExportTarget = (
+  packageDir: string,
+  entry: any,
+): string | undefined => {
+  if (!entry) return undefined;
+  const target =
+    typeof entry === 'string'
+      ? entry
+      : typeof entry.default === 'string'
+        ? entry.default
+        : undefined;
+  return target ? require.resolve(path.resolve(packageDir, target)) : undefined;
+};
+
+const resolveBridgeModules = (appDirectory: string, metaName: string) => {
+  const { packageDir, exports } = resolveBridgePackage(appDirectory, metaName);
+  const contextModule = resolveExportTarget(
+    packageDir,
+    exports['./ssr']?.import,
+  )!;
+  const baseServerModule = resolveExportTarget(
+    packageDir,
+    exports['./base']?.node?.import,
+  );
+  const indexServerModule = resolveExportTarget(
+    packageDir,
+    exports['.']?.node?.import,
+  );
+  return { contextModule, baseServerModule, indexServerModule };
+};
+
+/** Select producer and consumer server lifecycles inside Node and Edge (webworker) builds. */
 export class BridgeSSRPlugin {
   constructor(
     private readonly metaName = 'modern-js',
@@ -48,17 +75,19 @@ export class BridgeSSRPlugin {
 
   apply(compiler: Rspack.Compiler) {
     const target = compiler.options.target;
-    const targets = Array.isArray(target) ? target : [target];
-    if (
-      !targets.some(
-        value =>
-          typeof value === 'string' && /^(?:async-)?node(?:\d.*)?$/.test(value),
-      )
-    )
-      return;
-    const contextModule =
-      this.contextModule ||
-      resolveContextModule(compiler.context, this.metaName);
+    const isNode = isNodeTarget(target);
+    const isWorker = isWebWorkerTarget(target);
+    if (!isNode && !isWorker) return;
+
+    const resolved = this.contextModule
+      ? {
+          contextModule: this.contextModule,
+          baseServerModule: undefined,
+          indexServerModule: undefined,
+        }
+      : resolveBridgeModules(compiler.context, this.metaName);
+    const { contextModule, baseServerModule, indexServerModule } = resolved;
+
     compiler.hooks.normalModuleFactory.tap('ModernBridgeSSRPlugin', factory => {
       factory.hooks.beforeResolve.tap('ModernBridgeSSRPlugin', data => {
         if (!data) return;
@@ -76,9 +105,22 @@ export class BridgeSSRPlugin {
         } else if (
           /^@module-federation\/bridge-react\/v(?:18|19)$/.test(data.request)
         ) {
-          // An expose's Node artifact uses the stream producer, even when its
+          // An expose's server/worker artifact uses the stream producer, even when its
           // source names the React-version browser entry. Web builds keep it.
           data.request = '@module-federation/bridge-react/server';
+        } else if (
+          isWorker &&
+          baseServerModule &&
+          data.request === '@module-federation/bridge-react/base'
+        ) {
+          // WebWorker export conditions omit "node"; explicitly select the DOM-free server consumer.
+          data.request = baseServerModule;
+        } else if (
+          isWorker &&
+          indexServerModule &&
+          data.request === '@module-federation/bridge-react'
+        ) {
+          data.request = indexServerModule;
         } else if (
           data.request === `@${this.metaName}/runtime/mf` ||
           data.request === '@modern-js/runtime/mf'
@@ -94,7 +136,8 @@ export class BridgeSSRPlugin {
             data.request,
           )
         ) {
-          data.request = data.request.replace(/\.(mjs|js)$/, '.node.$1');
+          const variant = isWorker ? 'worker' : 'node';
+          data.request = data.request.replace(/\.(mjs|js)$/, `.${variant}.$1`);
         }
       });
     });

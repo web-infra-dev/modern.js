@@ -127,7 +127,39 @@ CSR loading sits outside the target container. Once the Host commits that empty 
 
 ## Cache and failure boundaries
 
-Caching is off by default. A configured cache retains only successfully completed producer message sequences, including progressive ready and updates. It does not compute a final Modern snapshot. Defaults are 128 entries, 32 MiB retained output and min(1 MiB, maxBytes) per entry. `maxEntries`, `maxBytes` and `maxEntryBytes` override those capacities. Each Service HTTP endpoint has an independent cache, including separate baseUrl aliases. These limits do not bound the entire producer process. TTL starts on completion, reads do not extend it, and capacity eviction uses LRU.
+Caching is off by default. A configured cache retains only successfully completed producer message sequences, including progressive ready and updates. It does not compute a final Modern snapshot. Defaults are 128 entries, 32 MiB retained output and min(1 MiB, maxBytes) per entry in Node.js, and 64 entries, 4 MiB retained output and min(512 KiB, maxBytes) per entry in Edge isolates. `maxEntries`, `maxBytes` and `maxEntryBytes` override those capacities. Each Service HTTP endpoint has an independent cache, including separate baseUrl aliases. These limits do not bound the entire producer process. TTL starts on completion, reads do not extend it, and capacity eviction uses LRU.
+
+## Node SSR vs Edge (`webworker`) SSR
+
+Each application's own routes always render via Modern.js native local SSR (`server.ssr`). Modern.js automatically branches Module Federation behavior by build `target`:
+
+| Capability                  | Node SSR (`target: 'node'`)                                                      | Edge SSR (`target: 'webworker'` / `'web-worker'`, e.g. `deploy.worker.ssr: true`)                                                                                                |
+| --------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Own routes SSR              | Native Node streaming SSR                                                        | Native Edge streaming SSR (`react-dom/server.edge`)                                                                                                                              |
+| Consuming remotes           | Can **mix** Service Apps and traditional in-process MF SSR (`ssrRemoteEntry.js`) | **Service Apps only**; loading a non-Service remote during Edge SSR fails with a clear diagnostic                                                                                |
+| Exposing modules (Producer) | Supports both `isService: true` and ordinary SSR exposes                         | **`isService: true` exposes only**; non-Service exposes fail at build time                                                                                                       |
+| Output & runtime            | Injects `@module-federation/node/runtimePlugin` and emits `ssrRemoteEntry.js`    | Preserves native `webworker` target and Worker output format; zero `eval` / `vm` / `ssrRemoteEntry.js`; statically assembles `dist/worker/mf-service-provider.js`                |
+| Upstream transport          | Global `fetch` by default; supports custom `fetch` / `resolveFetch`              | Global `fetch` by default; supports Cloudflare Service Bindings (`env.B_SERVICE.fetch`) or Workers for Platforms (`env.DISPATCHER.get(name).fetch`) via `fetch` / `resolveFetch` |
+
+### Edge Worker custom `fetch` and static Producer assembly
+
+In Edge runtimes such as Cloudflare Workers, Modern.js statically assembles `dist/worker/mf-service-provider.js` at build time (zero `node:fs`, zero dynamic container loading) to serve `POST /_modern/mf/service/*` `application/x-ndjson` streams directly. A Consumer Worker can bind Cloudflare Service Bindings or Workers for Platforms dispatchers via `fetch` / `resolveFetch`:
+
+{/* prettier-ignore */}
+```ts
+import { registerServiceConfig } from '@modern-js/plugin-module-federation/service'
+
+registerServiceConfig('host_app', {
+  '*': {
+    resolveFetch: ({ remoteName }) => {
+      if (remoteName === 'weather') {
+        return (input, init) => env.WEATHER_SERVICE.fetch(input, init)
+      }
+      return undefined
+    },
+  },
+})
+```
 
 The exact serialized request includes module, URL, route, props, user context, build identity, instance identity, React prefix and nonce. Matching real page visits can hit. Remounts, changed cookies or nonce may miss. Do not discard effective inputs or rewrite cached IDs to increase hits. Each replay reads independently. Failed, cancelled, truncated and illegal message sequences are not cached. HTTP responses remain `Cache-Control: no-store`, separately from this internal cache.
 

@@ -3,7 +3,11 @@ import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import type { Manifest } from '@module-federation/sdk';
-import { createBridgeServiceMiddleware } from './service';
+import {
+  createBridgeServiceMiddleware,
+  createEdgeBridgeServiceIngressMiddleware,
+  createStaticBridgeServiceProvider,
+} from './service';
 import { Hono, type ServerEnv } from '@modern-js/server-core';
 import { createSSRRequestCoordinator } from '@modern-js/server-core/node';
 
@@ -246,4 +250,245 @@ describe('producer local Snapshot resource addresses', () => {
       expect(manifest.metaData).toMatchObject({ publicPath, ssrPublicPath });
     },
   );
+});
+
+describe('Edge static Service Producer and Edge Service Ingress', () => {
+  it('serves /_modern/mf/service/* NDJSON streams from statically bound Bridge Providers without Node self-loading', async () => {
+    const manifest: Manifest = {
+      id: 'edge_weather',
+      name: 'edge_weather',
+      metaData: {
+        name: 'edge_weather',
+        globalName: 'edge_weather',
+        type: 'app',
+        publicPath: '/static/',
+        serviceBaseUrl: 'https://weather.edge.example/weather/',
+        buildInfo: { buildVersion: 'edge-build-1', buildName: 'edge_weather' },
+        remoteEntry: {
+          name: 'remoteEntry.abc123.js',
+          path: '',
+          type: 'global',
+        },
+      },
+      exposes: [
+        {
+          id: 'edge_weather:App',
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: '_modern/mf/service/App',
+          assets: {
+            js: { sync: [], async: [] },
+            css: { sync: ['app.css'], async: [] },
+          },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+
+    let renderCount = 0;
+    const authCalls: string[] = [];
+    const provider = createStaticBridgeServiceProvider({
+      manifest,
+      basePaths: ['/weather/'],
+      cache: { maxAgeMs: 60_000 },
+      authorize(request) {
+        authCalls.push(request.headers.get('authorization') || '');
+        if (request.headers.get('authorization') !== 'Bearer edge-token') {
+          return new Response('Unauthorized', { status: 401 });
+        }
+      },
+      providers: {
+        './App': {
+          default: () => ({
+            render() {},
+            destroy() {},
+            async renderStream(info) {
+              renderCount++;
+              const encoder = new TextEncoder();
+              return {
+                stream: new ReadableStream<Uint8Array>({
+                  start(controller) {
+                    controller.enqueue(
+                      encoder.encode(
+                        `<section>Edge Weather: ${String(info.props.city)}<template id="${info.identifierPrefix}shell"></template></section>`,
+                      ),
+                    );
+                    controller.close();
+                  },
+                }),
+                hydration: {
+                  snapshot: Promise.resolve({ city: info.props.city }),
+                  updates: new ReadableStream({
+                    start(c) {
+                      c.close();
+                    },
+                  }),
+                  shellMarker: `${info.identifierPrefix}shell`,
+                },
+                abort() {},
+              };
+            },
+          }),
+        },
+      },
+    });
+
+    expect(provider.routes).toEqual(['/weather/_modern/mf/service/App']);
+    expect(
+      await provider.handle(
+        new Request('https://weather.edge.example/weather/page'),
+      ),
+    ).toBeUndefined();
+
+    const makePost = (token?: string) =>
+      new Request(
+        'https://weather.edge.example/weather/_modern/mf/service/App',
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(token ? { authorization: token } : {}),
+          },
+          body: JSON.stringify({
+            protocol,
+            request: {
+              instanceId: 'edge-inst',
+              identifierPrefix: 'edge-p-',
+              moduleName: 'edge_weather/App',
+              url: 'https://host.edge.example/weather',
+              basename: '/weather',
+              props: { city: 'Hangzhou' },
+            },
+          }),
+        },
+      );
+
+    // Auth runs before rendering or caching.
+    const unauthorized = await provider.handle(makePost());
+    expect(unauthorized?.status).toBe(401);
+    expect(renderCount).toBe(0);
+
+    // First authorized request: miss -> renders & caches.
+    const first = await provider.handle(makePost('Bearer edge-token'));
+    expect(first?.status).toBe(200);
+    expect(first?.headers.get('content-type')).toContain(
+      'application/x-ndjson',
+    );
+    expect(first?.headers.get('x-mf-bridge-cache')).toBe('miss');
+    const frames = (await first!.text())
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(frames[0]).toMatchObject({
+      type: 'meta',
+      protocol,
+      buildVersion: 'edge-build-1',
+      stylesheets: ['https://weather.edge.example/static/app.css'],
+      client: {
+        name: 'edge_weather',
+        expose: './App',
+      },
+    });
+    expect(frames).toContainEqual({
+      type: 'html',
+      html: '<section>Edge Weather: Hangzhou<template id="edge-p-shell"></template></section>',
+    });
+    expect(frames.at(-1)).toEqual({ type: 'done' });
+    expect(renderCount).toBe(1);
+
+    // Second identical request: auth still runs, render cache hits!
+    const second = await provider.handle(makePost('Bearer edge-token'));
+    expect(second?.status).toBe(200);
+    expect(second?.headers.get('x-mf-bridge-cache')).toBe('hit');
+    expect(renderCount).toBe(1);
+    expect(authCalls).toEqual(['', 'Bearer edge-token', 'Bearer edge-token']);
+
+    // Edge Ingress using Service Binding via resolveFetch directly calls provider.fetch without public network.
+    const serviceBindingFetch = async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => provider.fetch(new Request(input, init));
+
+    const ingress = createEdgeBridgeServiceIngressMiddleware(
+      {
+        '*': {
+          serviceHeaders: { authorization: 'Bearer edge-token' },
+          resolveFetch: ({ remoteName }) =>
+            remoteName === 'edge_weather'
+              ? (serviceBindingFetch as typeof fetch)
+              : undefined,
+        },
+      },
+      {
+        name: 'edge_host',
+        remotes: [
+          {
+            name: 'edge_weather',
+            entry: 'https://weather.edge.example/mf-manifest.json',
+          },
+        ],
+        plugins: [
+          {
+            name: 'inline-manifest-fetch',
+            async fetch(url) {
+              if (url === 'https://weather.edge.example/mf-manifest.json') {
+                return new Response(JSON.stringify(manifest), {
+                  headers: { 'content-type': 'application/json' },
+                });
+              }
+              return undefined as any;
+            },
+          },
+        ],
+      },
+    );
+
+    try {
+      const ingressResponse = await ingress(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request(
+              'https://host.edge.example/_modern/mf/service/edge_weather%2FApp',
+              {
+                method: 'POST',
+                headers: {
+                  origin: 'https://host.edge.example',
+                  'content-type': 'application/json',
+                },
+                body: JSON.stringify({
+                  protocol,
+                  request: {
+                    instanceId: 'csr-inst',
+                    identifierPrefix: 'csr-p-',
+                    moduleName: 'edge_weather/App',
+                    url: 'https://host.edge.example/weather',
+                    basename: '/weather',
+                    props: { city: 'Shanghai' },
+                  },
+                }),
+              },
+            ),
+          },
+        },
+        async () => {
+          throw new Error('Ingress did not handle request');
+        },
+      );
+      expect(ingressResponse?.status).toBe(200);
+      const ingressFrames = (await ingressResponse!.text())
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      expect(ingressFrames).toContainEqual({
+        type: 'html',
+        html: '<section>Edge Weather: Shanghai<template id="csr-p-shell"></template></section>',
+      });
+      expect(renderCount).toBe(2);
+    } finally {
+      await ingress.dispose();
+    }
+  });
 });
