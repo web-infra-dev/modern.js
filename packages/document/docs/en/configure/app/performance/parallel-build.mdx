@@ -41,8 +41,6 @@ The gain comes from JavaScript work on the main thread, then from the number of 
 - With the default toolchain only, the time gain stays in single digits (4% to 8%). Peak memory drops by 9% to 18% up to 20k modules; the drop narrows beyond that and is gone at 60k modules.
 - For small applications that build in a few seconds the difference is within noise; leave it off.
 
-The numbers can be reproduced with `scripts/parallel-build-benchmark` in the Modern.js repository.
-
 ## What runs in which process
 
 | Step                                                                                                                                 | Process                                                                                                 |
