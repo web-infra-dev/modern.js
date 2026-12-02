@@ -169,11 +169,20 @@ export const getCriticalBudget = (stages: NormalizedResourceStages) => {
   };
 };
 
+const compareDeclarations = (a: DeclarationInfo, b: DeclarationInfo) =>
+  a.depth - b.depth ||
+  (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) ||
+  a.line - b.line ||
+  (a.request < b.request ? -1 : a.request > b.request ? 1 : 0);
+
 /**
  * Work out, for each entry and each route, which files are preloaded from the
  * HTML (`critical`) and which chunk ids are prefetched at which stage.
  *
  * - A chunk declared in several stages takes the earliest one.
+ * - The chunks of a stage are listed, and downloaded, in declaration order:
+ *   fewer async levels from the entry first, then by file and line. The order
+ *   the bundler iterates modules in changes between builds of the same code.
  * - Files the entry already loads are left out.
  * - A declaration belongs to the route whose chunks contain the declaring
  *   module; declarations in the entry's own chunks, or in chunks no single
@@ -232,7 +241,9 @@ export const planResourceStages = (
   };
 
   const declarations: Plan['declarations'] = [];
-  for (const declaration of snapshot.declarations) {
+  for (const declaration of [...snapshot.declarations].sort(
+    compareDeclarations,
+  )) {
     const level: string[] = [];
     declarations.push({ ...declaration, level });
     if (!declaration.chunks.length) {

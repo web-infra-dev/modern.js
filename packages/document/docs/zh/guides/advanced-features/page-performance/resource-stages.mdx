@@ -59,6 +59,8 @@ const ChatWindow = lazy(stagedImport.idle(() => import('./ChatWindow')));
 
 `critical`、`visible`、`interactive`、`idle` 按顺序下载：前一个阶段的文件下载完，才开始下载下一个阶段，后面的阶段不和前面的阶段抢带宽。
 
+同一个阶段内的文件按声明的固定顺序下载：从入口出发经过的 `import()` 层数少的在前，层数相同时按声明所在的文件路径和行号。代码不变时，每次构建的顺序相同。这个顺序不表示优先级；需要保证先后的代码，放到不同的阶段。
+
 `viewport` 和 `interaction` 要把加载函数的 `trigger` 绑定到元素上：
 
 ```tsx

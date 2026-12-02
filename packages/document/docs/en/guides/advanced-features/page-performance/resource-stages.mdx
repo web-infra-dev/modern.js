@@ -59,6 +59,8 @@ Open the page and run `window.__MODERN_RS__.report()` in the console. It shows w
 
 `critical`, `visible`, `interactive` and `idle` download in order: a stage starts after the files of the previous one have downloaded, so later stages never compete with earlier ones for bandwidth.
 
+Files in the same stage download in a fixed declaration order: fewer `import()` levels from the entry first, then by the file path and line of the declaration. The order is the same in every build of the same code. It is not a priority; put code in different stages when one must download before the other.
+
 For `viewport` and `interaction`, attach the loader's `trigger` to the element:
 
 ```tsx
