@@ -24,7 +24,7 @@ packages:
 
 overrides:
   h3: ^1.15.9
-  tar: ^7.5.10
+  tar: ^7.5.24
   micromatch: ^4.0.8
   debug: ^4.3.7
   diff: ^5.1.0
