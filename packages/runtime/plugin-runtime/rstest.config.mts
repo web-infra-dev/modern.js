@@ -89,13 +89,7 @@ export default {
           setup: api => {
             api.transform(
               { test: /PrefetchLink\.tsx$/ },
-              ({
-                code,
-                resourcePath,
-              }: {
-                code: string;
-                resourcePath: string;
-              }) => {
+              ({ code }: { code: string; resourcePath: string }) => {
                 return code.replace(
                   '__webpack_chunk_load__',
                   '__webpack_chunk_load_test__',

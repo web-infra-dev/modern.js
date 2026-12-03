@@ -12,7 +12,6 @@ import {
   exists,
   featureMatrix,
   findConfigFile,
-  readText,
 } from './lib.mjs';
 
 function fail(msg) {

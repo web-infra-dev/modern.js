@@ -4,7 +4,7 @@ const path = require('path');
 const mime = require('mime-types');
 
 const app = new Koa();
-app.use(async (ctx, next) => {
+app.use(async ctx => {
   if (ctx.path.startsWith('/static')) {
     const contentType = mime.lookup(ctx.path);
     ctx.type = contentType;

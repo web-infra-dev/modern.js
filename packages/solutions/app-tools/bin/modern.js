@@ -17,7 +17,7 @@ try {
     readFileSync(join(cwd(), 'package.json'), { encoding: 'utf-8' }),
   );
   isESM = pkg.type === 'module';
-} catch (e) {
+} catch {
   // ignore
 }
 
