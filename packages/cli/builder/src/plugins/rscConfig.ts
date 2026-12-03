@@ -1,3 +1,4 @@
+import fs from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
 import { rspack } from '@rsbuild/core';
@@ -181,18 +182,27 @@ export function pluginRscConfig(
               `(${routeFilePattern.source}|${appFilePattern.source})`,
             );
 
-            // Use path.resolve to handle both TypeScript source and compiled JavaScript
-            // Try require.resolve first, fallback to path.resolve if it fails
-            let loaderPath: string;
-            try {
-              loaderPath =
-                require.resolve('../shared/rsc/rsc-server-entry-loader');
-            } catch {
-              // Fallback for test environments where require.resolve may not work with TS files
-              loaderPath = path.resolve(
-                __dirname,
-                '../shared/rsc/rsc-server-entry-loader',
-              );
+            // Resolve compiled loader across CJS (.js), ESM (.mjs), and test (.ts) builds
+            const loaderBase = path.resolve(
+              __dirname,
+              '../shared/rsc/rsc-server-entry-loader',
+            );
+            let loaderPath: string | undefined;
+            for (const ext of ['.mjs', '.js', '.cjs', '.ts']) {
+              const candidate = `${loaderBase}${ext}`;
+              if (fs.existsSync(candidate)) {
+                loaderPath = candidate;
+                break;
+              }
+            }
+            if (!loaderPath) {
+              try {
+                loaderPath = require.resolve(
+                  '../shared/rsc/rsc-server-entry-loader',
+                );
+              } catch {
+                loaderPath = loaderBase;
+              }
             }
 
             chain.module
