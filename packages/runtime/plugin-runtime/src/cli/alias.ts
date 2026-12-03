@@ -3,6 +3,17 @@ import type { Entrypoint } from '@modern-js/types';
 import type { RsbuildPlugin } from '@rsbuild/core';
 import { ENTRY_POINT_REGISTER_FILE_NAME } from './constants';
 
+const resolveFederationLoader = () => {
+  for (const candidate of ['./federation/loader', './federation/loader.mjs']) {
+    try {
+      return require.resolve(candidate);
+    } catch {
+      // Try next extension candidate (CJS .js vs ESM .mjs).
+    }
+  }
+  return require.resolve('./federation/loader');
+};
+
 export const builderPluginAlias = ({
   entrypoints,
   internalDirectory,
@@ -22,7 +33,7 @@ export const builderPluginAlias = ({
         enforce: 'pre',
         use: [
           {
-            loader: require.resolve('./federation/loader'),
+            loader: resolveFederationLoader(),
             options: {
               internalDirectory,
               metaName,

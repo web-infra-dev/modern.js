@@ -7,7 +7,11 @@ import type { moduleFederationPlugin as MFPluginOptions } from '@module-federati
 import type { PluginOptions, InternalModernPluginOptions } from '../types';
 import { moduleFederationConfigPlugin } from './configPlugin';
 import { moduleFederationSSRPlugin } from './ssrPlugin';
-import { isWebTarget, resolveInternalPlugin } from './utils';
+import {
+  isEdgeWorkerOnlyConfig,
+  isWebTarget,
+  resolveInternalPlugin,
+} from './utils';
 
 export const moduleFederationPlugin = (
   userConfig: PluginOptions = {},
@@ -54,12 +58,14 @@ export const moduleFederationPlugin = (
         }
       });
 
-      api._internalServerPlugins(({ plugins }) => {
-        plugins.push({
-          name: resolveInternalPlugin('../server/index'),
+      if (!isEdgeWorkerOnlyConfig(api.getConfig())) {
+        api._internalServerPlugins(({ plugins }) => {
+          plugins.push({
+            name: resolveInternalPlugin('../server/index'),
+          });
+          return { plugins };
         });
-        return { plugins };
-      });
+      }
     },
     usePlugins: [
       moduleFederationConfigPlugin(internalModernPluginOptions),
