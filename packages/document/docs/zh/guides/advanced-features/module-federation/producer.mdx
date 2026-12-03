@@ -1,0 +1,101 @@
+import { PackageManagerTabs } from '@theme';
+
+# 配置生产者
+
+本章介绍如何在生产者应用中导出组件或模块、编写 `module-federation.config.ts`，并在本地完成开发调试与生产预览。
+
+## 安装依赖
+
+在生产者项目中安装 `@module-federation/enhanced`：
+
+<PackageManagerTabs command="add @module-federation/enhanced" />
+
+## 导出组件或模块
+
+创建需要导出的组件 `src/components/Button.tsx`：
+
+```tsx title="src/components/Button.tsx"
+export interface ButtonProps {
+  label?: string;
+}
+
+export default function Button({ label = 'Remote Button' }: ButtonProps) {
+  return <button type="button">{label}</button>;
+}
+```
+
+> 如需导出带有独立 React 根节点或内部路由的完整应用/子路由模块，请阅读 [应用级模块](/guides/advanced-features/module-federation/application)。
+
+## 配置 module-federation.config.ts
+
+在生产者项目根目录创建 `module-federation.config.ts`，声明容器名称、导出模块与共享依赖：
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'remote',
+  manifest: {
+    filePath: 'static',
+  },
+  filename: 'static/remoteEntry.js',
+  exposes: {
+    './Button': './src/components/Button.tsx',
+  },
+  shared: {
+    react: { singleton: true },
+    'react-dom/': { singleton: true },
+  },
+});
+```
+
+:::tip 配置说明
+
+- 为 `manifest` 和 `filename` 设置 `static` 前缀，是因为 Modern.js 生产服务器默认托管 `static/` 目录下的静态资源。
+- 共享依赖推荐写作 `'react-dom/'`（带尾部斜杠），确保 `react-dom/client` 同样被共享。
+- Modern.js 默认设置 `shareStrategy: 'loaded-first'`，避免提前拉取未使用的远端容器；如需覆盖可显式配置 `shareStrategy`。
+
+:::
+
+在 `modern.config.ts` 中指定开发端口并注册 `appTools()`：
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: {
+    port: 3051,
+  },
+  plugins: [appTools()],
+});
+```
+
+## 本地开发与生产预览
+
+运行 `modern dev` 启动开发服务后，生产者会自动暴露 `http://localhost:3051/static/mf-manifest.json` 与远程类型产物。
+
+如需在本地用 `modern serve` 模拟生产环境，为生产者配置 `output.assetPrefix` 以写入正确的资源地址，并在启动时设置 `MODERN_MF_AUTO_CORS=true` 自动处理跨域：
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: {
+    port: 3051,
+  },
+  output: {
+    assetPrefix: 'http://127.0.0.1:3051',
+  },
+  plugins: [appTools()],
+});
+```
+
+```bash
+modern build && MODERN_MF_AUTO_CORS=true modern serve
+```
+
+## 下一步
+
+- [配置消费者](/guides/advanced-features/module-federation/consumer)：在宿主应用中接入并消费远程模块。
+- [应用级模块](/guides/advanced-features/module-federation/application)：导出独立应用或指定子路由。
+- [配置](/guides/advanced-features/module-federation/configuration)：查看 `modern.config.ts` 中的全部 `moduleFederation` 选项。

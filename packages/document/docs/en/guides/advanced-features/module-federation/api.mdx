@@ -1,0 +1,211 @@
+# API
+
+This page lists the runtime APIs exported from `@modern-js/runtime/mf` and the lightweight server entrypoint `@modern-js/runtime/mf/update`.
+
+## Producer
+
+### createModernBridgeComponent
+
+Imported from `@modern-js/runtime/mf`, wraps a Modern.js application or route branch as a standard React Bridge producer (automatically wiring Modern.js's `render`, `hydrate`, and `renderStream` lifecycles):
+
+```ts
+function createModernBridgeComponent<Props = Record<string, unknown>>(
+  options: ModernBridgeComponentOptions<Props>,
+): () => BridgeProvider<Props>;
+```
+
+| Parameter       | Type                         | Required / Default | Description                                                                                                                              |
+| :-------------- | :--------------------------- | :----------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
+| `rootComponent` | `React.ComponentType<Props>` | Required           | Root component returned by `createRoot()` or `createRoot({ route })`                                                                     |
+| `isService`     | `boolean`                    | `false`            | Declares a [Service App](/guides/advanced-features/module-federation/service-app) so Modern.js publishes its HTTP streaming SSR endpoint |
+
+Returns: A Bridge factory function to default-export from an exposed module in `module-federation.config.ts`.
+
+## Consumer
+
+### createModernReactRemote
+
+Imported from `@modern-js/runtime/mf`, creates a remote component or application wrapper for Modern.js hosts. Automatically infers `basename` and syncs navigation under Browser Router, or switches to Memory Router when `memoryRoute` is provided:
+
+```ts
+function createModernReactRemote<Props = Record<string, unknown>>(
+  options: CreateReactRemoteOptions<Props>,
+): ReactRemoteComponent<Props>;
+```
+
+| Parameter                     | Type                                              | Required / Default | Description                                                                                                                           |
+| :---------------------------- | :------------------------------------------------ | :----------------- | :------------------------------------------------------------------------------------------------------------------------------------ |
+| `remote`                      | `() => Promise<unknown> \| unknown`               | Required           | Loader function, e.g. `() => loadRemote('shop/ProductApp')`                                                                           |
+| `loading`                     | `React.ReactNode`                                 | —                  | Placeholder displayed while loading                                                                                                   |
+| `fallback`                    | `(info: ReactRemoteErrorInfo) => React.ReactNode` | —                  | Error fallback renderer receiving `{ error, retry }`                                                                                  |
+| `memoryRoute`                 | `MemoryRouteConfig`                               | —                  | Enables Memory Router (`entryPath`, `initialEntries`, `initialIndex`, `initialState`, `basename`) and skips host `basename` inference |
+| `basename`                    | `string`                                          | Auto-inferred      | Explicitly overrides the inferred mount prefix                                                                                        |
+| `exportName`                  | `string`                                          | `'default'`        | Named export to render for ordinary components                                                                                        |
+| `noSSR`                       | `boolean`                                         | `false`            | Skips server rendering and mounts only in the browser                                                                                 |
+| `dataFetchParams`             | `Record<string, unknown>`                         | —                  | Custom parameters forwarded to a remote component's `[name].data.ts` `fetchData`                                                      |
+| `injectLink` / `injectScript` | `boolean`                                         | `true` / `false`   | Controls SSR pre-injection of remote component CSS / JS tags                                                                          |
+
+Returns: A React component that forwards business props to the remote module.
+
+### createReactRemote and ReactRemote
+
+Generic consumer APIs imported from `@modern-js/runtime/mf` supporting ordinary components, application modules, and Service Apps. Unlike `createModernReactRemote`, they do **not** automatically infer the active Modern.js route `basename`.
+
+```ts
+function createReactRemote<Props = Record<string, unknown>>(
+  options: CreateReactRemoteOptions<Props>,
+): ReactRemoteComponent<Props>;
+
+function ReactRemote<Props = Record<string, unknown>>(
+  props: ReactRemoteProps<Props>,
+): React.ReactElement | null;
+```
+
+- `<ReactRemote>` accepts the same options as `createReactRemote` and forwards business props via `props`; keep the `remote` loader reference stable (module scope or `useCallback`).
+- See [Module Federation React Bridge API](https://module-federation.io/guide/bridge/react/api.html) for the full low-level specification.
+
+### useRemoteBasename
+
+Imported from `@modern-js/runtime/mf`, computes the mount prefix for `<ReactRemote>` inside the currently matched Modern.js route (including host `router.basename` and resolved dynamic params, excluding trailing wildcards):
+
+```ts
+function useRemoteBasename(): string;
+```
+
+Returns: Normalized route prefix string (for example `'/admin/stores/100/inventory'`).
+
+## Dynamic Application Discovery
+
+### useDiscovery
+
+Imported from `@modern-js/runtime/mf`, returns the active discovery service inside React components (accessible via `context.discovery` inside route Data Loaders):
+
+```ts
+function useDiscovery(): DiscoveryService;
+```
+
+`DiscoveryService` methods:
+
+| Method              | Signature                                                | Description                                                                                  |
+| :------------------ | :------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
+| `discover`          | `(options?: DiscoverOptions) => Promise<DiscoverResult>` | Proactively resolves a target `pathname` / `search` (pass `cache: 'reload'` to bypass cache) |
+| `getRoutesForMount` | `(mountId: string) => readonly RemoteRoute[]`            | Returns committed dynamic routes for a mount point (`'root'` for the top-level host)         |
+| `getMountContext`   | `(mountId: string) => DiscoveredContext \| undefined`    | Returns full mount metadata (`basename`, `consumer`, `matchedRoute`)                         |
+
+### createSnapshotExpiredError and isSnapshotExpiredError
+
+Imported from `@modern-js/runtime/mf`, creates or detects a version-expiration error in custom data sources to trigger `onSnapshotExpired`:
+
+```ts
+function createSnapshotExpiredError(
+  message?: string,
+  details?: { source?: string; expectedSid?: string; receivedSid?: string },
+): SnapshotExpiredError;
+
+function isSnapshotExpiredError(error: unknown): error is SnapshotExpiredError;
+```
+
+<details>
+<summary>Full TypeScript types for Dynamic Application Discovery</summary>
+
+```ts
+export interface RemoteRoute {
+  route: string;
+  moduleName: string;
+  expose: string;
+  versionOrUrl: string;
+  discoverChildren: boolean;
+  props?: Record<string, unknown>;
+  render?: 'bridge' | 'component';
+}
+
+export interface DiscoveryContext {
+  consumer: Pick<RemoteRoute, 'moduleName' | 'expose' | 'versionOrUrl'> | null;
+  pathname: string;
+  search: string;
+  basename: string;
+  mountId: string;
+  parentMountId?: string;
+  transactionId: string;
+  signal: AbortSignal;
+  request?: Request;
+}
+
+export interface DiscoveryLoadResult {
+  routes: RemoteRoute[];
+  moduleInfo?: Record<string, Record<string, unknown> | undefined>;
+}
+
+export interface DiscoverOptions {
+  pathname?: string;
+  search?: string;
+  cache?: 'default' | 'reload';
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export interface SnapshotExpiredEvent {
+  reason: string;
+  error: Error;
+  source?: string;
+  expectedSid?: string;
+  receivedSid?: string;
+  pathname: string;
+  search: string;
+  mountId: string;
+  consumer: Pick<RemoteRoute, 'moduleName' | 'expose' | 'versionOrUrl'> | null;
+  reloadCount: number;
+}
+```
+
+</details>
+
+## Server Cache Updates
+
+Imported from the lightweight server entrypoint `@modern-js/runtime/mf/update` (does not load React rendering modules; requires `moduleFederation.ssr.cacheUpdates: true`).
+
+### shouldUpdateRemote
+
+Checks whether candidate deployment metadata has changed **without** clearing active server caches:
+
+```ts
+function shouldUpdateRemote(
+  remoteOrGlobalModuleInfo: RemoteUpdateTarget | GlobalModuleInfoInput,
+  options?: Omit<RemoteUpdateOptions, 'defer'>,
+): Promise<boolean>;
+```
+
+| Parameter                  | Type                                          | Required / Default | Description                                                                             |
+| :------------------------- | :-------------------------------------------- | :----------------- | :-------------------------------------------------------------------------------------- |
+| `remoteOrGlobalModuleInfo` | `RemoteUpdateTarget \| GlobalModuleInfoInput` | Required           | Target remote `{ name, entry, manifest?, moduleInfo?, client? }` or global snapshot map |
+| `options.revalidate`       | `boolean`                                     | `false`            | Fetches manifests with `no-store` to bypass HTTP caches                                 |
+| `options.signal`           | `AbortSignal`                                 | —                  | Cancels candidate manifest fetches                                                      |
+| `options.application`      | `string`                                      | —                  | Selects the target application name when multiple MF apps share one Node process        |
+
+Returns: `Promise<boolean>` indicating whether a new version is available.
+
+### updateRemotes
+
+Drains in-flight SSR requests, refreshes remote caches, and publishes the updated version; pass `defer: 'after-response'` when calling inside an active SSR request:
+
+```ts
+function updateRemotes(
+  remotesOrGlobalModuleInfo: RemoteUpdateTarget[] | GlobalModuleInfoInput,
+  options?: RemoteUpdateOptions & { defer?: undefined },
+): Promise<RemoteUpdateResult>;
+
+function updateRemotes(
+  remotesOrGlobalModuleInfo: RemoteUpdateTarget[] | GlobalModuleInfoInput,
+  options: RemoteUpdateOptions & { defer: 'after-response' },
+): RemoteUpdateReceipt;
+```
+
+| Parameter                   | Type                                            | Required / Default | Description                                                                       |
+| :-------------------------- | :---------------------------------------------- | :----------------- | :-------------------------------------------------------------------------------- |
+| `remotesOrGlobalModuleInfo` | `RemoteUpdateTarget[] \| GlobalModuleInfoInput` | Required           | List of remote targets or global snapshot map                                     |
+| `options.revalidate`        | `boolean`                                       | `false`            | Bypasses HTTP cache when fetching candidate manifests                             |
+| `options.signal`            | `AbortSignal`                                   | —                  | Cancels abortable fetch stages                                                    |
+| `options.application`       | `string`                                        | —                  | Selects the target application in multi-app processes                             |
+| `options.defer`             | `'after-response'`                              | —                  | Schedules the update synchronously to run after the current SSR response finishes |
+
+Returns: `Promise<RemoteUpdateResult>` (`operationId`, `changed`, `generation`), or a synchronous `RemoteUpdateReceipt` (`operationId`, `revision`, `phase`) when `defer: 'after-response'` is set.

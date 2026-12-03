@@ -1,0 +1,211 @@
+# API
+
+本页列出 `@modern-js/runtime/mf` 与轻量服务端入口 `@modern-js/runtime/mf/update` 导出的全部运行时 API。
+
+## 生产者
+
+### createModernBridgeComponent
+
+从 `@modern-js/runtime/mf` 导入，将 Modern.js 应用或指定路由分支包装为标准 React Bridge 生产者（自动绑定 Modern.js 的 `render`、`hydrate` 与 `renderStream` 生命周期）：
+
+```ts
+function createModernBridgeComponent<Props = Record<string, unknown>>(
+  options: ModernBridgeComponentOptions<Props>,
+): () => BridgeProvider<Props>;
+```
+
+| 参数            | 类型                         | 必填 / 默认值 | 说明                                                                                                                     |
+| :-------------- | :--------------------------- | :------------ | :----------------------------------------------------------------------------------------------------------------------- |
+| `rootComponent` | `React.ComponentType<Props>` | 必填          | 通常由 `createRoot()` 或 `createRoot({ route })` 返回的根组件                                                            |
+| `isService`     | `boolean`                    | `false`       | 设为 `true` 时声明为 [Service App](/guides/advanced-features/module-federation/service-app)，自动发布 HTTP 流式 SSR 端点 |
+
+返回值：默认导出给 `module-federation.config.ts` 中 `exposes` 使用的 Bridge 工厂函数。
+
+## 消费者
+
+### createModernReactRemote
+
+从 `@modern-js/runtime/mf` 导入，在 Modern.js 应用中创建远程组件或远程应用挂载器。渲染到 Browser Router 路由时会自动推导当前匹配路由的 `basename` 并双向同步导航；传入 `memoryRoute` 时自动切换为 Memory Router：
+
+```ts
+function createModernReactRemote<Props = Record<string, unknown>>(
+  options: CreateReactRemoteOptions<Props>,
+): ReactRemoteComponent<Props>;
+```
+
+| 参数                          | 类型                                              | 必填 / 默认值    | 说明                                                                                                                               |
+| :---------------------------- | :------------------------------------------------ | :--------------- | :--------------------------------------------------------------------------------------------------------------------------------- |
+| `remote`                      | `() => Promise<unknown> \| unknown`               | 必填             | 远程加载函数，例如 `() => loadRemote('shop/ProductApp')`                                                                           |
+| `loading`                     | `React.ReactNode`                                 | —                | 加载过程中展示的占位内容                                                                                                           |
+| `fallback`                    | `(info: ReactRemoteErrorInfo) => React.ReactNode` | —                | 加载或渲染出错时的降级组件，接收 `{ error, retry }`                                                                                |
+| `memoryRoute`                 | `MemoryRouteConfig`                               | —                | 启用 Memory Router（支持 `entryPath`、`initialEntries`、`initialIndex`、`initialState`、`basename`），跳过宿主路由 `basename` 推导 |
+| `basename`                    | `string`                                          | 自动推导         | 显式覆盖自动推导的挂载路由前缀                                                                                                     |
+| `exportName`                  | `string`                                          | `'default'`      | 消费普通远程组件的具名导出名称                                                                                                     |
+| `noSSR`                       | `boolean`                                         | `false`          | 跳过服务端渲染，仅在浏览器端加载挂载                                                                                               |
+| `dataFetchParams`             | `Record<string, unknown>`                         | —                | 透传给远程普通组件 `[name].data.ts` 中 `fetchData` 的参数                                                                          |
+| `injectLink` / `injectScript` | `boolean`                                         | `true` / `false` | 控制 SSR HTML 是否预注入远程组件的 CSS / JS 标签                                                                                   |
+
+返回值：可直接渲染的 React 组件，透传业务 Props 给远程模块。
+
+### createReactRemote 与 ReactRemote
+
+从 `@modern-js/runtime/mf` 导入的通用消费 API，同时支持普通组件、应用级模块与 Service App。与 `createModernReactRemote` 的唯一区别在于**不会自动推导当前 Modern.js 路由的 `basename`**。
+
+```ts
+function createReactRemote<Props = Record<string, unknown>>(
+  options: CreateReactRemoteOptions<Props>,
+): ReactRemoteComponent<Props>;
+
+function ReactRemote<Props = Record<string, unknown>>(
+  props: ReactRemoteProps<Props>,
+): React.ReactElement | null;
+```
+
+- `<ReactRemote>` 接收与 `createReactRemote` 相同的选项，并通过 `props` 字段传递业务属性；请保持 `remote` 函数引用稳定（定义在模块作用域或使用 `useCallback`）。
+- 底层协议与完整选项定义请参阅 [Module Federation React Bridge API](https://module-federation.io/zh/guide/bridge/react/api.html)。
+
+### useRemoteBasename
+
+从 `@modern-js/runtime/mf` 导入，在当前匹配的 Modern.js 路由组件内计算应传给 `<ReactRemote>` 的挂载前缀（包含宿主 `router.basename` 与已解析动态参数，自动去除通配符尾部）：
+
+```ts
+function useRemoteBasename(): string;
+```
+
+返回值：规范化后的路由前缀字符串（如 `'/admin/stores/100/inventory'`）。
+
+## 动态应用发现
+
+### useDiscovery
+
+从 `@modern-js/runtime/mf` 导入，在组件中读取运行时动态发现服务实例（在路由 Data Loader 中可通过 `context.discovery` 访问同一实例）：
+
+```ts
+function useDiscovery(): DiscoveryService;
+```
+
+返回的 `DiscoveryService` 包含三个方法：
+
+| 方法                | 签名                                                     | 说明                                                                                 |
+| :------------------ | :------------------------------------------------------- | :----------------------------------------------------------------------------------- |
+| `discover`          | `(options?: DiscoverOptions) => Promise<DiscoverResult>` | 主动触发指定 `pathname` / `search` 的动态发现；传 `cache: 'reload'` 跳过本地缓存重拉 |
+| `getRoutesForMount` | `(mountId: string) => readonly RemoteRoute[]`            | 读取指定挂载点（根宿主为 `'root'`）当前已提交的动态路由列表                          |
+| `getMountContext`   | `(mountId: string) => DiscoveredContext \| undefined`    | 读取指定挂载点的完整上下文（含 `basename`、`consumer`、`matchedRoute`）              |
+
+### createSnapshotExpiredError 与 isSnapshotExpiredError
+
+从 `@modern-js/runtime/mf` 导入，用于在自定义数据源函数中构造或识别版本过期错误，触发框架的 `onSnapshotExpired` 恢复流程：
+
+```ts
+function createSnapshotExpiredError(
+  message?: string,
+  details?: { source?: string; expectedSid?: string; receivedSid?: string },
+): SnapshotExpiredError;
+
+function isSnapshotExpiredError(error: unknown): error is SnapshotExpiredError;
+```
+
+<details>
+<summary>查看动态应用发现完整 TypeScript 类型定义</summary>
+
+```ts
+export interface RemoteRoute {
+  route: string;
+  moduleName: string;
+  expose: string;
+  versionOrUrl: string;
+  discoverChildren: boolean;
+  props?: Record<string, unknown>;
+  render?: 'bridge' | 'component';
+}
+
+export interface DiscoveryContext {
+  consumer: Pick<RemoteRoute, 'moduleName' | 'expose' | 'versionOrUrl'> | null;
+  pathname: string;
+  search: string;
+  basename: string;
+  mountId: string;
+  parentMountId?: string;
+  transactionId: string;
+  signal: AbortSignal;
+  request?: Request;
+}
+
+export interface DiscoveryLoadResult {
+  routes: RemoteRoute[];
+  moduleInfo?: Record<string, Record<string, unknown> | undefined>;
+}
+
+export interface DiscoverOptions {
+  pathname?: string;
+  search?: string;
+  cache?: 'default' | 'reload';
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export interface SnapshotExpiredEvent {
+  reason: string;
+  error: Error;
+  source?: string;
+  expectedSid?: string;
+  receivedSid?: string;
+  pathname: string;
+  search: string;
+  mountId: string;
+  consumer: Pick<RemoteRoute, 'moduleName' | 'expose' | 'versionOrUrl'> | null;
+  reloadCount: number;
+}
+```
+
+</details>
+
+## 服务端缓存更新
+
+从轻量服务端入口 `@modern-js/runtime/mf/update` 导入（不加载 React 渲染模块，需先开启 `moduleFederation.ssr.cacheUpdates: true`）。
+
+### shouldUpdateRemote
+
+检查候选远端部署元信息是否发生变化，**不会**清除当前运行中的缓存：
+
+```ts
+function shouldUpdateRemote(
+  remoteOrGlobalModuleInfo: RemoteUpdateTarget | GlobalModuleInfoInput,
+  options?: Omit<RemoteUpdateOptions, 'defer'>,
+): Promise<boolean>;
+```
+
+| 参数                       | 类型                                          | 必填 / 默认值 | 说明                                                                       |
+| :------------------------- | :-------------------------------------------- | :------------ | :------------------------------------------------------------------------- |
+| `remoteOrGlobalModuleInfo` | `RemoteUpdateTarget \| GlobalModuleInfoInput` | 必填          | 目标远端 `{ name, entry, manifest?, moduleInfo?, client? }` 或完整快照对象 |
+| `options.revalidate`       | `boolean`                                     | `false`       | 拉取 Manifest 时携带 `no-store` 跳过 HTTP 缓存                             |
+| `options.signal`           | `AbortSignal`                                 | —             | 取消候选拉取操作                                                           |
+| `options.application`      | `string`                                      | —             | 单进程托管多个 MF 应用且在请求上下文外调用时指定目标应用名                 |
+
+返回值：`Promise<boolean>`，存在新版本时返回 `true`。
+
+### updateRemotes
+
+排队排空在途 SSR 请求、刷新远端缓存并发布新版本；在 SSR 请求内调用时必须传 `defer: 'after-response'`：
+
+```ts
+function updateRemotes(
+  remotesOrGlobalModuleInfo: RemoteUpdateTarget[] | GlobalModuleInfoInput,
+  options?: RemoteUpdateOptions & { defer?: undefined },
+): Promise<RemoteUpdateResult>;
+
+function updateRemotes(
+  remotesOrGlobalModuleInfo: RemoteUpdateTarget[] | GlobalModuleInfoInput,
+  options: RemoteUpdateOptions & { defer: 'after-response' },
+): RemoteUpdateReceipt;
+```
+
+| 参数                        | 类型                                            | 必填 / 默认值 | 说明                                                  |
+| :-------------------------- | :---------------------------------------------- | :------------ | :---------------------------------------------------- |
+| `remotesOrGlobalModuleInfo` | `RemoteUpdateTarget[] \| GlobalModuleInfoInput` | 必填          | 待更新的远端列表或快照对象                            |
+| `options.revalidate`        | `boolean`                                       | `false`       | 跳过 HTTP 缓存重新拉取 Manifest                       |
+| `options.signal`            | `AbortSignal`                                   | —             | 取消可中止的拉取阶段                                  |
+| `options.application`       | `string`                                        | —             | 单进程多应用环境下显式指定应用名称                    |
+| `options.defer`             | `'after-response'`                              | —             | 在正在执行的 SSR 请求或 Loader 内同步提交延后更新任务 |
+
+返回值：普通调用返回 `Promise<RemoteUpdateResult>`（含 `operationId`、`changed`、`generation`）；传入 `defer: 'after-response'` 时同步返回 `RemoteUpdateReceipt`（含 `operationId`、`revision`、`phase`）。

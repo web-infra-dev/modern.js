@@ -57,7 +57,7 @@ The package exports root CLI registration, config-plugin, ssr-plugin, data-fetch
 The framework MF entry also provides Modern application renderer callbacks and a provider helper.
 General runtime APIs continue to come from @module-federation/enhanced/runtime.
 The producer registers its framework import with the engine's manifest analyzer.
-Service deployment is documented in the [Service App guide](../../document/docs/en/guides/topic-detail/module-federation/service-app.mdx). Coordinated server remote replacement is described below.
+Service deployment is documented in the [Service App guide](../../document/docs/en/guides/advanced-features/module-federation/service-app.mdx). Coordinated server remote replacement is described below.
 
 ## Modern application SSR
 
@@ -206,7 +206,7 @@ ordering input.
 Production updates run when the server calls the update API. A Server plugin
 can schedule a check in `onPrepare` and cancel its timer on close. This works
 without any incoming SSR requests. For a complete example, see the
-[SSR update guide](../../document/docs/zh/guides/topic-detail/module-federation/ssr-update.mdx).
+[SSR update guide](../../document/docs/zh/guides/advanced-features/module-federation/ssr-update.mdx).
 
 In development, browser HMR and incoming SSR requests prompt the owning server
 to check its known manifest URLs. Server publication prepares the next request.
@@ -232,7 +232,7 @@ through runtime APIs with `adapter.bindRuntime(instance)`. Instances are never
 adopted merely because their names match in the global federation registry.
 The automatically installed server plugin supplies this ownership for normal apps.
 
-See the [SSR update guide](../../document/docs/zh/guides/topic-detail/module-federation/ssr-update.mdx),
+See the [SSR update guide](../../document/docs/zh/guides/advanced-features/module-federation/ssr-update.mdx),
 [server coordination contract](../../server/core/SSR_REQUEST_COORDINATION.md)
 and [Weather Lab integration tests](../../../tests/integration/module-federation/README.md#producer-updates-and-ssr-cache-validation)
 for examples, validation and limits. The work owner is server-local, including on

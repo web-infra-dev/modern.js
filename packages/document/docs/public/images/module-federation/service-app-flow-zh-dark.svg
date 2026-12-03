@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1084" height="296" viewBox="0 0 1084 296">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
+  </style>
+  <defs>
+    <pattern id="d6-zh-dark-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.8" fill="#27272a" />
+    </pattern>
+    <marker id="d6-zh-dark-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#a1a1aa" />
+    </marker>
+    <marker id="d6-zh-dark-arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#60a5fa" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1084" height="296" rx="10" fill="#111113" stroke="#27272a" stroke-width="1" />
+  <rect x="1" y="1" width="1082" height="294" rx="9" fill="url(#d6-zh-dark-grid)" />
+  
+  <text x="32" y="38" font-size="14" font-weight="600" fill="#f4f4f5">Modern.js Service App 自动托管与双端接入</text>
+
+  <!-- Producer Box (Left) -->
+  <rect x="32" y="58" width="388" height="214" rx="8" fill="#18181b" stroke="#60a5fa" stroke-width="1.4" />
+  <text x="50" y="84" font-size="13.5" font-weight="600" fill="#93c5fd">生产者（Modern.js）</text>
+
+  <rect x="50" y="98" width="352" height="32" rx="5" fill="#202024" stroke="#3f3f46" stroke-width="1" />
+  <text x="64" y="118" class="mono" font-size="11.5" fill="#f4f4f5">isService: true</text>
+
+  <rect x="50" y="138" width="352" height="32" rx="5" fill="#202024" stroke="#3f3f46" stroke-width="1" />
+  <text x="64" y="158" class="mono" font-size="11.5" fill="#f4f4f5">moduleFederation.serviceProvider</text>
+
+  <rect x="50" y="178" width="352" height="36" rx="5" fill="#172554" stroke="#1e40af" stroke-width="1" />
+  <text x="64" y="200" class="mono" font-size="11" font-weight="600" fill="#93c5fd">自动注册 HTTP 端点：/_modern/mf/service/App</text>
+
+  <text x="50" y="246" class="mono" font-size="11" fill="#a1a1aa">鉴权：modern.server.ts (order: "pre")</text>
+
+  <!-- Connecting arrows (Producer <-> SSR Host & CSR Host) -->
+  <path d="M 420 112 L 494 112" stroke="#60a5fa" stroke-width="1.5" marker-start="url(#d6-zh-dark-arrow-blue)" marker-end="url(#d6-zh-dark-arrow-blue)" />
+  <path d="M 420 222 L 494 222" stroke="#60a5fa" stroke-width="1.5" marker-start="url(#d6-zh-dark-arrow-blue)" marker-end="url(#d6-zh-dark-arrow-blue)" />
+  <text x="457" y="102" text-anchor="middle" class="mono" font-size="10.5" fill="#a1a1aa">HTTP Stream</text>
+  <text x="457" y="212" text-anchor="middle" class="mono" font-size="10.5" fill="#a1a1aa">HTTP Stream</text>
+
+  <!-- SSR Host Box (Top Right) -->
+  <rect x="500" y="58" width="552" height="98" rx="8" fill="#18181b" stroke="#e4e4e7" stroke-width="1.25" />
+  <text x="518" y="84" class="mono" font-size="12.5" font-weight="600" fill="#f4f4f5">SSR Host（server.ssr: { mode: "stream" }）</text>
+  <text x="518" y="108" font-size="11.5" fill="#a1a1aa">可选配置 moduleFederation.services（timeoutMs / forwardHeaders / serviceHeaders）</text>
+  <text x="518" y="134" font-size="12" font-weight="500" fill="#93c5fd">服务端直连上游 → 与宿主页面同流合流</text>
+
+  <!-- CSR Host Box (Bottom Right) -->
+  <rect x="500" y="174" width="552" height="98" rx="8" fill="#18181b" stroke="#e4e4e7" stroke-width="1.25" />
+  <text x="518" y="200" class="mono" font-size="12.5" font-weight="600" fill="#f4f4f5">CSR Host（server.ssr: false）</text>
+  <text x="518" y="224" font-size="11.5" fill="#a1a1aa">浏览器请求自动托管的同源入口 /_modern/mf/service/:id</text>
+  <text x="518" y="250" font-size="12" font-weight="500" fill="#93c5fd">服务端校验并转发上游 → 浏览器渐进水合（不暴露凭据）</text>
+
+</svg>

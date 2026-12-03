@@ -68,7 +68,7 @@ export default function Footer() {
       items: [
         {
           label: t('moduleFederation'),
-          to: useUrl('/guides/topic-detail/module-federation/introduce'),
+          to: useUrl('/guides/advanced-features/module-federation/introduce'),
         },
         {
           label: t('pluginSystem'),

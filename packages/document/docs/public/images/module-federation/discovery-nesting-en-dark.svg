@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1084" height="292" viewBox="0 0 1084 292">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
+  </style>
+  <defs>
+    <pattern id="disc-en-dark-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.8" fill="#27272a" />
+    </pattern>
+    <marker id="disc-en-dark-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#a1a1aa" />
+    </marker>
+    <marker id="disc-en-dark-arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#60a5fa" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1084" height="292" rx="10" fill="#111113" stroke="#27272a" stroke-width="1" />
+  <rect x="1" y="1" width="1082" height="290" rx="9" fill="url(#disc-en-dark-grid)" />
+  
+  <text x="32" y="38" font-size="14" font-weight="600" fill="#f4f4f5">Zero-Edit Multi-Layer Discovery &amp; Route Priority</text>
+
+  <!-- Host Box: x=32..282 (w=250) -->
+  <rect x="32" y="58" width="250" height="160" rx="8" fill="#18181b" stroke="#e4e4e7" stroke-width="1.25" />
+  <text x="48" y="85" font-size="13" font-weight="600" fill="#f4f4f5">Host Shell</text>
+  <text x="48" y="104" class="mono" font-size="10.5" fill="#a1a1aa">moduleFederation.discovery</text>
+  <rect x="48" y="120" width="218" height="34" rx="5" fill="#202024" stroke="#3f3f46" stroke-width="1" />
+  <text x="62" y="141" class="mono" font-size="11" fill="#f4f4f5">/shop/* → App A</text>
+  <rect x="48" y="164" width="218" height="34" rx="5" fill="#172554" stroke="#1e40af" stroke-width="1" />
+  <text x="62" y="185" class="mono" font-size="11" font-weight="600" fill="#93c5fd">discoverChildren: true</text>
+
+  <!-- Arrow 1: gap x=282..394 (112px, center=338) -->
+  <line x1="282" y1="138" x2="388" y2="138" stroke="#60a5fa" stroke-width="1.5" marker-end="url(#disc-en-dark-arrow-blue)" />
+  <text x="335" y="122" text-anchor="middle" font-size="10.5" font-weight="500" fill="#93c5fd">Passes mountId</text>
+  <text x="335" y="156" text-anchor="middle" font-size="10" fill="#a1a1aa">&amp; Store handle</text>
+
+  <!-- App A Box: x=394..690 (w=296) -->
+  <rect x="394" y="58" width="296" height="160" rx="8" fill="#18181b" stroke="#60a5fa" stroke-width="1.35" stroke-dasharray="5 4" />
+  <text x="410" y="85" font-size="13" font-weight="600" fill="#93c5fd">App A (Zero Config)</text>
+  <text x="410" y="104" class="mono" font-size="10.5" fill="#a1a1aa">createModernBridgeComponent</text>
+  <rect x="410" y="120" width="264" height="34" rx="5" fill="#172554" stroke="#1e40af" stroke-width="1" />
+  <text x="424" y="141" class="mono" font-size="11" font-weight="600" fill="#93c5fd">Auto-injects /reviews/* → App B</text>
+  <text x="410" y="184" font-size="11.5" fill="#a1a1aa">Mounts into root &lt;Outlet /&gt;</text>
+
+  <!-- Arrow 2: gap x=690..802 (112px, center=746) -->
+  <line x1="690" y1="138" x2="796" y2="138" stroke="#60a5fa" stroke-width="1.5" marker-end="url(#disc-en-dark-arrow-blue)" />
+  <text x="743" y="122" text-anchor="middle" font-size="10.5" font-weight="500" fill="#93c5fd">Isolated per</text>
+  <text x="743" y="156" text-anchor="middle" font-size="10" fill="#a1a1aa">mountId scope</text>
+
+  <!-- App B Box: x=802..1052 (w=250) -->
+  <rect x="802" y="58" width="250" height="160" rx="8" fill="#18181b" stroke="#e4e4e7" stroke-width="1.25" />
+  <text x="818" y="85" font-size="13" font-weight="600" fill="#f4f4f5">App B (Nested Child)</text>
+  <text x="818" y="104" font-size="11" fill="#a1a1aa">Independent Root &amp; router</text>
+  <rect x="818" y="130" width="218" height="44" rx="5" fill="#202024" stroke="#3f3f46" stroke-width="1" />
+  <text x="927" y="157" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#f4f4f5">Renders /shop/reviews/42</text>
+
+  <!-- Priority Bar -->
+  <rect x="32" y="236" width="1020" height="36" rx="6" fill="#18181b" stroke="#3f3f46" stroke-width="1" stroke-dasharray="4 3" />
+  <text x="542" y="258" text-anchor="middle" font-size="12" font-weight="500" fill="#a1a1aa">Root layout merge priority: Local exact static routes  &gt;  Discovered dynamic routes  &gt;  Local wildcard (*)</text>
+
+</svg>

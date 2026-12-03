@@ -1,0 +1,154 @@
+# Integrating Internationalization
+
+This guide covers integrating `@modern-js/plugin-i18n` with remote components and application modules. Choose between two strategies depending on sharing granularity:
+
+1. **Shared i18n instance**: Producer and consumer share one `i18next` instance so language changes sync automatically (recommended for component sharing).
+2. **Independent i18n instances**: Producer and consumer maintain isolated i18n instances (recommended for application-level modules).
+
+:::info Shared Package vs. Shared Instance
+
+Sharing the `i18next` package code is separate from sharing a mutable `i18nInstance`. Each app manages its own translation resources; language state is only shared when both sides explicitly use the same `i18nInstance`.
+
+:::
+
+## Language Isolation in Application SSR
+
+When exporting application modules with [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic), each mounted instance owns an isolated runtime context:
+
+- The server-resolved language travels with that instance's snapshot and is restored before hydration so client DOM matches server HTML;
+- Multiple mounts of the same producer on one page can use different languages without reading the host's global SSR language;
+- An explicitly shared `i18next` instance is cloned per SSR request to prevent cross-request leakage; custom i18n wrappers should provide `cloneInstance` for SSR request isolation.
+
+## Install Dependencies & Enable Plugins
+
+Install the i18n plugin and `@module-federation/enhanced` in both projects (built-in MF requires no extra MF plugin registration):
+
+```bash
+pnpm add i18next react-i18next @modern-js/plugin-i18n @module-federation/enhanced
+```
+
+Register `appTools()` and `i18nPlugin()` in `modern.config.ts`:
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+import { i18nPlugin } from '@modern-js/plugin-i18n';
+
+export default defineConfig({
+  plugins: [appTools(), i18nPlugin()],
+});
+```
+
+## Component Sharing
+
+### Shared i18n Instance
+
+Because remote components render in the host React tree, share `i18next` and `react-i18next` as singletons in both `module-federation.config.ts` files:
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'i18nComponentProvider',
+  manifest: { filePath: 'static' },
+  filename: 'static/remoteEntry.js',
+  exposes: {
+    './Text': './src/components/Text.tsx',
+  },
+  shared: {
+    react: { singleton: true },
+    'react-dom/': { singleton: true },
+    'react-i18next': { singleton: true },
+    i18next: { singleton: true },
+  },
+});
+```
+
+Use `useTranslation` normally in the producer component:
+
+```tsx title="src/components/Text.tsx"
+import { useTranslation } from 'react-i18next';
+
+export default function Text() {
+  const { t } = useTranslation();
+  return <p>{t('about')}</p>;
+}
+```
+
+Consume via `createReactRemote` in the host—language switches automatically propagate:
+
+```tsx title="src/routes/page.tsx"
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const RemoteText = createReactRemote({
+  remote: () => loadRemote('componentRemote/Text'),
+  loading: <span>loading...</span>,
+});
+
+export default function Page() {
+  return <RemoteText />;
+}
+```
+
+### Independent i18n Instance
+
+If a remote component needs its own translations and language state, omit `i18next` / `react-i18next` from `shared`, create an isolated instance via `i18next.createInstance()`, wrap the exported component with `<I18nextProvider>`, and optionally expose a language-switching hook for the host.
+
+## Application Module Sharing
+
+:::warning
+
+Do not enable `localePathRedirect` on remote producer applications; manage locale URL prefixes and redirects centrally in the host.
+
+:::
+
+### Export the Producer Application
+
+Export with `createRoot` and `createModernBridgeComponent`:
+
+```tsx title="src/exports/App.tsx"
+import '@modern-js/runtime/registry/index';
+import { createRoot } from '@modern-js/runtime/react';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+
+const ModernRoot = createRoot();
+
+export default createModernBridgeComponent({
+  rootComponent: ModernRoot,
+});
+```
+
+- **Independent i18n instance (recommended)**: Omit `i18next` and `react-i18next` from `shared`; `@modern-js/plugin-i18n` initializes an isolated instance for the remote automatically.
+- **Shared i18n instance**: Share `i18next` and `react-i18next` in `module-federation.config.ts` on both sides and configure `i18n.i18nInstance` in `src/modern.runtime.ts` (see [`i18nInstance` configuration](/guides/advanced-features/international/configuration#i18ninstance-configuration)).
+
+### Mount in the Consumer
+
+Mount with `createModernReactRemote` inside your wildcard route. **Whether or not `localePathRedirect` is enabled (such as `src/routes/[lang]/remote/$.tsx` or `src/routes/remote/$.tsx`), `createModernReactRemote` automatically infers the full `basename` including the active locale segment (e.g. `/zh/remote` or `/remote`)**—no manual `useParams().lang` concatenation needed:
+
+```tsx title="src/routes/[lang]/remote/$.tsx"
+import { createModernReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+export default createModernReactRemote({
+  remote: () => loadRemote('AppRemote/App'),
+  loading: <div>Loading remote app...</div>,
+  fallback: ({ error, retry }) => (
+    <div>
+      <p>Failed to load: {error.message}</p>
+      <button type="button" onClick={retry}>
+        Retry
+      </button>
+    </div>
+  ),
+});
+```
+
+For embedded cards or drawers, pass a `memoryRoute` object literal instead.
+
+## Related Docs
+
+- [Configure Producer](/guides/advanced-features/module-federation/producer) · [Configure Consumer](/guides/advanced-features/module-federation/consumer)
+- [Application Modules](/guides/advanced-features/module-federation/application)
+- [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic)
+- [i18n Quick Start](/guides/advanced-features/international/quick-start)
+- [i18n Routing Integration](/guides/advanced-features/international/routing)

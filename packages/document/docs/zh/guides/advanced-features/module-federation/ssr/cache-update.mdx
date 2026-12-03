@@ -1,0 +1,161 @@
+# 缓存更新
+
+在常规 SSR 部署中，宿主 Node 进程会缓存已加载的远端模块；生产者发布新版本后，宿主通常需要重启进程才能加载新产物。开启 `moduleFederation.ssr.cacheUpdates` 后，你可以在**不重启 Node 服务**的前提下主动检查并刷新服务端远端缓存，框架会自动协调在途 SSR 请求与缓存排空（同时适用于组件 SSR 与应用级 SSR）。
+
+:::warning 实验性构建依赖
+
+此能力目前需要包含 SSR 失效依赖图元数据的配套 Rspack 构建以及对应版本的 MF Runtime；如当前构建不支持，配置阶段会给出明确提示。
+
+:::
+
+## 开启配置
+
+在 `modern.config.ts` 中启用 `moduleFederation.ssr.cacheUpdates`（纯 CSR 宿主消费 Service App 且使用服务端 `runtimePlugins` 时也可单独开启）：
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  plugins: [appTools()],
+  server: { ssr: { mode: 'stream' } },
+  moduleFederation: {
+    ssr: {
+      cacheUpdates: true,
+    },
+  },
+});
+```
+
+## 主动触发更新
+
+从轻量服务端入口 `@modern-js/runtime/mf/update` 导入 `shouldUpdateRemote` 与 `updateRemotes`（该入口不加载 React 渲染模块，适合在 Server 插件或发布脚本中调用；完整参数见 [API](/guides/advanced-features/module-federation/api#服务端缓存更新)）：
+
+```ts
+import {
+  shouldUpdateRemote,
+  updateRemotes,
+  type RemoteUpdateTarget,
+} from '@modern-js/runtime/mf/update';
+
+const remote: RemoteUpdateTarget = {
+  name: 'shop',
+  entry: 'https://cdn.example.com/shop/mf-manifest.json',
+};
+
+if (await shouldUpdateRemote(remote, { revalidate: true })) {
+  const result = await updateRemotes([remote], { revalidate: true });
+  console.log(result.operationId, result.changed, result.generation);
+}
+```
+
+:::note 生产构建版本标识
+
+生产环境构建生产者时请通过环境变量 `MF_BUILD_VERSION` 为每次发布提供唯一标识（如 Commit SHA），避免重建同一包版本时无法区分新旧部署；同时在过渡期内保留旧版本带哈希静态资源，确保已下发的旧 HTML 仍能正常加载。
+
+:::
+
+## 在 Server 插件中定时检查
+
+可在 `server/modern.server.ts` 中注册定时检查插件，即使没有页面流量也能及时刷新服务端远端：
+
+```ts title="server/modern.server.ts"
+import {
+  defineServerConfig,
+  type ServerPlugin,
+} from '@modern-js/server-runtime';
+import {
+  shouldUpdateRemote,
+  updateRemotes,
+} from '@modern-js/runtime/mf/update';
+
+const shop = {
+  name: 'shop',
+  entry: 'https://cdn.example.com/shop/mf-manifest.json',
+};
+
+const pollShop: ServerPlugin = {
+  name: 'poll-shop-release',
+  setup(api) {
+    api.onPrepare(() => {
+      if (api.getServerContext().dev) return;
+
+      const controller = new AbortController();
+      const { signal } = controller;
+      let timer: ReturnType<typeof setTimeout>;
+
+      const schedule = () => {
+        timer = setTimeout(check, 30_000);
+        timer.unref();
+      };
+
+      const check = async () => {
+        try {
+          if (signal.aborted || !api.getServerContext().ssrUpdateManager)
+            return;
+          const options = { revalidate: true, signal };
+          if (await shouldUpdateRemote(shop, options)) {
+            await updateRemotes([shop], options);
+          }
+        } catch (error) {
+          if (!signal.aborted) console.error('Failed to update shop', error);
+        } finally {
+          if (!signal.aborted) schedule();
+        }
+      };
+
+      const onServerClose = api.getServerContext().onServerClose ?? [];
+      onServerClose.push(() => {
+        controller.abort();
+        clearTimeout(timer);
+      });
+      api.updateServerContext({ onServerClose });
+      schedule();
+    });
+  },
+};
+
+export default defineServerConfig({ plugins: [pollShop] });
+```
+
+## 在 SSR 请求中延后提交
+
+在正在执行的 SSR 请求或 Data Loader 中直接 `await updateRemotes(...)` 会导致请求等待自身排空而死锁（框架会直接拒绝）。如需在请求内触发更新，请使用 `defer: 'after-response'`：
+
+```ts
+import { updateRemotes } from '@modern-js/runtime/mf/update';
+
+export async function loader() {
+  const receipt = updateRemotes(
+    [{ name: 'shop', entry: 'https://cdn.example.com/shop/mf-manifest.json' }],
+    { defer: 'after-response' },
+  );
+  return { updateOperation: receipt.operationId };
+}
+```
+
+框架会在当前响应及关联生产者工作全部结束后，在请求上下文之外执行更新。
+
+## 更新期间的请求策略
+
+更新执行期间，新进入的 SSR 请求默认排队等待发布完成（`'wait'`）。如果希望特定入口在更新期间降级返回已发布的 CSR 壳页面以保持响应，可配置 `requestPolicy`：
+
+```ts title="modern.config.ts"
+moduleFederation: {
+  ssr: {
+    cacheUpdates: true,
+    application: {
+      requestPolicy: ({ entryName }) =>
+        entryName === 'weather' ? 'csr' : 'wait',
+    },
+  },
+}
+```
+
+- `requestPolicy` 也可直接设为 `'wait'` 或 `'csr'`。
+- CSR 回退会跳过应用服务端中间件与 Loader，请仅对公开页面或已在上游网关完成鉴权的入口启用。
+
+:::tip 与 Service App 的区别
+
+对于 [Service App](/guides/advanced-features/module-federation/service-app)，远程 Service 端点由生产者自身进程独立托管与发版；只要端点地址稳定，外部宿主无需调用 `updateRemotes` 即可直接收到新版本 HTML 及匹配的客户端描述。
+
+:::
