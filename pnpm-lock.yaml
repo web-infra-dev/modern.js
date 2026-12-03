@@ -1215,8 +1215,8 @@ importers:
         specifier: 1.1.3
         version: 1.1.3(@rsbuild/core@2.3.4(@module-federation/runtime-tools@2.9.5)(core-js@3.50.0))
       rspress-plugin-annotation-words:
-        specifier: ^0.2.0
-        version: 0.2.0(@rspress/core@2.0.23(@module-federation/runtime-tools@2.9.5)(core-js@3.50.0)(micromark-util-types@2.0.2)(micromark@4.0.2))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^0.2.1
+        version: 0.2.1(@rspress/core@2.0.23(@module-federation/runtime-tools@2.9.5)(core-js@3.50.0)(micromark-util-types@2.0.2)(micromark@4.0.2))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       ts-node:
         specifier: ^10.9.2
         version: 10.9.2(@swc/core@1.16.22(@swc/helpers@0.5.24))(@types/node@20.19.27)(typescript@5.9.3)
@@ -16495,8 +16495,8 @@ packages:
       '@rspack/core':
         optional: true
 
-  rspress-plugin-annotation-words@0.2.0:
-    resolution: {integrity: sha512-BaTtol2MuS8l7/0lbUju4HupJs6G1zx9ggNS5+jgp4S3ls0Wdrt6dL0TZZNLcsV9MzIaaQFdSca4D46yR0H/7Q==}
+  rspress-plugin-annotation-words@0.2.1:
+    resolution: {integrity: sha512-uyNjCAkJTF7f4+AgRkYlNFu87uZasOoEcdf0/Fl1vpVTlmK7b8OnXIFL4A658qtDclsyx4w/RM2GJxUL3yPZUw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@rspress/core': ^2.0.0
@@ -33134,7 +33134,7 @@ snapshots:
     optionalDependencies:
       '@rspack/core': 2.3.4(@module-federation/runtime-tools@2.9.5)(@swc/helpers@0.5.24)
 
-  rspress-plugin-annotation-words@0.2.0(@rspress/core@2.0.23(@module-federation/runtime-tools@2.9.5)(core-js@3.50.0)(micromark-util-types@2.0.2)(micromark@4.0.2))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  rspress-plugin-annotation-words@0.2.1(@rspress/core@2.0.23(@module-federation/runtime-tools@2.9.5)(core-js@3.50.0)(micromark-util-types@2.0.2)(micromark@4.0.2))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@floating-ui/react': 0.27.20(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@rspress/core': 2.0.23(@module-federation/runtime-tools@2.9.5)(core-js@3.50.0)(micromark-util-types@2.0.2)(micromark@4.0.2)
