@@ -56,25 +56,20 @@ function emitDts(task: ParsedTask) {
     return;
   }
 
-  try {
-    const externals = {
-      ...DEFAULT_EXTERNALS,
-      ...task.externals,
-    };
-    const { files } = new DtsPacker({
-      cwd: process.cwd(),
-      name: task.depName,
-      typesRoot: task.distPath,
-      externals: Object.keys(externals),
-    });
+  const externals = {
+    ...DEFAULT_EXTERNALS,
+    ...task.externals,
+  };
+  const { files } = new DtsPacker({
+    cwd: process.cwd(),
+    name: task.depName,
+    typesRoot: task.distPath,
+    externals: Object.keys(externals),
+  });
 
-    Object.keys(files).forEach(file => {
-      fixTypeExternalPath(file, task, externals);
-    });
-  } catch (error) {
-    console.error(`DtsPacker failed: ${task.depName}`);
-    console.error(error);
-  }
+  Object.keys(files).forEach(file => {
+    fixTypeExternalPath(file, task, externals);
+  });
 }
 
 function emitPackageJson(task: ParsedTask) {
@@ -148,13 +143,7 @@ function renameDistFolder(task: ParsedTask) {
   fs.writeJSONSync(pkgPath, pkgJson);
 }
 
-const pkgName = process.argv[2];
-
 export async function prebundle(task: ParsedTask) {
-  if (pkgName && task.depName !== pkgName) {
-    return;
-  }
-
   console.log(`==== Start prebundle "${task.depName}" ====`);
 
   if (task.clear) {
