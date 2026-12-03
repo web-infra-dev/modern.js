@@ -297,6 +297,19 @@ export function createBridgeServiceMiddleware(
 import { SERVICE_INGRESS_PREFIX, serviceIngressPath } from '../servicePath';
 import type { ServiceRemote } from '../serviceRemotes';
 import type { ModuleFederationRuntimePlugin } from '@module-federation/enhanced/runtime';
+import { resolveBridgeServicePolicy } from './edgeService';
+
+export {
+  createEdgeBridgeServiceIngressMiddleware,
+  createStaticBridgeServiceProvider,
+  getServiceConfig,
+  hasServiceConfig,
+  registerServiceConfig,
+  unregisterServiceConfig,
+  type EdgeBridgeServiceIngressOptions,
+  type StaticBridgeProviderModule,
+  type StaticBridgeServiceProviderOptions,
+} from './edgeService';
 
 const DYNAMIC_SERVICE_REMOTES_SYMBOL = Symbol.for(
   'modern-js.mf.discovery.service-remotes',
@@ -500,6 +513,7 @@ export function createBridgeServiceIngressMiddleware(
       return {
         url,
         buildVersion: snapshot.buildVersion,
+        expose: match.expose,
       };
     } finally {
       selected.release();
@@ -537,16 +551,7 @@ export function createBridgeServiceIngressMiddleware(
     );
     if (!remote)
       return new Response('Unconfigured Service remote', { status: 400 });
-    const prefix =
-      id === remote.name || id.startsWith(`${remote.name}/`)
-        ? remote.name
-        : remote.alias!;
-    const expose = id.slice(prefix.length);
-    const policy =
-      services[id] ||
-      services[remote.name + expose] ||
-      (remote.alias && services[remote.alias + expose]) ||
-      {};
+    const policy = resolveBridgeServicePolicy(services, id, remote);
     let deployment: Awaited<ReturnType<typeof resolve>>;
     const proxy = createBridgeServiceHandler({
       forwardHttpErrors: true,
@@ -569,10 +574,20 @@ export function createBridgeServiceIngressMiddleware(
           const value = request.headers.get(name);
           if (value !== null) headers[name.toLowerCase()] = value;
         }
-        return fetchBridgeService(
-          { ...info, headers },
-          { ...policy, ...deployment },
-        );
+        const requestInfo = { ...info, headers };
+        const customFetch =
+          (await policy.resolveFetch?.({
+            id,
+            remoteName: remote.name,
+            expose: deployment.expose,
+            url: deployment.url,
+            request: requestInfo,
+          })) ?? policy.fetch;
+        return fetchBridgeService(requestInfo, {
+          ...policy,
+          ...deployment,
+          ...(customFetch ? { fetch: customFetch } : {}),
+        });
       },
     });
     return proxy(request, { work: context.get('ssrWork') });

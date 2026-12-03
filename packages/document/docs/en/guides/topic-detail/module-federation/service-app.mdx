@@ -127,7 +127,208 @@ CSR loading sits outside the target container. Once the Host commits that empty 
 
 ## Cache and failure boundaries
 
-Caching is off by default. A configured cache retains only successfully completed producer message sequences, including progressive ready and updates. It does not compute a final Modern snapshot. Defaults are 128 entries, 32 MiB retained output and min(1 MiB, maxBytes) per entry. `maxEntries`, `maxBytes` and `maxEntryBytes` override those capacities. Each Service HTTP endpoint has an independent cache, including separate baseUrl aliases. These limits do not bound the entire producer process. TTL starts on completion, reads do not extend it, and capacity eviction uses LRU.
+Caching is off by default. A configured cache retains only successfully completed producer message sequences, including progressive ready and updates. It does not compute a final Modern snapshot. Defaults are 128 entries, 32 MiB retained output and min(1 MiB, maxBytes) per entry in Node.js, and 64 entries, 4 MiB retained output and min(512 KiB, maxBytes) per entry in Edge isolates. `maxEntries`, `maxBytes` and `maxEntryBytes` override those capacities. Each Service HTTP endpoint has an independent cache, including separate baseUrl aliases. These limits do not bound the entire producer process. TTL starts on completion, reads do not extend it, and capacity eviction uses LRU.
+
+## Node SSR vs Edge (`webworker`) SSR
+
+Each application's own routes always render via Modern.js native local SSR (`server.ssr`). Modern.js automatically branches Module Federation behavior by build `target`:
+
+| Capability                  | Node SSR (`target: 'node'`)                                                      | Edge SSR (`target: 'webworker'` / `'web-worker'`, e.g. `deploy.worker.ssr: true`)                                                                                                |
+| --------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Own routes SSR              | Native Node streaming SSR                                                        | Native Edge streaming SSR (`react-dom/server.edge`)                                                                                                                              |
+| Consuming remotes           | Can **mix** Service Apps and traditional in-process MF SSR (`ssrRemoteEntry.js`) | **Service Apps only**; loading a non-Service remote during Edge SSR fails with a clear diagnostic                                                                                |
+| Exposing modules (Producer) | Supports both `isService: true` and ordinary SSR exposes                         | **`isService: true` exposes only**; non-Service exposes fail at build time                                                                                                       |
+| Output & runtime            | Injects `@module-federation/node/runtimePlugin` and emits `ssrRemoteEntry.js`    | Preserves native `webworker` target and Worker output format; zero `eval` / `vm` / `ssrRemoteEntry.js`; statically assembles `dist/worker/mf-service-provider.js`                |
+| Upstream transport          | Global `fetch` by default; supports custom `fetch` / `resolveFetch`              | Global `fetch` by default; supports Cloudflare Service Bindings (`env.B_SERVICE.fetch`) or Workers for Platforms (`env.DISPATCHER.get(name).fetch`) via `fetch` / `resolveFetch` |
+
+### Edge Worker integration examples (Producer, SSR Host & Same-Origin Ingress)
+
+In Edge runtimes such as Cloudflare Workers, Modern.js keeps each application's own page routes on native `dist/worker/<entry>.js` (exporting `requestHandler`) while statically assembling a standalone `dist/worker/mf-service-provider.js` for Producer apps (zero `node:fs`, zero `eval`/`vm`, finalized manifest injected at build time). Dispatch requests inside your Worker `fetch(request, env, ctx)` entrypoint:
+
+#### 1. Producer Worker (serving both Service App NDJSON and own native Edge SSR)
+
+{/* prettier-ignore */}
+```ts
+import serviceProvider from './dist/worker/mf-service-provider.js'
+
+let cachedRequestHandler: any
+
+export default {
+  async fetch(request: Request, env: { ASSETS: Fetcher }, ctx: ExecutionContext) {
+    const url = new URL(request.url)
+
+    // 1. Short-circuit Service App POST requests (/_modern/mf/service/*) before asset/template fetches
+    const provider = (serviceProvider as any).default || serviceProvider
+    const serviceRes = await provider.handle(request, {
+      work: {
+        track<T>(promise: Promise<T>) {
+          ctx.waitUntil(promise.catch(() => {}))
+          return promise
+        },
+      },
+    })
+    if (serviceRes) {
+      return serviceRes
+    }
+
+    // 2. Serve static federation assets (mf-manifest.json, remoteEntry.<hash>.js, static/*)
+    if (
+      url.pathname === '/mf-manifest.json' ||
+      url.pathname.startsWith('/remoteEntry') ||
+      url.pathname.startsWith('/static/')
+    ) {
+      return env.ASSETS.fetch(request)
+    }
+
+    // 3. Producer's own native Modern.js Edge SSR
+    const [htmlRes, routeManifestRes] = await Promise.all([
+      env.ASSETS.fetch(new Request(new URL('/html/index/index.html', url.origin))),
+      env.ASSETS.fetch(new Request(new URL('/routes-manifest.json', url.origin))),
+    ])
+    if (!cachedRequestHandler) {
+      const workerEntry: any = await import('./dist/worker/index.js')
+      cachedRequestHandler = await (
+        workerEntry.requestHandler ?? workerEntry.default?.requestHandler
+      )
+    }
+    return cachedRequestHandler(request, {
+      resource: {
+        entryName: 'index',
+        route: { entryName: 'index', urlPath: '/', isSSR: true, isStream: true },
+        routeManifest: routeManifestRes.ok ? await routeManifestRes.json() : {},
+        loadableStats: {},
+        htmlTemplate: await htmlRes.text(),
+      },
+      config: { ssr: { mode: 'stream' } },
+      params: {},
+      loaderContext: new Map(),
+      onError: console.error,
+      onTiming: () => {},
+    })
+  },
+}
+```
+
+> When a Producer consumes nested downstream remotes during streaming SSR (`Host A → Producer B → Service C`), `createStaticBridgeServiceProvider` automatically collects downstream remote snapshots into `client.dependencies` and emits `{ type: 'client', client }` updates mid-stream so browser hydration stays version-consistent.
+
+#### 2. SSR Host Worker (consuming Service Apps via Cloudflare Service Binding)
+
+{/* prettier-ignore */}
+```ts
+import { registerServiceConfig } from '@modern-js/plugin-module-federation/service'
+
+let cachedRequestHandler: any
+
+export default {
+  async fetch(
+    request: Request,
+    env: { ASSETS: Fetcher; WEATHER_SERVICE: Fetcher },
+  ) {
+    const url = new URL(request.url)
+    if (url.pathname.startsWith('/static/')) {
+      return env.ASSETS.fetch(request)
+    }
+
+    // Bind in-node Cloudflare Service Binding (zero public network hop)
+    registerServiceConfig('host_app', {
+      '*': {
+        forwardHeaders: ['accept-language'],
+        resolveFetch: ({ remoteName }) => {
+          if (remoteName === 'weather') {
+            return (input, init) => env.WEATHER_SERVICE.fetch(input, init)
+          }
+          return undefined
+        },
+      },
+    })
+
+    const [htmlRes, routeManifestRes] = await Promise.all([
+      env.ASSETS.fetch(new Request(new URL('/html/index/index.html', url.origin))),
+      env.ASSETS.fetch(new Request(new URL('/routes-manifest.json', url.origin))),
+    ])
+    if (!cachedRequestHandler) {
+      const workerEntry: any = await import('./dist/worker/index.js')
+      cachedRequestHandler = await (
+        workerEntry.requestHandler ?? workerEntry.default?.requestHandler
+      )
+    }
+    return cachedRequestHandler(request, {
+      resource: {
+        entryName: 'index',
+        route: { entryName: 'index', urlPath: '/', isSSR: true, isStream: true },
+        routeManifest: routeManifestRes.ok ? await routeManifestRes.json() : {},
+        loadableStats: {},
+        htmlTemplate: await htmlRes.text(),
+      },
+      config: { ssr: { mode: 'stream' } },
+      params: {},
+      loaderContext: new Map(),
+      onError: console.error,
+      onTiming: () => {},
+    })
+  },
+}
+```
+
+#### 3. CSR / Same-Origin Ingress Worker (`createEdgeBridgeServiceIngressMiddleware`)
+
+To expose `/_modern/mf/service/<module-id>` for browser CSR recovery on a pure Edge Worker without `node:*` dependencies, mount `createEdgeBridgeServiceIngressMiddleware` (supports `resolveFetch` and `allowDynamicRemotes` for discovery):
+
+{/* prettier-ignore */}
+```ts
+import { createEdgeBridgeServiceIngressMiddleware } from '@modern-js/plugin-module-federation/service'
+
+let cachedIngress:
+  | ReturnType<typeof createEdgeBridgeServiceIngressMiddleware>
+  | undefined
+
+export default {
+  async fetch(
+    request: Request,
+    env: { ASSETS: Fetcher; WEATHER_SERVICE: Fetcher },
+    ctx: ExecutionContext,
+  ) {
+    // Reuse the ingress instance per Isolate to keep the MF runtime and manifest cache warm
+    cachedIngress ??= createEdgeBridgeServiceIngressMiddleware(
+      {
+        '*': {
+          resolveFetch: ({ remoteName }) =>
+            remoteName === 'weather'
+              ? (input, init) => env.WEATHER_SERVICE.fetch(input, init)
+              : undefined,
+        },
+      },
+      {
+        name: 'host_app',
+        remotes: [
+          { name: 'weather', entry: 'https://weather.example.com/mf-manifest.json' },
+        ],
+        allowDynamicRemotes: true,
+      },
+    )
+
+    let passed = false
+    const response = await cachedIngress(
+      {
+        req: { raw: request },
+        get: () => ({
+          track<T>(promise: Promise<T>) {
+            ctx.waitUntil(promise.catch(() => {}))
+            return promise
+          },
+        }),
+      },
+      async () => {
+        passed = true
+      },
+    )
+    if (!passed && response) {
+      return response
+    }
+    return env.ASSETS.fetch(request)
+  },
+}
+```
 
 The exact serialized request includes module, URL, route, props, user context, build identity, instance identity, React prefix and nonce. Matching real page visits can hit. Remounts, changed cookies or nonce may miss. Do not discard effective inputs or rewrite cached IDs to increase hits. Each replay reads independently. Failed, cancelled, truncated and illegal message sequences are not cached. HTTP responses remain `Cache-Control: no-store`, separately from this internal cache.
 

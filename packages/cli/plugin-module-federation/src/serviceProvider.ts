@@ -111,6 +111,7 @@ export function serviceProviderRoutes(manifest: Manifest, basePaths: string[]) {
       path: new URL(
         getServiceUrl(`${publishedBase.origin}${prefix}`, expose.servicePath!),
       ).pathname,
+      expose: key,
       module:
         key === '.'
           ? manifest.name

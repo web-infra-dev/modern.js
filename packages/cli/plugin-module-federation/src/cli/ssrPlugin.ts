@@ -20,7 +20,19 @@ import {
   simpleJoinRemoteEntry,
 } from '@module-federation/sdk';
 import type { moduleFederationPlugin } from '@module-federation/sdk';
-import { isWebTarget, skipByTarget, resolveInternalPlugin } from './utils';
+import {
+  isEdgeWorkerOnlyConfig,
+  isWebTarget,
+  isWebWorkerTarget,
+  skipByTarget,
+  resolveInternalPlugin,
+  resolveUniversalInternalPlugin,
+} from './utils';
+import {
+  EDGE_SERVICE_ENTRY_NAME,
+  EDGE_SERVICE_MANIFEST_SENTINEL,
+  injectEdgeServiceManifest,
+} from './edgeServiceEntry';
 
 import type { RsbuildPlugin, ModifyRspackConfigFn } from '@rsbuild/core';
 import type { FederationCliPlugin } from '../types/cli';
@@ -208,6 +220,8 @@ const mfSSRRsbuildPlugin = (
         if (isWebTarget(target)) {
           csrOutputPath = config.output.distPath.root;
           csrEnv = name;
+        } else if (isWebWorkerTarget(target)) {
+          return config;
         } else {
           ssrOutputPath = config.output.distPath.root;
           ssrEnv = name;
@@ -314,7 +328,7 @@ export const moduleFederationSSRPlugin = (
       plugins.push(getBridgeSSRRuntimePlugin(__dirname));
       plugins.push({
         name: 'injectDataFetchFunction',
-        path: resolveInternalPlugin(
+        path: resolveUniversalInternalPlugin(
           '../ssr-runtime/injectDataFetchFunctionPlugin',
         ),
         config: {
@@ -330,13 +344,16 @@ export const moduleFederationSSRPlugin = (
       }
       plugins.push({
         name: 'mfSSRDev',
-        path: resolveInternalPlugin('../ssr-runtime/devPlugin'),
+        path: resolveUniversalInternalPlugin('../ssr-runtime/devPlugin'),
         config: {},
       });
       return { entrypoint, plugins };
     });
 
-    if (pluginOptions.ssrConfig.remotes) {
+    if (
+      pluginOptions.ssrConfig.remotes &&
+      !isEdgeWorkerOnlyConfig(modernjsConfig)
+    ) {
       api._internalServerPlugins(({ plugins }) => {
         plugins.push({
           name: resolveInternalPlugin('./server/data-fetch-server-plugin'),
@@ -353,6 +370,32 @@ export const moduleFederationSSRPlugin = (
         return;
       }
       const isWeb = isWebTarget(target);
+      const isWorker = isWebWorkerTarget(target);
+
+      if (isWorker) {
+        chain
+          .plugin('modern-bridge-ssr')
+          .use(BridgeSSRPlugin, [api.getAppContext().metaName]);
+        if (
+          !secondarySharedTreeShaking &&
+          pluginOptions.workerConfig &&
+          !chain.plugins.has(CHAIN_MF_PLUGIN_ID)
+        ) {
+          chain
+            .plugin(CHAIN_MF_PLUGIN_ID)
+            .use(RspackModuleFederationPlugin, [pluginOptions.workerConfig])
+            .init((Plugin: typeof RspackModuleFederationPlugin, args) => {
+              pluginOptions.workerPlugin = new Plugin(args[0]);
+              return pluginOptions.workerPlugin;
+            });
+        }
+        if (pluginOptions.edgeServiceEntryPath) {
+          const entryName =
+            pluginOptions.edgeServiceEntryName || EDGE_SERVICE_ENTRY_NAME;
+          chain.entry(entryName).add(pluginOptions.edgeServiceEntryPath);
+        }
+        return;
+      }
 
       if (!isWeb) {
         chain
@@ -610,7 +653,11 @@ export const moduleFederationSSRPlugin = (
           )
             return;
         }
-        if (distOutputDir && browserAssets && nodeAssets) {
+        if (
+          distOutputDir &&
+          browserAssets &&
+          (nodeAssets || pluginOptions.workerDistOutputDir)
+        ) {
           if (
             !isDev() &&
             browserAssets.manifest &&
@@ -644,7 +691,40 @@ export const moduleFederationSSRPlugin = (
             };
             browserAssets.stats.data.metaData.remoteEntry = { ...entry, name };
           }
-          updateStatsAndManifest(nodeAssets, browserAssets, distOutputDir);
+          if (nodeAssets) {
+            updateStatsAndManifest(nodeAssets, browserAssets, distOutputDir);
+          } else {
+            if (browserAssets.manifest) {
+              fs.writeFileSync(
+                path.resolve(distOutputDir, browserAssets.manifest.filename),
+                JSON.stringify(browserAssets.manifest.data, null, 2),
+                'utf8',
+              );
+            }
+            if (browserAssets.stats) {
+              fs.writeFileSync(
+                path.resolve(distOutputDir, browserAssets.stats.filename),
+                JSON.stringify(browserAssets.stats.data, null, 2),
+                'utf8',
+              );
+            }
+          }
+          if (
+            pluginOptions.workerDistOutputDir &&
+            pluginOptions.edgeServiceEntryName &&
+            browserAssets.manifest?.data
+          ) {
+            const injected = injectEdgeServiceManifest(
+              pluginOptions.workerDistOutputDir,
+              pluginOptions.edgeServiceEntryName,
+              browserAssets.manifest.data,
+            );
+            if (!injected) {
+              throw new Error(
+                `[Modern.js Module Federation] Failed to inject finalized manifest into Edge Service provider bundle '${pluginOptions.edgeServiceEntryName}' under '${pluginOptions.workerDistOutputDir}'. Sentinel '${EDGE_SERVICE_MANIFEST_SENTINEL}' was not found in any emitted worker asset.`,
+              );
+            }
+          }
         }
       } catch (err) {
         logger.error(err);

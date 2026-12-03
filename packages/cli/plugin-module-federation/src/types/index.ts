@@ -64,10 +64,15 @@ export type AssetFileNames = {
 export interface InternalModernPluginOptions {
   csrConfig?: moduleFederationPlugin.ModuleFederationPluginOptions;
   ssrConfig?: moduleFederationPlugin.ModuleFederationPluginOptions;
+  workerConfig?: moduleFederationPlugin.ModuleFederationPluginOptions;
   distOutputDir: string;
+  workerDistOutputDir?: string;
+  edgeServiceEntryPath?: string;
+  edgeServiceEntryName?: string;
   originPluginOptions: PluginOptions;
   browserPlugin?: BundlerPlugin;
   nodePlugin?: BundlerPlugin;
+  workerPlugin?: BundlerPlugin;
   assetFileNames: {
     node?: AssetFileNames;
     browser?: AssetFileNames;

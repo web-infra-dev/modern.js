@@ -54,6 +54,11 @@ export interface StreamSSRExtender {
 
   processStream?: (stream: NodeJS.ReadWriteStream) => NodeJS.ReadWriteStream;
 
+  /** Web ReadableStream counterpart used in Edge / workerSSR environments. */
+  processReadableStream?: (
+    stream: ReadableStream<Uint8Array>,
+  ) => ReadableStream<Uint8Array>;
+
   /** Release work when the shell fails, the request aborts, or output is cancelled. */
   abort?: (reason?: unknown) => void;
 }

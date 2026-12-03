@@ -39,6 +39,11 @@ const assetCache = new Map<string, Promise<string>>();
  * runtime, so the content is cached. Failed reads are not cached.
  */
 export function readAssetWithCache(filepath: string): Promise<string> {
+  if (process.env.MODERN_SSR_ENV === 'edge') {
+    return Promise.reject(
+      new Error('readAssetWithCache is unavailable in Edge environments.'),
+    );
+  }
   const cached = assetCache.get(filepath);
   if (cached) {
     return cached;

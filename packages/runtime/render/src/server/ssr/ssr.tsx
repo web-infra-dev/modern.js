@@ -49,7 +49,11 @@ export const renderSSRStream = async (
 
   const hasRoutes = Boolean(routes && routes.length > 0);
 
-  if (!clientManifest || !serverConsumerModuleMap) {
+  if (
+    !process.env.MODERN_ENABLE_RSC ||
+    !clientManifest ||
+    !serverConsumerModuleMap
+  ) {
     return renderToReadableStream(children, {
       ...options,
       identifierPrefix: SSR_HYDRATION_ID_PREFIX,
