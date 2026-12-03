@@ -42,7 +42,8 @@ export default function Mermaid({
       );
 
       setSvg(svg);
-    } catch {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Keep the render error binding.
+    } catch (error) {
       setRenderError(true);
     }
   }

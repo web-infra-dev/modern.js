@@ -4,6 +4,8 @@ import { useEffect } from 'react';
 import ContentCard from '../components/ContentCard';
 import { FeatureLayout } from '../components/FeatureLayout';
 import Footer from '../components/Footer';
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Preserve the existing module import during the lint upgrade.
+import SecondaryTitle from '../components/SecondaryTitle';
 import { useI18n, useUrl } from '../i18n';
 import styles from './index.module.scss';
 

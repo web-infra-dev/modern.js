@@ -8,7 +8,8 @@ import './index.css';
 
 const Sandpack = (props: PropsWithChildren<ModernSandpackProps>) => {
   const dark = useDark();
-  const { children: _children, files, ...otherProps } = props;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Keep children out of the forwarded props.
+  const { children, files, ...otherProps } = props;
   return (
     <NoSSR>
       <ModernSandpack

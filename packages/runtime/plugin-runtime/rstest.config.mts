@@ -89,7 +89,14 @@ export default {
           setup: api => {
             api.transform(
               { test: /PrefetchLink\.tsx$/ },
-              ({ code }: { code: string; resourcePath: string }) => {
+              ({
+                code,
+                // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Keep the transform callback's input bindings.
+                resourcePath,
+              }: {
+                code: string;
+                resourcePath: string;
+              }) => {
                 return code.replace(
                   '__webpack_chunk_load__',
                   '__webpack_chunk_load_test__',

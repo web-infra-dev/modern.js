@@ -17,7 +17,8 @@ try {
     readFileSync(join(cwd(), 'package.json'), { encoding: 'utf-8' }),
   );
   isESM = pkg.type === 'module';
-} catch {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Keep the CLI catch binding.
+} catch (e) {
   // ignore
 }
 

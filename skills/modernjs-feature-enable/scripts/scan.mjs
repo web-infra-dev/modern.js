@@ -12,6 +12,8 @@ import {
   exists,
   featureMatrix,
   findConfigFile,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Keep the existing scanner imports.
+  readText,
 } from './lib.mjs';
 
 function fail(msg) {

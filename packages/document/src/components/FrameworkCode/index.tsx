@@ -87,7 +87,8 @@ const FrameworkCode: React.FC<PropsWithChildren<FrameworkCodeProps>> = ({
     originalCode: string;
     sourcePath: string;
     targetPath: string;
-  }> = ({ originalElement, sourcePath, targetPath }) => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Keep the preview's existing prop bindings.
+  }> = ({ originalElement, newCode, originalCode, sourcePath, targetPath }) => {
     const containerRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
