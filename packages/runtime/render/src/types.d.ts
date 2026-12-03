@@ -76,13 +76,13 @@ declare module 'react-server-dom-webpack/client.browser' {
 }
 
 declare module 'react-server-dom-webpack/server' {
-  export const registerClientReference: <T>(
+  export const registerClientReference: <_T>(
     proxyImplementation: any,
     id: string,
     exportName: string,
   ) => ClientReference[];
 
-  export const registerServerReference: <T>(
+  export const registerServerReference: <_T>(
     proxyImplementation: any,
     id: string,
     exportName: string,

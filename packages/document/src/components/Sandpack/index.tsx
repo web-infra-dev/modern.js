@@ -8,7 +8,7 @@ import './index.css';
 
 const Sandpack = (props: PropsWithChildren<ModernSandpackProps>) => {
   const dark = useDark();
-  const { children, files, ...otherProps } = props;
+  const { children: _children, files, ...otherProps } = props;
   return (
     <NoSSR>
       <ModernSandpack

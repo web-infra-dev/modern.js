@@ -1,3 +1,4 @@
+/* rslint-disable @typescript-eslint/no-unused-vars -- Keep the transform callback's input bindings. */
 import type { ProjectConfig } from '@rstest/core';
 import { withTestPreset } from '@scripts/rstest-config';
 
