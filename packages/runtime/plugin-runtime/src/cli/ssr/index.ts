@@ -49,7 +49,10 @@ const ssrBuilderPlugin = (
   setup(api) {
     api.modifyEnvironmentConfig((config, { name, mergeEnvironmentConfig }) => {
       const isServerEnvironment =
-        config.output.target === 'node' || name === 'workerSSR';
+        config.output.target === 'node' ||
+        config.output.target === 'web-worker' ||
+        name === 'workerSSR' ||
+        name === 'serviceWorker';
       const userConfig = modernAPI.getNormalizedConfig();
 
       // Maybe we can enable it for node 18 and above, but we can't ensure it in the compilation.

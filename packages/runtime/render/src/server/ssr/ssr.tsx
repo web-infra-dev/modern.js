@@ -84,10 +84,19 @@ export const renderSSRStream = async (
       cssFiles = Object.values(entryCssFiles).flat();
     }
 
+    const rootChildren =
+      cssFiles.length > 0 ? (
+        <>
+          {children}
+          <CSSLinks cssFiles={cssFiles} />
+        </>
+      ) : (
+        children
+      );
+
     const htmlStream = await renderToReadableStream(
       <ServerElementsProvider elements={elements}>
-        <CSSLinks cssFiles={cssFiles} />
-        {children}
+        {rootChildren}
       </ServerElementsProvider>,
       {
         ...options,
@@ -95,10 +104,12 @@ export const renderSSRStream = async (
       },
     );
 
-    // Create a pipeline that injects RSC payload
+    // Create a pipeline that injects RSC payload.
+    // Modern.js wraps the inner React fragment with `shellBefore`/`shellAfter`,
+    // so closing `</body></html>` tags belong to the outer shell, not the fragment.
     const stream = htmlStream.pipeThrough(
       injectRSCPayload(rscPayloadStream, {
-        injectClosingTags: true,
+        injectClosingTags: false,
       }),
     );
 

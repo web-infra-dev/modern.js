@@ -1,0 +1,594 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Rspack } from '@rsbuild/core';
+import type { moduleFederationPlugin } from '@module-federation/sdk';
+
+export const RSC_ASSET_PREFIX_SYMBOL = Symbol.for(
+  'modern-js.mf.rsc.asset-prefix',
+);
+
+type ExposeObjectEntry = {
+  import: string | string[];
+  name?: string;
+  isService?: boolean;
+};
+
+type NormalizedExpose = {
+  key: string;
+  request: string;
+  name?: string;
+  explicitIsService?: boolean;
+};
+
+function normalizeExposes(
+  exposes: moduleFederationPlugin.Exposes | undefined,
+): NormalizedExpose[] {
+  if (!exposes) return [];
+  const entries: NormalizedExpose[] = [];
+  const add = (key: string, value: unknown) => {
+    if (typeof value === 'string') {
+      entries.push({ key, request: value });
+      return;
+    }
+    if (Array.isArray(value) && typeof value[0] === 'string') {
+      entries.push({ key, request: value[0] });
+      return;
+    }
+    if (value && typeof value === 'object' && 'import' in value) {
+      const obj = value as ExposeObjectEntry;
+      const request =
+        typeof obj.import === 'string'
+          ? obj.import
+          : Array.isArray(obj.import) && typeof obj.import[0] === 'string'
+            ? obj.import[0]
+            : undefined;
+      if (request) {
+        entries.push({
+          key,
+          request,
+          name: obj.name,
+          explicitIsService:
+            typeof obj.isService === 'boolean' ? obj.isService : undefined,
+        });
+      }
+    }
+  };
+  if (Array.isArray(exposes)) {
+    for (const item of exposes) {
+      if (typeof item === 'string') add(item, item);
+      else if (item && typeof item === 'object') {
+        for (const [k, v] of Object.entries(item)) add(k, v);
+      }
+    }
+  } else {
+    for (const [k, v] of Object.entries(exposes)) add(k, v);
+  }
+  return entries;
+}
+
+function resolveExposeFilePath(appDirectory: string, request: string): string {
+  const queryIndex = request.indexOf('?');
+  const filePart = queryIndex >= 0 ? request.slice(0, queryIndex) : request;
+  const resolved = path.isAbsolute(filePart)
+    ? filePart
+    : path.resolve(appDirectory, filePart);
+  return resolved.replaceAll('\\', '/');
+}
+
+function readSourceIfExists(resolvedBase: string): string | undefined {
+  const candidates = [
+    resolvedBase,
+    ...['.tsx', '.ts', '.jsx', '.js', '.mjs', '.mts'].map(
+      ext => `${resolvedBase}${ext}`,
+    ),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.statSync(candidate).isFile()) {
+        return fs.readFileSync(candidate, 'utf8');
+      }
+    } catch {
+      // Ignore missing candidates.
+    }
+  }
+  return undefined;
+}
+
+function writeIfChanged(filePath: string, content: string): void {
+  const existing = fs.existsSync(filePath)
+    ? fs.readFileSync(filePath, 'utf8')
+    : undefined;
+  if (existing !== content) {
+    fs.writeFileSync(filePath, content, 'utf8');
+  }
+}
+
+function createSlug(exposeKey: string): string {
+  const cleaned = exposeKey
+    .replace(/^\.\/?/, '')
+    .replace(/[^a-zA-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase();
+  const hash = createHash('sha256').update(exposeKey).digest('hex').slice(0, 8);
+  return `${cleaned || 'root'}-${hash}`;
+}
+
+function detectInstalledReactRange(appDirectory: string): string | undefined {
+  try {
+    const reactPkgPath = require.resolve('react/package.json', {
+      paths: [appDirectory],
+    });
+    const pkg = JSON.parse(fs.readFileSync(reactPkgPath, 'utf8')) as {
+      version?: string;
+    };
+    const major = pkg.version?.split('.')[0];
+    if (major && /^\d+$/.test(major)) {
+      return `^${major}.0.0`;
+    }
+  } catch {
+    // Ignore when react cannot be resolved from appDirectory.
+  }
+  return undefined;
+}
+
+function isExcludedRscSharedKey(
+  pkg: string,
+  isServerOrWorker = false,
+): boolean {
+  if (
+    pkg === 'react-server-dom-rspack' ||
+    pkg.startsWith('react-server-dom-rspack/')
+  ) {
+    return true;
+  }
+  // On RSC server/worker builds, Layers.rsc (`react-server` condition) and
+  // Layers.ssr (`default` condition) MUST load separate React builds. Sharing
+  // `react`/`react-dom` in server MF shareScope collapses the two layers into
+  // one non-react-server React instance and breaks RSC rendering.
+  if (
+    isServerOrWorker &&
+    (pkg === 'react' ||
+      pkg.startsWith('react/') ||
+      pkg === 'react-dom' ||
+      pkg.startsWith('react-dom/'))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Enforce RSC Module Federation dependency boundaries:
+ * 1. Exclude `react-server-dom-rspack` (and subpaths) from MF `shared` so the
+ *    client flight decoder stays bound to the Producer container's `__webpack_require__.p`
+ *    and `__webpack_chunk_load__`.
+ * 2. On server/worker RSC compilations, exclude `react`/`react-dom` from MF `shared`
+ *    so `Layers.rsc` (`react-server` condition) stays isolated from `Layers.ssr`.
+ * 3. Keep `react` and `react-dom` paired in `shared` on client containers so compatible
+ *    Hosts share a single React instance while incompatible Hosts cleanly fall back to
+ *    the Producer's own React inside the isolated Bridge sub-root.
+ */
+export function sanitizeRscSharedConfig(
+  shared: moduleFederationPlugin.Shared | undefined,
+  options: {
+    appDirectory: string;
+    ensureReactPair?: boolean;
+    isServerOrWorker?: boolean;
+  },
+): moduleFederationPlugin.Shared | undefined {
+  const reactRange = detectInstalledReactRange(options.appDirectory);
+  const isServerOrWorker = Boolean(options.isServerOrWorker);
+
+  if (Array.isArray(shared)) {
+    const filtered: Array<string | Record<string, any>> = [];
+    for (const item of shared) {
+      if (typeof item === 'string') {
+        if (!isExcludedRscSharedKey(item, isServerOrWorker))
+          filtered.push(item);
+      } else if (item && typeof item === 'object') {
+        const nextObj: Record<string, any> = {};
+        for (const [k, v] of Object.entries(item)) {
+          if (!isExcludedRscSharedKey(k, isServerOrWorker)) nextObj[k] = v;
+        }
+        if (Object.keys(nextObj).length) filtered.push(nextObj);
+      }
+    }
+    if (!options.ensureReactPair || isServerOrWorker) {
+      return filtered as moduleFederationPlugin.Shared;
+    }
+    const merged: Record<string, any> = {};
+    for (const item of filtered) {
+      if (typeof item === 'string') {
+        merged[item] = {};
+      } else {
+        Object.assign(merged, item);
+      }
+    }
+    return ensurePairedReactShared(merged, reactRange);
+  }
+
+  const next: Record<string, any> = {};
+  if (shared && typeof shared === 'object') {
+    for (const [pkg, cfg] of Object.entries(shared)) {
+      if (isExcludedRscSharedKey(pkg, isServerOrWorker)) continue;
+      next[pkg] = cfg;
+    }
+  }
+
+  if (!options.ensureReactPair || isServerOrWorker) {
+    return shared ? next : undefined;
+  }
+
+  return ensurePairedReactShared(next, reactRange);
+}
+
+function ensurePairedReactShared(
+  shared: Record<string, any>,
+  reactRange?: string,
+): Record<string, any> {
+  const defaultEntry = {
+    singleton: false,
+    ...(reactRange ? { requiredVersion: reactRange } : {}),
+  };
+  const hasReact = Object.prototype.hasOwnProperty.call(shared, 'react');
+  const hasReactDom = Object.prototype.hasOwnProperty.call(shared, 'react-dom');
+
+  if (!hasReact && !hasReactDom) {
+    shared.react = { ...defaultEntry };
+    shared['react-dom'] = { ...defaultEntry };
+  } else if (hasReact && !hasReactDom) {
+    shared['react-dom'] =
+      typeof shared.react === 'object' && shared.react !== null
+        ? { ...shared.react }
+        : shared.react;
+  } else if (!hasReact && hasReactDom) {
+    shared.react =
+      typeof shared['react-dom'] === 'object' && shared['react-dom'] !== null
+        ? { ...shared['react-dom'] }
+        : shared['react-dom'];
+  }
+  return shared;
+}
+
+export interface PrepareRscServiceExposesOptions {
+  exposes: moduleFederationPlugin.Exposes | undefined;
+  appDirectory: string;
+  internalDirectory?: string;
+  /** Whether serviceProvider or Edge Worker SSR is enabled (auto-opts RSC exposes in unless `isService: false`). */
+  defaultIsService: boolean;
+  /** Build-time Producer absolute asset prefix (optional fallback when runtime prefix is absent). */
+  buildAssetPrefix?: string;
+}
+
+export interface PreparedRscServiceExposes {
+  rscExposeKeys: string[];
+  csrExposes: Record<string, string | { import: string; name?: string }>;
+  ssrExposes: Record<string, string | { import: string; name?: string }>;
+  /** Static `Layers.ssr` anchor file referencing every generated server expose wrapper so Node MF container entries populate Rspack's React Client Manifest. */
+  serverAnchorPath: string;
+  /** Re-ensure generated wrapper files exist on disk (e.g. after app-tools empties internalDirectory). */
+  ensureFiles: () => void;
+}
+
+/**
+ * Generate compile-time dual-sided entries for RSC Service exposes:
+ * - Server / Edge Worker (`ssrExposes`): `Layers.ssr` Bridge RSC server wrapper
+ *   importing a `'use server-entry'` `Layers.rsc` module so Rspack ServerPlugin
+ *   discovers all `"use client"` references and syncs them to ClientPlugin.
+ * - Client (`csrExposes`): lightweight zero-server-code RSC Bridge client shell
+ *   ensuring 0 bytes of Server Component source enter the browser bundle.
+ */
+export function prepareRscServiceExposes(
+  options: PrepareRscServiceExposesOptions,
+): PreparedRscServiceExposes | undefined {
+  const entries = normalizeExposes(options.exposes);
+  if (!entries.length) return undefined;
+
+  const targetDir =
+    options.internalDirectory ||
+    path.join(options.appDirectory, 'node_modules', '.modern-js');
+  const rscExposeKeys: string[] = [];
+  const serverWrapperSlugs: string[] = [];
+  const csrExposes: Record<string, string | { import: string; name?: string }> =
+    {};
+  const ssrExposes: Record<string, string | { import: string; name?: string }> =
+    {};
+  const pendingFiles: Array<{ filePath: string; content: string }> = [];
+
+  for (const entry of entries) {
+    const isDataExpose = entry.key.endsWith('.data');
+    const resolvedSource = resolveExposeFilePath(
+      options.appDirectory,
+      entry.request,
+    );
+    const sourceText = readSourceIfExists(resolvedSource);
+    const alreadyManualRscServer = Boolean(
+      sourceText?.includes('@module-federation/bridge-react/rsc-server'),
+    );
+    const shouldWrapAsRscService =
+      !isDataExpose &&
+      !alreadyManualRscServer &&
+      entry.explicitIsService !== false &&
+      (entry.explicitIsService === true || options.defaultIsService);
+
+    if (!shouldWrapAsRscService) {
+      const clean = entry.name
+        ? { import: entry.request, name: entry.name }
+        : entry.request;
+      csrExposes[entry.key] = clean;
+      ssrExposes[entry.key] = clean;
+      continue;
+    }
+
+    fs.mkdirSync(targetDir, { recursive: true });
+    const slug = createSlug(entry.key);
+    const rscEntryFile = path.join(targetDir, `mf-rsc-entry-${slug}.tsx`);
+    const serverWrapperFile = path.join(targetDir, `mf-rsc-server-${slug}.ts`);
+    const clientWrapperFile = path.join(targetDir, `mf-rsc-client-${slug}.ts`);
+
+    const rscEntrySource = `'use server-entry';
+import React from 'react';
+import { renderRsc } from '@modern-js/render/rsc';
+import TargetExport from ${JSON.stringify(resolvedSource)};
+
+export function renderRscExpose(
+  props: Record<string, unknown>,
+  options: {
+    moduleLoading?: { prefix: string; crossOrigin?: string | null };
+    identifierPrefix?: string;
+    signal?: AbortSignal;
+    onError?: (error: unknown) => void;
+  },
+) {
+  const Component =
+    typeof TargetExport === 'function'
+      ? TargetExport
+      : (TargetExport as { default?: React.ComponentType<any> })?.default;
+  if (typeof Component !== 'function') {
+    throw new Error(
+      ${JSON.stringify(`RSC Service expose '${entry.key}' must export a default React Server Component.`)},
+    );
+  }
+  return renderRsc({
+    element: React.createElement(Component, props),
+    ...options,
+  });
+}
+`;
+
+    const buildPrefix = options.buildAssetPrefix || '';
+    const serverWrapperSource = `import { renderToReadableStream } from 'react-dom/server.edge';
+import { createFromReadableStream } from 'react-server-dom-rspack/client.edge';
+import { createBridgeRscServerComponent as createBridgeComponent } from '@module-federation/bridge-react/rsc-server';
+import { renderRscExpose } from ${JSON.stringify(`./mf-rsc-entry-${slug}`)};
+
+declare const __rspack_rsc_manifest__:
+  | {
+      moduleLoading?: { prefix?: string; crossOrigin?: string | null };
+      entryCssFiles?: Record<string, string[]>;
+    }
+  | undefined;
+
+const ASSET_PREFIX_SYMBOL = Symbol.for('modern-js.mf.rsc.asset-prefix');
+const BUILD_ASSET_PREFIX = ${JSON.stringify(buildPrefix)};
+
+function normalizePrefix(prefix: string): string {
+  return prefix.endsWith('/') ? prefix : \`\${prefix}/\`;
+}
+
+function resolveAssetPrefix(info: unknown): string | undefined {
+  const runtimePrefix =
+    info && typeof info === 'object'
+      ? (info as Record<symbol, unknown>)[ASSET_PREFIX_SYMBOL]
+      : undefined;
+  if (typeof runtimePrefix === 'string' && runtimePrefix) {
+    return normalizePrefix(runtimePrefix);
+  }
+  if (BUILD_ASSET_PREFIX) {
+    return normalizePrefix(BUILD_ASSET_PREFIX);
+  }
+  return undefined;
+}
+
+function resolveModuleLoading(info: unknown) {
+  const manifest =
+    typeof __rspack_rsc_manifest__ !== 'undefined'
+      ? __rspack_rsc_manifest__
+      : undefined;
+  const base = manifest?.moduleLoading;
+  const prefix = resolveAssetPrefix(info);
+  if (!prefix) {
+    return base?.prefix ? { ...base, prefix: base.prefix } : undefined;
+  }
+  return {
+    ...(base || {}),
+    prefix,
+  };
+}
+
+function resolveEntryCssFiles(info: unknown): string[] {
+  const manifest =
+    typeof __rspack_rsc_manifest__ !== 'undefined'
+      ? __rspack_rsc_manifest__
+      : undefined;
+  const entryCss = manifest?.entryCssFiles;
+  if (!entryCss) return [];
+  const files = [...new Set(Object.values(entryCss).flat())];
+  const prefix = resolveAssetPrefix(info);
+  if (!prefix) return files;
+  return files.map(file =>
+    /^[a-z][a-z\\d+.-]*:/i.test(file)
+      ? file
+      : new URL(file.replace(/^\\/+/, ''), prefix).href,
+  );
+}
+
+export default createBridgeComponent({
+  isService: true,
+  renderRscStream(info) {
+    return renderRscExpose(info.props, {
+      moduleLoading: resolveModuleLoading(info),
+      identifierPrefix: info.identifierPrefix,
+      signal: info.signal,
+    });
+  },
+  decodeRscStream(stream) {
+    return createFromReadableStream(stream);
+  },
+  async renderHtmlStream(element, info) {
+    const abortController = new AbortController();
+    const onAbort = () => abortController.abort(info.signal.reason);
+    info.signal.addEventListener('abort', onAbort, { once: true });
+    if (info.signal.aborted) onAbort();
+    const stream = await renderToReadableStream(element, {
+      identifierPrefix: info.identifierPrefix,
+      nonce: info.nonce,
+      signal: abortController.signal,
+    });
+    return {
+      stream,
+      abort() {
+        info.signal.removeEventListener('abort', onAbort);
+        abortController.abort();
+      },
+    };
+  },
+  stylesheets: info => resolveEntryCssFiles(info),
+});
+`;
+
+    const clientWrapperSource = `import type TargetExport from ${JSON.stringify(resolvedSource)};
+import { createRoot, hydrateRoot } from 'react-dom/client';
+// @ts-ignore react-server-dom-rspack does not ship standalone declaration files
+import { createFromReadableStream } from 'react-server-dom-rspack/client.browser';
+import { createBridgeRscClientComponent as createBridgeComponent } from '@module-federation/bridge-react/rsc-client';
+
+type TargetProps = TargetExport extends (props: infer P) => any
+  ? P extends object
+    ? P
+    : Record<string, unknown>
+  : Record<string, unknown>;
+
+export default createBridgeComponent<TargetProps>({
+  isService: true,
+  decodeRscStream: (stream: ReadableStream<Uint8Array>) =>
+    createFromReadableStream(stream),
+  hydrateRoot,
+  createRoot,
+});
+`;
+
+    pendingFiles.push(
+      { filePath: rscEntryFile, content: rscEntrySource },
+      { filePath: serverWrapperFile, content: serverWrapperSource },
+      { filePath: clientWrapperFile, content: clientWrapperSource },
+    );
+
+    rscExposeKeys.push(entry.key);
+    serverWrapperSlugs.push(slug);
+    csrExposes[entry.key] = entry.name
+      ? { import: clientWrapperFile, name: entry.name }
+      : clientWrapperFile;
+    ssrExposes[entry.key] = entry.name
+      ? { import: serverWrapperFile, name: entry.name }
+      : serverWrapperFile;
+  }
+
+  if (!rscExposeKeys.length) return undefined;
+  const serverAnchorPath = path.join(targetDir, 'mf-rsc-server-anchor.ts');
+  const serverAnchorSource = `${serverWrapperSlugs
+    .map(slug => `import './mf-rsc-server-${slug}';`)
+    .join('\n')}\nexport {};\n`;
+  pendingFiles.push({
+    filePath: serverAnchorPath,
+    content: serverAnchorSource,
+  });
+  const ensureFiles = () => {
+    fs.mkdirSync(targetDir, { recursive: true });
+    for (const file of pendingFiles) {
+      writeIfChanged(file.filePath, file.content);
+    }
+  };
+  ensureFiles();
+  return {
+    rscExposeKeys,
+    csrExposes,
+    ssrExposes,
+    serverAnchorPath,
+    ensureFiles,
+  };
+}
+
+/**
+ * Ensures the Producer's client MF container runtime emits async chunk loading
+ * runtime globals (`__webpack_require__.e`, `__webpack_require__.u`, `__webpack_require__.p`)
+ * required by `react-server-dom-rspack/client.browser` even though the generated
+ * client RSC shell has no static `import()` calls.
+ */
+export class RscContainerRuntimePlugin {
+  constructor(private readonly containerName: string) {}
+
+  apply(compiler: Rspack.Compiler) {
+    const { RuntimeGlobals } = compiler.webpack;
+    compiler.hooks.thisCompilation.tap(
+      'ModernRscContainerRuntimePlugin',
+      compilation => {
+        compilation.hooks.additionalTreeRuntimeRequirements.tap(
+          'ModernRscContainerRuntimePlugin',
+          (chunk, set) => {
+            if (chunk.name === this.containerName) {
+              set.add(RuntimeGlobals.ensureChunkHandlers);
+              set.add(RuntimeGlobals.getChunkScriptFilename);
+              set.add(RuntimeGlobals.publicPath);
+            }
+          },
+        );
+      },
+    );
+  }
+}
+
+/**
+ * On RSC server/worker hosts, `react` and `react-dom` are excluded from server MF `shared`
+ * so `Layers.rsc` (`react-server`) stays isolated from `Layers.ssr`. Requesting
+ * `RuntimeGlobals.initializeSharing` guarantees Rspack still emits `initializeSharingData`
+ * so the MF runtime initializes its `remotes` and `runtimePlugins` (e.g. Service App SSR)
+ * even when no server shared modules remain and remotes are loaded dynamically via `id`.
+ */
+export class RscServerRuntimeInitPlugin {
+  constructor(private readonly uniqueName: string) {}
+
+  apply(compiler: Rspack.Compiler) {
+    const { RuntimeGlobals, RuntimeModule } = compiler.webpack;
+    const uniqueName = this.uniqueName;
+    class EnsureInitializeSharingDataRuntimeModule extends RuntimeModule {
+      constructor() {
+        super('mf-rsc-ensure-sharing-data', RuntimeModule.STAGE_NORMAL);
+      }
+      override generate() {
+        return [
+          `${RuntimeGlobals.shareScopeMap} = ${RuntimeGlobals.shareScopeMap} || {};`,
+          `${RuntimeGlobals.require}.initializeSharingData = ${RuntimeGlobals.require}.initializeSharingData || { scopeToSharingDataMapping: {}, uniqueName: ${JSON.stringify(uniqueName)} };`,
+          `${RuntimeGlobals.initializeSharing} = ${RuntimeGlobals.initializeSharing} || function() { return Promise.resolve(); };`,
+        ].join('\n');
+      }
+    }
+    compiler.hooks.thisCompilation.tap(
+      'ModernRscServerRuntimeInitPlugin',
+      compilation => {
+        compilation.hooks.additionalTreeRuntimeRequirements.tap(
+          'ModernRscServerRuntimeInitPlugin',
+          (chunk, set) => {
+            set.add(RuntimeGlobals.shareScopeMap);
+            set.add(RuntimeGlobals.initializeSharing);
+            compilation.addRuntimeModule(
+              chunk,
+              new EnsureInitializeSharingDataRuntimeModule(),
+            );
+          },
+        );
+      },
+    );
+  }
+}

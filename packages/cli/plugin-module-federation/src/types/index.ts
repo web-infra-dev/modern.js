@@ -69,6 +69,8 @@ export interface InternalModernPluginOptions {
   workerDistOutputDir?: string;
   edgeServiceEntryPath?: string;
   edgeServiceEntryName?: string;
+  rscServiceExposeKeys?: string[];
+  rscServerAnchorPath?: string;
   originPluginOptions: PluginOptions;
   browserPlugin?: BundlerPlugin;
   nodePlugin?: BundlerPlugin;

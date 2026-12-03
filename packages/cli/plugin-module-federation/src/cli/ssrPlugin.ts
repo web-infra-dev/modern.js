@@ -250,6 +250,62 @@ const mfSSRRsbuildPlugin = (
         return config;
       };
       api.modifyRspackConfig((config, utils) => {
+        // For Edge Worker RSC Service Apps, register the static worker service entry
+        // under the MF container name (`csrConfig.name`) while keeping its emitted filename
+        // as `mf-service-provider.js`. This makes Rspack's RSC ClientPlugin inject all
+        // `"use client"` chunks directly into the MF container (`remoteEntry.js`) chunk group
+        // so `remoteEntry.js` includes them in its jsonp chunk matcher and shared consumes.
+        if (
+          utils.target === 'web-worker' &&
+          pluginOptions.edgeServiceEntryPath &&
+          pluginOptions.rscServiceExposeKeys?.length &&
+          pluginOptions.csrConfig?.name
+        ) {
+          const outName =
+            pluginOptions.edgeServiceEntryName || EDGE_SERVICE_ENTRY_NAME;
+          const containerEntryName = pluginOptions.csrConfig.name;
+          config.entry =
+            typeof config.entry === 'object' &&
+            config.entry !== null &&
+            !Array.isArray(config.entry)
+              ? {
+                  ...config.entry,
+                  [containerEntryName]: {
+                    import: [pluginOptions.edgeServiceEntryPath],
+                    filename: `${outName}.js`,
+                    layer: 'server-side-rendering',
+                  },
+                }
+              : config.entry;
+        } else if (
+          utils.target === 'node' &&
+          pluginOptions.rscServerAnchorPath &&
+          pluginOptions.rscServiceExposeKeys?.length &&
+          pluginOptions.ssrConfig?.name
+        ) {
+          // For Node-mode RSC Service Apps, anchor the MF container entry name in
+          // `config.entry` with `layer: 'server-side-rendering'` and static imports
+          // of all generated server wrappers so Rspack's RSC ServerPlugin traces
+          // `"use client"` references and syncs them into ClientPlugin / rscManifest.
+          // ContainerPlugin appends ContainerEntryDependency afterwards, preserving
+          // `remoteEntry.js`'s `{ get, init }` commonjs-module library exports.
+          const containerEntryName = pluginOptions.ssrConfig.name;
+          config.entry =
+            typeof config.entry === 'object' &&
+            config.entry !== null &&
+            !Array.isArray(config.entry)
+              ? {
+                  ...config.entry,
+                  [containerEntryName]: {
+                    import: [pluginOptions.rscServerAnchorPath],
+                    filename:
+                      pluginOptions.ssrConfig.filename || 'remoteEntry.js',
+                    layer: 'server-side-rendering',
+                    library: pluginOptions.ssrConfig.library,
+                  },
+                }
+              : config.entry;
+        }
         // Dynamic public paths own their runtime prefix. Identity and publication
         // still participate in the same dev lifecycle as static public paths.
         if (pluginOptions.csrConfig.getPublicPath) return config;
@@ -312,7 +368,10 @@ export const moduleFederationSSRPlugin = (
   setup: async api => {
     const modernjsConfig = api.getConfig();
     const enableSSR =
-      pluginOptions.userConfig?.ssr ?? Boolean(modernjsConfig?.server?.ssr);
+      pluginOptions.userConfig?.ssr ??
+      (Boolean(modernjsConfig?.server?.ssr) ||
+        Boolean(modernjsConfig?.deploy?.worker?.ssr) ||
+        Boolean(modernjsConfig?.server?.rsc));
     const { secondarySharedTreeShaking } = pluginOptions;
     if (!enableSSR) {
       return;
@@ -389,7 +448,13 @@ export const moduleFederationSSRPlugin = (
               return pluginOptions.workerPlugin;
             });
         }
-        if (pluginOptions.edgeServiceEntryPath) {
+        if (
+          pluginOptions.edgeServiceEntryPath &&
+          !(
+            pluginOptions.rscServiceExposeKeys?.length &&
+            pluginOptions.csrConfig?.name
+          )
+        ) {
           const entryName =
             pluginOptions.edgeServiceEntryName || EDGE_SERVICE_ENTRY_NAME;
           chain.entry(entryName).add(pluginOptions.edgeServiceEntryPath);
