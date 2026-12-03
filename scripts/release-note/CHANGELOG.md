@@ -1,5 +1,11 @@
 # @scripts/release-node
 
+## 2.66.11
+
+### Patch Changes
+
+- @modern-js/utils@3.15.0
+
 ## 2.66.10
 
 ### Patch Changes

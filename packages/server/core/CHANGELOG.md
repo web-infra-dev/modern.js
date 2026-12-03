@@ -1,5 +1,17 @@
 # @modern-js/server-plugin
 
+## 3.15.0
+
+### Patch Changes
+
+- 6b9a177: fix(server): omit sensitive request headers from SSR and server error logs and support additional names via `server.logger.redactHeaders`
+
+  fix(server): SSR 和服务端错误日志默认过滤敏感请求头，支持通过 `server.logger.redactHeaders` 追加要过滤的请求头
+
+  - @modern-js/plugin@3.15.0
+  - @modern-js/runtime-utils@3.15.0
+  - @modern-js/utils@3.15.0
+
 ## 3.14.0
 
 ### Patch Changes

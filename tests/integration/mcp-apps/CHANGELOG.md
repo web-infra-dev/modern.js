@@ -1,5 +1,16 @@
 # mcp-apps-integration
 
+## 0.0.8
+
+### Patch Changes
+
+- Updated dependencies [95e918f]
+- Updated dependencies [227399a]
+  - @modern-js/runtime@3.15.0
+  - @modern-js/plugin-bff@3.15.0
+  - @modern-js/server-runtime@3.15.0
+  - @modern-js/mcp-apps@3.15.0
+
 ## 0.0.7
 
 ### Patch Changes
