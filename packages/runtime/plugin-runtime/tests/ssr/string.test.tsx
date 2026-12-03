@@ -1,9 +1,5 @@
 import type React from 'react';
 import { Helmet } from 'react-helmet';
-import {
-  getGlobalInternalRuntimeContext,
-  setGlobalInternalRuntimeContext,
-} from '../../src/core/context';
 import { renderString } from '../../src/core/server/server';
 
 const HTML_PLACEHOLDER = '<!--<?- html ?>-->';
@@ -178,7 +174,27 @@ function createRenderOptions(
       loadableStats: undefined,
       routeManifest: undefined,
     },
-    runtimeContext: { ssrContext },
+    runtimeContext: {
+      ssrContext,
+      _internalContext: {
+        hooks: {
+          extendStringSSRCollectors: {
+            call: ({
+              chunkSet,
+            }: {
+              chunkSet: { jsChunk: string; cssChunk: string };
+            }) => [
+              {
+                effect() {
+                  chunkSet.jsChunk += jsChunk;
+                  chunkSet.cssChunk += cssChunk;
+                },
+              },
+            ],
+          },
+        },
+      },
+    },
     config: { ssr: { mode: 'string' } },
     onError: rstest.fn(),
     onTiming: rstest.fn(),
@@ -194,33 +210,6 @@ function render(htmlTemplate: string, app: React.ReactElement) {
 }
 
 describe('renderString html building', () => {
-  const previousContext = getGlobalInternalRuntimeContext();
-
-  afterAll(() => {
-    setGlobalInternalRuntimeContext(previousContext);
-  });
-
-  beforeAll(() => {
-    setGlobalInternalRuntimeContext({
-      hooks: {
-        extendStringSSRCollectors: {
-          call: ({
-            chunkSet,
-          }: {
-            chunkSet: { jsChunk: string; cssChunk: string };
-          }) => [
-            {
-              effect() {
-                chunkSet.jsChunk += jsChunk;
-                chunkSet.cssChunk += cssChunk;
-              },
-            },
-          ],
-        },
-      },
-    } as any);
-  });
-
   const cases = Object.keys(templates).flatMap(template =>
     Object.keys(apps).map(app => [template, app]),
   ) as [keyof typeof templates, keyof typeof apps][];

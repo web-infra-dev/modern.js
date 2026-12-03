@@ -20,6 +20,7 @@
   "load-config",
   "main-entry-name",
   "mcp-apps",
+  "module-federation",
   "nonce",
   "pure-esm-project",
   "react-compiler",

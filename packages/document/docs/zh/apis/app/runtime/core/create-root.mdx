@@ -15,6 +15,14 @@ import { createRoot } from '@modern-js/runtime/react';
 ## 函数签名
 
 ```ts
+export interface CreateRootOptions {
+  /** 仅用于 Module Federation 导出：选择要导出的固定子路由作用域（如 '/product'） */
+  route?: string;
+}
+
+export function createRoot(
+  options?: CreateRootOptions,
+): React.ComponentType<any>;
 export function createRoot(
   UserApp?: React.ComponentType | null,
 ): React.ComponentType<any>;
@@ -22,4 +30,5 @@ export function createRoot(
 
 ### 参数
 
-- `UserApp` 可选参数，默认为 `App.tsx` 导出的组件
+- `UserApp`：可选参数，默认为 `App.tsx` 导出的组件。
+- `options.route`：可选参数，仅在 [Module Federation 应用级模块导出](/guides/advanced-features/module-federation/application) 中使用，用于指定仅导出某个静态子路由及其后代（自动保留祖先 Layout、Data Loader 与 ErrorBoundary）；省略时导出完整应用。

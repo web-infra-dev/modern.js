@@ -1,0 +1,161 @@
+# Cache Updates
+
+In standard SSR deployments, the host Node process caches loaded remote modules in memory and typically requires a restart to pick up newly released producer builds. Enabling `moduleFederation.ssr.cacheUpdates` lets you check for and apply updated remote modules **without restarting the Node server**, while automatically draining in-flight SSR requests (for both component SSR and application SSR).
+
+:::warning Experimental Build Requirement
+
+This feature requires a compatible Rspack build emitting SSR invalidation dependency metadata and a matching MF Runtime version. Modern.js reports a clear configuration error if the current toolchain does not support it.
+
+:::
+
+## Enable Configuration
+
+Enable `moduleFederation.ssr.cacheUpdates` in `modern.config.ts` (a pure CSR host consuming Service Apps with server-side `runtimePlugins` can also enable this independently):
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  plugins: [appTools()],
+  server: { ssr: { mode: 'stream' } },
+  moduleFederation: {
+    ssr: {
+      cacheUpdates: true,
+    },
+  },
+});
+```
+
+## Trigger Updates Explicitly
+
+Import `shouldUpdateRemote` and `updateRemotes` from the lightweight server entrypoint `@modern-js/runtime/mf/update` (it does not load React rendering code, making it safe for server plugins and release hooks; see [API](/guides/advanced-features/module-federation/api#server-cache-updates)):
+
+```ts
+import {
+  shouldUpdateRemote,
+  updateRemotes,
+  type RemoteUpdateTarget,
+} from '@modern-js/runtime/mf/update';
+
+const remote: RemoteUpdateTarget = {
+  name: 'shop',
+  entry: 'https://cdn.example.com/shop/mf-manifest.json',
+};
+
+if (await shouldUpdateRemote(remote, { revalidate: true })) {
+  const result = await updateRemotes([remote], { revalidate: true });
+  console.log(result.operationId, result.changed, result.generation);
+}
+```
+
+:::note Production Build Version Identifier
+
+Set a unique `MF_BUILD_VERSION` (such as a commit SHA) when building production producers so rebuilds of the same package version are distinguishable, and keep previously hashed static assets available during rollout for already-served HTML.
+
+:::
+
+## Poll from a Server Plugin
+
+Register a polling plugin in `server/modern.server.ts` to refresh server remotes even without incoming page traffic:
+
+```ts title="server/modern.server.ts"
+import {
+  defineServerConfig,
+  type ServerPlugin,
+} from '@modern-js/server-runtime';
+import {
+  shouldUpdateRemote,
+  updateRemotes,
+} from '@modern-js/runtime/mf/update';
+
+const shop = {
+  name: 'shop',
+  entry: 'https://cdn.example.com/shop/mf-manifest.json',
+};
+
+const pollShop: ServerPlugin = {
+  name: 'poll-shop-release',
+  setup(api) {
+    api.onPrepare(() => {
+      if (api.getServerContext().dev) return;
+
+      const controller = new AbortController();
+      const { signal } = controller;
+      let timer: ReturnType<typeof setTimeout>;
+
+      const schedule = () => {
+        timer = setTimeout(check, 30_000);
+        timer.unref();
+      };
+
+      const check = async () => {
+        try {
+          if (signal.aborted || !api.getServerContext().ssrUpdateManager)
+            return;
+          const options = { revalidate: true, signal };
+          if (await shouldUpdateRemote(shop, options)) {
+            await updateRemotes([shop], options);
+          }
+        } catch (error) {
+          if (!signal.aborted) console.error('Failed to update shop', error);
+        } finally {
+          if (!signal.aborted) schedule();
+        }
+      };
+
+      const onServerClose = api.getServerContext().onServerClose ?? [];
+      onServerClose.push(() => {
+        controller.abort();
+        clearTimeout(timer);
+      });
+      api.updateServerContext({ onServerClose });
+      schedule();
+    });
+  },
+};
+
+export default defineServerConfig({ plugins: [pollShop] });
+```
+
+## Defer Updates Inside an SSR Request
+
+Awaiting `updateRemotes(...)` inside an active SSR request or Data Loader deadlocks waiting for the same request to drain (and is rejected by Modern.js). Use `defer: 'after-response'` instead:
+
+```ts
+import { updateRemotes } from '@modern-js/runtime/mf/update';
+
+export async function loader() {
+  const receipt = updateRemotes(
+    [{ name: 'shop', entry: 'https://cdn.example.com/shop/mf-manifest.json' }],
+    { defer: 'after-response' },
+  );
+  return { updateOperation: receipt.operationId };
+}
+```
+
+Modern.js runs the update outside the request context once the current response and its producer work finish.
+
+## Request Policy During Updates
+
+By default, incoming SSR requests queue and wait (`'wait'`) while an update is draining and applying. To fall back specific entries to their published CSR shell instead, configure `requestPolicy`:
+
+```ts title="modern.config.ts"
+moduleFederation: {
+  ssr: {
+    cacheUpdates: true,
+    application: {
+      requestPolicy: ({ entryName }) =>
+        entryName === 'weather' ? 'csr' : 'wait',
+    },
+  },
+}
+```
+
+- `requestPolicy` also accepts a static `'wait'` or `'csr'`.
+- CSR fallback skips server middleware and loaders; enable it only for public pages or entries authenticated upstream.
+
+:::tip Difference from Service App
+
+For a [Service App](/guides/advanced-features/module-federation/service-app), the producer manages and deploys its own HTTP SSR process independently. As long as the service endpoint URL remains stable, hosts receive updated HTML and client descriptors automatically without calling `updateRemotes`.
+
+:::

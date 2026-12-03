@@ -1,0 +1,154 @@
+# 集成国际化能力
+
+本章介绍如何配合 `@modern-js/plugin-i18n` 在远程组件与应用级模块中实现国际化。根据共享粒度的不同，可选择以下两种方案：
+
+1. **共享 i18n 实例**：生产者和消费者使用同一个 `i18next` 实例，主应用切换语言时远程模块同步更新（组件级场景推荐）。
+2. **独立 i18n 实例**：生产者和消费者各自维护独立的 i18n 实例，语言状态相互隔离（应用级场景推荐）。
+
+:::info 区分「共享依赖」与「共享实例」
+
+共享 `i18next` 依赖代码与共享同一个可变 `i18nInstance` 是两件事：应用各自管理翻译资源，框架不会自动把消费者的字典合并到生产者。只有显式共享同一个 `i18nInstance` 时，两者才共享语言切换状态。
+
+:::
+
+## 应用级 SSR 的语言隔离
+
+导出应用级模块并开启 [服务端渲染](/guides/advanced-features/module-federation/ssr/basic) 时，每次挂载都拥有独立的应用上下文：
+
+- 服务端语言会随该实例的应用快照下发，浏览器端先恢复对应语言再水合，确保与服务端 DOM 一致；
+- 同一个生产者在同一页面挂载多次时，不同实例可以独立使用不同语言，互不读取宿主的全局 SSR 语言；
+- 显式传入共享 `i18next` 实例时，SSR 请求会自动克隆隔离该实例并应用当前请求语言；自定义 i18n 包装器需提供 `cloneInstance` 以隔离并发 SSR 请求。
+
+## 安装依赖与开启插件
+
+在生产者与消费者项目中安装 i18n 插件与 `@module-federation/enhanced`（内置 MF 无需额外注册 MF 插件）：
+
+```bash
+pnpm add i18next react-i18next @modern-js/plugin-i18n @module-federation/enhanced
+```
+
+在 `modern.config.ts` 中注册 `appTools()` 与 `i18nPlugin()`：
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+import { i18nPlugin } from '@modern-js/plugin-i18n';
+
+export default defineConfig({
+  plugins: [appTools(), i18nPlugin()],
+});
+```
+
+## 组件级共享
+
+### 共享 i18n 实例
+
+由于远程组件与消费者渲染在同一棵 React 树中，双方在 `module-federation.config.ts` 中将 `i18next` 与 `react-i18next` 配置为单例共享即可：
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'i18nComponentProvider',
+  manifest: { filePath: 'static' },
+  filename: 'static/remoteEntry.js',
+  exposes: {
+    './Text': './src/components/Text.tsx',
+  },
+  shared: {
+    react: { singleton: true },
+    'react-dom/': { singleton: true },
+    'react-i18next': { singleton: true },
+    i18next: { singleton: true },
+  },
+});
+```
+
+生产者组件直接使用 `useTranslation`：
+
+```tsx title="src/components/Text.tsx"
+import { useTranslation } from 'react-i18next';
+
+export default function Text() {
+  const { t } = useTranslation();
+  return <p>{t('about')}</p>;
+}
+```
+
+消费者通过 `createReactRemote` 消费即可自动跟随主应用切换语言：
+
+```tsx title="src/routes/page.tsx"
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const RemoteText = createReactRemote({
+  remote: () => loadRemote('componentRemote/Text'),
+  loading: <span>loading...</span>,
+});
+
+export default function Page() {
+  return <RemoteText />;
+}
+```
+
+### 独立 i18n 实例
+
+如需远程组件维护独立文案与语言状态，可不共享 `i18next` / `react-i18next`，在生产者中通过 `i18next.createInstance()` 创建独立实例、用 `<I18nextProvider>` 包裹导出组件，并按需额外暴露语言切换 Hook 供宿主联动调用。
+
+## 应用级模块共享
+
+:::warning
+
+作为远程应用被加载的生产者不应开启路径重定向（`localePathRedirect`），路由与语言前缀应由消费者统一管理。
+
+:::
+
+### 生产者导出应用
+
+使用 `createRoot` 与 `createModernBridgeComponent` 导出应用：
+
+```tsx title="src/exports/App.tsx"
+import '@modern-js/runtime/registry/index';
+import { createRoot } from '@modern-js/runtime/react';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+
+const ModernRoot = createRoot();
+
+export default createModernBridgeComponent({
+  rootComponent: ModernRoot,
+});
+```
+
+- **独立 i18n 实例（推荐）**：无需在 `shared` 中配置 `i18next` / `react-i18next`，也不必手写实例配置，`@modern-js/plugin-i18n` 会自动为该应用初始化独立实例。
+- **共享 i18n 实例**：双方在 `module-federation.config.ts` 中共享 `i18next` 与 `react-i18next`，并在各自的 `src/modern.runtime.ts` 中通过 `i18n.i18nInstance` 指向同一共享实例（详见 [i18nInstance 配置](/guides/advanced-features/international/configuration#i18ninstance-配置)）。
+
+### 消费者挂载应用
+
+使用 `createModernReactRemote` 挂载到对应通配路由中——**无论消费者是否开启 `localePathRedirect`（如 `src/routes/[lang]/remote/$.tsx` 或 `src/routes/remote/$.tsx`），`createModernReactRemote` 都会自动推导包含当前语言参数的完整 `basename`（如 `/zh/remote` 或 `/remote`）**，无需手动拼接 `useParams().lang`：
+
+```tsx title="src/routes/[lang]/remote/$.tsx"
+import { createModernReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+export default createModernReactRemote({
+  remote: () => loadRemote('AppRemote/App'),
+  loading: <div>正在加载远程应用...</div>,
+  fallback: ({ error, retry }) => (
+    <div>
+      <p>加载失败：{error.message}</p>
+      <button type="button" onClick={retry}>
+        重试
+      </button>
+    </div>
+  ),
+});
+```
+
+如果需要在卡片或抽屉中以独立内存路由挂载，直接传入 `memoryRoute` 对象即可。
+
+## 相关文档
+
+- [配置生产者](/guides/advanced-features/module-federation/producer) · [配置消费者](/guides/advanced-features/module-federation/consumer)
+- [应用级模块](/guides/advanced-features/module-federation/application)
+- [服务端渲染](/guides/advanced-features/module-federation/ssr/basic)
+- [国际化快速开始](/guides/advanced-features/international/quick-start)
+- [国际化路由集成](/guides/advanced-features/international/routing)

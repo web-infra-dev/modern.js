@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from 'http';
 import type { Monitors } from '@modern-js/types';
-import * as ah from 'async_hooks';
+import * as ah from 'node:async_hooks';
 
 const createStorage = <T>() => {
   let storage: ah.AsyncLocalStorage<any>;
@@ -55,6 +55,7 @@ const storage = createStorage<{
     headers: Record<string, string>;
     status: number;
   };
+  work?: { track<T>(work: Promise<T>): Promise<T> };
   activeDeferreds?: Map<string, unknown>;
   deferredScriptKeys?: Map<string, string[]>;
   serverPayload?: unknown;

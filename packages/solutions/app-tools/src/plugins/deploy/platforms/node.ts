@@ -5,7 +5,10 @@ import {
   removeModuleSyncFromExports,
 } from '@modern-js/utils';
 import { readTemplate, resolveESMDependency } from '../utils';
-import { generateHandler } from '../utils/generator';
+import {
+  generateHandler,
+  rewriteBundledServerPluginImports,
+} from '../utils/generator';
 import type { CreatePreset } from './platform';
 
 export const createNodePreset: CreatePreset = ({
@@ -75,6 +78,7 @@ export const createNodePreset: CreatePreset = ({
           };
         },
       });
+      await rewriteBundledServerPluginImports(entryFilePath, outputDirectory);
       console.log(
         'Static directory:',
         chalk.blue(

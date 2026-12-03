@@ -2,7 +2,10 @@ import path from 'node:path';
 import { fs as fse, removeModuleSyncFromExports } from '@modern-js/utils';
 import { isMainEntry } from '../../../utils/routes';
 import { readTemplate, resolveESMDependency } from '../utils';
-import { generateHandler } from '../utils/generator';
+import {
+  generateHandler,
+  rewriteBundledServerPluginImports,
+} from '../utils/generator';
 import type { CreatePreset } from './platform';
 
 async function cleanDistDirectory(dir: string) {
@@ -144,6 +147,7 @@ export const createNetlifyPreset: CreatePreset = ({
           };
         },
       });
+      await rewriteBundledServerPluginImports(entryFilePath, funcsDirectory);
     },
   };
 };

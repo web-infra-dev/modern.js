@@ -1,0 +1,48 @@
+# 配置
+
+本页列出 `modern.config.ts` 中 `moduleFederation` 的全部配置项。多数场景无需手动配置，仅在需要自定义配置文件路径、开启 SSR 缓存更新、托管 Service App 或接入动态应用发现时按需设置。
+
+## 启用模式
+
+| 配置值         | 行为                                                  |
+| :------------- | :---------------------------------------------------- |
+| 不配置（默认） | 检测到根目录 `module-federation.config.ts` 时自动启用 |
+| `true`         | 强制启用并读取默认配置文件，文件不存在时报错          |
+| `false`        | 显式关闭内置 MF（用于暂留旧插件的渐进迁移场景）       |
+| 对象           | 启用内置 MF 并配置下方框架级选项                      |
+
+## 选项参考
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  moduleFederation: {
+    name: 'host',
+    ssr: {
+      cacheUpdates: true,
+    },
+    discovery: './src/discovery.ts',
+  },
+  plugins: [appTools()],
+});
+```
+
+| 选项               | 类型                      | 默认值                          | 说明                                                                                                                                                                                                                                |
+| :----------------- | :------------------------ | :------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`             | `string`                  | —                               | 无 `module-federation.config.ts` 时（如纯动态 `discovery` 宿主）指定容器名称                                                                                                                                                        |
+| `config`           | `ModuleFederationOptions` | —                               | 内联通用 MF 配置，优先级高于配置文件                                                                                                                                                                                                |
+| `configPath`       | `string`                  | `'module-federation.config.ts'` | 自定义 MF 配置文件路径（相对应用根目录）                                                                                                                                                                                            |
+| `ssr`              | `boolean \| object`       | 跟随 `server.ssr`               | 控制 MF SSR 接入；对象形式支持 `{ distOutputDir, cacheUpdates, application }`，详见 [服务端渲染](/guides/advanced-features/module-federation/ssr/basic) 与 [缓存更新](/guides/advanced-features/module-federation/ssr/cache-update) |
+| `fetchServerQuery` | `Record<string, string>`  | —                               | 客户端调用远端服务端数据函数时附加的查询参数                                                                                                                                                                                        |
+| `autoOptimization` | `boolean`                 | `true`                          | 自动配置双端构建优化目标                                                                                                                                                                                                            |
+| `serviceProvider`  | `object`                  | —                               | 生产者 Service App 自动托管配置（`origin`、`paths`、`cache`），详见 [Service App](/guides/advanced-features/module-federation/service-app)                                                                                          |
+| `services`         | `Record<string, object>`  | —                               | 宿主消费 Service App 的超时、透传请求头与上游鉴权头策略，详见 [Service App](/guides/advanced-features/module-federation/service-app)                                                                                                |
+| `serviceOrigin`    | `string`                  | —                               | 宿主前置反代终止 TLS 或改写 Host 时，声明宿主公开 Origin 用于同源入口校验                                                                                                                                                           |
+| `discovery`        | `string \| object`        | —                               | 运行时动态应用发现配置（`resolver`、`autoRoutes`、`maxDepth`、`timeoutMs`），详见 [动态应用发现](/guides/advanced-features/module-federation/discovery)                                                                             |
+
+## 相关文档
+
+- [配置生产者](/guides/advanced-features/module-federation/producer)
+- [配置消费者](/guides/advanced-features/module-federation/consumer)
+- [API](/guides/advanced-features/module-federation/api)

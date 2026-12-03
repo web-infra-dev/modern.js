@@ -2,6 +2,7 @@ import path from 'path';
 import { pluginSass } from '@rsbuild/plugin-sass';
 import { transformerNotationHighlight } from '@shikijs/transformers';
 import { pluginOpenGraph } from 'rsbuild-plugin-open-graph';
+import { pluginAnnotationWords } from 'rspress-plugin-annotation-words';
 import { define } from 'rstack';
 
 const docPath = path.join(import.meta.dirname, 'docs');
@@ -85,6 +86,16 @@ define.doc({
     // exclude document fragments from routes
     exclude: ['scripts/**', '**/zh/components/**', '**/en/components/**'],
   },
+  plugins: [
+    pluginAnnotationWords({
+      wordsMapPath: {
+        en: path.join(import.meta.dirname, 'words-map.en.json'),
+        zh: path.join(import.meta.dirname, 'words-map.zh.json'),
+      },
+      exclude: ['/community/*'],
+      excludeReferencedDocs: true,
+    }),
+  ],
   replaceRules: [
     {
       // The major version is different inside the ByteDance,

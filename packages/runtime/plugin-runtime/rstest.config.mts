@@ -22,10 +22,31 @@ export default {
     withTestPreset({
       name: 'plugin-runtime-node',
       testEnvironment: 'node',
+      resolve: {
+        extensions: [
+          '.node.ts',
+          '.node.tsx',
+          '.ts',
+          '.tsx',
+          '.js',
+          '.jsx',
+          '.mjs',
+          '.cjs',
+          '.json',
+        ],
+      },
+      output: {
+        bundleDependencies: ['@modern-js/render', 'react-server-dom-rspack'],
+      },
       exclude: [
+        'tests/mf/browser.test.tsx',
+        'tests/mf/discovery.browser.test.tsx',
         'tests/router/prefetch.test.tsx',
         'tests/router/memoryRouter.test.tsx',
         'tests/router/memoryRouter.node.test.tsx',
+        'tests/router/routeScopeBrowser.test.tsx',
+        'tests/router/remoteNavigation.test.tsx',
+        'tests/router/remoteNavigationIdentity.test.tsx',
       ],
       extends: commonConfig,
       plugins: [
@@ -75,12 +96,24 @@ export default {
     withTestPreset({
       name: 'plugin-runtime-client',
       testEnvironment: 'happy-dom',
+      resolve: {
+        conditionNames: ['modern:source', 'browser', 'import', 'default'],
+      },
       output: {
-        bundleDependencies: ['@modern-js/render', 'react-server-dom-rspack'],
+        bundleDependencies: [
+          '@modern-js/render',
+          'react-server-dom-rspack',
+          '@module-federation/bridge-react',
+        ],
       },
       include: [
+        'tests/mf/browser.test.tsx',
+        'tests/mf/discovery.browser.test.tsx',
         'tests/router/prefetch.test.tsx',
         'tests/router/memoryRouter.test.tsx',
+        'tests/router/routeScopeBrowser.test.tsx',
+        'tests/router/remoteNavigation.test.tsx',
+        'tests/router/remoteNavigationIdentity.test.tsx',
       ],
       extends: commonConfig,
       plugins: [
