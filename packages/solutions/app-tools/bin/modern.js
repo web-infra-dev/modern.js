@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* rslint-disable @typescript-eslint/no-unused-vars -- Keep the CLI catch binding. */
 const { INTERNAL_RUNTIME_PLUGINS } = require('@modern-js/utils');
 
 const { version } = require('../package.json');
@@ -17,7 +18,6 @@ try {
     readFileSync(join(cwd(), 'package.json'), { encoding: 'utf-8' }),
   );
   isESM = pkg.type === 'module';
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Keep the CLI catch binding.
 } catch (e) {
   // ignore
 }
