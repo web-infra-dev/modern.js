@@ -1,5 +1,12 @@
 # @modern-js/runtime-utils
 
+## 3.15.0
+
+### Patch Changes
+
+- @modern-js/types@3.15.0
+- @modern-js/utils@3.15.0
+
 ## 3.14.0
 
 ### Patch Changes

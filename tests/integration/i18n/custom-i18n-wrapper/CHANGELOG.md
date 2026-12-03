@@ -1,5 +1,14 @@
 # i18n-custom-i18n-wrapper
 
+## 0.0.12
+
+### Patch Changes
+
+- Updated dependencies [95e918f]
+- Updated dependencies [227399a]
+  - @modern-js/runtime@3.15.0
+  - @modern-js/plugin-i18n@3.15.0
+
 ## 0.0.11
 
 ### Patch Changes

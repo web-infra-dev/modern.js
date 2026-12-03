@@ -1,5 +1,16 @@
 # @modern-js/server
 
+## 3.15.0
+
+### Patch Changes
+
+- Updated dependencies [6b9a177]
+  - @modern-js/server-core@3.15.0
+  - @modern-js/server-utils@3.15.0
+  - @modern-js/runtime-utils@3.15.0
+  - @modern-js/types@3.15.0
+  - @modern-js/utils@3.15.0
+
 ## 3.14.0
 
 ### Patch Changes

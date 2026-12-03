@@ -1,5 +1,27 @@
 # @modern-js/runtime
 
+## 3.15.0
+
+### Minor Changes
+
+- 227399a: feat(runtime): add native Memory Route support via `router.memory` config and React APIs (`MemoryRouteProvider`, `useMemoryRoute`, `<ModernRoot memoryRoute={...} />`) across CSR, SSR, hydration, and isolated multi-instance roots.
+
+  feat(runtime): 原生支持 Memory Route，提供 `router.memory` 运行时配置与 React API（`MemoryRouteProvider`、`useMemoryRoute`、`<ModernRoot memoryRoute={...} />`），完整覆盖 CSR、SSR、水合与多实例隔离场景。
+
+### Patch Changes
+
+- 95e918f: fix(runtime): use React Router's production build in client and SSR bundles
+
+  fix(runtime): 在客户端和 SSR 的生产构建中使用 React Router 的生产版本
+
+- Updated dependencies [227399a]
+  - @modern-js/plugin-data-loader@3.15.0
+  - @modern-js/render@3.15.0
+  - @modern-js/plugin@3.15.0
+  - @modern-js/runtime-utils@3.15.0
+  - @modern-js/types@3.15.0
+  - @modern-js/utils@3.15.0
+
 ## 3.14.0
 
 ### Patch Changes
