@@ -26,6 +26,7 @@ import {
   isWebWorkerTarget,
   skipByTarget,
   resolveInternalPlugin,
+  resolveUniversalInternalPlugin,
 } from './utils';
 import {
   EDGE_SERVICE_ENTRY_NAME,
@@ -327,7 +328,7 @@ export const moduleFederationSSRPlugin = (
       plugins.push(getBridgeSSRRuntimePlugin(__dirname));
       plugins.push({
         name: 'injectDataFetchFunction',
-        path: resolveInternalPlugin(
+        path: resolveUniversalInternalPlugin(
           '../ssr-runtime/injectDataFetchFunctionPlugin',
         ),
         config: {
@@ -343,7 +344,7 @@ export const moduleFederationSSRPlugin = (
       }
       plugins.push({
         name: 'mfSSRDev',
-        path: resolveInternalPlugin('../ssr-runtime/devPlugin'),
+        path: resolveUniversalInternalPlugin('../ssr-runtime/devPlugin'),
         config: {},
       });
       return { entrypoint, plugins };

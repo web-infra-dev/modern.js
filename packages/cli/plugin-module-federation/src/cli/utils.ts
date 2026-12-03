@@ -90,6 +90,21 @@ export function isDev() {
   return process.env.NODE_ENV === 'development';
 }
 
+// Prefer the browser/worker-safe dist/esm build (which has no `node:module` shim)
+// for plugins bundled into web or webworker targets.
+export function resolveUniversalInternalPlugin(relativePath: string): string {
+  const normalized = relativePath.replace(/^\.\.\//, '');
+  const esmCandidate = path.resolve(
+    __dirname,
+    '../../esm',
+    `${normalized}.mjs`,
+  );
+  if (fs.existsSync(esmCandidate)) {
+    return esmCandidate;
+  }
+  return resolveInternalPlugin(relativePath);
+}
+
 // Node ESM and CJS artifacts have different extensions. Resolve relative to
 // this package rather than the application's dependency tree.
 export function resolveInternalPlugin(relativePath: string): string {

@@ -6,6 +6,7 @@ import {
   isWebWorkerTarget,
   skipByTarget,
   resolveInternalPlugin,
+  resolveUniversalInternalPlugin,
 } from './utils';
 import {
   EDGE_SERVICE_ENTRY_NAME,
@@ -252,7 +253,7 @@ export const patchWorkerMFConfig = (
 
   injectRuntimePlugins(
     [
-      resolveInternalPlugin('../server/edgeServiceRuntimePlugin'),
+      resolveUniversalInternalPlugin('../server/edgeServiceRuntimePlugin'),
       { name: mfConfig.name },
     ],
     runtimePlugins,
