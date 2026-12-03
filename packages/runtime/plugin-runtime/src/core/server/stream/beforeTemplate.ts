@@ -14,6 +14,9 @@ import {
 } from '../utils';
 
 const readAsset = async (chunk: string) => {
+  if (process.env.MODERN_SSR_ENV === 'edge') {
+    return '';
+  }
   // working node env
   const path = await import('path');
 

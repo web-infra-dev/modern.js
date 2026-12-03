@@ -119,3 +119,54 @@ it.each(['Modern helper', 'explicit callbacks'])(
     });
   },
 );
+
+it('renders a scoped Modern application using react-dom/server.edge when MODERN_SSR_ENV is edge', async () => {
+  const previousEnv = process.env.MODERN_SSR_ENV;
+  process.env.MODERN_SSR_ENV = 'edge';
+  try {
+    function EdgePage() {
+      const data = useLoaderData() as { region: string };
+      return <p>Edge Region: {data.region}</p>;
+    }
+    const Root = createScopedRoot({
+      routes: [
+        {
+          id: 'edge-route',
+          type: 'nested',
+          path: 'status',
+          component: EdgePage,
+          loader: () => ({ region: 'HKG' }),
+        },
+      ],
+      selected: true,
+      dataRoute: '/edge',
+      basename: '/',
+      serverLoaders: true,
+      getDataBase: () => 'http://edge-remote',
+      createRuntime: (context, instancePlugins) =>
+        createRuntime([routerPlugin({})], undefined, context, instancePlugins),
+    });
+    const result = await renderStream(<Root />, {
+      rootComponent: Root,
+      url: 'https://host.edge/service/status',
+      basename: '/service',
+      identifierPrefix: 'edge-service-',
+      props: {},
+      signal: new AbortController().signal,
+    });
+    const html = await new Response(result.stream).text();
+    expect(html).toContain('Edge Region:');
+    expect(html).toContain('HKG');
+    expect(html).toContain('edge-service-shell');
+    expect(await result.hydration.snapshot).toMatchObject({
+      basename: '/service',
+      routerData: { loaderData: { 'edge-route': { region: 'HKG' } } },
+    });
+  } finally {
+    if (previousEnv === undefined) {
+      delete process.env.MODERN_SSR_ENV;
+    } else {
+      process.env.MODERN_SSR_ENV = previousEnv;
+    }
+  }
+});

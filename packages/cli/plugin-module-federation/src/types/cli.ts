@@ -22,8 +22,12 @@ export interface FederationAppConfig {
       setupMiddlewares?: SetupMiddlewares;
     };
   tools?: BuilderConfig['tools'];
-  output?: Pick<NonNullable<BuilderConfig['output']>, 'distPath'>;
+  output?: Pick<NonNullable<BuilderConfig['output']>, 'distPath' | 'target'>;
+  environments?: RsbuildConfig['environments'];
   deploy?: {
+    worker?: {
+      ssr?: boolean;
+    };
     microFrontend?:
       | boolean
       | {

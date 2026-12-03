@@ -11,7 +11,7 @@ export interface ApplicationSnapshot {
   identifierPrefix: string;
   url: string;
   basename: string;
-  memoryRoute?: { entryPath: string };
+  memoryRoute?: { entryPath?: string };
   props: Record<string, unknown>;
   mountId?: string;
   consumer?: {
@@ -50,7 +50,7 @@ export interface ApplicationOptions {
   identifierPrefix?: string;
   props?: Record<string, unknown>;
   signal?: AbortSignal;
-  memoryRoute?: { entryPath: string };
+  memoryRoute?: { entryPath?: string };
   navigation?: BridgeNavigation;
   onRecoverableError?: (error: unknown) => void;
   mountId?: string;
