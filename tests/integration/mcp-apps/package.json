@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "mcp-apps-integration",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "scripts": {
     "dev": "modern dev",
     "build": "modern build",

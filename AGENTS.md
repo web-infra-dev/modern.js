@@ -23,7 +23,7 @@
   - Skill 回归：`node tests/skill/run.mjs`（migrate-to-v3）、`node tests/skill/migrate-tsconfig.mjs`（migrate-tsconfig）、`node tests/skill/feature-enable.mjs`（feature-enable）。
 - 代码与格式检查：`pnpm check`（Rstack CLI，见 `rstack.config.mts`）。仅代码校验：`pnpm lint`。
 - 全仓格式化：`pnpm format`
-- 变更需 changeset：`pnpm change`（影响发布的改动必须加）。
+- 变更需 changeset：影响发布包时按 [Changeset 规范](.changeset/README.md) 添加，并运行 `pnpm check-changeset` 校验。
 
 ## 禁改区（除非任务明确要求并人工确认）
 
