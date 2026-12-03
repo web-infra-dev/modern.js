@@ -13,10 +13,6 @@ import {
   isWebWorkerTarget,
   skipByTarget,
 } from './configPlugin';
-import {
-  EDGE_SERVICE_MANIFEST_SENTINEL,
-  injectEdgeServiceManifest,
-} from './edgeServiceEntry';
 import { moduleFederationSSRPlugin } from './ssrPlugin';
 import { logger } from '@modern-js/utils';
 import { createInstance } from '@module-federation/enhanced/runtime';
@@ -895,40 +891,79 @@ describe('Edge / webworker Service mode configuration', () => {
     }
   });
 
-  it('injectEdgeServiceManifest handles hashed/nested worker assets and returns false when sentinel is absent', () => {
+  it('injects finalized manifest into hashed/nested worker assets via onAfterBuild and fails when sentinel is absent', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-edge-inject-'));
     try {
-      const nestedDir = path.join(tmpDir, 'chunks');
+      const distDir = path.join(tmpDir, 'dist');
+      const workerOutDir = path.join(distDir, 'worker');
+      const nestedDir = path.join(workerOutDir, 'chunks');
       fs.mkdirSync(nestedDir, { recursive: true });
+      const sentinel = '__MODERN_MF_EDGE_MANIFEST_JSON__';
       const hashedFile = path.join(
         nestedDir,
         'mf-service-provider.abc12345.js',
       );
       fs.writeFileSync(
         hashedFile,
-        `const manifest = JSON.parse("${EDGE_SERVICE_MANIFEST_SENTINEL}");`,
+        `const manifest = JSON.parse("${sentinel}");`,
         'utf8',
       );
-      const manifest = {
-        id: 'hashed_app',
-        name: 'hashed_app',
-        metaData: { name: 'hashed_app' },
-        exposes: [],
-        shared: [],
-        remotes: [],
-      } as any;
+      const state: any = {
+        originPluginOptions: { config: { name: 'hashed_app' } },
+        userConfig: { ssr: true },
+        ssrConfig: { name: 'hashed_app' },
+        csrConfig: { name: 'hashed_app' },
+        distOutputDir: distDir,
+        workerDistOutputDir: workerOutDir,
+        edgeServiceEntryName: 'mf-service-provider',
+        assetFileNames: {},
+        assetResources: {
+          browser: {
+            manifest: {
+              filename: 'mf-manifest.json',
+              data: {
+                id: 'hashed_app',
+                name: 'hashed_app',
+                metaData: {
+                  name: 'hashed_app',
+                  remoteEntry: { name: 'remoteEntry.js', path: '' },
+                },
+                exposes: [],
+                shared: [],
+                remotes: [],
+              },
+            },
+          },
+        },
+      };
+      const afterBuildHooks: Array<() => Promise<void>> = [];
+      await moduleFederationSSRPlugin(state).setup!({
+        getConfig: () => ({
+          server: { ssr: { mode: 'stream' } },
+          deploy: { worker: { ssr: true } },
+        }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: distDir,
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalRuntimePlugins: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+        onAfterBuild: (cb: () => Promise<void>) => afterBuildHooks.push(cb),
+        onDevCompileDone: rs.fn(),
+      } as any);
 
-      expect(
-        injectEdgeServiceManifest(tmpDir, 'mf-service-provider', manifest),
-      ).toBe(true);
+      await afterBuildHooks[0]();
       const updated = fs.readFileSync(hashedFile, 'utf8');
-      expect(updated).not.toContain(EDGE_SERVICE_MANIFEST_SENTINEL);
+      expect(updated).not.toContain(sentinel);
       expect(updated).toContain('hashed_app');
 
-      // Second call must return false since no sentinel remains.
-      expect(
-        injectEdgeServiceManifest(tmpDir, 'mf-service-provider', manifest),
-      ).toBe(false);
+      // Second build hook run must fail loudly since no sentinel remains.
+      await expect(afterBuildHooks[0]()).rejects.toThrow(
+        /Failed to inject finalized manifest into Edge Service provider bundle/,
+      );
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

@@ -162,7 +162,12 @@ export default {
     // 1. 优先拦截 Service App POST 请求（/_modern/mf/service/*），无需加载 HTML 模板
     const provider = (serviceProvider as any).default || serviceProvider
     const serviceRes = await provider.handle(request, {
-      work: { waitUntil: (promise: Promise<unknown>) => ctx.waitUntil(promise) },
+      work: {
+        track<T>(promise: Promise<T>) {
+          ctx.waitUntil(promise.catch(() => {}))
+          return promise
+        },
+      },
     })
     if (serviceRes) {
       return serviceRes
@@ -273,13 +278,18 @@ export default {
 ```ts
 import { createEdgeBridgeServiceIngressMiddleware } from '@modern-js/plugin-module-federation/service'
 
+let cachedIngress:
+  | ReturnType<typeof createEdgeBridgeServiceIngressMiddleware>
+  | undefined
+
 export default {
   async fetch(
     request: Request,
     env: { ASSETS: Fetcher; WEATHER_SERVICE: Fetcher },
     ctx: ExecutionContext,
   ) {
-    const ingress = createEdgeBridgeServiceIngressMiddleware(
+    // 按 Isolate 复用 ingress 实例，避免每次请求重建 MF 运行时与重复拉取 manifest
+    cachedIngress ??= createEdgeBridgeServiceIngressMiddleware(
       {
         '*': {
           resolveFetch: ({ remoteName }) =>
@@ -298,10 +308,15 @@ export default {
     )
 
     let passed = false
-    const response = await ingress(
+    const response = await cachedIngress(
       {
         req: { raw: request },
-        get: () => ({ waitUntil: (promise: Promise<unknown>) => ctx.waitUntil(promise) }),
+        get: () => ({
+          track<T>(promise: Promise<T>) {
+            ctx.waitUntil(promise.catch(() => {}))
+            return promise
+          },
+        }),
       },
       async () => {
         passed = true
