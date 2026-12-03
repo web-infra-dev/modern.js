@@ -1,5 +1,11 @@
 # entries-app-builder
 
+## 2.66.11
+
+### Patch Changes
+
+- @modern-js/app-tools@3.15.0
+
 ## 2.66.10
 
 ### Patch Changes
