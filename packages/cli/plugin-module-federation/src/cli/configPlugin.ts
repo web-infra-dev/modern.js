@@ -260,11 +260,22 @@ export const patchWorkerMFConfig = (
   );
 
   mfConfig.runtimePlugins = runtimePlugins;
-  // Edge / webworker Service mode never emits ssrRemoteEntry.js, forces commonjs-module,
-  // or shares in-memory singletons across isolates (browser csrConfig keeps shared).
+  // Edge / webworker Service mode never emits ssrRemoteEntry.js or forces commonjs-module.
+  // Because output.asyncChunks = false keeps Worker bundles single-file, mark shared entries
+  // eager on workerConfig only (leaving browser csrConfig untouched) so the MF runtime
+  // initializes cleanly without RUNTIME-006 or duplicate browser React.
   delete mfConfig.exposes;
   delete mfConfig.library;
-  delete mfConfig.shared;
+  if (mfConfig.shared && !Array.isArray(mfConfig.shared)) {
+    const eagerShared: Record<string, any> = {};
+    for (const [pkg, cfg] of Object.entries(mfConfig.shared)) {
+      eagerShared[pkg] =
+        typeof cfg === 'string'
+          ? { requiredVersion: cfg, eager: true }
+          : { ...(cfg as Record<string, unknown>), eager: true };
+    }
+    mfConfig.shared = eagerShared;
+  }
   mfConfig.manifest = false;
   mfConfig.dts = false;
   mfConfig.dev = false;

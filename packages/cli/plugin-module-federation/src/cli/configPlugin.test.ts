@@ -631,7 +631,9 @@ describe('Edge / webworker Service mode configuration', () => {
     patchWorkerMFConfig(config);
     expect(config.exposes).toBeUndefined();
     expect(config.library).toBeUndefined();
-    expect(config.shared).toBeUndefined();
+    expect(config.shared).toEqual({
+      react: { singleton: true, eager: true },
+    });
     expect(config.manifest).toBe(false);
     expect(config.dts).toBe(false);
     expect(config.dev).toBe(false);
