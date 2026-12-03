@@ -8,6 +8,7 @@ import {
   getResourceUrl,
   getServiceUrl,
   type Manifest,
+  type ModuleInfo,
 } from '@module-federation/sdk';
 import {
   createBridgeServiceHandler,
@@ -32,6 +33,10 @@ import {
   registerServiceConfig,
   unregisterServiceConfig,
 } from './serviceConfig';
+import {
+  collectSSRRuntimeGraph,
+  getSSRRemoteSnapshot,
+} from './ssrRuntimeGraph';
 
 export {
   getServiceConfig,
@@ -51,12 +56,16 @@ export type StaticBridgeProviderModule =
 export interface StaticBridgeServiceProviderOptions {
   /** Finalized browser manifest emitted by the Producer build. */
   manifest: Manifest;
+  /** Manifest filename relative to publicPath (defaults to 'mf-manifest.json'). */
+  manifestFileName?: string;
   /** Static map of expose keys (e.g. './App' or '.') to imported Bridge Provider modules. */
   providers: Record<string, StaticBridgeProviderModule>;
   /** Base URL paths served by this Producer (defaults to ['/']). */
   basePaths?: string[];
   /** Completed-render transcript cache (Edge defaults: 4 MiB / 64 entries / 512 KiB). */
   cache?: BridgeServiceCacheOptions;
+  /** Optional MF runtime instance (or getter) for collecting nested downstream dependency snapshots. */
+  runtime?: ModuleFederation | (() => ModuleFederation | undefined);
   onError?: (error: Error) => void;
   authorize?: (request: Request) => void | Response | Promise<void | Response>;
 }
@@ -185,7 +194,10 @@ export function createStaticBridgeServiceProvider(
       publicPath.endsWith('/') ? publicPath : `${publicPath}/`,
       `${origin}/`,
     );
-    const manifestUrl = new URL('mf-manifest.json', assetBase).href;
+    const manifestUrl = new URL(
+      options.manifestFileName || 'mf-manifest.json',
+      assetBase,
+    ).href;
     const snapshot = generateSnapshotFromManifest(manifest, {
       version: manifestUrl,
     });
@@ -203,6 +215,52 @@ export function createStaticBridgeServiceProvider(
     const edgeCache = options.cache
       ? { runtime: 'edge' as const, ...options.cache }
       : undefined;
+
+    const resolveProducerRuntimes = (): ModuleFederation[] => {
+      if (options.runtime) {
+        const resolved =
+          typeof options.runtime === 'function'
+            ? options.runtime()
+            : options.runtime;
+        return resolved ? [resolved] : [];
+      }
+      const instances =
+        (
+          globalThis as {
+            __FEDERATION__?: { __INSTANCES__?: ModuleFederation[] };
+          }
+        ).__FEDERATION__?.__INSTANCES__ || [];
+      return instances.filter(instance => instance.name === manifest.name);
+    };
+
+    const collectDependencies = () => {
+      const roots = resolveProducerRuntimes();
+      if (!roots.length) return [];
+      const seen = new Set<string>();
+      const dependencies: Array<{ name: string; snapshot: ModuleInfo }> = [];
+      for (const consumer of collectSSRRuntimeGraph(roots)) {
+        for (const loaded of consumer.moduleCache?.values() || []) {
+          const remoteInfo = loaded.remoteInfo;
+          if (!remoteInfo || remoteInfo.name === manifest.name) continue;
+          const selected = getSSRRemoteSnapshot(consumer, remoteInfo.name);
+          if (
+            selected &&
+            'remoteEntry' in selected &&
+            'modules' in selected &&
+            'buildVersion' in selected
+          ) {
+            const key = `${remoteInfo.name}@${selected.buildVersion}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            dependencies.push({
+              name: remoteInfo.name,
+              snapshot: structuredClone(selected),
+            });
+          }
+        }
+      }
+      return dependencies;
+    };
 
     for (const route of routes) {
       const loadFactory = resolveProviderLoader(providers, route.expose);
@@ -239,15 +297,31 @@ export function createStaticBridgeServiceProvider(
             );
           }
           const result = await provider.renderStream(info);
+          const client = () => ({
+            name: manifest.name,
+            expose: route.expose === '.' ? './' : route.expose,
+            snapshot: structuredClone(snapshot),
+            dependencies: collectDependencies(),
+          });
+          const initialClient = client();
+          let previous = JSON.stringify(initialClient);
           const normalized = await normalizeBridgeSSR(result, info);
           return {
             ...normalized,
-            client: {
-              name: manifest.name,
-              expose: route.expose === '.' ? './' : route.expose,
-              snapshot: structuredClone(snapshot),
-              dependencies: [],
-            },
+            client: initialClient,
+            messages: normalized.messages.pipeThrough(
+              new TransformStream({
+                transform(message, controller) {
+                  const current = client();
+                  const serialized = JSON.stringify(current);
+                  if (serialized !== previous) {
+                    previous = serialized;
+                    controller.enqueue({ type: 'client', client: current });
+                  }
+                  controller.enqueue(message);
+                },
+              }),
+            ),
             stylesheets: [
               ...new Set([...(result.stylesheets || []), ...stylesheets]),
             ],
@@ -306,10 +380,36 @@ export function createStaticBridgeServiceProvider(
   };
 }
 
+const DYNAMIC_SERVICE_REMOTES_SYMBOL = Symbol.for(
+  'modern-js.mf.discovery.service-remotes',
+);
+
+function getDynamicServiceRemotes(): ServiceRemote[] {
+  const map = (globalThis as Record<symbol, unknown>)[
+    DYNAMIC_SERVICE_REMOTES_SYMBOL
+  ] as
+    Map<string, { name: string; entry?: string; version?: string }> | undefined;
+  if (!map) return [];
+  const result: ServiceRemote[] = [];
+  for (const record of map.values()) {
+    if (record.entry) {
+      result.push({ name: record.name, entry: record.entry });
+    } else if (record.version) {
+      result.push({
+        name: record.name,
+        version: record.version,
+      } as ServiceRemote);
+    }
+  }
+  return result;
+}
+
 export interface EdgeBridgeServiceIngressOptions {
   origin?: string;
   name?: string;
   remotes?: ServiceRemote[];
+  /** Allow dynamically discovered Service remotes (via discovery plugin). */
+  allowDynamicRemotes?: boolean;
   plugins?:
     | ModuleFederationRuntimePlugin[]
     | (() => Promise<ModuleFederationRuntimePlugin[]>);
@@ -317,7 +417,8 @@ export interface EdgeBridgeServiceIngressOptions {
 
 /**
  * Pure WinterTC (zero node:*, zero @module-federation/node) same-origin Service ingress middleware.
- * Supports static or dynamic `services` tables with custom `fetch` / `resolveFetch` (e.g. Service Bindings).
+ * Supports static or dynamic `services` tables with custom `fetch` / `resolveFetch` (e.g. Service Bindings),
+ * as well as dynamically discovered Service remotes when `allowDynamicRemotes` is enabled.
  */
 export function createEdgeBridgeServiceIngressMiddleware(
   servicesOrGetter: BridgeServices | (() => BridgeServices),
@@ -333,6 +434,19 @@ export function createEdgeBridgeServiceIngressMiddleware(
     throw new Error('Service ingress origin must be an HTTP or HTTPS origin.');
   }
 
+  const effectiveRemotes = (): ServiceRemote[] => {
+    const staticRemotes = options.remotes || [];
+    if (!options.allowDynamicRemotes) return staticRemotes;
+    const dynamicRemotes = getDynamicServiceRemotes();
+    if (!dynamicRemotes.length) return staticRemotes;
+    const merged = new Map<string, ServiceRemote>();
+    for (const remote of staticRemotes) merged.set(remote.name, remote);
+    for (const remote of dynamicRemotes) {
+      if (!merged.has(remote.name)) merged.set(remote.name, remote);
+    }
+    return [...merged.values()];
+  };
+
   let runtime: ModuleFederation | undefined;
   const getRuntime = async () => {
     if (!runtime) {
@@ -343,11 +457,21 @@ export function createEdgeBridgeServiceIngressMiddleware(
       runtime = new ModuleFederation({
         id: `${consumerId}:${createId()}`,
         name: `${options.name || 'modern'}_edge_service_ingress_${consumerId}`,
-        remotes: options.remotes || [],
+        remotes: effectiveRemotes(),
         plugins: plugins || [],
         shared: {},
         shareStrategy: 'loaded-first',
       });
+    } else if (options.allowDynamicRemotes) {
+      const currentNames = new Set(
+        runtime.options.remotes.map(item => item.name),
+      );
+      const missing = effectiveRemotes().filter(
+        item => !currentNames.has(item.name),
+      );
+      if (missing.length) {
+        runtime.registerRemotes(missing);
+      }
     }
     return runtime;
   };
@@ -413,7 +537,7 @@ export function createEdgeBridgeServiceIngressMiddleware(
     ) {
       return new Response('Invalid Service request origin', { status: 403 });
     }
-    const remote = (options.remotes || []).find(
+    const remote = effectiveRemotes().find(
       item =>
         id === item.name ||
         id.startsWith(`${item.name}/`) ||

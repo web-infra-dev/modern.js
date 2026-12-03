@@ -9,9 +9,15 @@ import {
   setDefaultOptimizationTarget,
   cloneConfig,
   getMFConfig,
+  isEdgeWorkerOnlyConfig,
   isWebWorkerTarget,
   skipByTarget,
 } from './configPlugin';
+import {
+  EDGE_SERVICE_MANIFEST_SENTINEL,
+  injectEdgeServiceManifest,
+} from './edgeServiceEntry';
+import { moduleFederationSSRPlugin } from './ssrPlugin';
 import { logger } from '@modern-js/utils';
 import { createInstance } from '@module-federation/enhanced/runtime';
 
@@ -738,6 +744,191 @@ describe('Edge / webworker Service mode configuration', () => {
       });
       expect(updated.metaData.serviceBaseUrl).toBe('https://edge.example.com/');
       expect(updated.exposes[0].servicePath).toBe('_modern/mf/service/App');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('skips Node _internalServerPlugins when app is configured exclusively for Edge Worker', async () => {
+    expect(isEdgeWorkerOnlyConfig({ deploy: { worker: { ssr: true } } })).toBe(
+      true,
+    );
+    expect(isEdgeWorkerOnlyConfig({ output: { target: 'web-worker' } })).toBe(
+      true,
+    );
+    expect(
+      isEdgeWorkerOnlyConfig({
+        environments: {
+          client: { output: { target: 'web' } },
+          workerSSR: { output: { target: 'web-worker' } },
+        },
+      }),
+    ).toBe(true);
+    expect(
+      isEdgeWorkerOnlyConfig({
+        environments: {
+          client: { output: { target: 'web' } },
+          server: { output: { target: 'node' } },
+          workerSSR: { output: { target: 'web-worker' } },
+        },
+      }),
+    ).toBe(false);
+    expect(isEdgeWorkerOnlyConfig({ server: { ssr: true } })).toBe(false);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-edge-srv-'));
+    try {
+      const serverPlugins = rs.fn();
+      const state: any = {
+        originPluginOptions: {
+          config: {
+            name: 'edge_only_app',
+            exposes: { './App': './src/ServiceApp.tsx' },
+            remotes: {
+              weather: 'weather@https://weather.example/mf-manifest.json',
+            },
+            manifest: { filePath: 'custom', fileName: 'my-manifest.json' },
+          },
+          serviceProvider: { origin: 'https://edge.example.com' },
+          services: { 'weather/App': { timeoutMs: 5000 } },
+          ssr: { cacheUpdates: true },
+        },
+        userConfig: { ssr: true },
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: path.join(tmpDir, 'dist'),
+      };
+      const chainCallbacks: Array<(chain: any) => void> = [];
+      const edgeOnlyConfig = {
+        server: { ssr: { mode: 'stream' } },
+        deploy: { worker: { ssr: true } },
+      };
+
+      await moduleFederationConfigPlugin(state).setup!({
+        getConfig: () => edgeOnlyConfig,
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, '.modern-js'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: (cb: (chain: any) => void) =>
+          chainCallbacks.push(cb),
+        _internalServerPlugins: serverPlugins,
+      } as any);
+
+      expect(serverPlugins).not.toHaveBeenCalled();
+
+      // Verify custom manifestFileName is forwarded into generated static producer entry.
+      const outputValues = new Map<string, unknown>();
+      chainCallbacks[0]({
+        get: (key: string) => (key === 'target' ? 'web-worker' : undefined),
+        target: rs.fn(),
+        externals: rs.fn(),
+        watchOptions: rs.fn(),
+        ignoreWarnings: rs.fn(),
+        optimization: {
+          delete: rs.fn(),
+          splitChunks: { entries: () => undefined },
+          usedExports: rs.fn(),
+        },
+        output: {
+          get: (key: string) => outputValues.get(key),
+          set: (key: string, value: unknown) => outputValues.set(key, value),
+          chunkLoadingGlobal: rs.fn(),
+          uniqueName: rs.fn(),
+        },
+      });
+      const generated = fs.readFileSync(state.edgeServiceEntryPath, 'utf8');
+      expect(generated).toContain('custom/my-manifest.json');
+
+      // Also verify ssrPlugin skips data-fetch-server-plugin in Edge-only mode.
+      const ssrServerPlugins = rs.fn();
+      const afterBuildHooks: Array<() => Promise<void>> = [];
+      await moduleFederationSSRPlugin(state).setup!({
+        getConfig: () => edgeOnlyConfig,
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalRuntimePlugins: rs.fn(),
+        _internalServerPlugins: ssrServerPlugins,
+        onAfterBuild: (cb: () => Promise<void>) => afterBuildHooks.push(cb),
+        onDevCompileDone: rs.fn(),
+      } as any);
+      expect(ssrServerPlugins).not.toHaveBeenCalled();
+
+      // Verify ssrPlugin fails the build loudly if sentinel injection finds no matching worker asset.
+      const workerOutDir = path.join(tmpDir, 'dist', 'worker');
+      fs.mkdirSync(workerOutDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(workerOutDir, 'mf-service-provider.js'),
+        'export const empty = true;',
+        'utf8',
+      );
+      state.workerDistOutputDir = workerOutDir;
+      state.edgeServiceEntryName = 'mf-service-provider';
+      state.assetResources.browser = {
+        manifest: {
+          filename: 'custom/my-manifest.json',
+          data: {
+            id: 'edge_only_app',
+            name: 'edge_only_app',
+            metaData: { remoteEntry: { name: 'remoteEntry.js', path: '' } },
+            exposes: [],
+            shared: [],
+            remotes: [],
+          },
+        },
+      };
+      fs.mkdirSync(path.join(state.distOutputDir, 'custom'), {
+        recursive: true,
+      });
+      await expect(afterBuildHooks[0]()).rejects.toThrow(
+        /Failed to inject finalized manifest into Edge Service provider bundle/,
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('injectEdgeServiceManifest handles hashed/nested worker assets and returns false when sentinel is absent', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-edge-inject-'));
+    try {
+      const nestedDir = path.join(tmpDir, 'chunks');
+      fs.mkdirSync(nestedDir, { recursive: true });
+      const hashedFile = path.join(
+        nestedDir,
+        'mf-service-provider.abc12345.js',
+      );
+      fs.writeFileSync(
+        hashedFile,
+        `const manifest = JSON.parse("${EDGE_SERVICE_MANIFEST_SENTINEL}");`,
+        'utf8',
+      );
+      const manifest = {
+        id: 'hashed_app',
+        name: 'hashed_app',
+        metaData: { name: 'hashed_app' },
+        exposes: [],
+        shared: [],
+        remotes: [],
+      } as any;
+
+      expect(
+        injectEdgeServiceManifest(tmpDir, 'mf-service-provider', manifest),
+      ).toBe(true);
+      const updated = fs.readFileSync(hashedFile, 'utf8');
+      expect(updated).not.toContain(EDGE_SERVICE_MANIFEST_SENTINEL);
+      expect(updated).toContain('hashed_app');
+
+      // Second call must return false since no sentinel remains.
+      expect(
+        injectEdgeServiceManifest(tmpDir, 'mf-service-provider', manifest),
+      ).toBe(false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

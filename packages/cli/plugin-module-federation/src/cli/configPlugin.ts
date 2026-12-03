@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import {
+  isEdgeWorkerOnlyConfig,
   isWebTarget,
   isWebWorkerTarget,
   skipByTarget,
@@ -441,6 +442,7 @@ export const moduleFederationConfigPlugin = (
   post: ['@modern-js/plugin-module-federation'],
   setup: async api => {
     const modernjsConfig = api.getConfig();
+    const isEdgeWorkerOnly = isEdgeWorkerOnlyConfig(modernjsConfig);
     const mfConfig = await getMFConfig(userConfig.originPluginOptions);
     if (mfConfig.exposes && Object.keys(mfConfig.exposes).length) {
       const { appDirectory, metaName } = api.getAppContext();
@@ -454,6 +456,7 @@ export const moduleFederationConfigPlugin = (
     const ssrConfig = userConfig.ssrConfig || cloneConfig(mfConfig);
     const workerConfig = userConfig.workerConfig || cloneConfig(mfConfig);
     if (
+      !isEdgeWorkerOnly &&
       typeof userConfig.originPluginOptions.ssr === 'object' &&
       userConfig.originPluginOptions.ssr.cacheUpdates
     ) {
@@ -502,7 +505,7 @@ export const moduleFederationConfigPlugin = (
           () => (hasNodeBuild || hasWorkerBuild) && enableSSR,
           () => hasWorkerBuild && enableSSR,
         );
-      if (csrConfig.manifest !== false) {
+      if (csrConfig.manifest !== false && !isEdgeWorkerOnly) {
         api._internalServerPlugins(({ plugins }) => {
           plugins.push({
             name: resolveInternalPlugin('../server/serviceProviderPlugin'),
@@ -556,6 +559,7 @@ export const moduleFederationConfigPlugin = (
       });
     }
     if (
+      !isEdgeWorkerOnly &&
       typeof userConfig.originPluginOptions.ssr === 'object' &&
       userConfig.originPluginOptions.ssr.cacheUpdates
     ) {
@@ -600,10 +604,9 @@ export const moduleFederationConfigPlugin = (
       });
     }
     if (remotes.length || Object.keys(services).length || discovery.enabled) {
-      const runtimePlugins = configureServiceRuntimePlugins(
-        api,
-        mfConfig.runtimePlugins,
-      );
+      const runtimePlugins = isEdgeWorkerOnly
+        ? undefined
+        : configureServiceRuntimePlugins(api, mfConfig.runtimePlugins);
       userConfig.waitForServiceRuntimePlugins = runtimePlugins?.waitForBuild;
       ssrConfig.runtimePlugins ||= [];
       ssrConfig.runtimePlugins.push([
@@ -623,21 +626,23 @@ export const moduleFederationConfigPlugin = (
           ),
         },
       ]);
-      api._internalServerPlugins(({ plugins }) => {
-        plugins.push({
-          name: resolveInternalPlugin('../server/servicePlugin'),
-          options: {
-            name: ssrConfig.name,
-            remotes,
-            services,
-            allowDynamicRemotes: discovery.enabled,
-            runtimePluginsFile: runtimePlugins?.filename,
-            waitForRuntimePlugins: runtimePlugins?.waitForBuild,
-            origin: userConfig.originPluginOptions.serviceOrigin,
-          },
+      if (!isEdgeWorkerOnly) {
+        api._internalServerPlugins(({ plugins }) => {
+          plugins.push({
+            name: resolveInternalPlugin('../server/servicePlugin'),
+            options: {
+              name: ssrConfig.name,
+              remotes,
+              services,
+              allowDynamicRemotes: discovery.enabled,
+              runtimePluginsFile: runtimePlugins?.filename,
+              waitForRuntimePlugins: runtimePlugins?.waitForBuild,
+              origin: userConfig.originPluginOptions.serviceOrigin,
+            },
+          });
+          return { plugins };
         });
-        return { plugins };
-      });
+      }
     }
     userConfig.ssrConfig = ssrConfig;
     userConfig.csrConfig = csrConfig;
@@ -713,6 +718,8 @@ export const moduleFederationConfigPlugin = (
             cliDirectory: __dirname,
             exposes: mfConfig.exposes,
             basePaths: serviceProviderBasePaths(modernjsConfig.server?.baseUrl),
+            manifestFileName: getManifestFileName(csrConfig.manifest)
+              .manifestFileName,
             cache: userConfig.originPluginOptions.serviceProvider?.cache,
           });
           userConfig.edgeServiceEntryName = EDGE_SERVICE_ENTRY_NAME;
@@ -836,4 +843,4 @@ export const moduleFederationConfigPlugin = (
 
 export default moduleFederationConfigPlugin;
 
-export { isWebTarget, isWebWorkerTarget, skipByTarget };
+export { isEdgeWorkerOnlyConfig, isWebTarget, isWebWorkerTarget, skipByTarget };

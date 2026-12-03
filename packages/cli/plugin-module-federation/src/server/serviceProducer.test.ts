@@ -491,4 +491,304 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
       await ingress.dispose();
     }
   });
+
+  it('supports custom manifestFileName, nested downstream client.dependencies, mid-stream client updates, and allowDynamicRemotes on Edge', async () => {
+    const manifest: Manifest = {
+      id: 'edge_parent',
+      name: 'edge_parent',
+      metaData: {
+        name: 'edge_parent',
+        globalName: 'edge_parent',
+        type: 'app',
+        publicPath: '/assets/',
+        serviceBaseUrl: 'https://parent.edge.example/',
+        buildInfo: { buildVersion: 'parent-v1', buildName: 'edge_parent' },
+        remoteEntry: {
+          name: 'remoteEntry.parent.js',
+          path: '',
+          type: 'global',
+        },
+      },
+      exposes: [
+        {
+          id: 'edge_parent:App',
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: '_modern/mf/service/App',
+          assets: {
+            js: { sync: [], async: [] },
+            css: { sync: [], async: [] },
+          },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+
+    const snapshotSymbol = Symbol.for('modern-js.mf.ssr.selected-snapshot');
+    const childASnapshot = {
+      version: 'https://child-a.edge.example/mf-manifest.json',
+      buildVersion: 'child-a-v1',
+      remoteEntry: 'remoteEntry.a.js',
+      remoteEntryType: 'global',
+      remoteTypes: '',
+      remoteTypesZip: '',
+      remoteTypesAPI: '',
+      remotesInfo: {},
+      shared: [],
+      modules: [],
+      publicPath: 'https://child-a.edge.example/',
+      globalName: 'child_a',
+    };
+    const childBSnapshot = {
+      version: 'https://child-b.edge.example/mf-manifest.json',
+      buildVersion: 'child-b-v2',
+      remoteEntry: 'remoteEntry.b.js',
+      remoteEntryType: 'global',
+      remoteTypes: '',
+      remoteTypesZip: '',
+      remoteTypesAPI: '',
+      remotesInfo: {},
+      shared: [],
+      modules: [],
+      publicPath: 'https://child-b.edge.example/',
+      globalName: 'child_b',
+    };
+
+    const moduleCache = new Map<string, any>([
+      [
+        'child_a',
+        {
+          remoteInfo: {
+            name: 'child_a',
+            entry: 'https://child-a.edge.example/mf-manifest.json',
+          },
+          [snapshotSymbol]: childASnapshot,
+        },
+      ],
+    ]);
+    const fakeProducerRuntime = {
+      name: 'edge_parent',
+      moduleCache,
+    } as any;
+
+    const provider = createStaticBridgeServiceProvider({
+      manifest,
+      manifestFileName: 'custom/manifest.json',
+      runtime: fakeProducerRuntime,
+      providers: {
+        './App': {
+          default: () => ({
+            render() {},
+            destroy() {},
+            async renderStream(info) {
+              const encoder = new TextEncoder();
+              let step = 0;
+              return {
+                stream: new ReadableStream<Uint8Array>({
+                  pull(controller) {
+                    if (step === 0) {
+                      step++;
+                      controller.enqueue(
+                        encoder.encode(
+                          `<section>Parent<template id="${info.identifierPrefix}shell"></template>`,
+                        ),
+                      );
+                      return;
+                    }
+                    if (step === 1) {
+                      step++;
+                      // Simulate a lazy nested downstream remote loading mid-stream.
+                      moduleCache.set('child_b', {
+                        remoteInfo: {
+                          name: 'child_b',
+                          entry:
+                            'https://child-b.edge.example/mf-manifest.json',
+                        },
+                        [snapshotSymbol]: childBSnapshot,
+                      });
+                      controller.enqueue(
+                        encoder.encode('<span>Lazy Child B</span></section>'),
+                      );
+                      return;
+                    }
+                    controller.close();
+                  },
+                }),
+                hydration: {
+                  snapshot: Promise.resolve({ ok: true }),
+                  updates: new ReadableStream({
+                    start(c) {
+                      c.close();
+                    },
+                  }),
+                  shellMarker: `${info.identifierPrefix}shell`,
+                },
+                abort() {},
+              };
+            },
+          }),
+        },
+      },
+    });
+
+    const response = await provider.handle(
+      new Request('https://parent.edge.example/_modern/mf/service/App', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          protocol,
+          request: {
+            instanceId: 'nested-1',
+            identifierPrefix: 'nested-p-',
+            moduleName: 'edge_parent/App',
+            url: 'https://host.edge.example/',
+            basename: '/',
+            props: {},
+          },
+        }),
+      }),
+    );
+    expect(response?.status).toBe(200);
+    const frames = (await response!.text())
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+
+    // Custom manifestFileName is reflected in the snapshot version URL.
+    expect(frames[0]).toMatchObject({
+      type: 'meta',
+      client: {
+        name: 'edge_parent',
+        expose: './App',
+        snapshot: {
+          version: 'https://parent.edge.example/assets/custom/manifest.json',
+        },
+        dependencies: [{ name: 'child_a', snapshot: childASnapshot }],
+      },
+    });
+
+    // Mid-stream newly loaded child_b triggers a { type: 'client', client } frame with both dependencies.
+    const clientUpdate = frames.find(frame => frame.type === 'client');
+    expect(clientUpdate).toBeDefined();
+    expect(clientUpdate.client.dependencies).toEqual([
+      { name: 'child_a', snapshot: childASnapshot },
+      { name: 'child_b', snapshot: childBSnapshot },
+    ]);
+    expect(frames.at(-1)).toEqual({ type: 'done' });
+
+    // Test allowDynamicRemotes on createEdgeBridgeServiceIngressMiddleware.
+    const dynamicSymbol = Symbol.for('modern-js.mf.discovery.service-remotes');
+    const prevDynamicMap = (globalThis as Record<symbol, unknown>)[
+      dynamicSymbol
+    ];
+    const dynamicMap = new Map<
+      string,
+      { name: string; entry?: string; version?: string }
+    >([
+      [
+        'edge_parent',
+        {
+          name: 'edge_parent',
+          entry: 'https://parent.edge.example/custom/manifest.json',
+        },
+      ],
+    ]);
+    (globalThis as Record<symbol, unknown>)[dynamicSymbol] = dynamicMap;
+
+    const serviceBindingFetch = async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => provider.fetch(new Request(input, init));
+
+    const makeIngressContext = () => ({
+      get: () => undefined,
+      req: {
+        raw: new Request(
+          'https://host.edge.example/_modern/mf/service/edge_parent%2FApp',
+          {
+            method: 'POST',
+            headers: {
+              origin: 'https://host.edge.example',
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({
+              protocol,
+              request: {
+                instanceId: 'dyn-1',
+                identifierPrefix: 'dyn-p-',
+                moduleName: 'edge_parent/App',
+                url: 'https://host.edge.example/',
+                basename: '/',
+                props: {},
+              },
+            }),
+          },
+        ),
+      },
+    });
+
+    const strictIngress = createEdgeBridgeServiceIngressMiddleware(
+      {},
+      { name: 'edge_host_strict', remotes: [] },
+    );
+    const dynamicIngress = createEdgeBridgeServiceIngressMiddleware(
+      {
+        '*': {
+          resolveFetch: ({ remoteName }) =>
+            remoteName === 'edge_parent'
+              ? (serviceBindingFetch as typeof fetch)
+              : undefined,
+        },
+      },
+      {
+        name: 'edge_host_dynamic',
+        remotes: [],
+        allowDynamicRemotes: true,
+        plugins: [
+          {
+            name: 'inline-dynamic-manifest',
+            async fetch(url) {
+              if (url === 'https://parent.edge.example/custom/manifest.json') {
+                return new Response(JSON.stringify(manifest), {
+                  headers: { 'content-type': 'application/json' },
+                });
+              }
+              return undefined as any;
+            },
+          },
+        ],
+      },
+    );
+
+    try {
+      const rejected = await strictIngress(makeIngressContext(), async () => {
+        throw new Error('strict ingress did not handle');
+      });
+      expect(rejected?.status).toBe(400);
+
+      const allowed = await dynamicIngress(makeIngressContext(), async () => {
+        throw new Error('dynamic ingress did not handle');
+      });
+      expect(allowed?.status).toBe(200);
+      const allowedFrames = (await allowed!.text())
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      expect(
+        allowedFrames.some(
+          frame => frame.type === 'html' && frame.html.includes('Parent'),
+        ),
+      ).toBe(true);
+    } finally {
+      await strictIngress.dispose();
+      await dynamicIngress.dispose();
+      if (prevDynamicMap === undefined) {
+        delete (globalThis as Record<symbol, unknown>)[dynamicSymbol];
+      } else {
+        (globalThis as Record<symbol, unknown>)[dynamicSymbol] = prevDynamicMap;
+      }
+    }
+  });
 });

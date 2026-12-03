@@ -143,25 +143,176 @@ CSR loading 位于目标容器外。Host 提交空容器后，现有接收器逐
 | 产物与运行时依赖     | 注入 `@module-federation/node/runtimePlugin` 并产出 `ssrRemoteEntry.js`    | 保留原生 `webworker` target 与 Worker 产物格式，零 `eval` / 零 `vm` / 零 `ssrRemoteEntry.js`，静态装配 `dist/worker/mf-service-provider.js`                              |
 | 上游调用传输         | 默认全局 `fetch`，支持 `fetch` / `resolveFetch`                            | 默认全局 `fetch`，支持通过 `fetch` / `resolveFetch` 接入 Cloudflare Service Binding（`env.B_SERVICE.fetch`）或 Workers for Platforms（`env.DISPATCHER.get(name).fetch`） |
 
-### Edge Worker 自定义 `fetch` 与静态 Producer 装配
+### Edge Worker 完整接入示例（Producer、SSR Host 与同源 Ingress）
 
-在 Cloudflare Workers 等边缘运行时中，Producer 构建期自动生成静态装配入口 `dist/worker/mf-service-provider.js`（零 `node:fs`、零动态加载），直接处理 `/_modern/mf/service/*` 的 POST 请求并返回 `application/x-ndjson` 流；Consumer Worker 可通过 `services` 策略中的 `fetch` 或 `resolveFetch` 将 Service App 请求直接路由到同节点 Service Binding：
+在 Cloudflare Workers 等边缘运行时中，Modern.js 保持应用页面路由走原生 `dist/worker/<entry>.js`（导出 `requestHandler`），同时在构建期为 Producer 自动静态装配独立的 `dist/worker/mf-service-provider.js`（零 `node:fs`、零 `eval`/`vm`、内置最终 manifest 快照），由 Worker 入口 `fetch(request, env, ctx)` 按路径分发：
+
+#### 1. Producer Worker 入口（同时提供 Service App NDJSON 与自身页面 SSR）
+
+{/* prettier-ignore */}
+```ts
+import serviceProvider from './dist/worker/mf-service-provider.js'
+
+let cachedRequestHandler: any
+
+export default {
+  async fetch(request: Request, env: { ASSETS: Fetcher }, ctx: ExecutionContext) {
+    const url = new URL(request.url)
+
+    // 1. 优先拦截 Service App POST 请求（/_modern/mf/service/*），无需加载 HTML 模板
+    const provider = (serviceProvider as any).default || serviceProvider
+    const serviceRes = await provider.handle(request, {
+      work: { waitUntil: (promise: Promise<unknown>) => ctx.waitUntil(promise) },
+    })
+    if (serviceRes) {
+      return serviceRes
+    }
+
+    // 2. 静态资源（mf-manifest.json、remoteEntry.<hash>.js、static/*）
+    if (
+      url.pathname === '/mf-manifest.json' ||
+      url.pathname.startsWith('/remoteEntry') ||
+      url.pathname.startsWith('/static/')
+    ) {
+      return env.ASSETS.fetch(request)
+    }
+
+    // 3. Producer 自身页面的 Modern.js 原生 Edge SSR
+    const [htmlRes, routeManifestRes] = await Promise.all([
+      env.ASSETS.fetch(new Request(new URL('/html/index/index.html', url.origin))),
+      env.ASSETS.fetch(new Request(new URL('/routes-manifest.json', url.origin))),
+    ])
+    if (!cachedRequestHandler) {
+      const workerEntry: any = await import('./dist/worker/index.js')
+      cachedRequestHandler = await (
+        workerEntry.requestHandler ?? workerEntry.default?.requestHandler
+      )
+    }
+    return cachedRequestHandler(request, {
+      resource: {
+        entryName: 'index',
+        route: { entryName: 'index', urlPath: '/', isSSR: true, isStream: true },
+        routeManifest: routeManifestRes.ok ? await routeManifestRes.json() : {},
+        loadableStats: {},
+        htmlTemplate: await htmlRes.text(),
+      },
+      config: { ssr: { mode: 'stream' } },
+      params: {},
+      loaderContext: new Map(),
+      onError: console.error,
+    })
+  },
+}
+```
+
+> 若 Producer 在渲染期间消费了下游嵌套远程应用（`Host A → Producer B → Service C`），`createStaticBridgeServiceProvider` 会自动从 Producer 运行时采集下游快照填入 `client.dependencies`，并在流式渲染中途出现新增依赖时补发 `{ type: 'client', client }` 帧，确保浏览器水合版本一致。
+
+#### 2. SSR Host Worker（通过 Service Binding 消费远端 Service App）
 
 {/* prettier-ignore */}
 ```ts
 import { registerServiceConfig } from '@modern-js/plugin-module-federation/service'
 
-// 例如在 Cloudflare Worker 请求入口或初始化阶段绑定同节点 Service Binding：
-registerServiceConfig('host_app', {
-  '*': {
-    resolveFetch: ({ remoteName }) => {
-      if (remoteName === 'weather') {
-        return (input, init) => env.WEATHER_SERVICE.fetch(input, init)
-      }
-      return undefined
-    },
+let cachedRequestHandler: any
+
+export default {
+  async fetch(
+    request: Request,
+    env: { ASSETS: Fetcher; WEATHER_SERVICE: Fetcher },
+  ) {
+    const url = new URL(request.url)
+    if (url.pathname.startsWith('/static/')) {
+      return env.ASSETS.fetch(request)
+    }
+
+    // 绑定同节点 Cloudflare Service Binding（零公网往返）
+    registerServiceConfig('host_app', {
+      '*': {
+        forwardHeaders: ['accept-language'],
+        resolveFetch: ({ remoteName }) => {
+          if (remoteName === 'weather') {
+            return (input, init) => env.WEATHER_SERVICE.fetch(input, init)
+          }
+          return undefined
+        },
+      },
+    })
+
+    const [htmlRes, routeManifestRes] = await Promise.all([
+      env.ASSETS.fetch(new Request(new URL('/html/index/index.html', url.origin))),
+      env.ASSETS.fetch(new Request(new URL('/routes-manifest.json', url.origin))),
+    ])
+    if (!cachedRequestHandler) {
+      const workerEntry: any = await import('./dist/worker/index.js')
+      cachedRequestHandler = await (
+        workerEntry.requestHandler ?? workerEntry.default?.requestHandler
+      )
+    }
+    return cachedRequestHandler(request, {
+      resource: {
+        entryName: 'index',
+        route: { entryName: 'index', urlPath: '/', isSSR: true, isStream: true },
+        routeManifest: routeManifestRes.ok ? await routeManifestRes.json() : {},
+        loadableStats: {},
+        htmlTemplate: await htmlRes.text(),
+      },
+      config: { ssr: { mode: 'stream' } },
+      params: {},
+      loaderContext: new Map(),
+      onError: console.error,
+    })
   },
-})
+}
+```
+
+#### 3. CSR / 同源网关 Worker（使用 `createEdgeBridgeServiceIngressMiddleware`）
+
+纯 Edge 场景下需要为浏览器 CSR 挂载 `/_modern/mf/service/<模块 ID>` 同源代理时，使用零 `node:*` 依赖的 `createEdgeBridgeServiceIngressMiddleware`（支持 `resolveFetch` 与 `allowDynamicRemotes` 动态发现）：
+
+{/* prettier-ignore */}
+```ts
+import { createEdgeBridgeServiceIngressMiddleware } from '@modern-js/plugin-module-federation/service'
+
+export default {
+  async fetch(
+    request: Request,
+    env: { ASSETS: Fetcher; WEATHER_SERVICE: Fetcher },
+    ctx: ExecutionContext,
+  ) {
+    const ingress = createEdgeBridgeServiceIngressMiddleware(
+      {
+        '*': {
+          resolveFetch: ({ remoteName }) =>
+            remoteName === 'weather'
+              ? (input, init) => env.WEATHER_SERVICE.fetch(input, init)
+              : undefined,
+        },
+      },
+      {
+        name: 'host_app',
+        remotes: [
+          { name: 'weather', entry: 'https://weather.example.com/mf-manifest.json' },
+        ],
+        allowDynamicRemotes: true,
+      },
+    )
+
+    let passed = false
+    const response = await ingress(
+      {
+        req: { raw: request },
+        get: () => ({ waitUntil: (promise: Promise<unknown>) => ctx.waitUntil(promise) }),
+      },
+      async () => {
+        passed = true
+      },
+    )
+    if (!passed && response) {
+      return response
+    }
+    return env.ASSETS.fetch(request)
+  },
+}
 ```
 
 缓存匹配完整序列化输入，包括模块、URL、路由、props、用户上下文、实例身份、React 前缀和 nonce。缓存归属于当前生产者部署，更新时与旧应用一起释放。真实页面只有这些输入匹配才会命中。重挂、cookie 或 nonce 变化都可能未命中，不能为命中而删除有效输入或改写缓存 ID。回放各自读取和取消，不影响其他消费者。失败、取消、截断和非法序列不入缓存。响应使用 `Cache-Control: no-store`，这与服务内部结果缓存分别生效。

@@ -21,6 +21,7 @@ import {
 } from '@module-federation/sdk';
 import type { moduleFederationPlugin } from '@module-federation/sdk';
 import {
+  isEdgeWorkerOnlyConfig,
   isWebTarget,
   isWebWorkerTarget,
   skipByTarget,
@@ -28,6 +29,7 @@ import {
 } from './utils';
 import {
   EDGE_SERVICE_ENTRY_NAME,
+  EDGE_SERVICE_MANIFEST_SENTINEL,
   injectEdgeServiceManifest,
 } from './edgeServiceEntry';
 
@@ -347,7 +349,10 @@ export const moduleFederationSSRPlugin = (
       return { entrypoint, plugins };
     });
 
-    if (pluginOptions.ssrConfig.remotes) {
+    if (
+      pluginOptions.ssrConfig.remotes &&
+      !isEdgeWorkerOnlyConfig(modernjsConfig)
+    ) {
       api._internalServerPlugins(({ plugins }) => {
         plugins.push({
           name: resolveInternalPlugin('./server/data-fetch-server-plugin'),
@@ -708,11 +713,16 @@ export const moduleFederationSSRPlugin = (
             pluginOptions.edgeServiceEntryName &&
             browserAssets.manifest?.data
           ) {
-            injectEdgeServiceManifest(
+            const injected = injectEdgeServiceManifest(
               pluginOptions.workerDistOutputDir,
               pluginOptions.edgeServiceEntryName,
               browserAssets.manifest.data,
             );
+            if (!injected) {
+              throw new Error(
+                `[Modern.js Module Federation] Failed to inject finalized manifest into Edge Service provider bundle '${pluginOptions.edgeServiceEntryName}' under '${pluginOptions.workerDistOutputDir}'. Sentinel '${EDGE_SERVICE_MANIFEST_SENTINEL}' was not found in any emitted worker asset.`,
+              );
+            }
           }
         }
       } catch (err) {

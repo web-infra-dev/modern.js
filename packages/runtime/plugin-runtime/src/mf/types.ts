@@ -10,7 +10,7 @@ export interface BridgeRenderInfo {
   url?: string;
   basename?: string;
   navigation?: BridgeNavigation;
-  memoryRoute?: { entryPath: string };
+  memoryRoute?: { entryPath?: string };
   signal?: AbortSignal;
   rootOptions?: {
     identifierPrefix?: string;
@@ -28,7 +28,7 @@ export interface BridgeStreamInfo {
   rootComponent?: React.ComponentType<any>;
   url: string;
   basename?: string;
-  memoryRoute?: { entryPath: string };
+  memoryRoute?: { entryPath?: string };
   identifierPrefix: string;
   headers?: Record<string, string>;
   props: Record<string, unknown>;

@@ -32,6 +32,46 @@ export const isNodeTarget = (target: unknown) => {
   return isNodeValue(target);
 };
 
+/**
+ * Returns true when the Modern.js application is configured exclusively for an
+ * Edge / WebWorker server runtime (no Node server runtime plugins should be registered).
+ */
+export const isEdgeWorkerOnlyConfig = (
+  modernjsConfig:
+    | {
+        deploy?: { worker?: { ssr?: unknown } };
+        output?: { target?: unknown };
+        environments?: Record<string, { output?: { target?: unknown } }>;
+      }
+    | undefined,
+): boolean => {
+  if (!modernjsConfig) return false;
+  if (
+    modernjsConfig.environments &&
+    typeof modernjsConfig.environments === 'object'
+  ) {
+    const targets = Object.values(modernjsConfig.environments)
+      .map(env => env?.output?.target)
+      .filter(target => target !== undefined);
+    if (targets.length > 0) {
+      const hasWorker = targets.some(isWebWorkerTarget);
+      const hasNode = targets.some(isNodeTarget);
+      if (hasWorker && !hasNode) return true;
+    }
+  }
+  if (
+    modernjsConfig.output?.target !== undefined &&
+    isWebWorkerTarget(modernjsConfig.output.target) &&
+    !isNodeTarget(modernjsConfig.output.target)
+  ) {
+    return true;
+  }
+  if (Boolean(modernjsConfig.deploy?.worker?.ssr) && !isDev()) {
+    return true;
+  }
+  return false;
+};
+
 export const skipByTarget = (target: unknown) => {
   if (target === undefined || target === null) {
     return false;

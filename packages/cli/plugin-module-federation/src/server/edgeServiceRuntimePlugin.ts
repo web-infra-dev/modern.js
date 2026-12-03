@@ -1,6 +1,7 @@
 import type { ModuleFederationRuntimePlugin } from '@module-federation/enhanced/runtime';
 import bridgeServicePlugin from '@module-federation/bridge-react/service-runtime-plugin.node';
 import { getServiceConfig, hasServiceConfig } from './serviceConfig';
+import { recordSSRRemoteSnapshot } from './ssrRuntimeGraph';
 
 /**
  * Edge / webworker consumer runtime plugin.
@@ -19,7 +20,24 @@ export default function edgeServiceRuntimePlugin(
   return {
     ...servicePlugin,
     name: 'modern-edge-bridge-service',
+    afterResolve(match) {
+      if (match.remoteSnapshot) {
+        recordSSRRemoteSnapshot(
+          match.origin,
+          match.remote.name,
+          match.remoteSnapshot,
+        );
+      }
+      return servicePlugin.afterResolve?.(match) ?? match;
+    },
     beforeLoadRemote(match) {
+      if (match.remoteSnapshot) {
+        recordSSRRemoteSnapshot(
+          match.origin,
+          match.remote.name,
+          match.remoteSnapshot,
+        );
+      }
       const result = servicePlugin.beforeLoadRemote?.(match);
       if (result) return result;
       throw new Error(

@@ -73,6 +73,7 @@ export function writeEdgeServiceProviderEntry(options: {
   cliDirectory: string;
   exposes: moduleFederationPlugin.Exposes;
   basePaths: string[];
+  manifestFileName?: string;
   cache?: BridgeServiceCacheOptions;
 }): string | undefined {
   const exposeEntries = normalizeExposesEntries(options.exposes);
@@ -101,9 +102,12 @@ export function writeEdgeServiceProviderEntry(options: {
     );
   });
 
+  const manifestFileName = options.manifestFileName || 'mf-manifest.json';
+
   const source = `${imports.join('\n')}
 
 const manifest = JSON.parse(${JSON.stringify(EDGE_SERVICE_MANIFEST_SENTINEL)});
+const manifestFileName = ${JSON.stringify(manifestFileName)};
 const providers = {
 ${providerLines.join('\n')}
 };
@@ -112,6 +116,7 @@ const cache = ${options.cache ? JSON.stringify(options.cache) : 'undefined'};
 
 export const serviceProvider = createStaticBridgeServiceProvider({
   manifest,
+  manifestFileName,
   providers,
   basePaths,
   cache,
@@ -133,30 +138,71 @@ export default serviceProvider;
   return entryPath;
 }
 
+function collectWorkerJsFiles(dir: string, acc: string[] = []): string[] {
+  if (!fs.existsSync(dir)) return acc;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules') continue;
+      collectWorkerJsFiles(fullPath, acc);
+    } else if (entry.isFile() && /\.(?:js|mjs|cjs)$/.test(entry.name)) {
+      acc.push(fullPath);
+    }
+  }
+  return acc;
+}
+
 export function injectEdgeServiceManifest(
   workerDistOutputDir: string,
   entryName: string,
   manifest: Manifest,
+  assetFiles?: string[],
 ): boolean {
-  const candidates = [
-    path.join(workerDistOutputDir, `${entryName}.js`),
-    path.join(workerDistOutputDir, `${entryName}.mjs`),
-    path.join(workerDistOutputDir, `${entryName}.cjs`),
-  ];
+  const seen = new Set<string>();
+  const directCandidates: string[] = [];
+  const pushCandidate = (file: string) => {
+    const resolved = path.resolve(file);
+    if (!seen.has(resolved)) {
+      seen.add(resolved);
+      directCandidates.push(resolved);
+    }
+  };
+  for (const asset of assetFiles || []) {
+    if (/\.(?:js|mjs|cjs)$/.test(asset)) {
+      pushCandidate(path.resolve(workerDistOutputDir, asset));
+    }
+  }
+  pushCandidate(path.join(workerDistOutputDir, `${entryName}.js`));
+  pushCandidate(path.join(workerDistOutputDir, `${entryName}.mjs`));
+  pushCandidate(path.join(workerDistOutputDir, `${entryName}.cjs`));
+
   const serialized = JSON.stringify(JSON.stringify(manifest));
   const pattern = new RegExp(
     `(?:"${EDGE_SERVICE_MANIFEST_SENTINEL}"|'${EDGE_SERVICE_MANIFEST_SENTINEL}')`,
     'g',
   );
-  let updated = false;
-  for (const file of candidates) {
-    if (!fs.existsSync(file)) continue;
-    const content = fs.readFileSync(file, 'utf8');
-    if (!pattern.test(content)) continue;
-    pattern.lastIndex = 0;
-    const next = content.replace(pattern, () => serialized);
-    fs.writeFileSync(file, next, 'utf8');
-    updated = true;
+  const replaceInFiles = (files: string[]): boolean => {
+    let updated = false;
+    for (const file of files) {
+      if (!fs.existsSync(file)) continue;
+      const content = fs.readFileSync(file, 'utf8');
+      if (!pattern.test(content)) continue;
+      pattern.lastIndex = 0;
+      const next = content.replace(pattern, () => serialized);
+      if (next.includes(EDGE_SERVICE_MANIFEST_SENTINEL)) continue;
+      fs.writeFileSync(file, next, 'utf8');
+      updated = true;
+    }
+    return updated;
+  };
+
+  if (replaceInFiles(directCandidates)) {
+    return true;
   }
-  return updated;
+
+  // Fallback for custom output.filename (e.g. contenthash or nested subdirectories).
+  const scanned = collectWorkerJsFiles(workerDistOutputDir).filter(
+    file => !seen.has(path.resolve(file)),
+  );
+  return replaceInFiles(scanned);
 }

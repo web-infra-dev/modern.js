@@ -27,7 +27,7 @@ export interface RenderApplicationOptions {
   work?: RequestHandlerOptions['work'];
   identifierPrefix: string;
   definition: ScopedRootDefinition;
-  memoryRoute?: { entryPath: string };
+  memoryRoute?: { entryPath?: string };
   /** Already wrapped by Modern createRoot; do not wrap the component again. */
   element?: React.ReactElement;
   basename?: string;
@@ -71,7 +71,7 @@ export async function renderApplication(
   signal.throwIfAborted();
   if (options.memoryRoute) {
     request = new Request(
-      new URL(options.memoryRoute.entryPath, request.url),
+      new URL(options.memoryRoute.entryPath || '/', request.url),
       request,
     );
   }

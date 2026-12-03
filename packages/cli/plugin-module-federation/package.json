@@ -73,10 +73,10 @@
     "@modern-js/server": "workspace:*",
     "@modern-js/server-core": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@module-federation/bridge-react": "0.0.0-feat-enhanced-runtime-unification-20261124090002",
-    "@module-federation/node": "0.0.0-feat-enhanced-runtime-unification-20261124090002",
-    "@module-federation/rsbuild-plugin": "0.0.0-feat-enhanced-runtime-unification-20261124090002",
-    "@module-federation/sdk": "0.0.0-feat-enhanced-runtime-unification-20261124090002",
+    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@fafec36",
+    "@module-federation/node": "https://pkg.pr.new/module-federation/core/@module-federation/node@fafec36",
+    "@module-federation/rsbuild-plugin": "https://pkg.pr.new/module-federation/core/@module-federation/rsbuild-plugin@fafec36",
+    "@module-federation/sdk": "https://pkg.pr.new/module-federation/core/@module-federation/sdk@fafec36",
     "@rsbuild/core": "2.3.4",
     "@swc/helpers": "^0.5.17",
     "jiti": "^2.7.0"
@@ -84,7 +84,7 @@
   "devDependencies": {
     "@modern-js/rslib": "workspace:*",
     "@modern-js/server-runtime": "workspace:*",
-    "@module-federation/enhanced": "0.0.0-feat-enhanced-runtime-unification-20261124090002",
+    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@fafec36",
     "@rspack/core": "2.2.9",
     "@scripts/rstest-config": "workspace:*",
     "@types/node": "^20",
@@ -93,7 +93,7 @@
     "typescript": "^5"
   },
   "peerDependencies": {
-    "@module-federation/enhanced": "0.0.0-feat-enhanced-runtime-unification-20261124090002",
+    "@module-federation/enhanced": ">=2.9.5",
     "react": ">=18.3.1",
     "react-dom": ">=18.3.1"
   },
