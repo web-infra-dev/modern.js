@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/* rslint-disable @typescript-eslint/no-unused-vars -- Keep the CLI catch binding. */
 const { INTERNAL_RUNTIME_PLUGINS } = require('@modern-js/utils');
 
 const { version } = require('../package.json');

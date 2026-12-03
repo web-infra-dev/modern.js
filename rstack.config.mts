@@ -54,8 +54,11 @@ define.lint(({ js, ts }) => [
     },
   },
   {
-    // Keep lint exceptions out of the example source shipped to users.
-    files: ['examples/deploy/self-built-node/server.js'],
+    // Keep lint exceptions in the repository config for shipped sources.
+    files: [
+      'examples/deploy/self-built-node/server.js',
+      'packages/solutions/app-tools/bin/**',
+    ],
     rules: {
       '@typescript-eslint/no-unused-vars': 'off',
     },
