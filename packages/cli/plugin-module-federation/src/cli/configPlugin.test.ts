@@ -625,11 +625,13 @@ describe('Edge / webworker Service mode configuration', () => {
       name: 'edge_app',
       exposes: { './App': './src/ServiceApp.tsx' },
       remotes: { weather: 'weather@https://weather.example/mf-manifest.json' },
+      shared: { react: { singleton: true } },
       library: { type: 'commonjs-module', name: 'edge_app' },
     };
     patchWorkerMFConfig(config);
     expect(config.exposes).toBeUndefined();
     expect(config.library).toBeUndefined();
+    expect(config.shared).toBeUndefined();
     expect(config.manifest).toBe(false);
     expect(config.dts).toBe(false);
     expect(config.dev).toBe(false);

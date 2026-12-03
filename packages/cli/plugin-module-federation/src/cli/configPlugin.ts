@@ -260,9 +260,11 @@ export const patchWorkerMFConfig = (
   );
 
   mfConfig.runtimePlugins = runtimePlugins;
-  // Edge / webworker Service mode never emits ssrRemoteEntry.js or forces commonjs-module.
+  // Edge / webworker Service mode never emits ssrRemoteEntry.js, forces commonjs-module,
+  // or shares in-memory singletons across isolates (browser csrConfig keeps shared).
   delete mfConfig.exposes;
   delete mfConfig.library;
+  delete mfConfig.shared;
   mfConfig.manifest = false;
   mfConfig.dts = false;
   mfConfig.dev = false;
