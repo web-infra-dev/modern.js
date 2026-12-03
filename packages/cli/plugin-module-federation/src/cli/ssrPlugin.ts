@@ -249,6 +249,24 @@ const mfSSRRsbuildPlugin = (
         config.output!.publicPath = `${publicPath}${path.relative(csrOutputPath, ssrOutputPath)}/`;
         return config;
       };
+      const extractEntryImports = (entryValue: unknown): string[] => {
+        if (typeof entryValue === 'string') return [entryValue];
+        if (Array.isArray(entryValue)) {
+          return entryValue.filter((v): v is string => typeof v === 'string');
+        }
+        if (
+          entryValue &&
+          typeof entryValue === 'object' &&
+          'import' in entryValue
+        ) {
+          const imp = (entryValue as { import?: unknown }).import;
+          if (typeof imp === 'string') return [imp];
+          if (Array.isArray(imp)) {
+            return imp.filter((v): v is string => typeof v === 'string');
+          }
+        }
+        return [];
+      };
       api.modifyRspackConfig((config, utils) => {
         // For Edge Worker RSC Service Apps, register the static worker service entry
         // under the MF container name (`csrConfig.name`) while keeping its emitted filename
@@ -264,19 +282,32 @@ const mfSSRRsbuildPlugin = (
           const outName =
             pluginOptions.edgeServiceEntryName || EDGE_SERVICE_ENTRY_NAME;
           const containerEntryName = pluginOptions.csrConfig.name;
-          config.entry =
+          if (
             typeof config.entry === 'object' &&
             config.entry !== null &&
             !Array.isArray(config.entry)
-              ? {
-                  ...config.entry,
-                  [containerEntryName]: {
-                    import: [pluginOptions.edgeServiceEntryPath],
-                    filename: `${outName}.js`,
-                    layer: 'server-side-rendering',
-                  },
-                }
-              : config.entry;
+          ) {
+            const existingEntry = config.entry[containerEntryName];
+            const existingImports = extractEntryImports(existingEntry);
+            if (
+              existingEntry &&
+              existingImports.some(
+                imp => imp !== pluginOptions.edgeServiceEntryPath,
+              )
+            ) {
+              throw new Error(
+                `Module Federation container name "${containerEntryName}" collides with an existing application entry in Edge Worker RSC mode. Please rename moduleFederation.config.name so it does not overwrite the application SSR entry.`,
+              );
+            }
+            config.entry = {
+              ...config.entry,
+              [containerEntryName]: {
+                import: [pluginOptions.edgeServiceEntryPath],
+                filename: `${outName}.js`,
+                layer: 'server-side-rendering',
+              },
+            };
+          }
         } else if (
           utils.target === 'node' &&
           pluginOptions.rscServerAnchorPath &&
@@ -290,21 +321,38 @@ const mfSSRRsbuildPlugin = (
           // ContainerPlugin appends ContainerEntryDependency afterwards, preserving
           // `remoteEntry.js`'s `{ get, init }` commonjs-module library exports.
           const containerEntryName = pluginOptions.ssrConfig.name;
-          config.entry =
+          if (
             typeof config.entry === 'object' &&
             config.entry !== null &&
             !Array.isArray(config.entry)
-              ? {
-                  ...config.entry,
-                  [containerEntryName]: {
-                    import: [pluginOptions.rscServerAnchorPath],
-                    filename:
-                      pluginOptions.ssrConfig.filename || 'remoteEntry.js',
-                    layer: 'server-side-rendering',
-                    library: pluginOptions.ssrConfig.library,
-                  },
-                }
-              : config.entry;
+          ) {
+            const existingEntry = config.entry[containerEntryName];
+            const existingImports = extractEntryImports(existingEntry);
+            const mergedImports = existingImports.includes(
+              pluginOptions.rscServerAnchorPath,
+            )
+              ? existingImports
+              : [...existingImports, pluginOptions.rscServerAnchorPath];
+            const existingObj: Record<string, any> =
+              existingEntry &&
+              typeof existingEntry === 'object' &&
+              !Array.isArray(existingEntry)
+                ? (existingEntry as Record<string, any>)
+                : {};
+            config.entry = {
+              ...config.entry,
+              [containerEntryName]: {
+                ...existingObj,
+                import: mergedImports,
+                filename:
+                  existingObj.filename ||
+                  pluginOptions.ssrConfig.filename ||
+                  'remoteEntry.js',
+                layer: existingObj.layer || 'server-side-rendering',
+                library: existingObj.library ?? pluginOptions.ssrConfig.library,
+              },
+            };
+          }
         }
         // Dynamic public paths own their runtime prefix. Identity and publication
         // still participate in the same dev lifecycle as static public paths.

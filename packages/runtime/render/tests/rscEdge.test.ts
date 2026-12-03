@@ -15,6 +15,9 @@ describe('@modern-js/render/rsc WinterTC Edge compatibility', () => {
     expect(builtRsc).not.toContain('react-server-dom-rspack/server.node');
     expect(builtRsc).not.toContain('react-server-dom-rspack/client.node');
     expect(builtRsc).not.toMatch(/from\s+["']node:/);
+    // Ensure rslib define does not collapse manifest lookup into an unguarded bare read
+    expect(builtRsc).toContain('globalThis.__rspack_rsc_manifest__');
+    expect(builtRsc).toMatch(/try\s*\{\s*return __rspack_rsc_manifest__;/);
 
     const script = `
       globalThis.__rspack_rsc_manifest__ = {
@@ -32,9 +35,24 @@ describe('@modern-js/render/rsc WinterTC Edge compatibility', () => {
         moduleLoading: { prefix: 'https://producer.example/' },
       });
       const text = await new Response(stream).text();
+      const restoredPrefix = globalThis.__rspack_rsc_manifest__.moduleLoading.prefix;
+
+      // Verify our renderRsc wrapper itself does not throw when __rspack_rsc_manifest__ is absent
+      delete globalThis.__rspack_rsc_manifest__;
+      let absentManifestTopFrame = null;
+      try {
+        renderRsc({
+          element: React.createElement('span', null, 'no-manifest'),
+          moduleLoading: { prefix: 'https://producer.example/' },
+        });
+      } catch (err) {
+        absentManifestTopFrame = String(err?.stack || '').split('\\n')[1] || '';
+      }
+
       console.log(JSON.stringify({
         text,
-        restoredPrefix: globalThis.__rspack_rsc_manifest__.moduleLoading.prefix,
+        restoredPrefix,
+        absentManifestTopFrame,
       }));
     `;
     const output = execFileSync(
@@ -48,5 +66,6 @@ describe('@modern-js/render/rsc WinterTC Edge compatibility', () => {
     const parsed = JSON.parse(output.trim());
     expect(parsed.text).toContain('hello-edge-rsc');
     expect(parsed.restoredPrefix).toBe('/');
+    expect(parsed.absentManifestTopFrame).not.toContain('/server/rsc/rsc.js');
   });
 });

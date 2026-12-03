@@ -255,6 +255,8 @@ export interface PrepareRscServiceExposesOptions {
   exposes: moduleFederationPlugin.Exposes | undefined;
   appDirectory: string;
   internalDirectory?: string;
+  /** MF container name (`csrConfig.name`) used to prefer container-scoped entry CSS files. */
+  containerName?: string;
   /** Whether serviceProvider or Edge Worker SSR is enabled (auto-opts RSC exposes in unless `isService: false`). */
   defaultIsService: boolean;
   /** Build-time Producer absolute asset prefix (optional fallback when runtime prefix is absent). */
@@ -358,6 +360,7 @@ export function renderRscExpose(
 `;
 
     const buildPrefix = options.buildAssetPrefix || '';
+    const containerName = options.containerName || '';
     const serverWrapperSource = `import { renderToReadableStream } from 'react-dom/server.edge';
 import { createFromReadableStream } from 'react-server-dom-rspack/client.edge';
 import { createBridgeRscServerComponent as createBridgeComponent } from '@module-federation/bridge-react/rsc-server';
@@ -372,6 +375,7 @@ declare const __rspack_rsc_manifest__:
 
 const ASSET_PREFIX_SYMBOL = Symbol.for('modern-js.mf.rsc.asset-prefix');
 const BUILD_ASSET_PREFIX = ${JSON.stringify(buildPrefix)};
+const CONTAINER_NAME = ${JSON.stringify(containerName)};
 
 function normalizePrefix(prefix: string): string {
   return prefix.endsWith('/') ? prefix : \`\${prefix}/\`;
@@ -414,7 +418,15 @@ function resolveEntryCssFiles(info: unknown): string[] {
       : undefined;
   const entryCss = manifest?.entryCssFiles;
   if (!entryCss) return [];
-  const files = [...new Set(Object.values(entryCss).flat())];
+  const scopedCss =
+    CONTAINER_NAME && Array.isArray(entryCss[CONTAINER_NAME])
+      ? entryCss[CONTAINER_NAME]
+      : undefined;
+  const rawFiles =
+    scopedCss && scopedCss.length > 0
+      ? scopedCss
+      : Object.values(entryCss).flat();
+  const files = [...new Set(rawFiles)];
   const prefix = resolveAssetPrefix(info);
   if (!prefix) return files;
   return files.map(file =>

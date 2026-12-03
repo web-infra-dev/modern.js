@@ -34,12 +34,19 @@ export type RenderRscOptions = {
   onError?: (error: unknown) => void;
 };
 
+function getRspackRscManifest() {
+  try {
+    return RSPACK_RSC_MANIFEST;
+  } catch {
+    return (
+      globalThis as { __rspack_rsc_manifest__?: typeof RSPACK_RSC_MANIFEST }
+    ).__rspack_rsc_manifest__;
+  }
+}
+
 export const renderRsc = (options: RenderRscOptions) => {
   const { element, moduleLoading, ...streamOptions } = options;
-  const manifest =
-    typeof RSPACK_RSC_MANIFEST !== 'undefined'
-      ? RSPACK_RSC_MANIFEST
-      : undefined;
+  const manifest = getRspackRscManifest();
   const previousModuleLoading = manifest?.moduleLoading;
   if (manifest && moduleLoading) {
     manifest.moduleLoading = moduleLoading;

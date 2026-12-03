@@ -490,6 +490,7 @@ export const moduleFederationConfigPlugin = (
           exposes: mfConfig.exposes,
           appDirectory,
           internalDirectory,
+          containerName: mfConfig.name,
           defaultIsService: Boolean(
             userConfig.originPluginOptions.serviceProvider ||
             modernjsConfig.deploy?.worker?.ssr,
@@ -511,6 +512,20 @@ export const moduleFederationConfigPlugin = (
     const csrConfig = userConfig.csrConfig || cloneConfig(mfConfig);
     const ssrConfig = userConfig.ssrConfig || cloneConfig(mfConfig);
     const workerConfig = userConfig.workerConfig || cloneConfig(mfConfig);
+    const services = userConfig.originPluginOptions.services || {};
+    const remotes = serviceRemotes(mfConfig.remotes);
+    const discovery = resolveDiscoveryOptions(
+      userConfig.originPluginOptions.discovery,
+      appDirectory,
+    );
+    const isRscConsumerHost = Boolean(
+      (mfConfig.remotes &&
+        (Array.isArray(mfConfig.remotes)
+          ? mfConfig.remotes.length > 0
+          : Object.keys(mfConfig.remotes).length > 0)) ||
+      Object.keys(services).length > 0 ||
+      discovery.enabled,
+    );
     if (preparedRscExposes) {
       csrConfig.exposes = preparedRscExposes.csrExposes;
       ssrConfig.exposes = preparedRscExposes.ssrExposes;
@@ -531,6 +546,7 @@ export const moduleFederationConfigPlugin = (
     } else if (isRscEnabled) {
       csrConfig.shared = sanitizeRscSharedConfig(csrConfig.shared, {
         appDirectory,
+        ensureReactPair: isRscConsumerHost,
       });
       ssrConfig.shared = sanitizeRscSharedConfig(ssrConfig.shared, {
         appDirectory,
@@ -608,13 +624,6 @@ export const moduleFederationConfigPlugin = (
         });
       }
     }
-    const services = userConfig.originPluginOptions.services || {};
-    const remotes = serviceRemotes(mfConfig.remotes);
-    const appContext = api.getAppContext();
-    const discovery = resolveDiscoveryOptions(
-      userConfig.originPluginOptions.discovery,
-      appContext.appDirectory,
-    );
     if (discovery.enabled) {
       if (discovery.resolverPath) {
         const watched = discovery.resolverPath;
@@ -828,7 +837,7 @@ export const moduleFederationConfigPlugin = (
         if (isRscEnabled && (remotes.length || discovery.enabled)) {
           chain
             .plugin('modern-mf-rsc-server-runtime-init')
-            .use(RscServerRuntimeInitPlugin, [workerConfig.name || 'modern']);
+            .use(RscServerRuntimeInitPlugin, [ssrConfig.name || 'modern']);
         }
       }
       addMyTypes2Ignored(chain, !isWeb ? ssrConfig : csrConfig);
