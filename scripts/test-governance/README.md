@@ -27,7 +27,7 @@ pnpm check-test-governance --help
 
 ## 检查范围与规则
 
-- **扫描范围**：`packages/` 下无论 diff 是否为空，都会对目标快照中的全部测试及测试辅助文件做全量检查；`packages/` 之外（如 `tests/e2e/builder/`、`examples/`）仅检查 diff 新增行，不阻断未触及的历史代码。
+- **扫描范围**：`packages/` 下无论 diff 是否为空，都会对目标快照中的全部测试及测试辅助文件做全量检查；`packages/` 之外（如 `examples/`）仅检查 diff 新增行，不阻断未触及的历史代码。
 - **文件匹配**：匹配 `.test` / `.spec` 的 JS/TS 文件、`__tests__/`，以及 `packages/` 或 `scripts/` 下 `tests/` 中的辅助代码，统一排除 `fixture/`、`fixtures/` 和 `node_modules/`。
 
 | 规则                    | 检查内容                                             | 生效范围                                    |
