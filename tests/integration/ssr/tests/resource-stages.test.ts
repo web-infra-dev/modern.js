@@ -663,6 +663,92 @@ export default function Page() {
   },
 );
 
+describe('resource stages (client rendered, declared in the route only)', () => {
+  let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>>;
+  let app: ChildProcess | undefined;
+  let browser: Browser | undefined;
+
+  afterAll(async () => {
+    await browser?.close();
+    if (app) {
+      await killApp(app);
+    }
+    await fixture?.cleanup?.();
+  });
+
+  // Without `performance.resourceStages` the scheduler starts with the first
+  // declaration, here in the lazy module of the route.
+  test('preloads critical files of the route before its module arrives', async () => {
+    fixture = await createIsolatedTestApp(fixtureDir);
+    await rm(path.join(fixture.appDir, 'src/entry.server.tsx'));
+    await writeFile(
+      path.join(fixture.appDir, 'modern.config.ts'),
+      `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
+export default applyBaseConfig({ server: { ssr: false } });`,
+    );
+    const dir = path.join(fixture.appDir, 'src/routes/stages');
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      path.join(dir, 'page.tsx'),
+      `import { Suspense, lazy } from 'react';
+import { stagedImport } from '@modern-js/runtime/resources';
+const Critical = lazy(stagedImport.critical(() => import('./Critical')));
+export default function Page() {
+  return <Suspense fallback="loading"><Critical /></Suspense>;
+}
+`,
+    );
+    await writeFile(path.join(dir, 'Critical.tsx'), component('Critical'));
+    const port = await getPort();
+    const result = await modernBuild(fixture.appDir);
+    expect(result.code, result.stderr || result.stdout).toBe(0);
+    const report: Report = JSON.parse(
+      await readFile(
+        path.join(fixture.appDir, 'dist/resource-stages.json'),
+        'utf-8',
+      ),
+    );
+    const criticalFiles = report.declarations
+      .find(item => item.request === './Critical')!
+      .chunks.flatMap(chunk => chunk.files);
+    app = await modernServe(fixture.appDir, port);
+    browser = await puppeteer.launch(launchOptions as any);
+    const page = await browser.newPage();
+    await page.setRequestInterception(true);
+    // The route module is held back; the critical file must not wait for it.
+    const events: string[] = [];
+    page.on('request', request => {
+      const url = request.url();
+      const isCritical = criticalFiles.some(file => url.endsWith(file));
+      if (isCritical) {
+        events.push('critical requested');
+      }
+      if (!isCritical && /\/page\.[^/]*\.js$/.test(url)) {
+        setTimeout(() => {
+          events.push('route module released');
+          request.continue();
+        }, 1000);
+      } else {
+        request.continue();
+      }
+    });
+    await page.goto(`http://127.0.0.1:${port}/stages`);
+    await page.waitForSelector('#critical');
+    expect(events).toEqual(['critical requested', 'route module released']);
+    // The scheduler started with the route module and did not ask again.
+    expect(
+      await page.evaluate(
+        files =>
+          performance
+            .getEntriesByType('resource')
+            .filter(entry => files.some(file => entry.name.endsWith(file)))
+            .length,
+        criticalFiles,
+      ),
+    ).toBe(1);
+  });
+});
+
 describe('resource stages (not used)', () => {
   let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>>;
   let app: ChildProcess | undefined;

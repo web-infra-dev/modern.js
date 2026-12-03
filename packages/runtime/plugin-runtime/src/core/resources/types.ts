@@ -21,6 +21,9 @@ export type ResourceStage = PageStage | ElementStage | CustomStage;
 export type ChunkId = string | number;
 
 /** URL and earliest affected stage. Older builds store only the URL. */
+/** A file to download: its URL, the `as` of its `<link>`, and its SRI hash. */
+export type StageFile = [url: string, as: string, integrity?: string];
+
 export type ExternalStagePayload = string | [url: string, stage: string];
 
 /**
@@ -52,7 +55,7 @@ export interface StagePayload {
        * `critical` declarations of the route: chunk id -> its files, preloaded
        * when the route matches.
        */
-      p?: Record<string, [url: string, as: string, integrity?: string][]>;
+      p?: Record<string, StageFile[]>;
     }
   >;
   /** URL of a payload moved out of the HTML because it was too large. */
