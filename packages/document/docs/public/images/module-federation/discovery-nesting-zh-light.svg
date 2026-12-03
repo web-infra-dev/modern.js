@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1084" height="292" viewBox="0 0 1084 292">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
+  </style>
+  <defs>
+    <pattern id="disc-zh-light-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.8" fill="#e4e4e7" />
+    </pattern>
+    <marker id="disc-zh-light-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#71717a" />
+    </marker>
+    <marker id="disc-zh-light-arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#2563eb" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1084" height="292" rx="10" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
+  <rect x="1" y="1" width="1082" height="290" rx="9" fill="url(#disc-zh-light-grid)" />
+  
+  <text x="32" y="38" font-size="14" font-weight="600" fill="#18181b">零改动多层动态应用发现与路由优先级</text>
+
+  <!-- Host Box: x=32..282 (w=250) -->
+  <rect x="32" y="58" width="250" height="160" rx="8" fill="#ffffff" stroke="#18181b" stroke-width="1.25" />
+  <text x="48" y="85" font-size="13" font-weight="600" fill="#18181b">Host 宿主</text>
+  <text x="48" y="104" class="mono" font-size="10.5" fill="#71717a">moduleFederation.discovery</text>
+  <rect x="48" y="120" width="218" height="34" rx="5" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1" />
+  <text x="62" y="141" class="mono" font-size="11" fill="#18181b">/shop/* → App A</text>
+  <rect x="48" y="164" width="218" height="34" rx="5" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1" />
+  <text x="62" y="185" class="mono" font-size="11" font-weight="600" fill="#1d4ed8">discoverChildren: true</text>
+
+  <!-- Arrow 1: gap x=282..394 (112px, center=338) -->
+  <line x1="282" y1="138" x2="388" y2="138" stroke="#2563eb" stroke-width="1.5" marker-end="url(#disc-zh-light-arrow-blue)" />
+  <text x="335" y="122" text-anchor="middle" font-size="10.5" font-weight="500" fill="#1d4ed8">透传 mountId</text>
+  <text x="335" y="156" text-anchor="middle" font-size="10" fill="#71717a">与 Store 实例</text>
+
+  <!-- App A Box: x=394..690 (w=296) -->
+  <rect x="394" y="58" width="296" height="160" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.35" stroke-dasharray="5 4" />
+  <text x="410" y="85" font-size="13" font-weight="600" fill="#1d4ed8">App A（零配置改动）</text>
+  <text x="410" y="104" class="mono" font-size="10.5" fill="#71717a">createModernBridgeComponent</text>
+  <rect x="410" y="120" width="264" height="34" rx="5" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1" />
+  <text x="424" y="141" class="mono" font-size="11" font-weight="600" fill="#1d4ed8">自动注入 /reviews/* → App B</text>
+  <text x="410" y="184" font-size="11.5" fill="#52525b">挂入根 layout.tsx 的 &lt;Outlet /&gt;</text>
+
+  <!-- Arrow 2: gap x=690..802 (112px, center=746) -->
+  <line x1="690" y1="138" x2="796" y2="138" stroke="#2563eb" stroke-width="1.5" marker-end="url(#disc-zh-light-arrow-blue)" />
+  <text x="743" y="122" text-anchor="middle" font-size="10.5" font-weight="500" fill="#1d4ed8">按 mountId</text>
+  <text x="743" y="156" text-anchor="middle" font-size="10" fill="#71717a">上下文隔离</text>
+
+  <!-- App B Box: x=802..1052 (w=250) -->
+  <rect x="802" y="58" width="250" height="160" rx="8" fill="#ffffff" stroke="#18181b" stroke-width="1.25" />
+  <text x="818" y="85" font-size="13" font-weight="600" fill="#18181b">App B（二级嵌套）</text>
+  <text x="818" y="104" font-size="11" fill="#71717a">独立 Root 与路由上下文</text>
+  <rect x="818" y="130" width="218" height="44" rx="5" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1" />
+  <text x="927" y="157" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#18181b">渲染 /shop/reviews/42</text>
+
+  <!-- Priority Bar -->
+  <rect x="32" y="236" width="1020" height="36" rx="6" fill="#ffffff" stroke="#d4d4d8" stroke-width="1" stroke-dasharray="4 3" />
+  <text x="542" y="258" text-anchor="middle" font-size="12" font-weight="500" fill="#52525b">根布局路由合并优先级：本地精确静态路由  &gt;  动态发现路由  &gt;  本地通配兜底路由（*）</text>
+
+</svg>

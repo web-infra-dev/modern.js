@@ -5,6 +5,12 @@
     "label": "use-bff",
     "collapsed": true
   },
+  {
+    "type": "dir",
+    "name": "module-federation",
+    "label": "module-federation",
+    "collapsed": true
+  },
   "mcp-apps",
   {
     "type": "dir",

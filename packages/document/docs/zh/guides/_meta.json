@@ -21,11 +21,6 @@
   },
   {
     "type": "dir",
-    "name": "topic-detail",
-    "label": "topic"
-  },
-  {
-    "type": "dir",
     "name": "troubleshooting",
     "label": "troubleshooting"
   },

@@ -1,0 +1,141 @@
+import ThemeDiagram from '@site/src/components/ThemeDiagram';
+
+# Service App
+
+## What is a Service App
+
+In standard Module Federation SSR, the host Node process downloads the producer's server bundle and renders it **inside the host process**. That requires sharing server secrets or native runtime dependencies with the host, and pure CSR hosts cannot receive server-rendered remote HTML.
+
+A **Service App** moves remote SSR and initial data fetching into the **producer's own HTTP server**, streaming rendered HTML and matching client asset descriptors back to the host. In Modern.js, whether the host uses Streaming SSR or pure CSR (`server.ssr: false`), configuring `isService: true` and `serviceProvider` / `services` works out of the box — **no custom HTTP endpoints or same-origin proxies to hand-write**.
+
+<ThemeDiagram
+  light="/images/module-federation/service-app-flow-en-light.svg"
+  dark="/images/module-federation/service-app-flow-en-dark.svg"
+  alt="Modern.js Service App auto-hosting and SSR/CSR host integration architecture"
+/>
+
+## Declare & Auto-Publish the Service Endpoint
+
+### Mark as a Service App
+
+Add `isService: true` in your export module (omit `route` to export the full application) and expose it in `module-federation.config.ts` as usual:
+
+```tsx title="src/exports/WeatherApp.tsx"
+import '@modern-js/runtime/registry/index';
+import { createRoot } from '@modern-js/runtime/react';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+
+const WeatherRoot = createRoot({ route: '/weather' });
+
+export default createModernBridgeComponent({
+  rootComponent: WeatherRoot,
+  isService: true,
+});
+```
+
+### Configure serviceProvider
+
+Enable Streaming SSR and configure `serviceProvider` in the producer's `modern.config.ts`. Modern.js automatically registers HTTP endpoints for every `isService: true` expose and writes public manifest metadata:
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: {
+    baseUrl: '/weather',
+    ssr: { mode: 'stream' },
+  },
+  moduleFederation: {
+    serviceProvider: {
+      // Required in production (protocol + host + optional port, no path or credentials); omitted in dev to use dev server URL
+      origin: 'https://weather.example.com',
+      // Optional: customize relative path per expose (defaults to _modern/mf/service/<expose>)
+      // paths: { './App': 'render/weather' },
+      // Optional: enable in-memory producer render cache (off by default)
+      cache: {
+        maxAgeMs: 60_000,
+      },
+    },
+  },
+  plugins: [appTools()],
+});
+```
+
+- **Default endpoint URL**: `origin` + `server.baseUrl` + `_modern/mf/service/<expose>` (for example `https://weather.example.com/weather/_modern/mf/service/App`), independent of a CDN `output.assetPrefix`.
+- **Authentication**: `serviceProvider` is static configuration and does not accept function closures. Run authentication in `server/modern.server.ts` with `order: 'pre'` middleware or an upstream gateway so auth executes before the Service handler and cache lookup (cache hits bypass page loaders).
+- **Independent releases & asset retention**: Set a unique `MF_BUILD_VERSION` (such as commit SHA) when building dual outputs and deploy the manifest, client assets, Node bundle, and server together. Service responses stream matching client descriptors so updating a stable endpoint **does not require rebuilding or notifying hosts**; retain previously hashed client chunks on CDN during rollouts for already-served HTML.
+
+## Configure an SSR Host or CSR Host
+
+Keep standard `remotes` in the host's `module-federation.config.ts` (service endpoint URLs are derived automatically from the active snapshot). Add optional `moduleFederation.services` in `modern.config.ts` for timeouts, header forwarding, or upstream authentication:
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  // SSR Host: { mode: 'stream' }; CSR Host: false — no other config changes needed
+  server: {
+    ssr: { mode: 'stream' },
+  },
+  moduleFederation: {
+    // Set public host origin for ingress origin checks when behind a TLS-terminating or host-rewriting proxy
+    // serviceOrigin: 'https://app.example.com',
+    services: {
+      'weather/App': {
+        timeoutMs: 15_000,
+        // User request headers allowed to reach producer loaders (empty by default)
+        forwardHeaders: ['accept-language'],
+        // Host secret headers: sent upstream only, never exposed to browsers or business loaders
+        serviceHeaders: {
+          authorization: `Bearer ${process.env.WEATHER_SERVICE_TOKEN}`,
+        },
+      },
+    },
+  },
+  plugins: [appTools()],
+});
+```
+
+- **Zero-boilerplate CSR Host**: Setting `server.ssr: false` automatically exposes a same-origin ingress at `/_modern/mf/service/<encodedModuleId>`, validating origin and proxying upstream requests server-side without exposing `serviceHeaders` to the browser. Static-hosted frontends can mount the exported `createBridgeServiceIngressMiddleware` on their same-origin gateway.
+- **Custom host `runtimePlugins`**: Host runtime plugins participate automatically in snapshot resolution at the same-origin ingress without enabling page SSR.
+- **Share strategy requirement**: Service Apps require `shareStrategy: 'loaded-first'` (Modern.js default). Configuring `'version-first'` fails loudly at startup.
+
+## Consume Service Apps
+
+Consumer code is identical to ordinary application modules — use `createModernReactRemote`, `createReactRemote`, or `<ReactRemote>`:
+
+```tsx title="src/routes/page.tsx"
+import { createModernReactRemote, ReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const loadWeather = () => loadRemote('weather/App');
+
+const WeatherPanel = createModernReactRemote<{ city: string }>({
+  remote: loadWeather,
+  loading: <p>Connecting to weather service...</p>,
+  // Optional: run with Memory Router without touching the browser URL
+  memoryRoute: {
+    entryPath: '/forecast?unit=c',
+  },
+});
+
+export default function Page() {
+  return (
+    <>
+      <WeatherPanel city="Hangzhou" />
+      <ReactRemote
+        remote={loadWeather}
+        memoryRoute={{ entryPath: '/alerts' }}
+        props={{ city: 'Shanghai' }}
+      />
+    </>
+  );
+}
+```
+
+## Caching & Boundaries
+
+- **Serializable props**: Business props crossing HTTP must be JSON-serializable — no callbacks, closures, or DOM references.
+- **Response caching (off by default)**: Enable `serviceProvider.cache` with `maxAgeMs` (defaults: 128 entries, 32 MiB total, `min(1 MiB, maxBytes)` per entry; tunable via `maxEntries`, `maxBytes`, `maxEntryBytes`). Caches are per endpoint and store only successful renders; cache keys include module, URL, `basename`, `memoryRoute`, props, forwarded headers, and nonce. HTTP responses always send `Cache-Control: no-store`.
+- **Timeouts & size limits**: Default HTTP timeout is 30s (covering the entire stream); failed requests never auto-retry and never silently fall back to local host Node execution. Defaults: 3 MiB request/message body, 2 MiB HTML frame, 4 MiB queued frames.
+- **Response isolation & fallback**: Nested Service redirects, status codes, and headers do not replace the host response. Explicit `csr=1` recovery and `noSSR: true` bypass Service requests and render directly in the browser. React version boundaries follow [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic#boundaries).
