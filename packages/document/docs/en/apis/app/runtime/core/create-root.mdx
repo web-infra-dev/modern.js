@@ -4,7 +4,7 @@ title: createRoot
 
 # createRoot
 
-It is used to create the root component provided by Modern.js, which will automatically register Runtime plugins and complete the initialization of Runtime plugins.
+Creates the root component provided by Modern.js, which automatically registers and initializes Runtime plugins.
 
 ## Usage
 
@@ -15,6 +15,14 @@ import { createRoot } from '@modern-js/runtime/react';
 ## Function Signature
 
 ```ts
+export interface CreateRootOptions {
+  /** Module Federation exports only: select a fixed sub-route scope to export (e.g. '/product') */
+  route?: string;
+}
+
+export function createRoot(
+  options?: CreateRootOptions,
+): React.ComponentType<any>;
 export function createRoot(
   UserApp?: React.ComponentType | null,
 ): React.ComponentType<any>;
@@ -22,4 +30,5 @@ export function createRoot(
 
 ### Parameters
 
-- `UserApp`: an optional parameter, and the default is the component exported from `App.tsx`.
+- `UserApp`: Optional root component; defaults to the component exported from `App.tsx`.
+- `options.route`: Optional static route scope selector used when exporting a [Module Federation Application Module](/guides/advanced-features/module-federation/application). Preserves descendant routes alongside ancestor layouts, Data Loaders, and error boundaries; omit to export the entire application.

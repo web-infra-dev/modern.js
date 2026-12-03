@@ -1,0 +1,113 @@
+import { PackageManagerTabs } from '@theme';
+
+# 配置消费者
+
+在消费者应用中配置远程依赖后，可以使用 `@modern-js/runtime/mf` 提供的统一消费 API，同时加载普通组件、应用级模块或 Service App，自动处理加载态、错误重试、类型推导、样式注入与 SSR。
+
+## 安装依赖
+
+在消费者项目中安装 `@module-federation/enhanced`：
+
+<PackageManagerTabs command="add @module-federation/enhanced" />
+
+## 配置 remotes 与类型提示
+
+在消费者根目录创建 `module-federation.config.ts`：
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'host',
+  remotes: {
+    remote: 'remote@http://localhost:3051/static/mf-manifest.json',
+  },
+  shared: {
+    react: { singleton: true },
+    'react-dom/': { singleton: true },
+  },
+});
+```
+
+在 `tsconfig.json` 中添加路径映射，开发时即可自动获得生产者生成的远程模块类型提示（详见 [Module Federation 类型提示](https://module-federation.io/zh/guide/basic/type-prompt.html)）：
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "paths": {
+      "*": ["./@mf-types/*"]
+    }
+  }
+}
+```
+
+## 使用统一消费 API
+
+推荐从 `@modern-js/runtime/mf` 导入 `createReactRemote` 或 `<ReactRemote>`，搭配 `@module-federation/enhanced/runtime` 的 `loadRemote` 使用：
+
+```tsx title="src/routes/remote/page.tsx"
+import { createReactRemote, ReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const loadButton = () =>
+  loadRemote<typeof import('remote/Button')>('remote/Button');
+
+const RemoteButton = createReactRemote({
+  remote: loadButton,
+  loading: <span>Loading...</span>,
+  fallback: ({ error, retry }) => (
+    <button type="button" onClick={retry}>
+      加载失败：{error.message}，点击重试
+    </button>
+  ),
+});
+
+export default function Page() {
+  return (
+    <div>
+      <RemoteButton label="Factory Remote" />
+      <ReactRemote
+        remote={loadButton}
+        loading={<span>Loading...</span>}
+        props={{ label: 'Declarative Remote' }}
+      />
+    </div>
+  );
+}
+```
+
+使用要点：
+
+- **`remote` 必须传函数**：如 `() => loadRemote('remote/Button')` 或返回静态导入模块的 `() => PreloadedButton`（不支持直接传字符串）。
+- **保持 `<ReactRemote>` 的 `remote` 引用稳定**：定义在模块作用域或用 `useCallback` 包裹，避免父组件重渲染时被识别为新远程源而重置加载态。
+- **具名导出与跳过 SSR**：普通组件可通过 `exportName` 选择具名导出；设置 `noSSR: true` 可跳过服务端渲染，仅在浏览器端加载。
+- **手动声明 Props 类型**：未生成 `@mf-types` 时可直接写 `createReactRemote<{ label?: string }>({ ... })`。
+
+完整参数定义见 [API](/guides/advanced-features/module-federation/api)。
+
+## 直接静态导入
+
+对于普通的同步展示组件，也可以直接静态导入（需配合 `<Suspense>`）：
+
+```tsx title="src/routes/remote/page.tsx"
+import { Suspense } from 'react';
+import Button from 'remote/Button';
+
+export default function Page() {
+  return (
+    <Suspense fallback={<div>Loading...</div>}>
+      <Button />
+    </Suspense>
+  );
+}
+```
+
+## 本地验证
+
+确保生产者已运行后，在消费者项目中运行 `modern dev`（或 `modern build && modern serve`），访问 `http://localhost:8080/remote` 即可看到远程组件渲染效果，且远程类型会自动同步到 `@mf-types/`。
+
+## 下一步
+
+- [应用级模块](/guides/advanced-features/module-federation/application)：挂载带有独立 React 根节点或路由的远程应用。
+- [服务端渲染](/guides/advanced-features/module-federation/ssr/basic)：开启组件级与全应用流式 SSR。
+- [动态应用发现](/guides/advanced-features/module-federation/discovery)：无需硬编码 `remotes`，在运行时动态加载远程应用。

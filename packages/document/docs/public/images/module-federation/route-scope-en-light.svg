@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1084" height="336" viewBox="0 0 1084 336">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
+  </style>
+  <defs>
+    <pattern id="d5-en-light-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.8" fill="#e4e4e7" />
+    </pattern>
+    <marker id="d5-en-light-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#71717a" />
+    </marker>
+    <marker id="d5-en-light-arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#2563eb" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1084" height="336" rx="10" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
+  <rect x="1" y="1" width="1082" height="334" rx="9" fill="url(#d5-en-light-grid)" />
+  
+  <text x="32" y="38" font-size="14" font-weight="600" fill="#18181b">Route Scope Export &amp; Consumer Path Translation</text>
+
+  <!-- Producer Box -->
+  <rect x="32" y="56" width="356" height="252" rx="8" fill="#ffffff" stroke="#a1a1aa" stroke-width="1.25" stroke-dasharray="5 4" />
+  <text x="48" y="80" font-size="13" font-weight="600" fill="#18181b">Producer App (shop)</text>
+  <text x="48" y="99" class="mono" font-size="11" fill="#1d4ed8">createRoot({ route: '/product' })</text>
+
+  <!-- Root layout -->
+  <rect x="48" y="114" width="324" height="32" rx="5" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1" />
+  <text x="62" y="134" class="mono" font-size="11.5" font-weight="600" fill="#1d4ed8">routes/layout.tsx</text>
+  <text x="360" y="134" text-anchor="end" font-size="10.5" fill="#71717a">Keeps ancestor layout.tsx + subtree</text>
+
+  <!-- Pruned /home -->
+  <rect x="68" y="156" width="304" height="30" rx="5" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1" stroke-dasharray="3 3" />
+  <text x="82" y="175" class="mono" font-size="11" fill="#a1a1aa" text-decoration="line-through">/home</text>
+  <text x="360" y="175" text-anchor="end" font-size="10.5" fill="#a1a1aa">pruned</text>
+
+  <!-- Selected /product subtree -->
+  <rect x="68" y="194" width="304" height="62" rx="6" fill="#eff6ff" stroke="#2563eb" stroke-width="1.35" />
+  <text x="82" y="216" class="mono" font-size="11.5" font-weight="600" fill="#1d4ed8">/product</text>
+  <text x="98" y="240" class="mono" font-size="11" fill="#18181b">└─ /detail/[id]  (page.tsx + page.data.ts)</text>
+
+  <!-- Pruned /about -->
+  <rect x="68" y="264" width="304" height="30" rx="5" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1" stroke-dasharray="3 3" />
+  <text x="82" y="283" class="mono" font-size="11" fill="#a1a1aa" text-decoration="line-through">/about</text>
+  <text x="360" y="283" text-anchor="end" font-size="10.5" fill="#a1a1aa">pruned</text>
+
+  <!-- Bridge Arrow -->
+  <line x1="388" y1="184" x2="588" y2="184" stroke="#2563eb" stroke-width="1.6" marker-end="url(#d5-en-light-arrow-blue)" />
+  <rect x="398" y="152" width="182" height="24" rx="5" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1" />
+  <text x="489" y="168" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#1d4ed8">createModernBridgeComponent</text>
+  <text x="489" y="204" text-anchor="middle" font-size="11" fill="#71717a">Mounted at /inventory/$.tsx</text>
+
+  <!-- Consumer Box -->
+  <rect x="594" y="56" width="458" height="252" rx="8" fill="#ffffff" stroke="#18181b" stroke-width="1.25" />
+  <text x="612" y="80" font-size="13" font-weight="600" fill="#18181b">Consumer App (host)</text>
+  <text x="612" y="99" class="mono" font-size="11" fill="#71717a">createModernReactRemote infers basename</text>
+
+  <!-- Flow 1: Browser URL -->
+  <rect x="612" y="116" width="422" height="82" rx="6" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="1.1" />
+  <text x="628" y="138" font-size="11.5" font-weight="600" fill="#18181b">1. Browser URL (Consumer owns mount prefix)</text>
+  <text x="628" y="162" class="mono" font-size="13" font-weight="600" fill="#1d4ed8">/inventory/detail/42</text>
+  <text x="628" y="184" font-size="11" fill="#71717a">Never restores /product · local route is /detail/42</text>
+
+  <!-- Flow 2: Data Loader -->
+  <rect x="612" y="210" width="422" height="82" rx="6" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.1" />
+  <text x="628" y="232" font-size="11.5" font-weight="600" fill="#18181b">2. Server Data Loader (Auto-translated)</text>
+  <text x="628" y="256" class="mono" font-size="12" font-weight="600" fill="#1d4ed8">https://shop.example/product/detail/42</text>
+  <text x="628" y="278" font-size="11" fill="#52525b">Targets producer origin &amp; original route (CORS/proxy required)</text>
+
+</svg>

@@ -1,0 +1,144 @@
+{
+  "应用级模块": {
+    "summary": "通过独立 React 根节点挂载在隔离容器中的远程模块，既可以是无路由的独立应用或复杂微件，也可以是带内部路由的完整应用或指定路由分支。",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "应用级模块",
+        "url": "/guides/advanced-features/module-federation/application"
+      }
+    ]
+  },
+  "Service App": {
+    "summary": "由生产者自身 HTTP 服务执行 SSR 与首屏数据获取、并以流式协议向宿主返回 HTML 及客户端资源的远程应用形态，SSR 与纯 CSR 宿主均可消费。",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Service App",
+        "url": "/guides/advanced-features/module-federation/service-app"
+      },
+      {
+        "kind": "resource",
+        "title": "底层协议与非 Modern.js 接入",
+        "url": "https://module-federation.io/zh/guide/bridge/react/framework-adapter/service-app.html"
+      }
+    ]
+  },
+  "React Bridge": {
+    "summary": "Module Federation 提供的独立实例挂载协议，用于在隔离容器中独立挂载与卸载远程 React 应用并同步路由与流式 SSR。",
+    "references": [
+      {
+        "kind": "resource",
+        "title": "Module Federation React Bridge 文档",
+        "url": "https://module-federation.io/zh/guide/bridge/overview.html"
+      }
+    ]
+  },
+  "Deployment SDK": {
+    "summary": "@module-federation/sdk 提供的框架无关部署编排工具集，用于构建动态路由发现接口、多层嵌套快照与版本一致性校验。",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "动态应用发现",
+        "url": "/guides/advanced-features/module-federation/discovery"
+      },
+      {
+        "kind": "resource",
+        "title": "搭建动态应用部署平台",
+        "url": "https://module-federation.io/zh/guide/deployment/deployment-sdk.html"
+      }
+    ]
+  },
+  "Streaming SSR": {
+    "summary": "流式服务端渲染模式，服务端按块输出 HTML 与数据，允许宿主与多个远程模块在同一次请求中并行合流渲染。",
+    "aliases": ["流式服务端渲染", "流式 SSR"],
+    "matchAliases": ["流式服务端渲染"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Modern.js Streaming SSR",
+        "url": "/guides/basic-features/render/streaming-ssr"
+      },
+      {
+        "kind": "doc",
+        "title": "Module Federation 服务端渲染",
+        "url": "/guides/advanced-features/module-federation/ssr/basic"
+      },
+      {
+        "kind": "resource",
+        "title": "底层 Bridge 流式 SSR 协议",
+        "url": "https://module-federation.io/zh/guide/bridge/react/framework-adapter/ssr.html"
+      }
+    ]
+  },
+  "渐进式水合": {
+    "summary": "首屏外壳与初始 Data Loader 数据就绪后立即完成水合并响应交互，其余延迟数据随后流式送达，互不阻塞。",
+    "aliases": ["Progressive Hydration"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Module Federation 服务端渲染",
+        "url": "/guides/advanced-features/module-federation/ssr/basic"
+      }
+    ]
+  },
+  "Memory Router": {
+    "summary": "在内存中维护独立历史栈的路由模式，不修改宿主浏览器地址栏，适合嵌入式卡片、抽屉、弹窗与多实例同屏挂载。",
+    "aliases": ["memoryRoute"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Modern.js 内存路由",
+        "url": "/guides/basic-features/routes/memory-route"
+      },
+      {
+        "kind": "doc",
+        "title": "应用级模块路由模式",
+        "url": "/guides/advanced-features/module-federation/application"
+      }
+    ]
+  },
+  "SSR Host": {
+    "summary": "开启了服务端渲染（server.ssr: { mode: 'stream' }）的宿主应用，会在服务端直接请求远端模块或 Service App 并合流输出。",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Service App",
+        "url": "/guides/advanced-features/module-federation/service-app"
+      }
+    ]
+  },
+  "CSR Host": {
+    "summary": "关闭了页面 SSR（server.ssr: false）的纯客户端宿主，通过 Modern.js 自动提供的同源入口代理消费 Service App 的流式 HTML。",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Service App",
+        "url": "/guides/advanced-features/module-federation/service-app"
+      }
+    ]
+  },
+  "Layered Delivery": {
+    "summary": "分层按需下发模式：首屏仅拉取顶层路由表，待用户导航进入子路径时再按需请求下一层子应用快照，减少首屏体积。",
+    "aliases": ["分层下发"],
+    "matchAliases": ["分层下发"],
+    "references": [
+      {
+        "kind": "resource",
+        "title": "Deployment SDK 下发策略",
+        "url": "https://module-federation.io/zh/guide/deployment/deployment-sdk.html"
+      }
+    ]
+  },
+  "事务暂存": {
+    "summary": "一次导航发现链完成前先将结果保存在暂存区，全部校验通过后再原子提交；若被新导航打断或快照过期则整体丢弃。",
+    "aliases": ["Staging"],
+    "references": [
+      {
+        "kind": "resource",
+        "title": "Deployment SDK 客户端集成",
+        "url": "https://module-federation.io/zh/guide/deployment/deployment-sdk.html"
+      }
+    ]
+  }
+}

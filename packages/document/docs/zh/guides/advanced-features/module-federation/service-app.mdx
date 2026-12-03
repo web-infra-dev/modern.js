@@ -1,0 +1,366 @@
+import { Tab, Tabs } from '@theme';
+import ThemeDiagram from '@site/src/components/ThemeDiagram';
+
+# Service App
+
+## 什么是 Service App
+
+在普通的 Module Federation SSR 中，宿主 Node 进程需要拉取生产者的服务端 JS 产物，并在**宿主自己的进程内**执行渲染——这会带来两个限制：生产者依赖的后端密钥或原生模块需要暴露给宿主环境，且纯 CSR 宿主无法直接获得远程应用的服务端首屏渲染。
+
+**Service App** 改为让**生产者自己的 HTTP 服务**负责执行 SSR 与首屏数据访问，并以流式协议向宿主返回渲染结果与匹配的客户端资源描述。在 Modern.js 中，无论宿主开启了 Streaming SSR 还是纯 CSR（`server.ssr: false`），只需配置 `isService: true` 与 `serviceProvider` / `services` 即可开箱使用，**无需手写 HTTP 路由端点或同源代理转发**。
+
+<ThemeDiagram
+  light="/images/module-federation/service-app-flow-zh-light.svg"
+  dark="/images/module-federation/service-app-flow-zh-dark.svg"
+  alt="Modern.js Service App 自动托管与 SSR/CSR 双端接入架构"
+/>
+
+## 声明并自动发布服务端点
+
+### 声明为 Service App
+
+在导出文件中添加 `isService: true`（省略 `route` 即导出整应用），并照常在 `module-federation.config.ts` 的 `exposes` 中暴露：
+
+```tsx title="src/exports/WeatherApp.tsx"
+import '@modern-js/runtime/registry/index';
+import { createRoot } from '@modern-js/runtime/react';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+
+const WeatherRoot = createRoot({ route: '/weather' });
+
+export default createModernBridgeComponent({
+  rootComponent: WeatherRoot,
+  isService: true,
+});
+```
+
+### 配置 serviceProvider
+
+在生产者的 `modern.config.ts` 中开启 Streaming SSR 并配置 `serviceProvider`，Modern.js 会自动为所有 `isService: true` 的导出注册 HTTP 端点并写入公开 Manifest 元信息：
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: {
+    baseUrl: '/weather',
+    ssr: { mode: 'stream' },
+  },
+  moduleFederation: {
+    serviceProvider: {
+      // 生产环境必填（协议 + 域名 + 可选端口，不含路径或凭据）；开发环境省略时自动使用 dev server 地址
+      origin: 'https://weather.example.com',
+      // 可选：按 expose 自定义相对路径，默认为 _modern/mf/service/<expose>
+      // paths: { './App': 'render/weather' },
+      // 可选：启用生产者内存结果缓存（默认关闭）
+      cache: {
+        maxAgeMs: 60_000,
+      },
+    },
+  },
+  plugins: [appTools()],
+});
+```
+
+- **默认地址合成规则**：`origin` + `server.baseUrl` + `_modern/mf/service/<expose>`（上例中 `./App` 对应 `https://weather.example.com/weather/_modern/mf/service/App`），与指向 CDN 的 `output.assetPrefix` 相互独立。
+- **鉴权方式**：`serviceProvider` 为静态配置，不接收函数闭包。如需业务鉴权，请在 `server/modern.server.ts` 中添加 `order: 'pre'` 中间件或在前置网关中校验，确保鉴权先于内置 Service 端点与缓存查找执行（缓存命中时会跳过页面 Loader）。
+- **独立发布与版本留存**：构建双端产物时通过环境变量 `MF_BUILD_VERSION` 指定唯一构建标识（如 Commit SHA），并将 Manifest、客户端资源、Node 产物与服务一起发布。Service 响应会随流携带本次渲染匹配的客户端描述，稳定端点切换部署后**无需通知宿主重建或同步发版**；请确保 CDN/静态服务在过渡期继续保留仍被旧 HTML 引用的带哈希客户端入口与 chunk。
+
+## 配置 SSR Host 或 CSR Host
+
+宿主在 `module-federation.config.ts` 中继续保留普通 `remotes` 配置即可（无需填写 Service 上游 URL，运行时会自动从最终 Snapshot 推导）。若需要超时、请求头透传或上游鉴权策略，在 `modern.config.ts` 中添加可选的 `moduleFederation.services`：
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  // SSR Host 设为 { mode: 'stream' }；CSR Host 设为 false，其余配置无需改动
+  server: {
+    ssr: { mode: 'stream' },
+  },
+  moduleFederation: {
+    // 若宿主机前端存在终止 TLS 或改写 Host 的反代网关，配置宿主的公开 Origin 用于来源校验
+    // serviceOrigin: 'https://app.example.com',
+    services: {
+      'weather/App': {
+        timeoutMs: 15_000,
+        // 允许透传给生产者业务 Loader 的用户请求头（默认为空）
+        forwardHeaders: ['accept-language'],
+        // 宿主机密鉴权头：仅用于上游 HTTP 认证，不会暴露给浏览器或业务 Loader
+        serviceHeaders: {
+          authorization: `Bearer ${process.env.WEATHER_SERVICE_TOKEN}`,
+        },
+      },
+    },
+  },
+  plugins: [appTools()],
+});
+```
+
+- **CSR Host 开箱即用**：只需将 `server.ssr` 改为 `false`，Modern.js 会自动提供同源入口 `/_modern/mf/service/<编码后的模块 ID>`，校验来源并由服务端代为请求上游 Service，浏览器不直连生产者也不接触 `serviceHeaders`。纯静态托管页面可在同源网关中使用导出的 `createBridgeServiceIngressMiddleware` 自行挂载。
+- **Host 自定义 `runtimePlugins`**：宿主配置的运行时插件也会自动参与同源入口的 Snapshot 选择，CSR Host 同样无需额外开启页面 SSR。
+- **共享策略要求**：Service App 要求使用 `shareStrategy: 'loaded-first'`（Modern.js 已默认启用）。显式配置 `version-first` 会在启动时明确报错。
+
+## 消费 Service App
+
+消费端代码与普通应用级模块完全一致，支持 `createModernReactRemote`、`createReactRemote` 和 `<ReactRemote>`：
+
+```tsx title="src/routes/page.tsx"
+import { createModernReactRemote, ReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const loadWeather = () => loadRemote('weather/App');
+
+const WeatherPanel = createModernReactRemote<{ city: string }>({
+  remote: loadWeather,
+  loading: <p>正在连接天气服务...</p>,
+  // 可选：以 Memory Router 运行，不修改宿主浏览器地址栏
+  memoryRoute: {
+    entryPath: '/forecast?unit=c',
+  },
+});
+
+export default function Page() {
+  return (
+    <>
+      <WeatherPanel city="Hangzhou" />
+      <ReactRemote
+        remote={loadWeather}
+        memoryRoute={{ entryPath: '/alerts' }}
+        props={{ city: 'Shanghai' }}
+      />
+    </>
+  );
+}
+```
+
+## 缓存与使用边界
+
+- **Props 可序列化**：跨越 HTTP 的业务 Props 必须可 JSON 序列化，不能传递函数回调、闭包或 DOM 引用。
+- **结果缓存（默认关闭）**：开启 `serviceProvider.cache` 时需提供 `maxAgeMs`（Node 默认最多 128 条、总计 32 MiB、单条上限 `min(1 MiB, maxBytes)`；Edge Isolate 默认最多 64 条、总计 4 MiB、单条上限 `min(512 KiB, maxBytes)`，可通过 `maxEntries`、`maxBytes`、`maxEntryBytes` 调整）。每个 Service 端点独立缓存，仅缓存成功完成的渲染；缓存键包含模块、URL、`basename`、`memoryRoute`、Props、转发请求头与 nonce，HTTP 响应始终返回 `Cache-Control: no-store`。
+- **超时与体积限制**：默认 HTTP 超时 30 秒（覆盖至完整流读取结束），请求失败不会自动重放，也不会静默回退到宿主本地 Node 渲染；单条请求体/消息默认上限 3 MiB、单帧 HTML 2 MiB、待消费队列 4 MiB。
+- **响应隔离与降级**：嵌入式 Service 应用的状态码、重定向和响应头不会自动接管宿主响应；显式 `csr=1` 恢复或 `noSSR: true` 会绕过 Service 请求，直接在浏览器渲染。React 版本基线同 [服务端渲染](/guides/advanced-features/module-federation/ssr/basic#使用边界)。
+
+## 在 Edge Worker 中运行
+
+应用自身的页面路由始终走 Modern.js 原生本地 SSR（`server.ssr`），框架会根据构建 `target` 自动分流 Module Federation 行为：
+
+| 维度                 | Node SSR (`target: 'node'`)                                                | Edge SSR (`target: 'webworker'` / `'web-worker'`，如 `deploy.worker.ssr: true`)                                                                                          |
+| :------------------- | :------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 自身页面 SSR         | Modern.js 原生 Node 流式 SSR                                               | Modern.js 原生 Edge 流式 SSR（`react-dom/server.edge`）                                                                                                                  |
+| 消费远端类型         | 可**同时**消费 Service App 与传统同进程 MF SSR（加载 `ssrRemoteEntry.js`） | **仅支持 Service App**；加载非 Service 远端模块会直接报错诊断                                                                                                            |
+| 暴露类型（Producer） | 可同时暴露 `isService: true` 与普通 SSR expose                             | **仅允许 `isService: true` expose**；存在非 `isService` expose 时构建期直接报错                                                                                          |
+| 产物与运行时依赖     | 注入 `@module-federation/node/runtimePlugin` 并产出 `ssrRemoteEntry.js`    | 保留原生 `webworker` target，零 `eval` / 零 `vm` / 零 `ssrRemoteEntry.js`，静态装配 `dist/worker/mf-service-provider.js`                                                 |
+| 上游调用传输         | 默认全局 `fetch`，支持 `fetch` / `resolveFetch`                            | 默认全局 `fetch`，支持通过 `fetch` / `resolveFetch` 接入 Cloudflare Service Binding（`env.B_SERVICE.fetch`）或 Workers for Platforms（`env.DISPATCHER.get(name).fetch`） |
+
+在 Cloudflare Workers 等边缘运行时中，应用自身页面继续走原生 `dist/worker/<entry>.js`（导出 `requestHandler`），Producer 额外静态产出独立的 `dist/worker/mf-service-provider.js`（零 `node:fs`、零 `eval`/`vm`、构建期注入最终 Manifest 快照），按角色在 Worker `fetch(request, env, ctx)` 中分发请求：
+
+<Tabs>
+<Tab label="Producer Worker">
+
+```ts
+import serviceProvider from './dist/worker/mf-service-provider.js';
+
+let cachedRequestHandler: any;
+
+export default {
+  async fetch(
+    request: Request,
+    env: { ASSETS: Fetcher },
+    ctx: ExecutionContext,
+  ) {
+    const url = new URL(request.url);
+
+    // 1. 优先拦截 Service App POST 请求（/_modern/mf/service/*），无需加载 HTML 模板
+    const provider = (serviceProvider as any).default || serviceProvider;
+    const serviceRes = await provider.handle(request, {
+      work: {
+        track<T>(promise: Promise<T>) {
+          ctx.waitUntil(promise.catch(() => {}));
+          return promise;
+        },
+      },
+    });
+    if (serviceRes) {
+      return serviceRes;
+    }
+
+    // 2. 静态资源（mf-manifest.json、remoteEntry.<hash>.js、static/*）
+    if (
+      url.pathname === '/mf-manifest.json' ||
+      url.pathname.startsWith('/remoteEntry') ||
+      url.pathname.startsWith('/static/')
+    ) {
+      return env.ASSETS.fetch(request);
+    }
+
+    // 3. Producer 自身页面的 Modern.js 原生 Edge SSR
+    const [htmlRes, routeManifestRes] = await Promise.all([
+      env.ASSETS.fetch(
+        new Request(new URL('/html/index/index.html', url.origin)),
+      ),
+      env.ASSETS.fetch(
+        new Request(new URL('/routes-manifest.json', url.origin)),
+      ),
+    ]);
+    if (!cachedRequestHandler) {
+      const workerEntry: any = await import('./dist/worker/index.js');
+      cachedRequestHandler = await (workerEntry.requestHandler ??
+        workerEntry.default?.requestHandler);
+    }
+    return cachedRequestHandler(request, {
+      resource: {
+        entryName: 'index',
+        route: {
+          entryName: 'index',
+          urlPath: '/',
+          isSSR: true,
+          isStream: true,
+        },
+        routeManifest: routeManifestRes.ok ? await routeManifestRes.json() : {},
+        loadableStats: {},
+        htmlTemplate: await htmlRes.text(),
+      },
+      config: { ssr: { mode: 'stream' } },
+      params: {},
+      loaderContext: new Map(),
+      onError: console.error,
+      onTiming: () => {},
+    });
+  },
+};
+```
+
+> 若 Producer 在渲染期间消费了下游嵌套远程应用（`Host A → Producer B → Service C`），`createStaticBridgeServiceProvider` 会自动采集下游快照填入 `client.dependencies`，并在流式渲染中途出现新增依赖时补发 `{ type: 'client', client }` 帧，确保浏览器水合版本一致。
+
+</Tab>
+<Tab label="SSR Host Worker">
+
+```ts
+import { registerServiceConfig } from '@modern-js/plugin-module-federation/service';
+
+let cachedRequestHandler: any;
+
+export default {
+  async fetch(
+    request: Request,
+    env: { ASSETS: Fetcher; WEATHER_SERVICE: Fetcher },
+  ) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/static/')) {
+      return env.ASSETS.fetch(request);
+    }
+
+    // 绑定同节点 Cloudflare Service Binding（零公网往返）
+    registerServiceConfig('host_app', {
+      '*': {
+        forwardHeaders: ['accept-language'],
+        resolveFetch: ({ remoteName }) => {
+          if (remoteName === 'weather') {
+            return (input, init) => env.WEATHER_SERVICE.fetch(input, init);
+          }
+          return undefined;
+        },
+      },
+    });
+
+    const [htmlRes, routeManifestRes] = await Promise.all([
+      env.ASSETS.fetch(
+        new Request(new URL('/html/index/index.html', url.origin)),
+      ),
+      env.ASSETS.fetch(
+        new Request(new URL('/routes-manifest.json', url.origin)),
+      ),
+    ]);
+    if (!cachedRequestHandler) {
+      const workerEntry: any = await import('./dist/worker/index.js');
+      cachedRequestHandler = await (workerEntry.requestHandler ??
+        workerEntry.default?.requestHandler);
+    }
+    return cachedRequestHandler(request, {
+      resource: {
+        entryName: 'index',
+        route: {
+          entryName: 'index',
+          urlPath: '/',
+          isSSR: true,
+          isStream: true,
+        },
+        routeManifest: routeManifestRes.ok ? await routeManifestRes.json() : {},
+        loadableStats: {},
+        htmlTemplate: await htmlRes.text(),
+      },
+      config: { ssr: { mode: 'stream' } },
+      params: {},
+      loaderContext: new Map(),
+      onError: console.error,
+      onTiming: () => {},
+    });
+  },
+};
+```
+
+</Tab>
+<Tab label="CSR 同源网关 Worker">
+
+纯 Edge 场景下需要为浏览器 CSR 挂载 `/_modern/mf/service/<模块 ID>` 同源代理时，使用零 `node:*` 依赖的 `createEdgeBridgeServiceIngressMiddleware`（支持 `resolveFetch` 与 `allowDynamicRemotes` 动态发现）：
+
+```ts
+import { createEdgeBridgeServiceIngressMiddleware } from '@modern-js/plugin-module-federation/service';
+
+let cachedIngress:
+  ReturnType<typeof createEdgeBridgeServiceIngressMiddleware> | undefined;
+
+export default {
+  async fetch(
+    request: Request,
+    env: { ASSETS: Fetcher; WEATHER_SERVICE: Fetcher },
+    ctx: ExecutionContext,
+  ) {
+    // 按 Isolate 复用 ingress 实例，避免每次请求重建 MF 运行时与重复拉取 manifest
+    cachedIngress ??= createEdgeBridgeServiceIngressMiddleware(
+      {
+        '*': {
+          resolveFetch: ({ remoteName }) =>
+            remoteName === 'weather'
+              ? (input, init) => env.WEATHER_SERVICE.fetch(input, init)
+              : undefined,
+        },
+      },
+      {
+        name: 'host_app',
+        remotes: [
+          {
+            name: 'weather',
+            entry: 'https://weather.example.com/mf-manifest.json',
+          },
+        ],
+        allowDynamicRemotes: true,
+      },
+    );
+
+    let passed = false;
+    const response = await cachedIngress(
+      {
+        req: { raw: request },
+        get: () => ({
+          track<T>(promise: Promise<T>) {
+            ctx.waitUntil(promise.catch(() => {}));
+            return promise;
+          },
+        }),
+      },
+      async () => {
+        passed = true;
+      },
+    );
+    if (!passed && response) {
+      return response;
+    }
+    return env.ASSETS.fetch(request);
+  },
+};
+```
+
+</Tab>
+</Tabs>

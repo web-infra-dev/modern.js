@@ -1,0 +1,169 @@
+import ThemeDiagram from '@site/src/components/ThemeDiagram';
+
+# Application Modules
+
+Ordinary component sharing renders a remote component directly inside the host's React tree and requires a single shared React instance. By contrast, an **application module** mounts inside an isolated container with its **own React root** — whether it is a **standalone app or complex widget without routing**, or a **full application / specific route branch with internal routing**.
+
+This guide covers exporting an entire app or a specific route branch, and mounting it with Browser Router or Memory Router in the consumer.
+
+<ThemeDiagram
+  light="/images/module-federation/route-scope-en-light.svg"
+  dark="/images/module-federation/route-scope-en-dark.svg"
+  alt="Modern.js route-scoped export and consumer path mapping diagram"
+/>
+
+## Export an Entire App or a Specific Route
+
+Create a dedicated export file in the producer using `createRoot` and `createModernBridgeComponent` from `@modern-js/runtime/mf`:
+
+```tsx title="src/exports/ProductApp.tsx"
+import '@modern-js/runtime/registry/index';
+import { createRoot } from '@modern-js/runtime/react';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+
+// Omit `route` to export the entire app (with or without routes)
+// Pass `route` to export only /product and its descendants (keeping ancestor layouts, loaders, and error boundaries)
+const ProductRoot = createRoot({ route: '/product' });
+
+export default createModernBridgeComponent({
+  rootComponent: ProductRoot,
+});
+```
+
+Expose that file in the producer's `module-federation.config.ts`:
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'shop',
+  manifest: {
+    filePath: 'static',
+  },
+  filename: 'static/remoteEntry.js',
+  exposes: {
+    './ProductApp': './src/exports/ProductApp.tsx',
+  },
+  shared: {
+    react: { singleton: true },
+    'react-dom/': { singleton: true },
+  },
+});
+```
+
+:::info Rules and Boundaries for Route-Scoped Exports
+
+When exporting a specific route branch via `createRoot({ route })`:
+
+- **Selects content, not mount path**: Exporting `route: '/product'` makes the internal detail route `/detail/42`. Mounted under `/inventory` in the host, the browser URL is `/inventory/detail/42` (not `/inventory/product/detail/42`), while standalone execution keeps `/product/detail/42`.
+- **Automatic tree pruning**: Preserves all descendant routes (including dynamic segments) plus ancestor `layout.tsx`, Data Loaders, and error boundaries while pruning unrelated sibling branches.
+- **Static analyzability**: The registry import, `createRoot({ route })`, and default-exported `createModernBridgeComponent` must live in the same export file, and `route` must be an existing static path (no dynamic params or wildcards). For multi-entry apps, import the corresponding entry registry (such as `@modern-js/runtime/registry/admin`).
+- **Relative navigation & cross-origin loaders**: Prefer relative `<Link>`, `useNavigate`, and `redirect` in reusable producers. Server Data Loader requests automatically map back to the producer's `output.assetPrefix` origin and original route path; configure CORS or a same-origin proxy for cross-origin deployments (static CDN hosting does not execute server loaders).
+
+:::
+
+## Routing Modes
+
+If your exported application module does not use routing, mount it anywhere with `createReactRemote` or `<ReactRemote>`. For routed remote applications, choose between **Browser Router** and **Memory Router** based on whether navigation should sync with the browser address bar:
+
+| Mode               | Best For                                                            | Recommended API                                         | Browser URL                  |
+| :----------------- | :------------------------------------------------------------------ | :------------------------------------------------------ | :--------------------------- |
+| **Browser Router** | Page-level micro-apps requiring deep links and browser back/forward | `createModernReactRemote` (in a wildcard `$.tsx` route) | Synchronized bidirectionally |
+| **Memory Router**  | Embedded cards, drawers, modals, or multiple side-by-side instances | Pass `memoryRoute` option                               | Untouched                    |
+
+### Browser Router
+
+Mount the remote inside a wildcard route (for example `src/routes/stores/[storeId]/inventory/$.tsx`) with `createModernReactRemote`:
+
+```tsx title="src/routes/stores/[storeId]/inventory/$.tsx"
+import { createModernReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+export default createModernReactRemote({
+  remote: () => loadRemote('shop/ProductApp'),
+  loading: <div>Loading...</div>,
+  fallback: ({ error, retry }) => (
+    <div>
+      <p>Failed to load: {error.message}</p>
+      <button type="button" onClick={retry}>
+        Retry
+      </button>
+    </div>
+  ),
+});
+```
+
+`createModernReactRemote` handles two things automatically:
+
+1. **Automatic `basename` inference**: Derives the mount prefix from the matched host route (including host `router.basename` and resolved dynamic params like `[storeId]`, excluding the trailing wildcard). Visiting `/admin/stores/100/inventory/detail/42` with host `basename: '/admin'` automatically injects `/admin/stores/100/inventory`.
+2. **Bidirectional route sync**: Host and remote navigations stay synchronized. Prop updates and internal route changes reuse the same mounted root and state; the remote remounts only when its resolved `basename` changes.
+
+If you prefer declarative `<ReactRemote>`, derive the same prefix with `useRemoteBasename()`:
+
+```tsx title="src/routes/inventory/$.tsx"
+import { ReactRemote, useRemoteBasename } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const loadProductApp = () => loadRemote('shop/ProductApp');
+
+export default function InventoryPage() {
+  const basename = useRemoteBasename();
+  return <ReactRemote remote={loadProductApp} basename={basename} />;
+}
+```
+
+:::note Generic Consumer vs. Modern.js Helper
+
+Generic `createReactRemote` and `<ReactRemote>` from `@modern-js/runtime/mf` do **not** infer the active Modern.js route `basename` automatically. For Browser Router sync, use `createModernReactRemote`, or pass `basename` explicitly via `useRemoteBasename()`.
+
+:::
+
+### Memory Router
+
+Pass a `memoryRoute` configuration object to `createModernReactRemote`, `createReactRemote`, or `<ReactRemote>` to mount one or more isolated instances without touching the browser URL:
+
+```tsx title="src/routes/dashboard/page.tsx"
+import { createModernReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const ProductCard = createModernReactRemote({
+  remote: () => loadRemote('shop/ProductApp'),
+  memoryRoute: {
+    initialEntries: [
+      '/',
+      {
+        pathname: '/detail/42',
+        search: '?tab=specs',
+        state: { from: 'card' },
+      },
+    ],
+    initialIndex: 1,
+    basename: '/shop',
+  },
+});
+
+export default function Dashboard() {
+  return <ProductCard />;
+}
+```
+
+For a single initial route, pass `memoryRoute: { entryPath: '/detail/42' }`.
+
+Key behaviors:
+
+- Supports `entryPath`, `initialEntries`, `initialIndex`, `initialState`, and `basename`, all relative to the remote application.
+- Passing `memoryRoute` bypasses host `basename` inference, allowing mounts outside route contexts (such as modals or global sidebars) without remounting or losing internal history when the host navigates.
+- Under Streaming SSR, `memoryRoute` supports server rendering and internal redirect resolution; see [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic).
+
+:::tip Further Reading
+
+- Native single-app memory routing (`router.memory`, `<MemoryRouteProvider>`, `useMemoryRoute`): [Memory Route](/guides/basic-features/routes/memory-route).
+- Low-level React Bridge routing protocol: [Module Federation React Bridge Docs](https://module-federation.io/guide/bridge/react/load-app.html).
+
+:::
+
+## Next Steps
+
+- [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic): Enable component and application Streaming SSR.
+- [Service App](/guides/advanced-features/module-federation/service-app): Host remote SSR and data fetching inside the producer's own HTTP service.
+- [Dynamic Application Discovery](/guides/advanced-features/module-federation/discovery): Discover and mount nested remotes dynamically without hardcoding `remotes`.

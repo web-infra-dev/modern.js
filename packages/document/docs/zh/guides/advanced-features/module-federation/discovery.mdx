@@ -1,0 +1,207 @@
+import ThemeDiagram from '@site/src/components/ThemeDiagram';
+
+# 动态应用发现
+
+本章介绍如何通过 `moduleFederation.discovery` 在运行时从云端配置或部署平台动态发现远程应用、自动生成路由并组合多层嵌套应用。无需在宿主代码中硬编码 `remotes` 或重新构建宿主，即可将独立发布的远程组件、应用级模块与 [Service App](/guides/advanced-features/module-federation/service-app) 动态接入站点，并支持流式 SSR 与客户端水合恢复。
+
+## 开启配置
+
+在 `modern.config.ts` 中配置 `moduleFederation.discovery`。对于纯动态消费宿主，不需要单独创建 `module-federation.config.ts`，只需声明 `name` 与数据源文件路径即可（框架会自动注入默认的 `react` / `react-dom` 单例共享配置）：
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  moduleFederation: {
+    name: 'portal_host',
+    // 简写形式：指定运行时数据源模块，默认开启自动路由挂载
+    discovery: './src/discovery.ts',
+  },
+  plugins: [appTools()],
+});
+```
+
+如需关闭自动路由挂载或调整递归深度与超时阈值，可展开为对象配置：
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  moduleFederation: {
+    name: 'portal_host',
+    discovery: {
+      resolver: './src/discovery.ts',
+      autoRoutes: true, // 默认 true；设为 false 时仅准备元数据，由业务自行渲染
+      maxDepth: 8, // 默认 8；防止异常路径配置导致无限递归
+      timeoutMs: 15000, // 默认 15000ms；单次发现链超时保护
+    },
+  },
+  plugins: [appTools()],
+});
+```
+
+## 提供应用数据
+
+数据源模块只需默认导出一个 `load(ctx)` 函数并返回标准化的 `{ routes, moduleInfo }` 数据。框架不绑定任何特定部署平台——你可以直接请求后端接口、读取配置中心，或读取平台注入到页面的自定义变量。
+
+**最简示例（直接拉取云端 JSON）：**
+
+```ts title="src/discovery.ts"
+import type {
+  DiscoveryContext,
+  DiscoveryLoadResult,
+} from '@modern-js/runtime/mf';
+
+export default async function load(
+  ctx: DiscoveryContext,
+): Promise<DiscoveryLoadResult> {
+  const res = await fetch(
+    `/api/apps?pathname=${encodeURIComponent(ctx.pathname)}`,
+    { signal: ctx.signal },
+  );
+  return res.json();
+  // 返回结构：
+  // {
+  //   routes: [
+  //     {
+  //       route: 'shop/*',
+  //       moduleName: 'shop_app',
+  //       expose: './App',
+  //       versionOrUrl: 'https://cdn.example.com/shop/v1/mf-manifest.json',
+  //       discoverChildren: true,
+  //       props: { region: 'cn' },
+  //     },
+  //   ],
+  //   moduleInfo: { /* 可选：标准 MF GlobalModuleInfo 快照 */ },
+  // }
+}
+```
+
+**生产推荐（配合 Deployment SDK）：**
+
+如果你希望快速搭建支持多层嵌套、`bundledChildren` 全量/分层下发、事务暂存与 `sid` 409 版本一致性的完整发现闭环，推荐直接对接 `@module-federation/sdk` 的 `createDeploymentClient`：
+
+```ts title="src/discovery.ts"
+import { createDeploymentClient } from '@module-federation/sdk';
+import type { DiscoveryContext } from '@modern-js/runtime/mf';
+
+const client = createDeploymentClient({
+  rootSource: 'portal',
+  async readDeployment({ source, deploymentId, signal }) {
+    const query = new URLSearchParams({ source });
+    if (deploymentId) query.set('deploymentId', deploymentId);
+    const res = await fetch(`/api/deployments/discover?${query}`, { signal });
+    if (!res.ok) throw new Error(`Discovery failed: HTTP ${res.status}`);
+    return res.json();
+  },
+});
+
+export default function load(ctx: DiscoveryContext) {
+  return client.getApplications(ctx);
+}
+
+// 接入事务提交/丢弃与 SSR 脱水/注水生命周期
+export const lifecycle = client.lifecycle;
+```
+
+:::tip 如何搭建后端部署发现服务
+
+只需约 30 行代码即可基于 `@module-federation/sdk` 搭建完整的部署发现服务，详见 [使用 Deployment SDK 搭建动态应用部署平台](https://module-federation.io/zh/guide/deployment/deployment-sdk.html)。
+
+:::
+
+## 多层嵌套应用
+
+当子应用（例如 `App A`）使用 Modern.js 的 [`createModernBridgeComponent`](/guides/advanced-features/module-federation/application) 导出时，**子应用本身无需配置 `moduleFederation.discovery`，也无需改动任何业务代码**，即可自动承载下一层动态子应用（例如 `App B`）：
+
+<ThemeDiagram
+  light="/images/module-federation/discovery-nesting-zh-light.svg"
+  dark="/images/module-federation/discovery-nesting-zh-dark.svg"
+  alt="零改动多层动态应用发现与根布局路由合并优先级"
+/>
+
+- **递归发现与实例隔离**：宿主匹配到声明 `discoverChildren: true` 的路由后自动递归查询下一层，并在挂载时向子应用透传 `mountId` 与共享的发现 Store；同一子应用的多处挂载按 `mountId` 完全隔离。
+- **路由合并规则**：精确路由（如 `route: 'for'` 或 `route: 'for/b'`）与通配子路由（如 `route: 'for/*'`）均按原样保留，不强制追加 `/*`；宿主已有的精确静态页面永远不会被同路径动态路由覆盖。
+
+:::note 兼容老版本 Bridge 与纯 CSR 生产者
+
+如果接入的存量远程应用未在 `mf-manifest.json` 中产出 `exposes[i].render` 元信息，可在 `RemoteRoute` 中显式设置 `render: 'bridge'`；对于没有 `ssrRemoteEntry` 且非 Service App 的纯客户端远程应用，框架在 SSR 与浏览器水合阶段会自动对称应用 `noSSR: true`，避免服务端执行浏览器代码或水合不匹配。
+
+:::
+
+## 在组件中获取路由信息
+
+通过 `useDiscovery()` Hook 在组件中读取已发现的路由列表或主动预加载目标路径（Data Loader 中可通过 `context.discovery` 访问同一实例，完整方法定义见 [API](/guides/advanced-features/module-federation/api#usediscovery)）：
+
+```tsx title="src/routes/layout.tsx"
+import { useDiscovery } from '@modern-js/runtime/mf';
+import { Link, Outlet } from '@modern-js/runtime/router';
+
+export default function Layout() {
+  const discovery = useDiscovery();
+  const rootRoutes = discovery.getRoutesForMount('root');
+
+  return (
+    <div>
+      <nav>
+        {rootRoutes.map(item => {
+          const to = `/${item.route.replace(/\/?\*$/, '')}`;
+          return (
+            <Link
+              key={item.route}
+              to={to}
+              // 悬停时提前触发目标路径的按需发现与预加载
+              onMouseEnter={() => void discovery.discover({ pathname: to })}
+            >
+              {item.moduleName}
+            </Link>
+          );
+        })}
+      </nav>
+      <main>
+        <Outlet />
+      </main>
+    </div>
+  );
+}
+```
+
+## 自定义渲染位置
+
+如果希望把动态发现的远程应用渲染在抽屉、侧边栏卡片或自定义插槽中，而不是自动挂载到根 `layout.tsx` 的 `<Outlet />`，可在 `modern.config.ts` 中将 `discovery.autoRoutes` 设为 `false`，再配合 `useDiscovery()` 与 `createModernReactRemote` 手动渲染。
+
+## 处理版本过期
+
+当部署平台在用户浏览过程中发布了新版本，数据源函数抛出 `SnapshotExpiredError`（可通过 `createSnapshotExpiredError` 创建，或直接透传 `@module-federation/sdk` 抛出的 `MF_DEPLOYMENT_SNAPSHOT_EXPIRED` 错误）时，框架会自动中止本次提交并回调数据源模块导出的 `onSnapshotExpired`：
+
+```ts title="src/discovery.ts"
+import type { SnapshotExpiredEvent } from '@modern-js/runtime/mf';
+
+export async function onSnapshotExpired(
+  event: SnapshotExpiredEvent,
+): Promise<'reload' | 'defer'> {
+  // 返回 'reload'：整页刷新加载新版本（内置 15s 内最多刷新 2 次的防死循环保护）
+  // 返回 'defer'：保留当前已提交页面状态，不打断用户当前操作
+  return event.reloadCount < 1 ? 'reload' : 'defer';
+}
+```
+
+## 性能优化
+
+### 按需加载子应用配置
+
+在多层嵌套场景下，建议结合部署平台的分层下发模式：首屏访问 `/a` 时仅拉取顶层路由表，不拉取 `/b/*` 下嵌套子应用 `c` 的配置数据；只有当用户真正导航进入 `/b/c` 时再按需请求对应层级的快照，避免深层嵌套拖慢首屏加载。
+
+### 减少大量子应用的首屏体积
+
+当单个宿主平级挂载上百个子应用时，首屏响应的体积瓶颈通常不在于路由清单本身（200 条 `RemoteRoute` 经 gzip 压缩后仅约 3 KB），而在于全量模块快照 `moduleInfo`（单应用通常 5～20 KB，全量打包可达数百 KB）。推荐以下两种做法：
+
+1. **导航与发现解耦（超大型中台推荐）**：导航菜单通常包含权限过滤、分组与图标等业务属性，由业务独立的菜单接口下发；`load(ctx)` 后端接口依据 `ctx.pathname` 按路径裁剪，每次仅返回当前命中的那一条路由与对应 `moduleInfo`，保证首屏体积始终为 O(1) 常数级。
+2. **仅返回命中快照并按需预加载**：首屏或刷新请求时，服务端按当前路径仅返回命中路由的 `moduleInfo`，其余同级应用仅下发轻量 `routes` 供导航渲染；前端配合 `useDiscovery().discover({ pathname })` 在悬停或空闲时机预加载目标路由的 `moduleInfo`。
+
+## 延伸阅读
+
+- [使用 Deployment SDK 搭建动态应用部署平台](https://module-federation.io/zh/guide/deployment/deployment-sdk.html)
+- [服务端渲染](/guides/advanced-features/module-federation/ssr/basic)
+- [Service App](/guides/advanced-features/module-federation/service-app)
+- [API](/guides/advanced-features/module-federation/api)

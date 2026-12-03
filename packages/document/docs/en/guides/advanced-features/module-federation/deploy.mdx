@@ -1,0 +1,78 @@
+# Deploy
+
+When deploying Module Federation applications, make sure two requirements are satisfied:
+
+1. Consumers point to reachable production `mf-manifest.json` URLs;
+2. The `publicPath` recorded in each producer's `mf-manifest.json` resolves cleanly to its static assets (and, for SSR, server assets are reachable).
+
+We recommend deploying with Modern.js's built-in [Node.js server](/guides/basic-features/deploy.html#modernjs-built-in-nodejs-server) for out-of-the-box static hosting, Streaming SSR, and Service App support.
+
+## Consumer Configuration
+
+Point `remotes` in the consumer's `module-federation.config.ts` to the producer's production `mf-manifest.json`:
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'host',
+  remotes: {
+    remote:
+      'remote@https://my-remote-module.example.com/static/mf-manifest.json',
+  },
+  shared: {
+    react: { singleton: true },
+    'react-dom/': { singleton: true },
+  },
+});
+```
+
+:::note
+
+`/static/mf-manifest.json` reflects Modern.js's default `static/` hosting prefix. Adjust it to match your CDN or gateway path.
+
+:::
+
+## Producer Configuration
+
+Set [`output.assetPrefix`](/configure/app/output/asset-prefix) in the producer's `modern.config.ts`. It controls both:
+
+1. The `publicPath` written into `mf-manifest.json` for resolving remote chunks;
+2. The hosted URL prefix of `mf-manifest.json` when served by Modern.js.
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  output: {
+    assetPrefix: 'https://my-remote-module.example.com',
+  },
+  plugins: [appTools()],
+});
+```
+
+If `output.assetPrefix` includes a path prefix such as `https://cdn.example.com/module-a`, configure the consumer remote as `https://cdn.example.com/module-a/static/mf-manifest.json`.
+
+:::tip Build Identity & Service Apps
+
+- When using [Service Apps](/guides/advanced-features/module-federation/service-app) or [SSR Cache Updates](/guides/advanced-features/module-federation/ssr/cache-update), set a unique `MF_BUILD_VERSION` (such as a commit SHA) per production build and retain content-hashed assets from earlier releases while in-flight HTML may still reference them.
+- When deploying routed remote apps with server Data Loaders across origins, configure CORS on the producer server or gateway.
+
+:::
+
+## Local Deployment Verification
+
+Run `modern deploy` to generate a standalone Node.js output:
+
+```bash
+modern deploy
+```
+
+Start it locally with `node .output/index` to verify CSR, Streaming SSR, and Service App hosting end to end.
+
+## Dynamic Routing & Deployment Platforms
+
+To manage remote application routes dynamically at runtime with zero-edit multi-layer nesting and full/layered snapshot delivery without rebuilding hosts, see:
+
+- [Dynamic Application Discovery & Multi-Layer Routing](/guides/advanced-features/module-federation/discovery): Enable `moduleFederation.discovery` in Modern.js;
+- [Module Federation Deployment SDK Guide](https://module-federation.io/guide/deployment/deployment-sdk.html): Build a matching cloud discovery service with `@module-federation/sdk`.

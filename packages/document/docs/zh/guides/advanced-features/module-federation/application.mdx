@@ -1,0 +1,169 @@
+import ThemeDiagram from '@site/src/components/ThemeDiagram';
+
+# 应用级模块
+
+普通组件共享会把远程组件直接渲染到宿主的 React 组件树内，要求双方共用同一个 React 实例。而**应用级模块**会在独立容器中使用**独立的 React 根节点**挂载远程模块——**它既可以是不带路由的独立应用或复杂微件，也可以是带内部路由的完整应用或指定子路由分支**。
+
+本章介绍如何导出整个应用或指定路由分支，以及在消费者中按 Browser Router 或 Memory Router 挂载。
+
+<ThemeDiagram
+  light="/images/module-federation/route-scope-zh-light.svg"
+  dark="/images/module-federation/route-scope-zh-dark.svg"
+  alt="Modern.js 导出指定路由与消费者路径换算示意图"
+/>
+
+## 导出整个应用或指定路由
+
+在生产者中创建独立的导出文件，使用 `createRoot` 与 `@modern-js/runtime/mf` 的 `createModernBridgeComponent`：
+
+```tsx title="src/exports/ProductApp.tsx"
+import '@modern-js/runtime/registry/index';
+import { createRoot } from '@modern-js/runtime/react';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+
+// 省略 route 时导出完整应用（适用于无路由或整站导出）
+// 传入 route 时仅导出 /product 及其子路由（自动保留祖先 Layout、Loader 与 ErrorBoundary）
+const ProductRoot = createRoot({ route: '/product' });
+
+export default createModernBridgeComponent({
+  rootComponent: ProductRoot,
+});
+```
+
+在生产者的 `module-federation.config.ts` 中通过 `exposes` 暴露该文件：
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'shop',
+  manifest: {
+    filePath: 'static',
+  },
+  filename: 'static/remoteEntry.js',
+  exposes: {
+    './ProductApp': './src/exports/ProductApp.tsx',
+  },
+  shared: {
+    react: { singleton: true },
+    'react-dom/': { singleton: true },
+  },
+});
+```
+
+:::info 按路由导出时的规则与边界
+
+使用 `createRoot({ route })` 仅导出指定路由分支时，需注意以下行为：
+
+- **只选内容，不限定挂载路径**：例如导出 `route: '/product'` 后，应用内部详情页为 `/detail/42`。当消费者挂载到 `/inventory` 时，浏览器地址为 `/inventory/detail/42`，而不会还原 `/product`；生产者独立运行时仍保持 `/product/detail/42`。
+- **自动裁剪无关分支**：构建时保留目标节点下的全部子路由（含动态子路由）以及祖先 `layout.tsx`、Data Loader 和错误边界，移除无关兄弟分支。
+- **静态可分析要求**：`registry` 导入、`createRoot({ route })` 与默认导出的 `createModernBridgeComponent` 需位于同一个导出文件中，`route` 必须是存在的静态路径（不能是动态参数或通配符）。多入口应用请引入对应入口的 registry（如 `@modern-js/runtime/registry/admin`）。
+- **相对跳转与跨源 Data Loader**：可复用的生产者推荐优先使用相对路径的 `<Link>`、`useNavigate` 与 `redirect`。服务端 Data Loader 请求会自动换算并指向生产者的 `output.assetPrefix` origin 与原路由路径；跨域部署时请确保生产者数据接口已配置 CORS 或通过同源代理转发（纯静态 CDN 不具备服务端 Loader 能力）。
+
+:::
+
+## 路由模式
+
+如果导出的应用级模块不包含内部路由，在任意页面直接用 `createReactRemote` 或 `<ReactRemote>` 挂载即可。对于带路由的远程应用，按是否需要同步浏览器地址栏，选择 **Browser Router** 或 **Memory Router**：
+
+| 模式               | 适用场景                                     | 推荐 API                                          | 浏览器 URL           |
+| :----------------- | :------------------------------------------- | :------------------------------------------------ | :------------------- |
+| **Browser Router** | 页面级微应用，需要 URL 深链与浏览器前进/后退 | `createModernReactRemote`（配合通配路由 `$.tsx`） | 与远程子路由双向同步 |
+| **Memory Router**  | 嵌入式卡片、侧边抽屉、弹窗或多实例同屏       | 传入 `memoryRoute` 对象                           | 不修改浏览器地址栏   |
+
+### Browser Router
+
+在承载远程应用的通配路由文件（例如 `src/routes/stores/[storeId]/inventory/$.tsx`）中使用 `createModernReactRemote`：
+
+```tsx title="src/routes/stores/[storeId]/inventory/$.tsx"
+import { createModernReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+export default createModernReactRemote({
+  remote: () => loadRemote('shop/ProductApp'),
+  loading: <div>Loading...</div>,
+  fallback: ({ error, retry }) => (
+    <div>
+      <p>加载失败：{error.message}</p>
+      <button type="button" onClick={retry}>
+        重试
+      </button>
+    </div>
+  ),
+});
+```
+
+`createModernReactRemote` 会自动完成两件事：
+
+1. **自动推导 `basename`**：根据当前匹配路由（包含宿主 `router.basename` 与已解析的动态参数 `[storeId]`，自动排除通配尾部）计算挂载前缀。例如宿主 `router.basename` 为 `/admin`、访问 `/admin/stores/100/inventory/detail/42` 时，自动注入 `/admin/stores/100/inventory`。
+2. **双向路由同步**：宿主与远程应用的导航实时双向联动；在同一次挂载期间，更新业务 Props 或内部跳转会复用同一个应用 Root 并保留页面状态，仅当实际挂载 `basename` 发生变化时才会卸载旧实例并重新挂载。
+
+如果你更偏好使用声明式 `<ReactRemote>`，可通过 `useRemoteBasename()` 获取同样的挂载前缀：
+
+```tsx title="src/routes/inventory/$.tsx"
+import { ReactRemote, useRemoteBasename } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const loadProductApp = () => loadRemote('shop/ProductApp');
+
+export default function InventoryPage() {
+  const basename = useRemoteBasename();
+  return <ReactRemote remote={loadProductApp} basename={basename} />;
+}
+```
+
+:::note 通用消费 API 与 Modern.js 封装的区别
+
+直接从 `@modern-js/runtime/mf` 导入的通用 `createReactRemote` / `<ReactRemote>` **不会**自动推导当前路由的 `basename`。如需与 Modern.js 宿主浏览器路由联动，请使用 `createModernReactRemote`，或搭配 `useRemoteBasename()` 显式传入 `basename`。
+
+:::
+
+### Memory Router
+
+向 `createModernReactRemote`、`createReactRemote` 或 `<ReactRemote>` 传入 `memoryRoute` 配置对象，即可在不修改宿主浏览器地址栏的前提下挂载一个或多个独立实例：
+
+```tsx title="src/routes/dashboard/page.tsx"
+import { createModernReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const ProductCard = createModernReactRemote({
+  remote: () => loadRemote('shop/ProductApp'),
+  memoryRoute: {
+    initialEntries: [
+      '/',
+      {
+        pathname: '/detail/42',
+        search: '?tab=specs',
+        state: { from: 'card' },
+      },
+    ],
+    initialIndex: 1,
+    basename: '/shop',
+  },
+});
+
+export default function Dashboard() {
+  return <ProductCard />;
+}
+```
+
+如果只需要单个初始路径，直接传 `memoryRoute: { entryPath: '/detail/42' }` 即可。
+
+行为特点：
+
+- 支持 `entryPath`、`initialEntries`、`initialIndex`、`initialState` 和 `basename` 五个字段，路径均为远程应用自身的局部路径。
+- 传入 `memoryRoute` 后，`createModernReactRemote` 会自动跳过宿主路由 `basename` 推导，因此可以在非路由上下文（如弹窗、全局侧边栏）中挂载，且宿主切换路由或重渲染时不会重挂载远程实例、也不会丢失其内部历史栈。
+- 开启 Streaming SSR 后，`memoryRoute` 同样完整支持服务端首屏渲染与内部重定向落地，详见 [服务端渲染](/guides/advanced-features/module-federation/ssr/basic)。
+
+:::tip 延伸阅读
+
+- 了解 Modern.js 单应用原生的内存路由配置（`router.memory`、`<MemoryRouteProvider>`、`useMemoryRoute`）：[内存路由](/guides/basic-features/routes/memory-route)。
+- 了解 React Bridge 底层路由连接与统一消费协议：[Module Federation React Bridge 文档](https://module-federation.io/zh/guide/bridge/react/load-app.html)。
+
+:::
+
+## 下一步
+
+- [服务端渲染](/guides/advanced-features/module-federation/ssr/basic)：开启组件级与应用级流式 SSR。
+- [Service App](/guides/advanced-features/module-federation/service-app)：将远程应用的 SSR 与数据访问部署在生产者独立 HTTP 服务中。
+- [动态应用发现](/guides/advanced-features/module-federation/discovery)：无需硬编码 `remotes`，从部署平台动态挂载多层子应用。

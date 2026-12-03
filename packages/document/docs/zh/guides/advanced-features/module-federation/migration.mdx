@@ -1,0 +1,43 @@
+import { PackageManagerTabs } from '@theme';
+
+# 从旧版插件迁移
+
+如果你的项目此前使用了外置插件 `@module-federation/modern-js-v3`，可按以下步骤移除旧插件并替换为新的导入路径。
+
+## 移除旧版插件
+
+卸载 `@module-federation/modern-js-v3`，并从 `modern.config.ts` 中删除 `moduleFederationPlugin()` 注册：
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+// 移除：import { moduleFederationPlugin } from '@module-federation/modern-js-v3';
+
+export default defineConfig({
+  plugins: [appTools()],
+});
+```
+
+## 安装并替换导入路径
+
+安装 `@module-federation/enhanced`：
+
+<PackageManagerTabs command="add @module-federation/enhanced" />
+
+按如下对照更新代码中的导入路径：
+
+| 用途               | 旧版插件导入                              | 内置方案导入                                                                                                              |
+| :----------------- | :---------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
+| 配置文件辅助函数   | `@module-federation/modern-js-v3`         | `@module-federation/enhanced`（`createModuleFederationConfig`）                                                           |
+| 运行时加载与注册   | `@module-federation/modern-js-v3/runtime` | `@module-federation/enhanced/runtime`（`loadRemote`、`registerRemotes`）                                                  |
+| 应用导出与统一消费 | `@module-federation/bridge-react` 等      | `@modern-js/runtime/mf`（`createModernBridgeComponent`、`createModernReactRemote`、`createReactRemote`、`<ReactRemote>`） |
+
+## 渐进式迁移
+
+如果团队需要分阶段迁移，在暂时保留旧插件期间务必在 `modern.config.ts` 中显式关闭内置 MF（两者同时启用会在启动时直接报错提示）：
+
+```ts title="modern.config.ts"
+export default defineConfig({
+  moduleFederation: false,
+  plugins: [appTools(), moduleFederationPlugin()],
+});
+```

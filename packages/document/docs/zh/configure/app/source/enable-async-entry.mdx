@@ -48,7 +48,8 @@ import('./index.jsx');
 
 此时，就可以在当前页面中消费任意的远程模块了。
 
-:::info
-Modern.js 未对 ModuleFederationPlugin 进行封装，请通过 [tools.bundlerChain](/configure/app/tools/bundler-chain) 自行配置 ModuleFederationPlugin。
+:::tip
+
+使用 Modern.js [内置 Module Federation](/guides/advanced-features/module-federation/introduce) 时，框架会自动配置异步入口，无需手动开启 `source.enableAsyncEntry`。仅当你通过 [tools.bundlerChain](/configure/app/tools/bundler-chain) 手动挂载自定义 `ModuleFederationPlugin` 时才需要显式启用此选项。
 
 :::

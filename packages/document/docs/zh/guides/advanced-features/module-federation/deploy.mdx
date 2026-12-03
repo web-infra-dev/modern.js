@@ -1,0 +1,78 @@
+# 部署
+
+部署 Module Federation 应用时，核心需要确保两点：
+
+1. 消费者配置的远程 `mf-manifest.json` 地址准确且可访问；
+2. 生产者 `mf-manifest.json` 中记录的 `publicPath` 与各个静态资源均可被浏览器及（SSR 场景下的）服务端正常访问。
+
+推荐使用 Modern.js 内置的 [Node 服务](/guides/basic-features/deploy.html#modernjs-内置-nodejs-服务器) 部署 Module Federation 应用，以获得开箱即用的资源托管、SSR 与 Service App 支持。
+
+## 消费者配置
+
+在消费者的 `module-federation.config.ts` 中，将 `remotes` 指向生产者的线上 `mf-manifest.json` 地址：
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'host',
+  remotes: {
+    remote:
+      'remote@https://my-remote-module.example.com/static/mf-manifest.json',
+  },
+  shared: {
+    react: { singleton: true },
+    'react-dom/': { singleton: true },
+  },
+});
+```
+
+:::note
+
+`/static/mf-manifest.json` 为 Modern.js 默认的静态目录托管路径，实际项目中请根据你的 CDN 或网关路径调整。
+
+:::
+
+## 生产者配置
+
+在生产者的 `modern.config.ts` 中正确配置 [`output.assetPrefix`](/configure/app/output/asset-prefix)，它将同时决定：
+
+1. `mf-manifest.json` 中写入的 `publicPath`（消费者拉取远程 chunk 时的资源前缀）；
+2. Modern.js 服务托管 `mf-manifest.json` 时的访问路径前缀。
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  output: {
+    assetPrefix: 'https://my-remote-module.example.com',
+  },
+  plugins: [appTools()],
+});
+```
+
+如果将 `output.assetPrefix` 设置为带子路径的地址（如 `https://cdn.example.com/module-a`），消费者的远程地址对应填写为 `https://cdn.example.com/module-a/static/mf-manifest.json`。
+
+:::tip 生产构建标识与 Service App
+
+- 若开启了 [Service App](/guides/advanced-features/module-federation/service-app) 或 [SSR 缓存更新](/guides/advanced-features/module-federation/ssr/cache-update)，构建生产双端产物时请设置唯一环境变量 `MF_BUILD_VERSION`（如 Commit SHA），并保证过渡期内旧版本的带哈希静态资源仍可访问。
+- 跨域部署远程应用且使用服务端 Data Loader 时，请在生产者服务端或网关配置 CORS。
+
+:::
+
+## 本地验证部署
+
+执行 `modern deploy` 生成独立的 Node.js 可部署产物：
+
+```bash
+modern deploy
+```
+
+命令完成后按输出运行 `node .output/index`，即可在本地同时验证 CSR、Streaming SSR 与 Service App 的生产托管效果。
+
+## 动态路由与部署平台接入
+
+如果希望在运行时由部署平台动态管理远程应用路由、支持零改动多层嵌套与全量/分层按需下发，而无需写死远程地址并重建宿主，请参考：
+
+- [动态应用发现与多层路由](/guides/advanced-features/module-federation/discovery)：在 Modern.js 中开启 `moduleFederation.discovery`；
+- [Module Federation Deployment SDK 指南](https://module-federation.io/zh/guide/deployment/deployment-sdk.html)：使用 `@module-federation/sdk` 搭建配套的云端部署发现服务。

@@ -1,0 +1,19 @@
+[
+  "introduce",
+  "producer",
+  "consumer",
+  "application",
+  {
+    "type": "dir",
+    "name": "ssr",
+    "label": "服务端渲染",
+    "collapsed": false
+  },
+  "service-app",
+  "discovery",
+  "i18n",
+  "deploy",
+  "configuration",
+  "api",
+  "migration"
+]

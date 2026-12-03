@@ -1,0 +1,101 @@
+import { PackageManagerTabs } from '@theme';
+
+# Configure Producer
+
+This guide covers exposing components or modules in a producer app, configuring `module-federation.config.ts`, and previewing builds locally.
+
+## Install Dependencies
+
+Install `@module-federation/enhanced` in the producer project:
+
+<PackageManagerTabs command="add @module-federation/enhanced" />
+
+## Export a Component or Module
+
+Create a component to expose at `src/components/Button.tsx`:
+
+```tsx title="src/components/Button.tsx"
+export interface ButtonProps {
+  label?: string;
+}
+
+export default function Button({ label = 'Remote Button' }: ButtonProps) {
+  return <button type="button">{label}</button>;
+}
+```
+
+> To export an application with its own React root or internal routes, see [Application Modules](/guides/advanced-features/module-federation/application).
+
+## Configure module-federation.config.ts
+
+Add `module-federation.config.ts` at the producer root to declare the container name, exposed modules, and shared dependencies:
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'remote',
+  manifest: {
+    filePath: 'static',
+  },
+  filename: 'static/remoteEntry.js',
+  exposes: {
+    './Button': './src/components/Button.tsx',
+  },
+  shared: {
+    react: { singleton: true },
+    'react-dom/': { singleton: true },
+  },
+});
+```
+
+:::tip Configuration Notes
+
+- Prefixing `manifest` and `filename` with `static` aligns with Modern.js's default production static asset directory (`static/`).
+- Share `'react-dom/'` with a trailing slash so `react-dom/client` is shared alongside `react-dom`.
+- Modern.js defaults to `shareStrategy: 'loaded-first'` to avoid eagerly fetching unused remote containers. You can override `shareStrategy` explicitly if needed.
+
+:::
+
+Specify the development port in `modern.config.ts` with `appTools()`:
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: {
+    port: 3051,
+  },
+  plugins: [appTools()],
+});
+```
+
+## Development and Local Production Preview
+
+Run `modern dev` to serve `http://localhost:3051/static/mf-manifest.json` and emit remote TypeScript definitions automatically.
+
+To preview a production build locally with `modern serve`, configure `output.assetPrefix` and enable `MODERN_MF_AUTO_CORS=true` on the producer:
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: {
+    port: 3051,
+  },
+  output: {
+    assetPrefix: 'http://127.0.0.1:3051',
+  },
+  plugins: [appTools()],
+});
+```
+
+```bash
+modern build && MODERN_MF_AUTO_CORS=true modern serve
+```
+
+## Next Steps
+
+- [Configure Consumer](/guides/advanced-features/module-federation/consumer): Connect and render remote modules in a host application.
+- [Application Modules](/guides/advanced-features/module-federation/application): Export an entire application or a specific route branch.
+- [Configuration](/guides/advanced-features/module-federation/configuration): View all `moduleFederation` options in `modern.config.ts`.

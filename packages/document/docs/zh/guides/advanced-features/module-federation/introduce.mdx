@@ -1,0 +1,17 @@
+# 简介
+
+Modern.js 原生内置了 Module Federation 适配。项目安装 `@module-federation/enhanced` 并在根目录提供 `module-federation.config.ts` 后，框架会自动完成浏览器与 Node 双端构建、Manifest 合并、静态资源映射与运行时接入，**无需安装外置 Modern.js MF 插件**。
+
+欲了解 Module Federation 架构理念与底层协议，请参阅 [Module Federation 官方文档](https://module-federation.io/zh/)。
+
+## 核心能力与阅读导览
+
+| 场景           | Modern.js 内置能力                                                                                                              | 文档                                                                                                                                                                                                 |
+| :------------- | :------------------------------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 导出与消费模块 | `module-federation.config.ts` 自动识别，通过 `createReactRemote` / `<ReactRemote>` 统一消费组件、应用与 Service App             | [配置生产者](/guides/advanced-features/module-federation/producer) · [配置消费者](/guides/advanced-features/module-federation/consumer)                                                              |
+| 应用级模块     | 使用 `createRoot({ route? })` + `createModernBridgeComponent` 导出独立应用或指定路由，支持 Browser Router 与 Memory Router 挂载 | [应用级模块](/guides/advanced-features/module-federation/application)                                                                                                                                |
+| 服务端渲染     | 开启 `server.ssr: { mode: 'stream' }` 即可同时支持组件级与全应用流式 SSR、渐进式水合，以及生产环境不重启服务的热更新            | [基础用法](/guides/advanced-features/module-federation/ssr/basic) · [缓存更新](/guides/advanced-features/module-federation/ssr/cache-update)                                                         |
+| Service App    | 由生产者独立托管的 HTTP 流式 SSR 端点，SSR Host 与纯 CSR Host 均可开箱接入                                                      | [Service App](/guides/advanced-features/module-federation/service-app)                                                                                                                               |
+| 动态应用发现   | 通过 `moduleFederation.discovery` 在运行时动态接入云端远程应用与多层嵌套路由                                                    | [动态应用发现](/guides/advanced-features/module-federation/discovery)                                                                                                                                |
+| 国际化与部署   | 共享或独立管理多语言实例，基于内置 Node 服务器与静态资源部署                                                                    | [国际化](/guides/advanced-features/module-federation/i18n) · [部署](/guides/advanced-features/module-federation/deploy)                                                                              |
+| 参考与迁移     | `modern.config.ts` 配置项、`@modern-js/runtime/mf` 运行时 API 与旧插件迁移步骤                                                  | [配置](/guides/advanced-features/module-federation/configuration) · [API](/guides/advanced-features/module-federation/api) · [从旧版插件迁移](/guides/advanced-features/module-federation/migration) |

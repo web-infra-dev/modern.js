@@ -1,0 +1,144 @@
+{
+  "Application Module": {
+    "summary": "A remote module mounted inside an isolated container with its own React root — supporting standalone widgets without routing as well as full routed apps or route branches.",
+    "aliases": ["application module"],
+    "matchAliases": ["application module"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Application Modules",
+        "url": "/guides/advanced-features/module-federation/application"
+      }
+    ]
+  },
+  "Service App": {
+    "summary": "A remote application whose SSR and initial data fetching execute on the producer's own HTTP server, streaming HTML and client descriptors to both SSR and pure CSR hosts.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Service App",
+        "url": "/guides/advanced-features/module-federation/service-app"
+      },
+      {
+        "kind": "resource",
+        "title": "Low-Level Protocol & Custom Frameworks",
+        "url": "https://module-federation.io/guide/bridge/react/framework-adapter/service-app.html"
+      }
+    ]
+  },
+  "React Bridge": {
+    "summary": "Module Federation's isolated mounting protocol for booting, synchronizing routes, streaming SSR, and unmounting remote React applications inside an isolated container.",
+    "references": [
+      {
+        "kind": "resource",
+        "title": "Module Federation React Bridge Docs",
+        "url": "https://module-federation.io/guide/bridge/overview.html"
+      }
+    ]
+  },
+  "Deployment SDK": {
+    "summary": "Framework-agnostic deployment orchestration primitives in @module-federation/sdk for dynamic route discovery, multi-layer snapshots, and session version consistency.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Dynamic Application Discovery",
+        "url": "/guides/advanced-features/module-federation/discovery"
+      },
+      {
+        "kind": "resource",
+        "title": "Deployment SDK Guide",
+        "url": "https://module-federation.io/guide/deployment/deployment-sdk.html"
+      }
+    ]
+  },
+  "Streaming SSR": {
+    "summary": "Incremental server-side rendering that streams HTML and data chunks so a host and multiple remote modules render in parallel within one HTTP response.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Modern.js Streaming SSR",
+        "url": "/guides/basic-features/render/streaming-ssr"
+      },
+      {
+        "kind": "doc",
+        "title": "Module Federation SSR",
+        "url": "/guides/advanced-features/module-federation/ssr/basic"
+      },
+      {
+        "kind": "resource",
+        "title": "Low-Level Bridge Streaming SSR Protocol",
+        "url": "https://module-federation.io/guide/bridge/react/framework-adapter/ssr.html"
+      }
+    ]
+  },
+  "Progressive Hydration": {
+    "summary": "Hydrates the initial shell and ready loader data immediately so the UI becomes interactive while deferred data continues streaming in.",
+    "aliases": ["progressive hydration"],
+    "matchAliases": ["progressive hydration"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Module Federation SSR",
+        "url": "/guides/advanced-features/module-federation/ssr/basic"
+      }
+    ]
+  },
+  "Memory Router": {
+    "summary": "An in-memory router that keeps remote navigation isolated from the browser URL, ideal for embedded cards, drawers, modals, and multiple side-by-side instances.",
+    "aliases": ["memoryRoute"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Modern.js Memory Route",
+        "url": "/guides/basic-features/routes/memory-route"
+      },
+      {
+        "kind": "doc",
+        "title": "Application Module Routing",
+        "url": "/guides/advanced-features/module-federation/application"
+      }
+    ]
+  },
+  "SSR Host": {
+    "summary": "A host application with Streaming SSR enabled (server.ssr: { mode: 'stream' }) that fetches and streams remote modules or Service Apps on the server.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Service App",
+        "url": "/guides/advanced-features/module-federation/service-app"
+      }
+    ]
+  },
+  "CSR Host": {
+    "summary": "A client-rendered host (server.ssr: false) that consumes Service App HTML streams via Modern.js's built-in same-origin ingress proxy.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "Service App",
+        "url": "/guides/advanced-features/module-federation/service-app"
+      }
+    ]
+  },
+  "Layered Delivery": {
+    "summary": "Fetches only top-level routes on initial load and loads nested child snapshots lazily when users navigate into child paths, minimizing initial payload size.",
+    "references": [
+      {
+        "kind": "resource",
+        "title": "Deployment SDK Delivery Modes",
+        "url": "https://module-federation.io/guide/deployment/deployment-sdk.html"
+      }
+    ]
+  },
+  "Transaction Staging": {
+    "summary": "Holds in-flight discovery results in a staging buffer until the full discovery chain validates, then commits atomically or discards cleanly on cancellation or 409 expiration.",
+    "aliases": ["transaction staging"],
+    "matchAliases": ["transaction staging"],
+    "references": [
+      {
+        "kind": "resource",
+        "title": "Deployment SDK Client Integration",
+        "url": "https://module-federation.io/guide/deployment/deployment-sdk.html"
+      }
+    ]
+  }
+}

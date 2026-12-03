@@ -1,0 +1,113 @@
+import { PackageManagerTabs } from '@theme';
+
+# Configure Consumer
+
+Once remotes are declared in the host application, use the unified consumer APIs from `@modern-js/runtime/mf` to load ordinary components, application modules, and Service Apps with consistent loading states, error recovery, TypeScript inference, CSS injection, and SSR support.
+
+## Install Dependencies
+
+Install `@module-federation/enhanced` in the consumer project:
+
+<PackageManagerTabs command="add @module-federation/enhanced" />
+
+## Configure Remotes and Type Hints
+
+Create `module-federation.config.ts` at the consumer root:
+
+```ts title="module-federation.config.ts"
+import { createModuleFederationConfig } from '@module-federation/enhanced';
+
+export default createModuleFederationConfig({
+  name: 'host',
+  remotes: {
+    remote: 'remote@http://localhost:3051/static/mf-manifest.json',
+  },
+  shared: {
+    react: { singleton: true },
+    'react-dom/': { singleton: true },
+  },
+});
+```
+
+Add the type path mapping to `tsconfig.json` to receive automatic type hints from producers (see [Module Federation Type Prompts](https://module-federation.io/guide/basic/type-prompt.html)):
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "paths": {
+      "*": ["./@mf-types/*"]
+    }
+  }
+}
+```
+
+## Unified Consumer API
+
+Import `createReactRemote` or `<ReactRemote>` from `@modern-js/runtime/mf` and pair it with `loadRemote` from `@module-federation/enhanced/runtime`:
+
+```tsx title="src/routes/remote/page.tsx"
+import { createReactRemote, ReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const loadButton = () =>
+  loadRemote<typeof import('remote/Button')>('remote/Button');
+
+const RemoteButton = createReactRemote({
+  remote: loadButton,
+  loading: <span>Loading...</span>,
+  fallback: ({ error, retry }) => (
+    <button type="button" onClick={retry}>
+      Failed to load: {error.message}. Retry
+    </button>
+  ),
+});
+
+export default function Page() {
+  return (
+    <div>
+      <RemoteButton label="Factory Remote" />
+      <ReactRemote
+        remote={loadButton}
+        loading={<span>Loading...</span>}
+        props={{ label: 'Declarative Remote' }}
+      />
+    </div>
+  );
+}
+```
+
+Key usage notes:
+
+- **`remote` must be a loader function**: Pass `() => loadRemote('remote/Button')` or `() => PreloadedButton` (raw strings are not supported).
+- **Keep `<ReactRemote>`'s `remote` reference stable**: Define it at module scope or wrap it in `useCallback` so parent re-renders do not reset loading state.
+- **Named exports & client-only rendering**: Pass `exportName` for named component exports; pass `noSSR: true` to skip server execution and render only in the browser.
+- **Explicit prop typing**: When `@mf-types` is not generated, annotate props directly as `createReactRemote<{ label?: string }>({ ... })`.
+
+See [API](/guides/advanced-features/module-federation/api) for the full option list.
+
+## Direct Static Import
+
+For ordinary synchronous display components, you can also import them statically inside `<Suspense>`:
+
+```tsx title="src/routes/remote/page.tsx"
+import { Suspense } from 'react';
+import Button from 'remote/Button';
+
+export default function Page() {
+  return (
+    <Suspense fallback={<div>Loading...</div>}>
+      <Button />
+    </Suspense>
+  );
+}
+```
+
+## Local Verification
+
+With the producer running, start the consumer using `modern dev` (or `modern build && modern serve`) and visit `http://localhost:8080/remote`. Remote types sync into `@mf-types/` automatically during development.
+
+## Next Steps
+
+- [Application Modules](/guides/advanced-features/module-federation/application): Mount remote applications with independent React roots or routers.
+- [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic): Enable component and application Streaming SSR.
+- [Dynamic Application Discovery](/guides/advanced-features/module-federation/discovery): Discover and mount remote applications dynamically at runtime.
