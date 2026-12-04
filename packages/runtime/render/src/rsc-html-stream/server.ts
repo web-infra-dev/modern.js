@@ -20,6 +20,7 @@ export function injectRSCPayload(
   );
   let startedRSC = false;
   let closed = false;
+  let activeRSCReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
   // Buffer all HTML chunks enqueued during the current tick of the event loop (roughly)
   // and write them to the output stream all at once. This ensures that we don't generate
@@ -76,7 +77,13 @@ export function injectRSCPayload(
       resolveFlightDataPromise();
       return;
     }
-    writeRSCStream(rscStream, chunk => safeEnqueue(controller, chunk))
+    writeRSCStream(
+      rscStream,
+      chunk => safeEnqueue(controller, chunk),
+      reader => {
+        activeRSCReader = reader;
+      },
+    )
       .catch(err => {
         if (!closed) {
           try {
@@ -128,7 +135,13 @@ export function injectRSCPayload(
         timeout = null;
       }
       buffered.length = 0;
-      rscStream.cancel(reason).catch(() => {});
+      if (activeRSCReader) {
+        const reader = activeRSCReader;
+        activeRSCReader = null;
+        reader.cancel(reason).catch(() => {});
+      } else {
+        rscStream.cancel(reason).catch(() => {});
+      }
       resolveFlightDataPromise();
     },
   };
@@ -139,9 +152,11 @@ export function injectRSCPayload(
 async function writeRSCStream(
   rscStream: ReadableStream,
   enqueue: (chunk: Uint8Array) => boolean,
+  onReader?: (reader: ReadableStreamDefaultReader<Uint8Array> | null) => void,
 ): Promise<void> {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const reader = rscStream.getReader();
+  onReader?.(reader);
   try {
     while (true) {
       const { done, value: chunk } = await reader.read();
@@ -174,6 +189,7 @@ async function writeRSCStream(
       writeChunk(JSON.stringify(remaining), enqueue);
     }
   } finally {
+    onReader?.(null);
     reader.releaseLock();
   }
 }

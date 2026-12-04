@@ -455,6 +455,8 @@ export function prepareRscServiceExposes(
       options.appDirectory,
       entry.request,
     );
+    const resolvedTypeSpec =
+      resolvedFilePath ?? splitResourceQueryAndHash(entry.request).filePart;
     const sourceText = resolvedFilePath
       ? readSourceIfExists(resolvedFilePath)
       : undefined;
@@ -626,7 +628,7 @@ export default createBridgeComponent({
 });
 `;
 
-    const clientWrapperSource = `import type * as TargetModule from ${JSON.stringify(resolvedImportSpec)};
+    const clientWrapperSource = `import type * as TargetModule from ${JSON.stringify(resolvedTypeSpec)};
 import { createRoot, hydrateRoot } from 'react-dom/client';
 // @ts-ignore react-server-dom-rspack does not ship standalone declaration files
 import { createFromReadableStream } from 'react-server-dom-rspack/client.browser';

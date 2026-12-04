@@ -1020,7 +1020,7 @@ export default async function ProductList({ category = 'books' }: { category?: s
                 import: [
                   'core-js/stable',
                   './src/init.ts?target=rsc',
-                  './src/ProductList.tsx',
+                  './src/ProductList.tsx?rsc',
                 ],
                 isService: true,
               },
@@ -1082,7 +1082,7 @@ export default async function ProductList({ category = 'books' }: { category?: s
       );
       expect(entryCode).toContain('import "core-js/stable";');
       expect(entryCode).toMatch(/import ".*\/src\/init\.ts\?target=rsc";/);
-      expect(entryCode).toContain('ProductList.tsx');
+      expect(entryCode).toMatch(/ProductList\.tsx\?rsc"/);
 
       // 3. Generated mf-rsc-client-*.ts MUST pass TypeScript checking without TS2749 on function default exports
       const clientWrapperPath = state.csrConfig.exposes['./ProductList'];
