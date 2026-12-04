@@ -12,8 +12,8 @@
     "@modern-js/plugin-i18n": "workspace:*",
     "i18next": "25.10.10",
     "react-i18next": "15.7.4",
-    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@5e21103",
-    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@5e21103",
+    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@7f19a86",
+    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@7f19a86",
     "@radix-ui/react-checkbox": "1.3.3",
     "@radix-ui/react-select": "2.2.6",
     "@radix-ui/react-tabs": "1.1.13"
