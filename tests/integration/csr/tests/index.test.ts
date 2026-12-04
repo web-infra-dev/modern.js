@@ -1,3 +1,4 @@
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 import {
@@ -43,6 +44,55 @@ describe.each(['dev', 'build + serve'])('CSR app: %s', mode => {
       if (app) await killApp(app);
     }
   });
+
+  if (mode === 'dev') {
+    test('serves a disk-only resource at the public dev asset prefix', async () => {
+      const file = path.join(appDir, 'dist/static/account-help.txt');
+      const content = 'Account help from the static middleware';
+      // A bundler-emitted asset could be served even if the Modern middleware
+      // still used the production prefix.
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, content);
+      try {
+        const response = await page.goto(`${origin}/account`);
+        const html = await response!.text();
+        const entrySrc = await page.evaluate(markup => {
+          const doc = new DOMParser().parseFromString(markup, 'text/html');
+          return Array.from(doc.scripts, script =>
+            script.getAttribute('src'),
+          ).find(
+            src =>
+              src &&
+              /(?:^|\/)account(?:\.[\w-]+)?\.js$/.test(src.split(/[?#]/, 1)[0]),
+          );
+        }, html);
+        expect(
+          entrySrc?.startsWith(`${origin}/static/js/`),
+          `account script src: ${entrySrc}`,
+        ).toBe(true);
+
+        await page.waitForSelector('#account-help');
+        const href = await page.$eval(
+          '#account-help',
+          link => link.getAttribute('href') ?? '',
+        );
+        expect(href).toBe(`${origin}/static/account-help.txt`);
+        const resource = await fetch(href);
+        expect(resource.status).toBe(200);
+        expect(await resource.text()).toBe(content);
+      } finally {
+        await rm(file, { force: true });
+      }
+    });
+
+    test('preserves the legacy window asset prefix in dev', async () => {
+      await page.goto(`${origin}/account`);
+      await page.waitForSelector('h1');
+      expect(
+        await page.evaluate(() => Reflect.get(window, '__assetPrefix__')),
+      ).toBe(origin);
+    });
+  }
 
   test('renders loader data for each directly visited user ID', async () => {
     for (const id of ['123', '456']) {
