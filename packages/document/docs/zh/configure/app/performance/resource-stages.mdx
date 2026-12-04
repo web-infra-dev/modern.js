@@ -4,13 +4,13 @@ title: resourceStages
 
 # performance.resourceStages
 
-- **类型：** `ResourceStagesConfig`
-- **默认值：** `undefined`
+- **类型：** `boolean | ResourceStagesConfig`
+- **默认值：** `false`
 
 [按阶段加载](/guides/advanced-features/page-performance/resource-stages)的配置。按阶段加载让 `import()` 拆出的代码在页面的某个阶段（首屏、可交互后、空闲时等）提前下载。
 
-:::tip 不配置也能用
-只用内置阶段（`critical`、`visible`、`interactive`、`idle`、`viewport`、`interaction`）时，在代码里写 `stagedImport` 声明即可，不需要这个配置。
+:::tip 默认关闭
+设为 `true` 即开启，使用内置阶段（`critical`、`visible`、`interactive`、`idle`、`viewport`、`interaction`）；需要下面的配置项时传入对象。没有开启时，构建和产物都不包含按阶段加载的代码，`stagedImport` 声明等同于它包住的 `import()`。
 :::
 
 :::warning 实验性

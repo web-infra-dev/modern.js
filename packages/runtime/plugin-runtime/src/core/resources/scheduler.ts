@@ -1,4 +1,4 @@
-import { RESOURCE_STAGES } from '@modern-js/utils/universal/constants';
+import { RESOURCE_STAGES } from '@modern-js/utils/universal';
 import { type BundlerRuntime, getBundlerRuntime, getNonce } from './bundler';
 import { wrapChunkLoading } from './chunkLoading';
 import { isDiscardedPayload, loadExternalPayload } from './externalPayload';
@@ -444,8 +444,7 @@ export class ResourceStageScheduler {
     if (typeof setTimeout === 'undefined') {
       return;
     }
-    // The first stage counts from navigation start, also when the scheduler
-    // starts late with the first declaration.
+    // The first stage counts from navigation start.
     const start = index > 0 && previous ? this.arrived.get(previous)! : 0;
     const delay = Math.max(0, start + timeout - now());
     this.timers.push(setTimeout(() => this.mark(stage), delay));

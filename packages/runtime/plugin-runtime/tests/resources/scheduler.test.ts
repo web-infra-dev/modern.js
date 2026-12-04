@@ -19,15 +19,19 @@ const stages = stagedImport as unknown as Record<
   typeof stagedImport.idle
 >;
 
+// The build sets it when `performance.resourceStages` is configured.
+process.env.MODERN_RESOURCE_STAGES = 'true';
+
 /**
  * Start the scheduler like a page does: the HTML pushes its payloads to the
- * global, and the first declaration starts the scheduler. Everything else
- * goes through the public API and the global the framework runtime pushes to.
+ * global, then the runtime starts the scheduler (here by reading the report).
+ * Everything else goes through the public API and the global the framework
+ * runtime pushes to.
  */
 const start = (payloads: Payload[]) => {
   const w = window as unknown as Record<string, unknown>;
   w.__MODERN_RS__ = payloads;
-  stagedImport.visible(() => Promise.resolve());
+  getResourceStageReport();
   const global = w.__MODERN_RS__ as { push: (payload: Payload) => void };
   return {
     mark: (stage: string) => stages[stage].mark(),

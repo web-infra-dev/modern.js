@@ -22,7 +22,21 @@
 
 ## 快速开始
 
-### 1. 标明阶段
+### 1. 开启
+
+按阶段加载默认关闭。在配置中开启：
+
+```ts title="modern.config.ts"
+export default defineConfig({
+  performance: {
+    resourceStages: true,
+  },
+});
+```
+
+没有开启时，构建和产物都不包含按阶段加载的代码，`stagedImport` 声明等同于它包住的 `import()`：代码仍在用到时正常加载，只是不会提前下载。
+
+### 2. 标明阶段
 
 从 `@modern-js/runtime/resources` 引入 `stagedImport`，把原来的 `() => import()` 包起来：
 
@@ -36,13 +50,13 @@ const SpecDialog = lazy(stagedImport.interactive(() => import('./SpecDialog')));
 const ChatWindow = lazy(stagedImport.idle(() => import('./ChatWindow')));
 ```
 
-`stagedImport.<阶段>(fn)` 返回的函数和 `fn` 用法相同，可以交给 `React.lazy`、`loadable`，也可以直接调用。只用内置阶段时不需要任何配置。
+`stagedImport.<阶段>(fn)` 返回的函数和 `fn` 用法相同，可以交给 `React.lazy`、`loadable`，也可以直接调用。
 
-### 2. 构建
+### 3. 构建
 
 构建后 `dist/resource-stages.json` 列出每个阶段有哪些文件、多大。某个阶段超出预算时构建会告警，不会失败。
 
-### 3. 在浏览器里检查
+### 4. 在浏览器里检查
 
 打开页面，在控制台执行 `window.__MODERN_RS__.report()`，可以看到每个阶段什么时候到来、每个文件什么时候开始下载、什么时候被代码用到。调整方法见[检查和调整](#检查和调整)。
 

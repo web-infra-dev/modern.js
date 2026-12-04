@@ -15,18 +15,9 @@ import {
 } from '../constants';
 import { createReplaceHelemt, hasTitleTagBefore } from '../helmet';
 import { type BuildHtmlCb, type RenderString, buildHtml } from '../shared';
+import { renderMatchedRouteStages } from '../../resources/server';
 import { SSRErrors, SSRTimings, type Tracer } from '../tracer';
-import { renderRouteStages } from '../../resources/html';
-import type { ResourceStagesManifest } from '../../resources/manifest';
-import {
-  getLoadedScriptUrls,
-  getLoadedStyleUrls,
-  getMatchedRouteIds,
-  getSSRConfigByEntry,
-  getStylesheetUrls,
-  removeStylePreloads,
-  safeReplace,
-} from '../utils';
+import { getSSRConfigByEntry, safeReplace } from '../utils';
 import { LoadableCollector } from './loadable';
 import { SSRDataCollector } from './ssrData';
 import type { ChunkSet, Collector } from './types';
@@ -79,42 +70,6 @@ export const renderString: RenderString = async (
     }),
   ];
 
-  // Resource stages of the matched routes, after the loadable chunks so the
-  // scripts loadable outputs are not preloaded again. Returns the template
-  // edit that removes entry preloads of the stylesheets loadable output.
-  const appendResourceStages = (): BuildHtmlCb | undefined => {
-    const stagesManifest = routeManifest?.resourceStages as
-      ResourceStagesManifest | undefined;
-    // Without `performance.resourceStages` there is nothing to add.
-    if (!stagesManifest) {
-      return undefined;
-    }
-    const routeAssets = routeManifest?.routeAssets ?? {};
-    const appliedStyleUrls = getStylesheetUrls(chunkSet.cssChunk);
-    chunkSet.cssChunk += renderRouteStages(
-      stagesManifest,
-      getMatchedRouteIds(runtimeContext),
-      {
-        entryName,
-        mode: 'string',
-        template: htmlTemplate,
-        loadedUrls: new Set([
-          ...(routeAssets[entryName]?.assets ?? []),
-          ...(routeAssets[`async-${entryName}`]?.assets ?? []),
-          ...getLoadedScriptUrls(htmlTemplate),
-          ...getLoadedScriptUrls(chunkSet.jsChunk),
-          // Stylesheets of the template and of the chunks loadable rendered.
-          ...getLoadedStyleUrls(htmlTemplate),
-          ...getLoadedStyleUrls(chunkSet.cssChunk),
-        ]),
-        appliedStyleUrls,
-        nonce: config.nonce,
-        crossorigin: config.crossorigin,
-      },
-    );
-    return template => removeStylePreloads(template, appliedStyleUrls);
-  };
-
   const internalRuntimeContext = getGlobalInternalRuntimeContext();
   const hooks = internalRuntimeContext.hooks;
 
@@ -138,7 +93,29 @@ export const renderString: RenderString = async (
     collectors,
     runtimeContext.ssrContext?.htmlModifiers || [],
     tracer,
-    appendResourceStages,
+    process.env.MODERN_RESOURCE_STAGES
+      ? template => {
+          // After the loadable chunks, so the files they load are not
+          // preloaded again.
+          const stages = renderMatchedRouteStages(
+            'string',
+            template,
+            { css: chunkSet.cssChunk, js: chunkSet.jsChunk },
+            {
+              entryName,
+              runtimeContext,
+              routeManifest,
+              nonce: config.nonce,
+              crossorigin: config.crossorigin,
+            },
+          );
+          if (!stages) {
+            return template;
+          }
+          chunkSet.cssChunk += stages.html;
+          return stages.template;
+        }
+      : undefined,
   );
 
   return html;
@@ -151,7 +128,8 @@ async function generateHtml(
   collectors: Collector[],
   htmlModifiers: BuildHtmlCb[],
   { onError, onTiming }: Tracer,
-  afterCollect?: () => BuildHtmlCb | undefined,
+  /** Edits the template once the collectors filled `chunkSet`. */
+  afterCollect?: (template: string) => string,
 ): Promise<string> {
   let html = '';
   let helmetData;
@@ -178,7 +156,9 @@ async function generateHtml(
 
   // collectors do effect
   await Promise.all(collectors.map(component => component.effect()));
-  const editTemplate = afterCollect?.();
+  if (process.env.MODERN_RESOURCE_STAGES && afterCollect) {
+    htmlTemplate = afterCollect(htmlTemplate);
+  }
 
   const { ssrScripts, cssChunk, jsChunk } = chunkSet;
 
@@ -195,7 +175,6 @@ async function generateHtml(
     !hasTitleTagBefore(htmlTemplate, htmlTemplate.indexOf(HTML_PLACEHOLDER));
 
   const finalHtml = await buildHtml(htmlTemplate, [
-    ...(editTemplate ? [editTemplate] : []),
     ...(appHtmlMayHaveFirstTitle
       ? [
           createReplaceHtml(html),

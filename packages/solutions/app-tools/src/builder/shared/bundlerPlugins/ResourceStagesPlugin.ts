@@ -4,10 +4,10 @@ import path from 'path';
 import { gzipSync } from 'zlib';
 import { NESTED_ROUTE_SPEC_FILE, ROUTE_MANIFEST_FILE } from '@modern-js/utils';
 import {
+  RESOURCE_STAGES,
   type ResourcePreloadPlan,
   selectMatchedResourcePreloads,
 } from '@modern-js/utils/universal';
-import { RESOURCE_STAGES } from '@modern-js/utils/universal/constants';
 import type { Rspack } from '@rsbuild/core';
 import {
   ELEMENT_STAGES,
@@ -36,9 +36,6 @@ const PLUGIN_NAME = 'ModernjsResourceStagesPlugin';
 const PLACEHOLDER = '<!--modern-resource-stages-->';
 export const RESOURCE_STAGES_REPORT_FILE = 'resource-stages.json';
 
-/** The runtime module that implements `stagedImport`. */
-const RUNTIME_MODULE =
-  /[\\/]core[\\/]resources[\\/]stagedImport\.[cm]?[jt]sx?$/;
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 
 type Compiler = Rspack.Compiler;
@@ -48,8 +45,8 @@ type Module = Compilation['modules'] extends ReadonlySet<infer M> ? M : never;
 
 export interface ResourceStagesPluginOptions {
   HtmlBundlerPlugin: typeof Rspack.HtmlRspackPlugin;
-  /** `performance.resourceStages`; without it only declarations are handled. */
-  config?: ResourceStagesUserConfig;
+  /** `performance.resourceStages`; `true` is passed as `{}`. */
+  config: ResourceStagesUserConfig;
   appDirectory: string;
   /**
    * Generated code directory. A named chunk group is a route only when it is
@@ -254,19 +251,12 @@ export {};
     const { Compilation, sources, WebpackError } = compiler.rspack;
 
     compiler.hooks.thisCompilation.tap(PLUGIN_NAME, compilation => {
-      // Applications that neither configure `performance.resourceStages` nor
-      // import the runtime keep their HTML untouched.
-      let active: boolean | undefined;
-      const isActive = () => {
-        active ??= this.isActive(compilation);
-        return active;
-      };
       /** HTML file -> its entry chunks. */
       const htmlNames = new Map<string, string[]>();
       this.options.HtmlBundlerPlugin.getCompilationHooks(
         compilation,
       ).beforeEmit.tapAsync(PLUGIN_NAME, (data, callback) => {
-        if (isActive() && data.html.includes('</head>')) {
+        if (data.html.includes('</head>')) {
           htmlNames.set(data.outputName, getHtmlEntries(data.plugin.options));
           data.html = data.html.replace('</head>', `${PLACEHOLDER}</head>`);
         }
@@ -287,15 +277,11 @@ export {};
           };
           const htmlParts = new Map<string, string>();
           try {
-            const result = isActive()
-              ? this.run(compilation, report)
-              : undefined;
-            if (result) {
-              for (const [entry, html] of result.html) {
-                htmlParts.set(entry, html);
-              }
-              this.emitFiles(compilation, result, sources.RawSource);
+            const result = this.run(compilation, report);
+            for (const [entry, html] of result.html) {
+              htmlParts.set(entry, html);
             }
+            this.emitFiles(compilation, result, sources.RawSource);
           } finally {
             // Always remove the placeholder.
             for (const [htmlName, entries] of htmlNames) {
@@ -323,16 +309,6 @@ export {};
     });
   }
 
-  /** Configured, or some module imports `stagedImport`. */
-  private isActive(compilation: Compilation) {
-    return (
-      Boolean(this.options.config) ||
-      [...compilation.modules].some(module =>
-        RUNTIME_MODULE.test(getResourcePath(module) ?? ''),
-      )
-    );
-  }
-
   private run(compilation: Compilation, report: (message: string) => void) {
     const { publicPath } = compilation
       .getStats()
@@ -349,7 +325,7 @@ export {};
     }
     const routeManifest = this.readRouteManifest(compilation);
     const snapshot = this.collect(compilation, prefix, routeManifest, report);
-    const routes = this.options.config?.streamingRoutePreload;
+    const routes = this.options.config.streamingRoutePreload;
     const routeRule =
       routes === true || (typeof routes === 'object' && routes !== null);
     const plan = planResourceStages(snapshot, this.stages, {
@@ -792,7 +768,7 @@ export {};
     if (!/[\\/]node_modules[\\/]/.test(resource)) {
       return true;
     }
-    return (this.options.config?.include ?? []).some(pattern =>
+    return (this.options.config.include ?? []).some(pattern =>
       typeof pattern === 'string'
         ? resource.includes(pattern)
         : pattern.test(resource),
@@ -1106,20 +1082,6 @@ export {};
         if (Object.keys(routeLists).length) {
           payload.r = routeLists;
         }
-      }
-      // The runtime config is needed whenever the entry has any declaration:
-      // route level ones are added by the server per request and still use
-      // `c` (e.g. `crossorigin`).
-      if (
-        !payload.s &&
-        !payload.r &&
-        !payload.d &&
-        !payload.e &&
-        !preloads.length &&
-        !this.options.config &&
-        !routeTargets.some(item => item.entry === entryName)
-      ) {
-        continue;
       }
       let inline: Record<string, unknown> = payload;
       if (!fits(payload)) {

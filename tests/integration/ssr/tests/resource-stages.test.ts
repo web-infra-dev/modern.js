@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import puppeteer, { type Browser } from 'puppeteer';
@@ -382,11 +383,6 @@ describe.each([
     `tools: { rspack(config) { config.output = { ...config.output, crossOriginLoading: 'anonymous' }; } }, performance: { resourceStages: {} }`,
     { x: 'anonymous' },
   ],
-  [
-    'route declarations only, without config and split chunks',
-    `security: { sri: true }, tools: { rspack(config) { config.optimization = { ...config.optimization, splitChunks: false, runtimeChunk: false }; } }`,
-    { x: 'anonymous', z: 1 },
-  ],
 ] as const)('resource stages runtime config (%s)', (_, appConfig, expected) => {
   let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>>;
   let app: ChildProcess | undefined;
@@ -676,15 +672,18 @@ describe('resource stages (client rendered, declared in the route only)', () => 
     await fixture?.cleanup?.();
   });
 
-  // Without `performance.resourceStages` the scheduler starts with the first
-  // declaration, here in the lazy module of the route.
+  // The only declaration is in the lazy module of the route; the lists of the
+  // route are in the HTML and are used when the route is matched.
   test('preloads critical files of the route before its module arrives', async () => {
     fixture = await createIsolatedTestApp(fixtureDir);
     await rm(path.join(fixture.appDir, 'src/entry.server.tsx'));
     await writeFile(
       path.join(fixture.appDir, 'modern.config.ts'),
       `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
-export default applyBaseConfig({ server: { ssr: false } });`,
+export default applyBaseConfig({
+  server: { ssr: false },
+  performance: { resourceStages: true },
+});`,
     );
     const dir = path.join(fixture.appDir, 'src/routes/stages');
     await mkdir(dir, { recursive: true });
@@ -735,7 +734,7 @@ export default function Page() {
     await page.goto(`http://127.0.0.1:${port}/stages`);
     await page.waitForSelector('#critical');
     expect(events).toEqual(['critical requested', 'route module released']);
-    // The scheduler started with the route module and did not ask again.
+    // Executing the declaration later does not request the file again.
     expect(
       await page.evaluate(
         files =>
@@ -762,8 +761,23 @@ describe('resource stages (not used)', () => {
     await fixture?.cleanup?.();
   });
 
-  test('adds nothing to an application without declarations and config', async () => {
+  // Off unless `performance.resourceStages` is set: nothing of it is bundled,
+  // and a declaration is the `import()` it wraps.
+  test('adds nothing to an application without the config', async () => {
     fixture = await createIsolatedTestApp(fixtureDir);
+    const dir = path.join(fixture.appDir, 'src/routes/stages');
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      path.join(dir, 'page.tsx'),
+      `import { Suspense, lazy } from 'react';
+import { stagedImport } from '@modern-js/runtime/resources';
+const Critical = lazy(stagedImport.critical(() => import('./Critical')));
+export default function Page() {
+  return <Suspense fallback="loading"><Critical /></Suspense>;
+}
+`,
+    );
+    await writeFile(path.join(dir, 'Critical.tsx'), component('Critical'));
     const port = await getPort();
     const result = await modernBuild(fixture.appDir);
     expect(result.code, result.stderr || result.stdout).toBe(0);
@@ -774,11 +788,15 @@ describe('resource stages (not used)', () => {
     );
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
-      // The flag the scheduler leaves on the chunk loader it wraps.
+      // The global of the stage lists, used by the scheduler and by what the
+      // runtime tells it.
       expect(await readFile(path.join(jsDir, file), 'utf-8')).not.toContain(
-        '__rs',
+        '__MODERN_RS__',
       );
     }
+    expect(
+      existsSync(path.join(fixture.appDir, 'dist/resource-stages.json')),
+    ).toBe(false);
 
     app = await modernServe(fixture.appDir, port);
     browser = await puppeteer.launch(launchOptions as any);
@@ -793,6 +811,8 @@ describe('resource stages (not used)', () => {
     expect(await page.evaluate(() => '__MODERN_RS__' in (window as any))).toBe(
       false,
     );
+    await page.goto(`http://127.0.0.1:${port}/stages`);
+    await page.waitForSelector('#critical');
   });
 });
 
@@ -1083,6 +1103,7 @@ describe('resource stages (loadable with string SSR)', () => {
       `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 export default applyBaseConfig({
   server: { ssr: { mode: 'string' } },
+  performance: { resourceStages: true },
 });`,
     );
     await rm(path.join(appDir, 'src/entry.server.tsx'));

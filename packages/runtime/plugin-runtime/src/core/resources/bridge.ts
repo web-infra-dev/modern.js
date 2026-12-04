@@ -1,6 +1,4 @@
-import { RESOURCE_STAGES } from '@modern-js/utils/universal/constants';
-import { getNonce } from './bundler';
-import { appendLink, isRequested } from './link';
+import { RESOURCE_STAGES } from '@modern-js/utils/universal';
 import type { StagePayload } from './types';
 
 /**
@@ -17,30 +15,25 @@ export const getBundleId = (): string | undefined => {
 };
 
 /**
- * What the framework runtime tells the resource stage scheduler. It goes
- * through the global the HTML payloads use instead of importing the scheduler,
- * so applications that do not use resource stages do not bundle it. Nothing is
- * done when the page has no payload and no scheduler.
- *
- * The global is the array of the HTML payloads until the scheduler starts and
- * replaces it; both have `push`.
+ * What the framework runtime tells the resource stage scheduler: the callers
+ * push to the global the HTML payloads use instead of importing the
+ * scheduler. Only called when `performance.resourceStages` is configured, so
+ * the scheduler is running.
  */
-const getGlobal = () =>
-  typeof window === 'undefined'
-    ? undefined
-    : (
-        window as unknown as Record<
-          string,
-          StagePayload[] | { push: (payload: StagePayload) => void } | undefined
-        >
-      )[RESOURCE_STAGES];
-
-/** Whether the page has resource stage payloads or a running scheduler. */
-export const hasResourceStages = () => Boolean(getGlobal());
+const push = (payload: StagePayload) => {
+  if (typeof window !== 'undefined') {
+    (
+      window as unknown as Record<
+        string,
+        { push: (payload: StagePayload) => void } | undefined
+      >
+    )[RESOURCE_STAGES]?.push(payload);
+  }
+};
 
 /** The first commit or hydration is done; `interactive` unless it is manual. */
 export const markInteractiveStage = () => {
-  getGlobal()?.push({
+  push({
     a: [
       'interactive',
       typeof performance !== 'undefined' ? Math.round(performance.now()) : 0,
@@ -50,40 +43,9 @@ export const markInteractiveStage = () => {
 };
 
 /**
- * `critical` files of the matched routes on a client rendered page, when the
- * scheduler did not start yet. It starts with the first declaration, which
- * can be in the route's own lazy module: waiting for it would preload the
- * files when the page is about to load them anyway. The scheduler finds the
- * `<link>` tags when it starts and does not request the files again.
- */
-const preloadRouteCritical = (payloads: StagePayload[], routeIds: string[]) => {
-  const config = payloads.find(payload => payload.c)?.c;
-  const bundleId = getBundleId();
-  // The HTML lists were built for another application on the page.
-  if (config?.b && bundleId && config.b !== bundleId) {
-    return;
-  }
-  for (const payload of payloads) {
-    for (const routeId of routeIds) {
-      for (const files of Object.values(payload.r?.[routeId]?.p ?? {})) {
-        for (const file of files) {
-          if (!isRequested(file[0])) {
-            appendLink(file, 'preload', config ?? {}, getNonce());
-          }
-        }
-      }
-    }
-  }
-};
-
-/**
  * The matched routes after routing and after each client side navigation.
  * Client rendered entries pick the stage lists of these routes.
  */
 export const setResourceStageRoutes = (routeIds: string[]) => {
-  const global = getGlobal();
-  if (Array.isArray(global)) {
-    preloadRouteCritical(global, routeIds);
-  }
-  global?.push({ q: routeIds, b: getBundleId() });
+  push({ q: routeIds, b: getBundleId() });
 };

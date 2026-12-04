@@ -4,13 +4,13 @@ title: resourceStages
 
 # performance.resourceStages
 
-- **Type:** `ResourceStagesConfig`
-- **Default:** `undefined`
+- **Type:** `boolean | ResourceStagesConfig`
+- **Default:** `false`
 
 Configures [staged resource loading](/guides/advanced-features/page-performance/resource-stages), which downloads the code split out by `import()` early at a given stage of the page, such as the first screen, after the page becomes interactive, or when it is idle.
 
-:::tip Works without configuration
-With built-in stages only (`critical`, `visible`, `interactive`, `idle`, `viewport`, `interaction`), writing `stagedImport` declarations in code is enough; this option is not needed.
+:::tip Off by default
+`true` enables it with the built-in stages (`critical`, `visible`, `interactive`, `idle`, `viewport`, `interaction`); pass an object when you need the options below. When it is not enabled, neither the build nor the output contains any staged loading code, and a `stagedImport` declaration is the `import()` it wraps.
 :::
 
 :::warning Experimental

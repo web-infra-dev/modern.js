@@ -22,7 +22,21 @@ When the code calls `import()` and the file has not been downloaded, it starts d
 
 ## Quick start
 
-### 1. Mark the stage
+### 1. Enable
+
+Staged resource loading is off by default. Enable it in the configuration:
+
+```ts title="modern.config.ts"
+export default defineConfig({
+  performance: {
+    resourceStages: true,
+  },
+});
+```
+
+When it is not enabled, neither the build nor the output contains any staged loading code, and a `stagedImport` declaration is the `import()` it wraps: the code still loads when it is used, it is just not downloaded early.
+
+### 2. Mark the stage
 
 Import `stagedImport` from `@modern-js/runtime/resources` and wrap your existing `() => import()`:
 
@@ -36,13 +50,13 @@ const SpecDialog = lazy(stagedImport.interactive(() => import('./SpecDialog')));
 const ChatWindow = lazy(stagedImport.idle(() => import('./ChatWindow')));
 ```
 
-`stagedImport.<stage>(fn)` returns a function used exactly like `fn`: pass it to `React.lazy` or `loadable`, or call it directly. No configuration is needed for built-in stages.
+`stagedImport.<stage>(fn)` returns a function used exactly like `fn`: pass it to `React.lazy` or `loadable`, or call it directly.
 
-### 2. Build
+### 3. Build
 
 After a build, `dist/resource-stages.json` lists the files of each stage and their sizes. When a stage exceeds its budget the build prints a warning; it does not fail.
 
-### 3. Check in the browser
+### 4. Check in the browser
 
 Open the page and run `window.__MODERN_RS__.report()` in the console. It shows when each stage arrived, and when each file started downloading and was needed by the code. See [Check and adjust](#check-and-adjust).
 

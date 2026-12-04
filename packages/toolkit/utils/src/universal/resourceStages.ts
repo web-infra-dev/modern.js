@@ -1,3 +1,9 @@
+/**
+ * Property mounted on window that collects the resource stage lists written
+ * into the HTML, see `performance.resourceStages`
+ */
+export const RESOURCE_STAGES = `__MODERN_RS__`;
+
 export interface ResourcePreload {
   h: string;
   a: 'script' | 'style';

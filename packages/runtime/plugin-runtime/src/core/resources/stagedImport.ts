@@ -45,7 +45,24 @@ const ELEMENT_STAGES: ElementStage[] = ['viewport', 'interaction'];
 const isBrowser = () =>
   typeof window !== 'undefined' && typeof document !== 'undefined';
 
-const getScheduler = () => getResourceStageScheduler(getBundleId());
+/**
+ * Replaced at build time. Without `performance.resourceStages` there is no
+ * scheduler and it is not bundled: a declaration is the `import()` it wraps.
+ */
+const getScheduler = () =>
+  process.env.MODERN_RESOURCE_STAGES
+    ? getResourceStageScheduler(getBundleId())
+    : undefined;
+
+let warned = false;
+const warnNotEnabled = () => {
+  if (!warned && process.env.NODE_ENV === 'development') {
+    warned = true;
+    console.warn(
+      '[Modern.js] stagedImport is used without `performance.resourceStages`: the declarations are loaded like a plain import(). Set `performance: { resourceStages: true }` to load them by stage.',
+    );
+  }
+};
 
 /**
  * What the loadable SWC plugin makes of an annotated `() => import()`, so
@@ -140,9 +157,8 @@ const createTrigger = (stage: ElementStage, start: () => void) => {
 
 const createStage = (stage: string): StageDeclaration => {
   const declare = <T>(loader: Loader<T>, key?: string): StagedLoader<T> => {
-    if (isBrowser()) {
-      // The lists are in the HTML; a declaration means the page uses them.
-      getScheduler();
+    if (!process.env.MODERN_RESOURCE_STAGES) {
+      warnNotEnabled();
     }
     // Loadable descriptors stay objects: loadable only renders an object on
     // the server, a function is loaded on the client only.
@@ -151,17 +167,19 @@ const createStage = (stage: string): StageDeclaration => {
       ? () => (descriptor.importAsync ?? descriptor.requireAsync)()
       : loader;
     const staged = (descriptor ?? (() => loader())) as StagedLoader<T>;
-    staged.trigger = ELEMENT_STAGES.includes(stage as ElementStage)
-      ? createTrigger(stage as ElementStage, () => {
-          const scheduler = getScheduler();
-          // The chunk ids are of this bundle: the build mapped them to the
-          // key, or they are captured with the wrapped chunk loading. In
-          // another bundle neither applies.
-          if (isSchedulerRuntime()) {
-            scheduler?.prefetchElement(key, load, stage);
-          }
-        })
-      : () => undefined;
+    staged.trigger =
+      process.env.MODERN_RESOURCE_STAGES &&
+      ELEMENT_STAGES.includes(stage as ElementStage)
+        ? createTrigger(stage as ElementStage, () => {
+            const scheduler = getScheduler();
+            // The chunk ids are of this bundle: the build mapped them to the
+            // key, or they are captured with the wrapped chunk loading. In
+            // another bundle neither applies.
+            if (isSchedulerRuntime()) {
+              scheduler?.prefetchElement(key, load, stage);
+            }
+          })
+        : () => undefined;
     return staged;
   };
   return Object.assign(declare, {
