@@ -282,19 +282,6 @@ const supportLoaderForSSRAndCSR = async (
   expect(errors.length).toBe(0);
 };
 
-const supportLoaderForCSR = async (page: Page, appPort: number) => {
-  for (const id of ['123', '456']) {
-    await page.goto(`http://localhost:${appPort}/four/user/${id}`);
-    await page.waitForSelector('.item-page');
-    expect(await page.$eval('.item-page', el => el.textContent)).toBe(
-      `item page, param is ${id}`,
-    );
-    expect(await page.$eval('#root', el => el.textContent)).toContain(
-      'user layout',
-    );
-  }
-};
-
 const supportRedirectForSSR = async (
   page: Page,
   errors: string[],
@@ -348,21 +335,6 @@ const supportClientLoader = async (
   expect(errors.length).toBe(0);
 };
 
-const supportCatchAll = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/four/user/1234/1234`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('root layout')).toBeTruthy();
-  expect(text?.includes('catch all')).toBeTruthy();
-  expect(errors.length).toEqual(0);
-};
-
 const getStaticJSDir = (appDir: string) =>
   path.join(appDir, './dist/static/js');
 
@@ -375,10 +347,22 @@ const getEntryFile = async (staticJSDir: string) => {
 
 const testRouterPlugin = async (appDir: string) => {
   const htmlDir = getHtmlDir(appDir);
-  const threeHtmlPath = path.join(htmlDir, 'three', 'index.html');
-  const threeHtml = await fs.readFile(threeHtmlPath);
-  expect(threeHtml.includes('three.')).toBe(true);
-  expect(!threeHtml.includes('four.')).toBe(true);
+  const threeHtml = await fs.readFile(
+    path.join(htmlDir, 'three/index.html'),
+    'utf8',
+  );
+  const twoHtml = await fs.readFile(
+    path.join(htmlDir, 'two/index.html'),
+    'utf8',
+  );
+  const twoEntrySrc = twoHtml.match(
+    /<script\b[^>]*\ssrc="([^"]*\/two(?:\.\w+)?\.js)"/,
+  )?.[1];
+  expect(await fs.readdir(getStaticJSDir(appDir))).toContain(
+    twoEntrySrc?.split('/').pop(),
+  );
+  expect(threeHtml).toMatch(/<script\b[^>]*\ssrc="[^"]*\/three(?:\.\w+)?\.js"/);
+  expect(threeHtml).not.toContain(twoEntrySrc);
 };
 
 const hasHashCorrectly = async (appDir: string) => {
@@ -401,22 +385,6 @@ const hasHashCorrectly = async (appDir: string) => {
   expect(matched).toBeDefined();
   const hash = matched![1];
   expect(threeHtml.includes(hash)).toBe(true);
-};
-
-const supportActionInCSR = async (page: Page, appPort: number) => {
-  await page.goto(`http://localhost:${appPort}/four/user/profile`);
-  await page.waitForSelector('output');
-  const previous = await page.$eval('output', el => el.textContent);
-  const name =
-    previous === 'updated profile' ? 'another profile' : 'updated profile';
-
-  await page.locator('input[name="name"]').fill(name);
-  await page.click('button[type="submit"]');
-  await page.waitForFunction(
-    expected => document.querySelector('output')?.textContent === expected,
-    {},
-    name,
-  );
 };
 
 const supportActionInSSR = async (
@@ -465,24 +433,6 @@ const supportShouldRevalidateInSSR = async (
   expect(text?.includes('param is 111')).toBeTruthy();
   await page.click('.should-not-revalidate');
   await page.waitForSelector('.item-page', { timeout: 5000 });
-  const text1 = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text1?.includes('param is 111')).toBeTruthy();
-};
-
-const supportShouldRevalidateInCSR = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  expect(errors.length).toBe(0);
-  await page.goto(`http://localhost:${appPort}/four/user/111`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('param is 111')).toBeTruthy();
-  await page.click('.should-not-revalidate');
-  await new Promise(resolve => setTimeout(resolve, 400));
   const text1 = await page.evaluate(el => el?.textContent, rootElm);
   expect(text1?.includes('param is 111')).toBeTruthy();
 };
@@ -864,9 +814,6 @@ describe('dev with rspack', () => {
     test('dynamic path', async () =>
       supportDynamaicPaths(page, errors, appPort));
 
-    test('support catch all', async () =>
-      supportCatchAll(page, errors, appPort));
-
     test('no layout dir', async () =>
       supportNoLayoutDir(page, errors, appPort));
 
@@ -890,8 +837,6 @@ describe('dev with rspack', () => {
     test('support loader for ssr and csr', async () =>
       supportLoaderForSSRAndCSR(page, errors, appPort));
 
-    test('renders loader data for each directly visited CSR user ID', () =>
-      supportLoaderForCSR(page, appPort));
     test('support redirect for ssr', () =>
       supportRedirectForSSR(page, errors, appPort));
     test('support redirect for csr', () =>
@@ -927,8 +872,6 @@ describe('dev with rspack', () => {
         await checkActionRedirect(page, appPort, mode);
       },
     );
-    test('shows fresh loader data after a CSR profile action', () =>
-      supportActionInCSR(page, appPort));
     test('support action in SSR', async () => {
       await supportActionInSSR(page, errors, appPort);
     });
@@ -946,9 +889,6 @@ describe('dev with rspack', () => {
   describe('support shouldRevalidate', () => {
     test('support shouldRevalidate in ssr', async () => {
       await supportShouldRevalidateInSSR(page, errors, appPort);
-    });
-    test('support shouldRevalidate in csr', async () => {
-      await supportShouldRevalidateInCSR(page, errors, appPort);
     });
   });
 
@@ -1016,9 +956,6 @@ describe('build with rspack', () => {
     test('dynamic path', async () =>
       supportDynamaicPaths(page, errors, appPort));
 
-    test('support catch all', async () =>
-      supportCatchAll(page, errors, appPort));
-
     test('no layout dir', async () =>
       supportNoLayoutDir(page, errors, appPort));
 
@@ -1037,8 +974,6 @@ describe('build with rspack', () => {
     test('support loader for ssr and csr', async () =>
       supportLoaderForSSRAndCSR(page, errors, appPort));
 
-    test('renders loader data for each directly visited CSR user ID', () =>
-      supportLoaderForCSR(page, appPort));
     test('support redirect for ssr', () =>
       supportRedirectForSSR(page, errors, appPort));
     test('support redirect for csr', () =>
@@ -1076,8 +1011,6 @@ describe('build with rspack', () => {
         await checkActionRedirect(page, appPort, mode);
       },
     );
-    test('shows fresh loader data after a CSR profile action', () =>
-      supportActionInCSR(page, appPort));
     test('support action in SSR', async () => {
       await supportActionInSSR(page, errors, appPort);
     });
@@ -1095,9 +1028,6 @@ describe('build with rspack', () => {
   describe('support shouldRevalidate', () => {
     test('support shouldRevalidate in ssr', async () => {
       await supportShouldRevalidateInSSR(page, errors, appPort);
-    });
-    test('support shouldRevalidate in csr', async () => {
-      await supportShouldRevalidateInCSR(page, errors, appPort);
     });
   });
 
@@ -1157,35 +1087,11 @@ describe('routes inspect report', () => {
 
     const report = await fs.readJSON(reportPath);
 
-    expect(report).toHaveProperty('four');
-    expect(report).toHaveProperty('three');
-    expect(report.four).toHaveProperty('routes');
-    expect(report.three).toHaveProperty('routes');
-
-    const fourRoutes = report.four.routes;
-    expect(fourRoutes).toHaveLength(1);
-
-    const fourRoot = fourRoutes[0];
-    expect(fourRoot.path).toBe('/');
-    expect(fourRoot.component).toContain('@_modern_js_src/four/routes/layout');
-    expect(fourRoot.children).toBeDefined();
-
-    const fourChildren = fourRoot.children!;
-    expect(fourChildren.length).toBeGreaterThan(0);
-
-    const dynamicRoute = findRouteByPath(fourChildren, ':id');
-    expect(dynamicRoute).toBeDefined();
-    expect(dynamicRoute?.params).toEqual(['id']);
-    expect(dynamicRoute?.data).toContain(
-      '@_modern_js_src/four/routes/user/[id]/page.data',
-    );
-
-    const catchAllRoute = findRouteByPath(fourChildren, '*');
-    expect(catchAllRoute).toBeDefined();
-
-    const optionalRoute = findRouteByPath(fourChildren, 'act/:bid?');
-    expect(optionalRoute).toBeDefined();
-    expect(optionalRoute?.params).toEqual(['bid?']);
+    const twoRoutes = report.two.routes;
+    expect(twoRoutes).toHaveLength(1);
+    expect(findRouteByPath(twoRoutes[0].children, '*')).toMatchObject({
+      component: '@_modern_js_src/two/routes/CatchAll',
+    });
 
     const threeRoutes = report.three.routes;
     expect(threeRoutes).toHaveLength(1);
@@ -1202,6 +1108,16 @@ describe('routes inspect report', () => {
     );
 
     const threeChildren = threeRoot.children!;
+
+    const userRoute = findRouteByPath(threeChildren, 'user');
+    expect(findRouteByPath(userRoute.children, ':id')).toMatchObject({
+      params: ['id'],
+      data: '@_modern_js_src/three/routes/user/[id]/page.data',
+    });
+    expect(findRouteByPath(threeChildren, 'act/:bid?')).toMatchObject({
+      params: ['bid?'],
+      component: '@_modern_js_src/three/routes/act/[bid$]/page',
+    });
 
     const authShopRoute = findRouteByPath(threeChildren, 'item');
     expect(authShopRoute).toBeDefined();

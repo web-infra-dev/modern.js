@@ -1,6 +1,6 @@
 {
   "private": true,
-  "name": "custom-file-system-entry",
+  "name": "csr",
   "version": "2.66.11",
   "scripts": {
     "dev": "modern dev",

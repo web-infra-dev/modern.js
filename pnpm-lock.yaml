@@ -2939,7 +2939,7 @@ importers:
         specifier: ^20
         version: 20.19.27
 
-  tests/integration/custom-dist-path:
+  tests/integration/csr:
     dependencies:
       '@modern-js/runtime':
         specifier: workspace:*
@@ -2967,7 +2967,7 @@ importers:
         specifier: ^5
         version: 5.9.3
 
-  tests/integration/custom-file-system-entry:
+  tests/integration/custom-dist-path:
     dependencies:
       '@modern-js/runtime':
         specifier: workspace:*
