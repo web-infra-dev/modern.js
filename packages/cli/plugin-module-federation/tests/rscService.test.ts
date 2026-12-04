@@ -1024,6 +1024,10 @@ export default async function ProductList({ category = 'books' }: { category?: s
                 ],
                 isService: true,
               },
+              './SubpathImport': {
+                import: '#Product?rsc',
+                isService: true,
+              },
               './Tools': {
                 import: ['./src/init.ts', './src/Tools.ts'],
                 name: 'tools_chunk',
@@ -1083,6 +1087,14 @@ export default async function ProductList({ category = 'books' }: { category?: s
       expect(entryCode).toContain('import "core-js/stable";');
       expect(entryCode).toMatch(/import ".*\/src\/init\.ts\?target=rsc";/);
       expect(entryCode).toMatch(/ProductList\.tsx\?rsc"/);
+
+      const subpathClientSource = fs.readFileSync(
+        state.csrConfig.exposes['./SubpathImport'],
+        'utf8',
+      );
+      expect(subpathClientSource).toContain(
+        'import type * as TargetModule from "#Product";',
+      );
 
       // 3. Generated mf-rsc-client-*.ts MUST pass TypeScript checking without TS2749 on function default exports
       const clientWrapperPath = state.csrConfig.exposes['./ProductList'];

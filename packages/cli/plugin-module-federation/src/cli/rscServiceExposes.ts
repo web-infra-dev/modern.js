@@ -119,7 +119,9 @@ function splitResourceQueryAndHash(request: string): {
   suffix: string;
 } {
   const queryIndex = request.indexOf('?');
-  const hashIndex = request.indexOf('#');
+  // Leading `#` is a Node/TypeScript package.json `#imports` subpath specifier, not a fragment.
+  const hashSearchStart = request.startsWith('#') ? 1 : 0;
+  const hashIndex = request.indexOf('#', hashSearchStart);
   const splitIndex =
     queryIndex >= 0 && hashIndex >= 0
       ? Math.min(queryIndex, hashIndex)
