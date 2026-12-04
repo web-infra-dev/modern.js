@@ -66,7 +66,7 @@
     "test": "rstest --passWithNoTests"
   },
   "engines": {
-    "node": ">=20"
+    "node": "^22.18.0 || >=24.3.0"
   },
   "dependencies": {
     "@modern-js/plugin": "workspace:*",

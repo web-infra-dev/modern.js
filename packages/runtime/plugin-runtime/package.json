@@ -17,7 +17,7 @@
   ],
   "version": "3.15.0",
   "engines": {
-    "node": ">=20"
+    "node": "^22.18.0 || >=24.3.0"
   },
   "types": "./src/index.ts",
   "main": "./dist/cjs/index.js",

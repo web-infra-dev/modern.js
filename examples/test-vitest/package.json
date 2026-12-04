@@ -11,7 +11,7 @@
     "test": "vitest"
   },
   "engines": {
-    "node": ">=20.19.5"
+    "node": "^22.18.0 || >=24.3.0"
   },
   "eslintIgnore": [
     "node_modules/",

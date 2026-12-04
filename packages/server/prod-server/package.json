@@ -69,7 +69,7 @@
   },
   "sideEffects": [],
   "engines": {
-    "node": ">=20"
+    "node": "^22.18.0 || >=24.3.0"
   },
   "publishConfig": {
     "access": "public",
