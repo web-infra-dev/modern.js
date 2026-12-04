@@ -15,6 +15,7 @@ import {
 } from '../constants';
 import { createReplaceHelemt, hasTitleTagBefore } from '../helmet';
 import { type BuildHtmlCb, type RenderString, buildHtml } from '../shared';
+import { renderMatchedRouteStages } from '../../resources/server';
 import { SSRErrors, SSRTimings, type Tracer } from '../tracer';
 import { getSSRConfigByEntry, safeReplace } from '../utils';
 import { LoadableCollector } from './loadable';
@@ -92,6 +93,29 @@ export const renderString: RenderString = async (
     collectors,
     runtimeContext.ssrContext?.htmlModifiers || [],
     tracer,
+    process.env.MODERN_RESOURCE_STAGES
+      ? template => {
+          // After the loadable chunks, so the files they load are not
+          // preloaded again.
+          const stages = renderMatchedRouteStages(
+            'string',
+            template,
+            { css: chunkSet.cssChunk, js: chunkSet.jsChunk },
+            {
+              entryName,
+              runtimeContext,
+              routeManifest,
+              nonce: config.nonce,
+              crossorigin: config.crossorigin,
+            },
+          );
+          if (!stages) {
+            return template;
+          }
+          chunkSet.cssChunk += stages.html;
+          return stages.template;
+        }
+      : undefined,
   );
 
   return html;
@@ -104,6 +128,8 @@ async function generateHtml(
   collectors: Collector[],
   htmlModifiers: BuildHtmlCb[],
   { onError, onTiming }: Tracer,
+  /** Edits the template once the collectors filled `chunkSet`. */
+  afterCollect?: (template: string) => string,
 ): Promise<string> {
   let html = '';
   let helmetData;
@@ -130,6 +156,9 @@ async function generateHtml(
 
   // collectors do effect
   await Promise.all(collectors.map(component => component.effect()));
+  if (process.env.MODERN_RESOURCE_STAGES && afterCollect) {
+    htmlTemplate = afterCollect(htmlTemplate);
+  }
 
   const { ssrScripts, cssChunk, jsChunk } = chunkSet;
 
