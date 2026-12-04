@@ -282,18 +282,17 @@ const supportLoaderForSSRAndCSR = async (
   expect(errors.length).toBe(0);
 };
 
-const supportLoaderForCSR = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/four/user/123`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('user layout')).toBeTruthy();
-  expect(errors.length).toBe(0);
+const supportLoaderForCSR = async (page: Page, appPort: number) => {
+  for (const id of ['123', '456']) {
+    await page.goto(`http://localhost:${appPort}/four/user/${id}`);
+    await page.waitForSelector('.item-page');
+    expect(await page.$eval('.item-page', el => el.textContent)).toBe(
+      `item page, param is ${id}`,
+    );
+    expect(await page.$eval('#root', el => el.textContent)).toContain(
+      'user layout',
+    );
+  }
 };
 
 const supportRedirectForSSR = async (
@@ -404,20 +403,20 @@ const hasHashCorrectly = async (appDir: string) => {
   expect(threeHtml.includes(hash)).toBe(true);
 };
 
-const supportActionInCSR = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/four/user/profile`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  await page.click('.action-btn');
-  await page.waitForSelector('.data-wrapper');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('profile page')).toBeTruthy();
-  expect(text?.includes('modern_four_action')).toBeTruthy();
+const supportActionInCSR = async (page: Page, appPort: number) => {
+  await page.goto(`http://localhost:${appPort}/four/user/profile`);
+  await page.waitForSelector('output');
+  const previous = await page.$eval('output', el => el.textContent);
+  const name =
+    previous === 'updated profile' ? 'another profile' : 'updated profile';
+
+  await page.locator('input[name="name"]').fill(name);
+  await page.click('button[type="submit"]');
+  await page.waitForFunction(
+    expected => document.querySelector('output')?.textContent === expected,
+    {},
+    name,
+  );
 };
 
 const supportActionInSSR = async (
@@ -891,8 +890,8 @@ describe('dev with rspack', () => {
     test('support loader for ssr and csr', async () =>
       supportLoaderForSSRAndCSR(page, errors, appPort));
 
-    test('support loader for csr', () =>
-      supportLoaderForCSR(page, errors, appPort));
+    test('renders loader data for each directly visited CSR user ID', () =>
+      supportLoaderForCSR(page, appPort));
     test('support redirect for ssr', () =>
       supportRedirectForSSR(page, errors, appPort));
     test('support redirect for csr', () =>
@@ -928,9 +927,8 @@ describe('dev with rspack', () => {
         await checkActionRedirect(page, appPort, mode);
       },
     );
-    test('support action in CSR', async () => {
-      await supportActionInCSR(page, errors, appPort);
-    });
+    test('shows fresh loader data after a CSR profile action', () =>
+      supportActionInCSR(page, appPort));
     test('support action in SSR', async () => {
       await supportActionInSSR(page, errors, appPort);
     });
@@ -1039,8 +1037,8 @@ describe('build with rspack', () => {
     test('support loader for ssr and csr', async () =>
       supportLoaderForSSRAndCSR(page, errors, appPort));
 
-    test('support loader for csr', () =>
-      supportLoaderForCSR(page, errors, appPort));
+    test('renders loader data for each directly visited CSR user ID', () =>
+      supportLoaderForCSR(page, appPort));
     test('support redirect for ssr', () =>
       supportRedirectForSSR(page, errors, appPort));
     test('support redirect for csr', () =>
@@ -1078,9 +1076,8 @@ describe('build with rspack', () => {
         await checkActionRedirect(page, appPort, mode);
       },
     );
-    test('support action in CSR', async () => {
-      await supportActionInCSR(page, errors, appPort);
-    });
+    test('shows fresh loader data after a CSR profile action', () =>
+      supportActionInCSR(page, appPort));
     test('support action in SSR', async () => {
       await supportActionInSSR(page, errors, appPort);
     });
