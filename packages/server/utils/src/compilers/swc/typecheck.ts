@@ -1,4 +1,5 @@
 import { spawnSync } from 'child_process';
+import { createHash } from 'crypto';
 import path from 'path';
 import {
   fs,
@@ -284,9 +285,16 @@ export const writeTypeCheckConfig = (
     ...(references.length ? { references } : {}),
   };
 
+  // One config per output directory: two compiles of the same app that run
+  // at the same time, such as the client and server build processes, must
+  // not read each other's `outDir`.
+  const outputKey = createHash('md5')
+    .update(path.resolve(distDir))
+    .digest('hex')
+    .slice(0, 8);
   const configPath = path.join(
     appDirectory,
-    `node_modules/.cache/modern-js/tsconfig.server-${emit ? 'build' : 'check'}.json`,
+    `node_modules/.cache/modern-js/tsconfig.server-${emit ? 'build' : 'check'}-${outputKey}.json`,
   );
   fs.outputJSONSync(configPath, config, { spaces: 2 });
   return configPath;

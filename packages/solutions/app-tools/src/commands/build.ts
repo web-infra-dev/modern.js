@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { CLIPluginAPI } from '@modern-js/plugin';
 import { fs, type Alias, logger } from '@modern-js/utils';
 import type { ConfigChain } from '@rsbuild/core';
+import { startParallelBuild } from '../builder/parallel';
 import type { AppTools } from '../types';
 import { loadServerPlugins } from '../utils/loadPlugins';
 import { setupTsRuntime } from '../utils/register';
@@ -45,6 +46,30 @@ async function copyEnvFiles(
   }
 }
 
+/**
+ * Setup swc hooks and tsconfig paths for TypeScript runtime support.
+ * Compilation loads project code in the current process (the BFF loader
+ * imports the API modules), so every process that compiles needs it.
+ */
+export const setupBuildTsRuntime = async (api: CLIPluginAPI<AppTools>) => {
+  const resolvedConfig = api.getNormalizedConfig();
+  const appContext = api.getAppContext();
+
+  const combinedAlias = ([] as unknown[])
+    .concat(resolvedConfig?.resolve?.alias ?? [])
+    .concat(resolvedConfig?.source?.alias ?? []) as ConfigChain<Alias>;
+
+  await setupTsRuntime(
+    appContext.appDirectory,
+    appContext.distDirectory,
+    combinedAlias,
+    {
+      moduleType: appContext.moduleType,
+      tsconfigPath: resolvedConfig?.server?.tsconfigPath,
+    },
+  );
+};
+
 export const build = async (
   api: CLIPluginAPI<AppTools>,
   options?: BuildOptions,
@@ -58,23 +83,10 @@ export const build = async (
   const appContext = api.getAppContext();
   const hooks = api.getHooks();
 
-  const combinedAlias = ([] as unknown[])
-    .concat(resolvedConfig?.resolve?.alias ?? [])
-    .concat(resolvedConfig?.source?.alias ?? []) as ConfigChain<Alias>;
-
   // we need load server plugin to appContext for ssg & deploy commands.
   await loadServerPlugins(api, appContext.appDirectory, appContext.metaName);
 
-  // Setup swc hooks and tsconfig paths for TypeScript runtime support
-  await setupTsRuntime(
-    appContext.appDirectory,
-    appContext.distDirectory,
-    combinedAlias,
-    {
-      moduleType: appContext.moduleType,
-      tsconfigPath: resolvedConfig?.server?.tsconfigPath,
-    },
-  );
+  await setupBuildTsRuntime(api);
 
   const { apiOnly } = appContext;
 
@@ -109,6 +121,7 @@ export const build = async (
   await appContext.builder.onAfterBuild(async () => {
     return copyEnvFiles(appContext.appDirectory, appContext.distDirectory);
   });
+  startParallelBuild(resolvedConfig, appContext);
   await appContext.builder.build({
     watch: options?.watch,
   });

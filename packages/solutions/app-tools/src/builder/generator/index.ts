@@ -4,6 +4,7 @@ import {
   createBuilder,
 } from '@modern-js/builder';
 import { type EnvironmentConfig, mergeRsbuildConfig } from '@rsbuild/core';
+import { planParallelBuild } from '../parallel';
 import type { BuilderOptions } from '../shared';
 import {
   builderPluginAdapterBasic,
@@ -75,6 +76,27 @@ export async function generateBuilder(
     builderConfig.environments = modifiedEnvironments;
   }
 
+  // A production build with a server environment (SSR or SSG) can compile it in a worker
+  // process: the worker is created with `environmentNames`, and the process
+  // that delegates drops those environments from its own builder.
+  const allEnvironments = builderConfig.environments as Record<
+    string,
+    EnvironmentConfig
+  >;
+  const { environmentNames } = options;
+  const delegated = environmentNames
+    ? []
+    : planParallelBuild(normalizedConfig, Object.keys(allEnvironments));
+  if (environmentNames || delegated.length > 0) {
+    builderConfig.environments = Object.fromEntries(
+      Object.entries(allEnvironments).filter(([name]) =>
+        environmentNames
+          ? environmentNames.includes(name)
+          : !delegated.includes(name),
+      ),
+    );
+  }
+
   const builder = await createBuilder({
     cwd: appContext.appDirectory,
     rscClientRuntimePath: `@${appContext.metaName}/runtime/rsc/client`,
@@ -101,7 +123,12 @@ async function applyBuilderPlugins(
     builderPluginAdapterHooks(options),
   ]);
 
-  builder.addPlugins([builderPluginAdapterCopy(options)], {
-    environment: 'client',
-  });
+  if (
+    !options.environmentNames ||
+    options.environmentNames.includes('client')
+  ) {
+    builder.addPlugins([builderPluginAdapterCopy(options)], {
+      environment: 'client',
+    });
+  }
 }
