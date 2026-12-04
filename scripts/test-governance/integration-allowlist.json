@@ -30,7 +30,6 @@
   "rsc-ssr-app",
   "rsc-ssr-routes",
   "rstest",
-  "runtime-plugin",
   "select-entry",
   "server",
   "server-esm-tsx",

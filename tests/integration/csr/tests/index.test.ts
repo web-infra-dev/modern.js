@@ -94,17 +94,19 @@ describe.each(['dev', 'build + serve'])('CSR app: %s', mode => {
     });
   }
 
-  test('renders loader data for each directly visited user ID', async () => {
-    for (const id of ['123', '456']) {
-      await page.goto(`${origin}/user/${id}`);
-      await page.waitForSelector('.item-page');
-      expect(await page.$eval('.item-page', el => el.textContent)).toBe(
-        `Loaded user: ${id}`,
-      );
-      expect(await page.$eval('main', el => el.textContent)).toContain(
-        'user layout',
-      );
-    }
+  test.each([
+    ['/user/123', '123'],
+    ['/user/456', '456'],
+    ['/workspace/user/123', '123'],
+  ])('renders loader data on a direct visit to %s', async (pathname, id) => {
+    await page.goto(`${origin}${pathname}`);
+    await page.waitForSelector('.item-page');
+    expect(await page.$eval('.item-page', el => el.textContent)).toBe(
+      `Loaded user: ${id}`,
+    );
+    expect(await page.$eval('main', el => el.textContent)).toContain(
+      'user layout',
+    );
   });
 
   test('shows fresh loader data after submitting a profile name', async () => {
@@ -122,9 +124,10 @@ describe.each(['dev', 'build + serve'])('CSR app: %s', mode => {
     );
   });
 
-  test('renders the account page from the explicitly configured directory', async () => {
+  test('opens account settings with the saved theme selected on first mount', async () => {
     await page.goto(`${origin}/account`);
-    await page.waitForSelector('h1');
+    const select = await page.waitForSelector('select[name="theme"]');
+    expect(await select!.evaluate(el => el.value)).toBe('dark');
     expect(await page.$eval('h1', el => el.textContent)).toBe(
       'Account settings',
     );
