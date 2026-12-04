@@ -53,3 +53,9 @@
 - 环境搭建与开发流程：见[贡献指南](packages/document/docs/zh/community/contributing-guide.mdx)。
 - 提交 PR：遵循 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)，说明改动、关联 issue 和验证结果。涉及用户行为或 API 的改动同步更新文档。提交信息和 PR 标题遵循 Conventional Commits。
 - 依赖排查：使用 [dependency-audit](.agents/skills/dependency-audit/SKILL.md)。
+
+### 交付汇报
+
+交付时，假设我没看过你的工作过程，用平常说话的方式告诉我：我让你做的事，实际做成了什么？还有哪部分没做完？你怎么检查的，结果怎样？
+
+如果有关键的地方没查、没通过，或者结果取决于一个还没确认的前提，就说具体：是哪件事，它会影响什么判断？需要我决定什么，就直接问。能用一句话讲清楚，就不必分条。
