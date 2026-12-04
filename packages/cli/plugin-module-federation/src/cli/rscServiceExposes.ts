@@ -11,12 +11,15 @@ import type { Rspack } from '@rsbuild/core';
 import {
   parseSync,
   type ArrowFunctionExpression,
+  type AssignmentExpression,
   type Expression,
   type FunctionDeclaration,
   type FunctionExpression,
+  type MethodProperty,
   type Module,
   type ObjectExpression,
   type Pattern,
+  type PropertyName,
   type Statement,
 } from '@swc/core';
 import {
@@ -428,6 +431,22 @@ function extractStaticPropertyName(
   return undefined;
 }
 
+function extractPropertyKeyName(key: PropertyName): string | undefined {
+  if (key.type === 'Identifier' || key.type === 'StringLiteral') {
+    return key.value;
+  }
+  if (key.type === 'NumericLiteral') {
+    return String(key.value);
+  }
+  if (key.type === 'BigIntLiteral') {
+    return String(key.value);
+  }
+  if (key.type === 'Computed') {
+    return extractStaticPropertyName(key);
+  }
+  return undefined;
+}
+
 function collectPatternBindings(pattern: Pattern, out: Set<string>): void {
   if (pattern.type === 'Identifier') {
     out.add(pattern.value);
@@ -539,15 +558,26 @@ function parseModuleCached(
 type FunctionLikeNode =
   | FunctionDeclaration
   | FunctionExpression
-  | ArrowFunctionExpression;
+  | ArrowFunctionExpression
+  | MethodProperty;
+
+type ObjectPropertyLookup =
+  | { status: 'found'; value: StaticValue }
+  | { status: 'absent' }
+  | { status: 'maybe' };
+
+type ObjectMutationRecord = {
+  prop: string | null;
+  rhs?: Expression;
+};
 
 /**
  * Symbolically classify a module export (`provider`, `factory`, namespace, or
  * `unknown`) via AST analysis without executing user code. Handles re-exported
- * or locally wrapped Provider factories (`export { make } from './factory'`,
- * `export function make(opts) { return createBridgeRscServerComponent(opts); }`)
- * as well as all `@module-federation/bridge-react/*` and `@*\/runtime/mf*`
- * subpaths while keeping `import type`, comments, and string literals inert.
+ * or locally wrapped Provider factories, right-to-left object literal property
+ * and spread precedence, property mutations, and sequential CommonJS
+ * `module.exports` / `exports` alias semantics while keeping `import type`,
+ * comments, and string literals inert.
  */
 function classifyModuleExport(
   filePath: string,
@@ -578,11 +608,26 @@ function classifyModuleExport(
     const constants = new Map<string, Expression>();
     const destructuredConsts = new Map<
       string,
-      { objectExpr: Expression; propName: string }
+      { objectExpr: Expression; propName: string; fallbackExpr?: Expression }
     >();
-    const functions = new Map<string, FunctionLikeNode>();
+    const functions = new Map<string, FunctionDeclaration>();
     const exportedNames = new Set<string>();
+    const topLevelBoundNames = new Set<string>();
+    const objectMutations = new Map<string, ObjectMutationRecord[]>();
     const moduleDir = path.dirname(filePath);
+
+    const recordObjectMutation = (
+      targetMap: Map<string, ObjectMutationRecord[]>,
+      identName: string,
+      record: ObjectMutationRecord,
+    ) => {
+      const list = targetMap.get(identName);
+      if (list) {
+        list.push(record);
+      } else {
+        targetMap.set(identName, [record]);
+      }
+    };
 
     for (const item of parsedModule.body) {
       if (item.type === 'ImportDeclaration' && !item.typeOnly) {
@@ -590,6 +635,7 @@ function classifyModuleExport(
         for (const specifier of item.specifiers) {
           if (specifier.type === 'ImportSpecifier') {
             if (specifier.isTypeOnly) continue;
+            topLevelBoundNames.add(specifier.local.value);
             const importedName =
               specifier.imported?.value || specifier.local.value;
             if (isBridgeProviderFactoryExport(from, importedName)) {
@@ -601,6 +647,7 @@ function classifyModuleExport(
               });
             }
           } else if (specifier.type === 'ImportNamespaceSpecifier') {
+            topLevelBoundNames.add(specifier.local.value);
             if (isBridgeProviderPackage(from)) {
               directBindings.set(specifier.local.value, {
                 kind: 'bridge-namespace',
@@ -610,6 +657,7 @@ function classifyModuleExport(
               namespaceImports.set(specifier.local.value, from);
             }
           } else if (specifier.type === 'ImportDefaultSpecifier') {
+            topLevelBoundNames.add(specifier.local.value);
             if (isBridgeProviderPackage(from)) {
               directBindings.set(specifier.local.value, {
                 kind: 'bridge-namespace',
@@ -627,17 +675,31 @@ function classifyModuleExport(
       }
 
       if (item.type === 'FunctionDeclaration' && !item.declare) {
+        topLevelBoundNames.add(item.identifier.value);
         functions.set(item.identifier.value, item);
         continue;
       }
-      if (
-        item.type === 'ExportDeclaration' &&
-        item.declaration.type === 'FunctionDeclaration' &&
-        !item.declaration.declare
-      ) {
-        functions.set(item.declaration.identifier.value, item.declaration);
-        exportedNames.add(item.declaration.identifier.value);
+      if (item.type === 'ClassDeclaration' && !item.declare) {
+        topLevelBoundNames.add(item.identifier.value);
         continue;
+      }
+      if (item.type === 'ExportDeclaration') {
+        if (
+          item.declaration.type === 'FunctionDeclaration' &&
+          !item.declaration.declare
+        ) {
+          topLevelBoundNames.add(item.declaration.identifier.value);
+          functions.set(item.declaration.identifier.value, item.declaration);
+          exportedNames.add(item.declaration.identifier.value);
+          continue;
+        }
+        if (
+          item.declaration.type === 'ClassDeclaration' &&
+          !item.declaration.declare
+        ) {
+          topLevelBoundNames.add(item.declaration.identifier.value);
+          continue;
+        }
       }
 
       const varDecl =
@@ -648,9 +710,10 @@ function classifyModuleExport(
             ? item.declaration
             : undefined;
       const isExportedVar = item.type === 'ExportDeclaration';
-      if (varDecl && !varDecl.declare && varDecl.kind === 'const') {
+      if (varDecl && !varDecl.declare) {
         for (const declarator of varDecl.declarations) {
-          if (!declarator.init) continue;
+          collectPatternBindings(declarator.id, topLevelBoundNames);
+          if (varDecl.kind !== 'const' || !declarator.init) continue;
           if (declarator.id.type === 'Identifier') {
             constants.set(declarator.id.value, declarator.init);
             if (isExportedVar) {
@@ -662,27 +725,98 @@ function classifyModuleExport(
                 destructuredConsts.set(prop.key.value, {
                   objectExpr: declarator.init,
                   propName: prop.key.value,
+                  fallbackExpr: prop.value ?? undefined,
                 });
                 if (isExportedVar) {
                   exportedNames.add(prop.key.value);
                 }
-              } else if (
-                prop.type === 'KeyValuePatternProperty' &&
-                (prop.key.type === 'Identifier' ||
-                  prop.key.type === 'StringLiteral') &&
-                prop.value.type === 'Identifier'
-              ) {
-                destructuredConsts.set(prop.value.value, {
-                  objectExpr: declarator.init,
-                  propName: prop.key.value,
-                });
-                if (isExportedVar) {
-                  exportedNames.add(prop.value.value);
+              } else if (prop.type === 'KeyValuePatternProperty') {
+                const propKey = extractPropertyKeyName(prop.key);
+                if (!propKey) continue;
+                if (prop.value.type === 'Identifier') {
+                  destructuredConsts.set(prop.value.value, {
+                    objectExpr: declarator.init,
+                    propName: propKey,
+                  });
+                  if (isExportedVar) {
+                    exportedNames.add(prop.value.value);
+                  }
+                } else if (
+                  prop.value.type === 'AssignmentPattern' &&
+                  prop.value.left.type === 'Identifier'
+                ) {
+                  destructuredConsts.set(prop.value.left.value, {
+                    objectExpr: declarator.init,
+                    propName: propKey,
+                    fallbackExpr: prop.value.right,
+                  });
+                  if (isExportedVar) {
+                    exportedNames.add(prop.value.left.value);
+                  }
                 }
               }
             }
           }
         }
+      }
+    }
+
+    const scanExprForObjectMutations = (
+      expression: Expression,
+      targetMap: Map<string, ObjectMutationRecord[]>,
+    ): void => {
+      const unwrapped = unwrapExpression(expression);
+      if (unwrapped.type === 'AssignmentExpression') {
+        scanExprForObjectMutations(unwrapped.right, targetMap);
+        if (
+          unwrapped.left.type === 'MemberExpression' &&
+          unwrapped.left.object.type === 'Identifier'
+        ) {
+          const prop = extractStaticPropertyName(unwrapped.left.property);
+          recordObjectMutation(targetMap, unwrapped.left.object.value, {
+            prop: prop ?? null,
+            rhs: unwrapped.operator === '=' && prop ? unwrapped.right : undefined,
+          });
+        }
+      } else if (
+        unwrapped.type === 'UnaryExpression' &&
+        unwrapped.operator === 'delete' &&
+        unwrapped.argument.type === 'MemberExpression' &&
+        unwrapped.argument.object.type === 'Identifier'
+      ) {
+        const prop = extractStaticPropertyName(unwrapped.argument.property);
+        recordObjectMutation(targetMap, unwrapped.argument.object.value, {
+          prop: prop ?? null,
+        });
+      } else if (
+        unwrapped.type === 'CallExpression' &&
+        unwrapped.callee.type === 'MemberExpression' &&
+        unwrapped.callee.object.type === 'Identifier' &&
+        unwrapped.callee.object.value === 'Object'
+      ) {
+        const method = extractStaticPropertyName(unwrapped.callee.property);
+        if (
+          (method === 'assign' ||
+            method === 'defineProperty' ||
+            method === 'defineProperties') &&
+          unwrapped.arguments.length > 0 &&
+          !unwrapped.arguments[0].spread
+        ) {
+          const targetArg = unwrapExpression(unwrapped.arguments[0].expression);
+          if (targetArg.type === 'Identifier') {
+            recordObjectMutation(targetMap, targetArg.value, { prop: null });
+          }
+        }
+      } else if (unwrapped.type === 'SequenceExpression') {
+        for (const sub of unwrapped.expressions) {
+          scanExprForObjectMutations(sub, targetMap);
+        }
+      }
+    };
+
+    for (const item of parsedModule.body) {
+      if (item.type === 'ExpressionStatement') {
+        scanExprForObjectMutations(item.expression, objectMutations);
       }
     }
 
@@ -696,10 +830,76 @@ function classifyModuleExport(
 
     interface EvalScope {
       localConsts?: Map<string, Expression>;
+      localMutations?: Map<string, ObjectMutationRecord[]>;
       shadowed?: Set<string>;
       seenIds: Set<string>;
       fnDepth: number;
     }
+
+    const getMutationsForBinding = (
+      name: string,
+      scope: EvalScope,
+    ): ObjectMutationRecord[] | undefined => {
+      if (scope.localConsts?.has(name)) {
+        return scope.localMutations?.get(name);
+      }
+      return objectMutations.get(name);
+    };
+
+    const resolveUnmutatedObjectExpr = (
+      expression: Expression,
+      scope: EvalScope,
+      seen = new Set<string>(),
+    ): { objExpr: ObjectExpression; objScope: EvalScope } | undefined => {
+      const unwrapped = unwrapExpression(expression);
+      if (unwrapped.type === 'ObjectExpression') {
+        return { objExpr: unwrapped, objScope: scope };
+      }
+      if (unwrapped.type !== 'Identifier' || seen.has(unwrapped.value)) {
+        return undefined;
+      }
+      const name = unwrapped.value;
+      if (scope.localConsts?.has(name)) {
+        const muts = scope.localMutations?.get(name);
+        if (muts && muts.length > 0) return undefined;
+        const nextSeen = new Set(seen);
+        nextSeen.add(name);
+        return resolveUnmutatedObjectExpr(
+          scope.localConsts.get(name)!,
+          scope,
+          nextSeen,
+        );
+      }
+      if (scope.shadowed?.has(name)) {
+        return undefined;
+      }
+      if (constants.has(name)) {
+        const muts = objectMutations.get(name);
+        if (muts && muts.length > 0) return undefined;
+        const nextSeen = new Set(seen);
+        nextSeen.add(name);
+        return resolveUnmutatedObjectExpr(
+          constants.get(name)!,
+          { seenIds: scope.seenIds, fnDepth: scope.fnDepth },
+          nextSeen,
+        );
+      }
+      return undefined;
+    };
+
+    const wrapReturnAsFactory = (retVal: StaticValue): StaticValue => {
+      if (retVal.kind === 'provider') {
+        return { kind: 'factory', returns: retVal, depth: 1 };
+      }
+      if (retVal.kind === 'factory' && retVal.depth < 4) {
+        return {
+          kind: 'factory',
+          returns: retVal,
+          depth: retVal.depth + 1,
+        };
+      }
+      return UNKNOWN_VALUE;
+    };
 
     const classifyFunction = (
       fn: FunctionLikeNode,
@@ -708,13 +908,13 @@ function classifyModuleExport(
       if (fn.async || fn.generator || !fn.body || parentScope.fnDepth >= 4) {
         return UNKNOWN_VALUE;
       }
-      const shadowed = new Set<string>(parentScope.shadowed);
+      const baseShadowed = new Set<string>(parentScope.shadowed);
       if (fn.type === 'ArrowFunctionExpression') {
-        for (const pat of fn.params) collectPatternBindings(pat, shadowed);
+        for (const pat of fn.params) collectPatternBindings(pat, baseShadowed);
       } else {
         for (const param of fn.params) {
           if (param.type === 'Parameter') {
-            collectPatternBindings(param.pat, shadowed);
+            collectPatternBindings(param.pat, baseShadowed);
           }
         }
       }
@@ -722,42 +922,44 @@ function classifyModuleExport(
       if (!('stmts' in fn.body)) {
         const retVal = classifyExpr(fn.body, {
           localConsts: parentScope.localConsts,
-          shadowed,
+          localMutations: parentScope.localMutations,
+          shadowed: baseShadowed,
           seenIds: new Set(parentScope.seenIds),
           fnDepth: parentScope.fnDepth + 1,
         });
-        if (retVal.kind === 'provider') {
-          return { kind: 'factory', returns: retVal, depth: 1 };
-        }
-        if (retVal.kind === 'factory' && retVal.depth < 4) {
-          return {
-            kind: 'factory',
-            returns: retVal,
-            depth: retVal.depth + 1,
-          };
-        }
-        return UNKNOWN_VALUE;
+        return wrapReturnAsFactory(retVal);
       }
 
-      const localConsts = new Map<string, Expression>(parentScope.localConsts);
-      for (const stmt of fn.body.stmts) {
-        if (stmt.type === 'VariableDeclaration' && !stmt.declare) {
-          for (const decl of stmt.declarations) {
-            if (stmt.kind === 'const' && decl.id.type === 'Identifier' && decl.init) {
-              localConsts.set(decl.id.value, decl.init);
-              shadowed.delete(decl.id.value);
-            } else {
-              collectPatternBindings(decl.id, shadowed);
-            }
+      const returnValues: StaticValue[] = [];
+      let invalidReturn = false;
+
+      const evalBlock = (stmts: Statement[], outerScope: EvalScope): boolean => {
+        const localConsts = new Map<string, Expression>(outerScope.localConsts);
+        const localMutations = new Map<string, ObjectMutationRecord[]>();
+        if (outerScope.localMutations) {
+          for (const [k, v] of outerScope.localMutations) {
+            localMutations.set(k, [...v]);
           }
-        } else if (stmt.type === 'FunctionDeclaration') {
-          shadowed.add(stmt.identifier.value);
         }
-      }
+        const shadowed = new Set<string>(outerScope.shadowed);
+        for (const stmt of stmts) {
+          if (stmt.type === 'FunctionDeclaration') {
+            shadowed.add(stmt.identifier.value);
+            localConsts.delete(stmt.identifier.value);
+          } else if (stmt.type === 'ClassDeclaration') {
+            shadowed.add(stmt.identifier.value);
+            localConsts.delete(stmt.identifier.value);
+          }
+        }
 
-      const returnExprs: Expression[] = [];
-      let hasBareReturn = false;
-      const walkStatements = (stmts: Statement[]): void => {
+        const blockScope: EvalScope = {
+          localConsts,
+          localMutations,
+          shadowed,
+          seenIds: new Set(outerScope.seenIds),
+          fnDepth: outerScope.fnDepth,
+        };
+
         for (const stmt of stmts) {
           if (
             stmt.type === 'FunctionDeclaration' ||
@@ -765,63 +967,168 @@ function classifyModuleExport(
           ) {
             continue;
           }
+          if (stmt.type === 'VariableDeclaration' && !stmt.declare) {
+            for (const decl of stmt.declarations) {
+              if (
+                stmt.kind === 'const' &&
+                decl.id.type === 'Identifier' &&
+                decl.init
+              ) {
+                localConsts.set(decl.id.value, decl.init);
+                localMutations.delete(decl.id.value);
+                shadowed.delete(decl.id.value);
+              } else {
+                collectPatternBindings(decl.id, shadowed);
+                if (decl.id.type === 'Identifier') {
+                  localConsts.delete(decl.id.value);
+                }
+              }
+            }
+            continue;
+          }
+          if (stmt.type === 'ExpressionStatement') {
+            scanExprForObjectMutations(stmt.expression, localMutations);
+            continue;
+          }
           if (stmt.type === 'ReturnStatement') {
             if (!stmt.argument) {
-              hasBareReturn = true;
+              invalidReturn = true;
             } else {
-              returnExprs.push(stmt.argument);
+              const val = classifyExpr(stmt.argument, blockScope);
+              if (val.kind !== 'provider' && val.kind !== 'factory') {
+                invalidReturn = true;
+              } else {
+                returnValues.push(val);
+              }
             }
-          } else if (stmt.type === 'BlockStatement') {
-            walkStatements(stmt.stmts);
-          } else if (stmt.type === 'IfStatement') {
-            walkStatements([stmt.consequent]);
-            if (stmt.alternate) walkStatements([stmt.alternate]);
-          } else if (stmt.type === 'SwitchStatement') {
-            for (const c of stmt.cases) walkStatements(c.consequent);
-          } else if (stmt.type === 'TryStatement') {
-            walkStatements(stmt.block.stmts);
-            if (stmt.handler) walkStatements(stmt.handler.body.stmts);
-            if (stmt.finalizer) walkStatements(stmt.finalizer.stmts);
-          } else if (stmt.type === 'LabeledStatement') {
-            walkStatements([stmt.body]);
+            return true;
+          }
+          if (stmt.type === 'ThrowStatement') {
+            return true;
+          }
+          if (stmt.type === 'BlockStatement') {
+            if (evalBlock(stmt.stmts, blockScope)) return true;
+            continue;
+          }
+          if (stmt.type === 'IfStatement') {
+            const consReturns = evalBlock([stmt.consequent], blockScope);
+            const altReturns = stmt.alternate
+              ? evalBlock([stmt.alternate], blockScope)
+              : false;
+            if (consReturns && altReturns) return true;
+            continue;
+          }
+          if (stmt.type === 'LabeledStatement') {
+            if (evalBlock([stmt.body], blockScope)) return true;
+            continue;
+          }
+          // Conservative on loops/switches/try with potential fallthrough or shadowed returns:
+          if (
+            stmt.type === 'SwitchStatement' ||
+            stmt.type === 'TryStatement' ||
+            stmt.type === 'ForStatement' ||
+            stmt.type === 'ForInStatement' ||
+            stmt.type === 'ForOfStatement' ||
+            stmt.type === 'WhileStatement' ||
+            stmt.type === 'DoWhileStatement'
+          ) {
+            invalidReturn = true;
+            return false;
           }
         }
+        return false;
       };
-      walkStatements(fn.body.stmts);
-      if (hasBareReturn || returnExprs.length === 0) {
-        return UNKNOWN_VALUE;
-      }
 
-      const bodyScope: EvalScope = {
-        localConsts,
-        shadowed,
+      const definitelyReturns = evalBlock(fn.body.stmts, {
+        localConsts: parentScope.localConsts,
+        localMutations: parentScope.localMutations,
+        shadowed: baseShadowed,
         seenIds: new Set(parentScope.seenIds),
         fnDepth: parentScope.fnDepth + 1,
-      };
-      let unifiedReturn: StaticValue | undefined;
-      for (const retExpr of returnExprs) {
-        const val = classifyExpr(retExpr, bodyScope);
-        if (val.kind !== 'provider' && val.kind !== 'factory') {
+      });
+
+      if (!definitelyReturns || invalidReturn || returnValues.length === 0) {
+        return UNKNOWN_VALUE;
+      }
+      const first = returnValues[0];
+      for (let i = 1; i < returnValues.length; i++) {
+        if (!sameStaticValue(first, returnValues[i])) {
           return UNKNOWN_VALUE;
         }
-        if (!unifiedReturn) {
-          unifiedReturn = val;
-        } else if (!sameStaticValue(unifiedReturn, val)) {
-          return UNKNOWN_VALUE;
+      }
+      return wrapReturnAsFactory(first);
+    };
+
+    const lookupObjectProperty = (
+      objExpr: ObjectExpression,
+      propName: string,
+      scope: EvalScope,
+    ): ObjectPropertyLookup => {
+      // Iterate right-to-left because later properties and spreads overwrite earlier ones.
+      for (let i = objExpr.properties.length - 1; i >= 0; i--) {
+        const prop = objExpr.properties[i];
+        if (prop.type === 'Identifier') {
+          if (prop.value === propName) {
+            return {
+              status: 'found',
+              value: classifyIdentifier(prop.value, scope),
+            };
+          }
+          continue;
+        }
+        if (prop.type === 'KeyValueProperty') {
+          const key = extractPropertyKeyName(prop.key);
+          if (key === undefined) {
+            return { status: 'maybe' };
+          }
+          if (key === propName) {
+            return { status: 'found', value: classifyExpr(prop.value, scope) };
+          }
+          continue;
+        }
+        if (prop.type === 'MethodProperty') {
+          const key = extractPropertyKeyName(prop.key);
+          if (key === undefined) {
+            return { status: 'maybe' };
+          }
+          if (key === propName) {
+            return { status: 'found', value: classifyFunction(prop, scope) };
+          }
+          continue;
+        }
+        if (prop.type === 'SpreadElement') {
+          const staticSpread = resolveUnmutatedObjectExpr(
+            prop.arguments,
+            scope,
+          );
+          if (staticSpread) {
+            const sub = lookupObjectProperty(
+              staticSpread.objExpr,
+              propName,
+              staticSpread.objScope,
+            );
+            if (sub.status === 'absent') {
+              continue;
+            }
+            return sub;
+          }
+          const spreadVal = classifyExpr(prop.arguments, scope);
+          if (
+            spreadVal.kind === 'bridge-namespace' &&
+            isBridgeProviderFactoryExport(spreadVal.moduleSource, propName)
+          ) {
+            return { status: 'found', value: PROVIDER_FACTORY_VALUE };
+          }
+          return { status: 'maybe' };
+        }
+        // GetterProperty / SetterProperty / AssignmentProperty:
+        const otherKey =
+          'key' in prop ? extractPropertyKeyName(prop.key) : undefined;
+        if (otherKey === undefined || otherKey === propName) {
+          return { status: 'maybe' };
         }
       }
-      if (!unifiedReturn) return UNKNOWN_VALUE;
-      if (unifiedReturn.kind === 'provider') {
-        return { kind: 'factory', returns: unifiedReturn, depth: 1 };
-      }
-      if (unifiedReturn.kind === 'factory' && unifiedReturn.depth < 4) {
-        return {
-          kind: 'factory',
-          returns: unifiedReturn,
-          depth: unifiedReturn.depth + 1,
-        };
-      }
-      return UNKNOWN_VALUE;
+      return { status: 'absent' };
     };
 
     const classifyObjectProperty = (
@@ -829,20 +1136,27 @@ function classifyModuleExport(
       propName: string,
       scope: EvalScope,
     ): StaticValue => {
-      for (const prop of objExpr.properties) {
-        if (prop.type === 'Identifier' && prop.value === propName) {
-          return classifyIdentifier(prop.value, scope);
+      const result = lookupObjectProperty(objExpr, propName, scope);
+      return result.status === 'found' ? result.value : UNKNOWN_VALUE;
+    };
+
+    const applyRecordedMutations = (
+      initial: StaticValue,
+      mutations: ObjectMutationRecord[] | undefined,
+      propName: string,
+      scope: EvalScope,
+    ): StaticValue => {
+      if (!mutations || mutations.length === 0) return initial;
+      let current = initial;
+      for (const mut of mutations) {
+        if (mut.prop === null) {
+          return UNKNOWN_VALUE;
         }
-        if (
-          prop.type === 'KeyValueProperty' &&
-          (prop.key.type === 'Identifier' ||
-            prop.key.type === 'StringLiteral') &&
-          prop.key.value === propName
-        ) {
-          return classifyExpr(prop.value, scope);
+        if (mut.prop === propName) {
+          current = mut.rhs ? classifyExpr(mut.rhs, scope) : UNKNOWN_VALUE;
         }
       }
-      return UNKNOWN_VALUE;
+      return current;
     };
 
     const classifyMember = (
@@ -863,17 +1177,31 @@ function classifyModuleExport(
       if (unwrappedObj.type === 'ObjectExpression') {
         return classifyObjectProperty(unwrappedObj, propName, scope);
       }
-      if (
-        unwrappedObj.type === 'Identifier' &&
-        !scope.shadowed?.has(unwrappedObj.value)
-      ) {
-        const init =
-          scope.localConsts?.get(unwrappedObj.value) ??
-          constants.get(unwrappedObj.value);
-        if (init) {
-          const unwrappedInit = unwrapExpression(init);
+      if (unwrappedObj.type === 'Identifier') {
+        const identName = unwrappedObj.value;
+        if (scope.localConsts?.has(identName)) {
+          const unwrappedInit = unwrapExpression(
+            scope.localConsts.get(identName)!,
+          );
           if (unwrappedInit.type === 'ObjectExpression') {
-            return classifyObjectProperty(unwrappedInit, propName, scope);
+            return applyRecordedMutations(
+              classifyObjectProperty(unwrappedInit, propName, scope),
+              getMutationsForBinding(identName, scope),
+              propName,
+              scope,
+            );
+          }
+          return UNKNOWN_VALUE;
+        }
+        if (!scope.shadowed?.has(identName) && constants.has(identName)) {
+          const unwrappedInit = unwrapExpression(constants.get(identName)!);
+          if (unwrappedInit.type === 'ObjectExpression') {
+            return applyRecordedMutations(
+              classifyObjectProperty(unwrappedInit, propName, scope),
+              getMutationsForBinding(identName, scope),
+              propName,
+              scope,
+            );
           }
         }
       }
@@ -910,7 +1238,16 @@ function classifyModuleExport(
       }
       if (destructuredConsts.has(name)) {
         const entry = destructuredConsts.get(name)!;
-        return classifyMember(entry.objectExpr, entry.propName, nextScope);
+        const propVal = classifyMember(
+          entry.objectExpr,
+          entry.propName,
+          nextScope,
+        );
+        if (!entry.fallbackExpr) {
+          return propVal;
+        }
+        const fallbackVal = classifyExpr(entry.fallbackExpr, nextScope);
+        return sameStaticValue(propVal, fallbackVal) ? propVal : UNKNOWN_VALUE;
       }
       if (functions.has(name)) {
         return classifyFunction(functions.get(name)!, nextScope);
@@ -945,6 +1282,19 @@ function classifyModuleExport(
       ) {
         return classifyFunction(unwrapped, scope);
       }
+      if (unwrapped.type === 'SequenceExpression') {
+        if (unwrapped.expressions.length === 0) return UNKNOWN_VALUE;
+        return classifyExpr(
+          unwrapped.expressions[unwrapped.expressions.length - 1],
+          scope,
+        );
+      }
+      if (unwrapped.type === 'ConditionalExpression') {
+        const consVal = classifyExpr(unwrapped.consequent, scope);
+        if (consVal.kind === 'unknown') return UNKNOWN_VALUE;
+        const altVal = classifyExpr(unwrapped.alternate, scope);
+        return sameStaticValue(consVal, altVal) ? consVal : UNKNOWN_VALUE;
+      }
       if (unwrapped.type === 'MemberExpression') {
         const propName = extractStaticPropertyName(unwrapped.property);
         if (!propName) return UNKNOWN_VALUE;
@@ -978,86 +1328,29 @@ function classifyModuleExport(
 
     const rootScope: EvalScope = { seenIds: new Set(), fnDepth: 0 };
     let resolved: StaticValue = UNKNOWN_VALUE;
+    let hasEsmTargetExport = false;
 
     if (targetExportName === 'default') {
       for (const item of parsedModule.body) {
         if (item.type === 'ExportDefaultExpression') {
+          hasEsmTargetExport = true;
           resolved = classifyExpr(item.expression, rootScope);
-          if (resolved.kind !== 'unknown') break;
-        } else if (item.type === 'ExportDefaultDeclaration') {
+          break;
+        }
+        if (item.type === 'ExportDefaultDeclaration') {
+          hasEsmTargetExport = true;
           if (item.decl.type === 'FunctionExpression') {
             resolved = classifyFunction(item.decl, rootScope);
           }
           break;
-        } else if (
-          item.type === 'ExpressionStatement' &&
-          item.expression.type === 'AssignmentExpression' &&
-          item.expression.operator === '=' &&
-          item.expression.left.type === 'MemberExpression'
-        ) {
-          const prop = extractStaticPropertyName(item.expression.left.property);
-          const leftObj = item.expression.left.object;
-          const isDefaultCjs =
-            leftObj.type === 'Identifier' &&
-            ((leftObj.value === 'module' && prop === 'exports') ||
-              (leftObj.value === 'exports' && prop === 'default'));
-          if (isDefaultCjs) {
-            resolved = classifyExpr(item.expression.right, rootScope);
-            if (resolved.kind !== 'unknown') break;
-          }
         }
       }
-    } else {
-      if (exportedNames.has(targetExportName)) {
-        resolved = classifyIdentifier(targetExportName, rootScope);
-      }
-      if (resolved.kind === 'unknown') {
-        for (const item of parsedModule.body) {
-          if (
-            item.type !== 'ExpressionStatement' ||
-            item.expression.type !== 'AssignmentExpression' ||
-            item.expression.operator !== '=' ||
-            item.expression.left.type !== 'MemberExpression'
-          ) {
-            continue;
-          }
-          const prop = extractStaticPropertyName(item.expression.left.property);
-          const leftObj = item.expression.left.object;
-          const rightExpr = unwrapExpression(item.expression.right);
-          if (
-            leftObj.type === 'Identifier' &&
-            leftObj.value === 'exports' &&
-            prop === targetExportName
-          ) {
-            resolved = classifyExpr(rightExpr, rootScope);
-            if (resolved.kind !== 'unknown') break;
-          } else if (
-            leftObj.type === 'MemberExpression' &&
-            leftObj.object.type === 'Identifier' &&
-            leftObj.object.value === 'module' &&
-            extractStaticPropertyName(leftObj.property) === 'exports' &&
-            prop === targetExportName
-          ) {
-            resolved = classifyExpr(rightExpr, rootScope);
-            if (resolved.kind !== 'unknown') break;
-          } else if (
-            leftObj.type === 'Identifier' &&
-            leftObj.value === 'module' &&
-            prop === 'exports' &&
-            rightExpr.type === 'ObjectExpression'
-          ) {
-            resolved = classifyObjectProperty(
-              rightExpr,
-              targetExportName,
-              rootScope,
-            );
-            if (resolved.kind !== 'unknown') break;
-          }
-        }
-      }
+    } else if (exportedNames.has(targetExportName)) {
+      hasEsmTargetExport = true;
+      resolved = classifyIdentifier(targetExportName, rootScope);
     }
 
-    if (resolved.kind === 'unknown') {
+    if (!hasEsmTargetExport) {
       for (const item of parsedModule.body) {
         if (item.type === 'ExportNamedDeclaration' && !item.typeOnly) {
           for (const specifier of item.specifiers) {
@@ -1066,6 +1359,7 @@ function classifyModuleExport(
               specifier.name.value === targetExportName &&
               item.source
             ) {
+              hasEsmTargetExport = true;
               const src = item.source.value;
               if (isBridgeProviderPackage(src)) {
                 resolved = { kind: 'bridge-namespace', moduleSource: src };
@@ -1083,6 +1377,7 @@ function classifyModuleExport(
             const exportedName =
               specifier.exported?.value || specifier.orig.value;
             if (exportedName !== targetExportName) continue;
+            hasEsmTargetExport = true;
             const origName = specifier.orig.value;
             if (item.source) {
               const src = item.source.value;
@@ -1097,9 +1392,9 @@ function classifyModuleExport(
             } else {
               resolved = classifyIdentifier(origName, rootScope);
             }
-            if (resolved.kind !== 'unknown') break;
+            break;
           }
-          if (resolved.kind !== 'unknown') break;
+          if (hasEsmTargetExport) break;
         } else if (
           targetExportName !== 'default' &&
           item.type === 'ExportAllDeclaration' &&
@@ -1107,6 +1402,7 @@ function classifyModuleExport(
         ) {
           const src = item.source.value;
           if (isBridgeProviderFactoryExport(src, targetExportName)) {
+            hasEsmTargetExport = true;
             resolved = PROVIDER_FACTORY_VALUE;
             break;
           }
@@ -1119,9 +1415,216 @@ function classifyModuleExport(
                 targetExportName,
               );
               if (candidate.kind !== 'unknown') {
+                hasEsmTargetExport = true;
                 resolved = candidate;
                 break;
               }
+            }
+          }
+        }
+      }
+    }
+
+    if (!hasEsmTargetExport) {
+      // Sequential CommonJS evaluation tracking `module.exports` and `exports` aliasing.
+      const moduleShadowed = topLevelBoundNames.has('module');
+      const exportsShadowed = topLevelBoundNames.has('exports');
+      let exportsAliasesModuleExports = !moduleShadowed && !exportsShadowed;
+      let cjsWholeExpr: Expression | undefined;
+      const cjsProps = new Map<string, StaticValue>();
+      let cjsDynamicOverwrite = false;
+
+      const isModuleExportsNode = (node: Expression): boolean =>
+        !moduleShadowed &&
+        node.type === 'MemberExpression' &&
+        node.object.type === 'Identifier' &&
+        node.object.value === 'module' &&
+        extractStaticPropertyName(node.property) === 'exports';
+
+      const isActiveExportsTarget = (node: Expression): boolean =>
+        isModuleExportsNode(node) ||
+        (exportsAliasesModuleExports &&
+          node.type === 'Identifier' &&
+          node.value === 'exports');
+
+      const applyCjsAssignment = (
+        assign: AssignmentExpression,
+      ): { rhsExpr: Expression; aliasesModuleExports: boolean } => {
+        const unwrappedRight = unwrapExpression(assign.right);
+        const nested =
+          unwrappedRight.type === 'AssignmentExpression'
+            ? applyCjsAssignment(unwrappedRight)
+            : {
+                rhsExpr: unwrappedRight,
+                aliasesModuleExports: isModuleExportsNode(unwrappedRight),
+              };
+        const valueExpr = nested.rhsExpr;
+        const lhs = assign.left;
+
+        if (lhs.type === 'Identifier' && lhs.value === 'exports' && !exportsShadowed) {
+          exportsAliasesModuleExports =
+            assign.operator === '=' && nested.aliasesModuleExports;
+          return {
+            rhsExpr: valueExpr,
+            aliasesModuleExports: exportsAliasesModuleExports,
+          };
+        }
+
+        if (lhs.type === 'MemberExpression') {
+          const lhsObj = unwrapExpression(lhs.object);
+          const prop = extractStaticPropertyName(lhs.property);
+          if (
+            !moduleShadowed &&
+            lhsObj.type === 'Identifier' &&
+            lhsObj.value === 'module' &&
+            prop === 'exports'
+          ) {
+            cjsProps.clear();
+            cjsDynamicOverwrite = false;
+            cjsWholeExpr = assign.operator === '=' ? valueExpr : undefined;
+            const chainedWithExports =
+              !exportsShadowed &&
+              unwrappedRight.type === 'AssignmentExpression' &&
+              unwrappedRight.operator === '=' &&
+              unwrappedRight.left.type === 'Identifier' &&
+              unwrappedRight.left.value === 'exports';
+            exportsAliasesModuleExports = chainedWithExports;
+            return {
+              rhsExpr: valueExpr,
+              aliasesModuleExports: !moduleShadowed,
+            };
+          }
+
+          if (isActiveExportsTarget(lhsObj)) {
+            if (!prop) {
+              cjsProps.clear();
+              cjsDynamicOverwrite = true;
+            } else if (assign.operator === '=') {
+              cjsProps.set(prop, classifyExpr(valueExpr, rootScope));
+            } else {
+              cjsProps.set(prop, UNKNOWN_VALUE);
+            }
+          }
+        }
+
+        return { rhsExpr: valueExpr, aliasesModuleExports: false };
+      };
+
+      const applyCjsExpression = (expression: Expression): void => {
+        const expr = unwrapExpression(expression);
+        if (expr.type === 'AssignmentExpression') {
+          applyCjsAssignment(expr);
+          return;
+        }
+        if (expr.type === 'SequenceExpression') {
+          for (const sub of expr.expressions) applyCjsExpression(sub);
+          return;
+        }
+        if (
+          expr.type === 'UnaryExpression' &&
+          expr.operator === 'delete' &&
+          expr.argument.type === 'MemberExpression' &&
+          isActiveExportsTarget(unwrapExpression(expr.argument.object))
+        ) {
+          const prop = extractStaticPropertyName(expr.argument.property);
+          if (!prop) {
+            cjsProps.clear();
+            cjsDynamicOverwrite = true;
+          } else {
+            cjsProps.delete(prop);
+          }
+          return;
+        }
+        if (
+          expr.type === 'CallExpression' &&
+          expr.callee.type === 'MemberExpression' &&
+          expr.callee.object.type === 'Identifier' &&
+          expr.callee.object.value === 'Object'
+        ) {
+          const method = extractStaticPropertyName(expr.callee.property);
+          if (
+            method === 'defineProperty' &&
+            expr.arguments.length >= 3 &&
+            !expr.arguments[0].spread &&
+            !expr.arguments[1].spread &&
+            !expr.arguments[2].spread &&
+            isActiveExportsTarget(unwrapExpression(expr.arguments[0].expression))
+          ) {
+            const keyArg = unwrapExpression(expr.arguments[1].expression);
+            const key =
+              keyArg.type === 'StringLiteral'
+                ? keyArg.value
+                : keyArg.type === 'TemplateLiteral' &&
+                    keyArg.expressions.length === 0 &&
+                    keyArg.quasis.length === 1
+                  ? (keyArg.quasis[0].cooked ?? keyArg.quasis[0].raw)
+                  : undefined;
+            const descArg = unwrapExpression(expr.arguments[2].expression);
+            if (!key) {
+              cjsProps.clear();
+              cjsDynamicOverwrite = true;
+            } else if (descArg.type === 'ObjectExpression') {
+              const valLookup = lookupObjectProperty(descArg, 'value', rootScope);
+              const getLookup = lookupObjectProperty(descArg, 'get', rootScope);
+              if (valLookup.status === 'found') {
+                cjsProps.set(key, valLookup.value);
+              } else if (
+                getLookup.status === 'found' &&
+                getLookup.value.kind === 'factory'
+              ) {
+                cjsProps.set(key, getLookup.value.returns);
+              } else {
+                cjsProps.set(key, UNKNOWN_VALUE);
+              }
+            } else {
+              cjsProps.set(key, UNKNOWN_VALUE);
+            }
+          } else if (
+            (method === 'assign' || method === 'defineProperties') &&
+            expr.arguments.length >= 1 &&
+            !expr.arguments[0].spread &&
+            isActiveExportsTarget(unwrapExpression(expr.arguments[0].expression))
+          ) {
+            cjsProps.clear();
+            cjsDynamicOverwrite = true;
+          }
+        }
+      };
+
+      for (const item of parsedModule.body) {
+        if (item.type === 'ExpressionStatement') {
+          applyCjsExpression(item.expression);
+        }
+      }
+
+      if (!cjsDynamicOverwrite) {
+        if (cjsProps.has(targetExportName)) {
+          resolved = cjsProps.get(targetExportName)!;
+        } else if (cjsWholeExpr) {
+          const unwrappedWhole = unwrapExpression(cjsWholeExpr);
+          if (unwrappedWhole.type === 'ObjectExpression') {
+            resolved = classifyObjectProperty(
+              unwrappedWhole,
+              targetExportName,
+              rootScope,
+            );
+          } else {
+            const wholeVal = classifyExpr(unwrappedWhole, rootScope);
+            if (targetExportName === 'default') {
+              resolved = wholeVal;
+            } else if (wholeVal.kind === 'bridge-namespace') {
+              resolved = isBridgeProviderFactoryExport(
+                wholeVal.moduleSource,
+                targetExportName,
+              )
+                ? PROVIDER_FACTORY_VALUE
+                : UNKNOWN_VALUE;
+            } else if (wholeVal.kind === 'local-namespace') {
+              resolved = classifyModuleExport(
+                wholeVal.filePath,
+                ctx,
+                targetExportName,
+              );
             }
           }
         }

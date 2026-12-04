@@ -1287,6 +1287,68 @@ export default withBoundary(function LocalHocComp() {
         'utf8',
       );
 
+      // 9. Object spread / property mutation overwriting factory -> MUST wrap as ordinary component
+      fs.writeFileSync(
+        path.join(srcDir, 'SpreadOverriddenComp.tsx'),
+        `import { createBridgeRscServerComponent as make } from '@module-federation/bridge-react/rsc-server';
+function Product() {
+  return <div>product</div>;
+}
+const custom = { make: () => Product };
+const api = { make, ...custom };
+export default api.make();\n`,
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(srcDir, 'MutatedApiComp.tsx'),
+        `import { createBridgeRscServerComponent as make } from '@module-federation/bridge-react/rsc-server';
+function Product() {
+  return <div>product</div>;
+}
+const api: any = { make };
+api.make = () => Product;
+export default api.make();\n`,
+        'utf8',
+      );
+
+      // 10. Factory placed AFTER spread (or unrelated static spread) -> MUST keep manual provider
+      fs.writeFileSync(
+        path.join(srcDir, 'SpreadPreservedProvider.ts'),
+        `import { createBridgeRscServerComponent as make } from '@module-federation/bridge-react/rsc-server';
+const custom = { make: () => null };
+const extra = { version: 1 };
+const api = { ...custom, make, ...extra };
+export default api.make({
+  isService: true,
+  renderRscStream: () => new ReadableStream(),
+  decodeRscStream: () => Promise.resolve(null),
+  renderHtmlStream: async () => ({ stream: new ReadableStream() }),
+});\n`,
+        'utf8',
+      );
+
+      // 11. CommonJS `module.exports.default = make(options)` (and overwritten CJS default)
+      fs.writeFileSync(
+        path.join(srcDir, 'CjsModuleExportsDefault.cjs'),
+        `const { createBridgeRscServerComponent: make } = require('@module-federation/bridge-react/rsc-server');
+Object.defineProperty(exports, '__esModule', { value: true });
+module.exports.default = make({
+  isService: true,
+  renderRscStream: () => new ReadableStream(),
+  decodeRscStream: () => Promise.resolve(null),
+  renderHtmlStream: async () => ({ stream: new ReadableStream() }),
+});\n`,
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(srcDir, 'CjsOverwrittenDefault.cjs'),
+        `const { createBridgeRscServerComponent: make } = require('@module-federation/bridge-react/rsc-server');
+Object.defineProperty(exports, '__esModule', { value: true });
+module.exports.default = make({});
+module.exports.default = function Product() { return null; };\n`,
+        'utf8',
+      );
+
       const state: any = {
         originPluginOptions: {
           config: {
@@ -1306,6 +1368,18 @@ export default withBoundary(function LocalHocComp() {
               },
               './LocalHoc': {
                 import: './src/LocalHocComp.tsx',
+                isService: true,
+              },
+              './SpreadOverridden': {
+                import: './src/SpreadOverriddenComp.tsx',
+                isService: true,
+              },
+              './MutatedApi': {
+                import: './src/MutatedApiComp.tsx',
+                isService: true,
+              },
+              './CjsOverwritten': {
+                import: './src/CjsOverwrittenDefault.cjs',
                 isService: true,
               },
               './Manual': {
@@ -1340,6 +1414,14 @@ export default withBoundary(function LocalHocComp() {
                 import: './src/RuntimeMfServerProvider.ts',
                 isService: true,
               },
+              './SpreadPreservedManual': {
+                import: './src/SpreadPreservedProvider.ts',
+                isService: true,
+              },
+              './CjsModuleExportsDefaultManual': {
+                import: './src/CjsModuleExportsDefault.cjs',
+                isService: true,
+              },
             },
           },
           serviceProvider: { origin: 'https://ast.example.com' },
@@ -1369,6 +1451,9 @@ export default withBoundary(function LocalHocComp() {
         './StringLiteral',
         './ProtocolConst',
         './LocalHoc',
+        './SpreadOverridden',
+        './MutatedApi',
+        './CjsOverwritten',
       ]) {
         expect(path.basename(state.csrConfig.exposes[key])).toMatch(
           /^mf-rsc-client-/,
@@ -1405,6 +1490,14 @@ export default withBoundary(function LocalHocComp() {
       });
       expect(state.csrConfig.exposes['./RuntimeMfServerManual']).toEqual({
         import: './src/RuntimeMfServerProvider.ts',
+      });
+      expect(state.csrConfig.exposes['./SpreadPreservedManual']).toEqual({
+        import: './src/SpreadPreservedProvider.ts',
+      });
+      expect(
+        state.csrConfig.exposes['./CjsModuleExportsDefaultManual'],
+      ).toEqual({
+        import: './src/CjsModuleExportsDefault.cjs',
       });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
