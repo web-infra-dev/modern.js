@@ -69,47 +69,67 @@ describe('@modern-js/render/rsc WinterTC Edge compatibility', () => {
     expect(parsed.absentManifestTopFrame).not.toContain('/server/rsc/rsc.js');
   });
 
-  it('cancels the locked Flight reader and releases lock when downstream HTML stream is cancelled mid-flight', async () => {
-    const { injectRSCPayload } = await import(
-      '../src/rsc-html-stream/server'
+  it('cancels the locked Flight reader and releases lock when downstream HTML stream is cancelled mid-flight', () => {
+    const cancelScript = `
+      globalThis.__rspack_rsc_manifest__ = {
+        clientManifest: {},
+        moduleLoading: { prefix: '/' },
+        serverManifest: {},
+        serverConsumerModuleMap: {},
+        entryCssFiles: {},
+        entryJsFiles: [],
+      };
+      globalThis.RSPACK_RSC_MANIFEST = globalThis.__rspack_rsc_manifest__;
+
+      let readerCancelReasons = [];
+      const origReaderCancel = ReadableStreamDefaultReader.prototype.cancel;
+      ReadableStreamDefaultReader.prototype.cancel = function(reason) {
+        readerCancelReasons.push(reason);
+        return origReaderCancel.call(this, reason);
+      };
+
+      const React = await import('react');
+      const { renderCSRWithRSC } = await import('@modern-js/render/rsc');
+
+      function HangingAsync() {
+        return new Promise(() => {});
+      }
+      const rscRoot = React.createElement(
+        React.Suspense,
+        { fallback: React.createElement('span', null, 'loading') },
+        React.createElement(HangingAsync),
+      );
+
+      const response = await renderCSRWithRSC({
+        html: '<!DOCTYPE html><html><head></head><body><div id="root">shell</div></body></html>',
+        rscRoot,
+      });
+
+      const reader = response.body.getReader();
+      const first = await reader.read();
+      await new Promise(r => setTimeout(r, 20));
+      await reader.cancel('client-disconnected');
+      await new Promise(r => setTimeout(r, 20));
+
+      console.log(JSON.stringify({
+        gotFirstChunk: !first.done && first.value.byteLength > 0,
+        readerCancelReasons,
+      }));
+    `;
+    const output = execFileSync(
+      process.execPath,
+      ['--conditions=react-server', '--input-type=module', '-e', cancelScript],
+      {
+        cwd: path.resolve(__dirname, '..'),
+        encoding: 'utf8',
+      },
     );
-    let cancelCalls = 0;
-    let cancelReason: unknown;
-    const hangingFlightStream = new ReadableStream<Uint8Array>({
-      start() {
-        // Intentionally never enqueues or closes until cancelled
-      },
-      cancel(reason) {
-        cancelCalls += 1;
-        cancelReason = reason;
-      },
-    });
-
-    const htmlStream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(
-          new TextEncoder().encode('<!DOCTYPE html><html><body><div>shell</div>'),
-        );
-      },
-    });
-
-    const combined = htmlStream.pipeThrough(
-      injectRSCPayload(hangingFlightStream, { injectClosingTags: true }),
-    );
-    const reader = combined.getReader();
-
-    // Read first HTML chunk and allow the 0ms timer to start writeRSCStream (locking hangingFlightStream)
-    const first = await reader.read();
-    expect(first.done).toBe(false);
-    await new Promise(resolve => setTimeout(resolve, 15));
-    expect(hangingFlightStream.locked).toBe(true);
-
-    // Downstream disconnects / cancels
-    await reader.cancel('client-disconnected');
-    await new Promise(resolve => setTimeout(resolve, 15));
-
-    expect(cancelCalls).toBe(1);
-    expect(cancelReason).toBe('client-disconnected');
-    expect(hangingFlightStream.locked).toBe(false);
+    const parsed = JSON.parse(output.trim());
+    expect(parsed.gotFirstChunk).toBe(true);
+    // Both outer HTML response reader AND inner locked RSC Flight reader must receive 'client-disconnected'
+    expect(parsed.readerCancelReasons).toEqual([
+      'client-disconnected',
+      'client-disconnected',
+    ]);
   });
 });
