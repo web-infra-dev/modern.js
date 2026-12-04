@@ -96,6 +96,23 @@ export function injectRSCPayload(
       .then(() => resolveFlightDataPromise());
   }
 
+  const cancelAll = (reason?: unknown) => {
+    closed = true;
+    if (timeout) {
+      clearTimeout(timeout);
+      timeout = null;
+    }
+    buffered.length = 0;
+    if (activeRSCReader) {
+      const reader = activeRSCReader;
+      activeRSCReader = null;
+      reader.cancel(reason).catch(() => {});
+    } else {
+      rscStream.cancel(reason).catch(() => {});
+    }
+    resolveFlightDataPromise();
+  };
+
   const transformer: Transformer<Uint8Array, Uint8Array> & {
     cancel?: (reason?: unknown) => void;
   } = {
@@ -129,24 +146,40 @@ export function injectRSCPayload(
       closed = true;
     },
     cancel(reason?: unknown) {
-      closed = true;
-      if (timeout) {
-        clearTimeout(timeout);
-        timeout = null;
-      }
-      buffered.length = 0;
-      if (activeRSCReader) {
-        const reader = activeRSCReader;
-        activeRSCReader = null;
-        reader.cancel(reason).catch(() => {});
-      } else {
-        rscStream.cancel(reason).catch(() => {});
-      }
-      resolveFlightDataPromise();
+      cancelAll(reason);
     },
   };
 
-  return new TransformStream(transformer);
+  const inner = new TransformStream<Uint8Array, Uint8Array>(transformer);
+  let innerReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  const readable = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      innerReader ??= inner.readable.getReader();
+      const { done, value } = await innerReader.read();
+      if (done) {
+        innerReader.releaseLock();
+        innerReader = null;
+        controller.close();
+      } else {
+        controller.enqueue(value);
+      }
+    },
+    async cancel(reason) {
+      // Unblock `flush()` awaiting `flightDataPromise` BEFORE cancelling `innerReader`,
+      // because WHATWG TransformStream waits for in-flight `flush()` before running `transformer.cancel`.
+      cancelAll(reason);
+      if (innerReader) {
+        const reader = innerReader;
+        innerReader = null;
+        await reader.cancel(reason).catch(() => {});
+        reader.releaseLock();
+      } else {
+        await inner.readable.cancel(reason).catch(() => {});
+      }
+    },
+  });
+
+  return { writable: inner.writable, readable };
 }
 
 async function writeRSCStream(
