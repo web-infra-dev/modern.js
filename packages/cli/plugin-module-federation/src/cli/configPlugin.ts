@@ -13,6 +13,13 @@ import {
   writeEdgeServiceProviderEntry,
 } from './edgeServiceEntry';
 import {
+  RscContainerRuntimePlugin,
+  RscServerRuntimeInitPlugin,
+  prepareRscServiceExposes,
+  sanitizeRscSharedConfig,
+} from './rscServiceExposes';
+import { applyAutoShared, resolveSharedRequiredVersions } from './sharedConfig';
+import {
   moduleFederationPlugin,
   encodeName,
   getManifestFileName,
@@ -225,6 +232,12 @@ export const patchMFConfig = (
     return mfConfig;
   }
 
+  if (mfConfig.experiments?.externalRuntime) {
+    mfConfig.experiments = {
+      ...mfConfig.experiments,
+      externalRuntime: false,
+    };
+  }
   mfConfig.dts = false;
   mfConfig.dev = false;
 
@@ -277,6 +290,20 @@ export const patchWorkerMFConfig = (
     mfConfig.shared = eagerShared;
   }
   mfConfig.manifest = false;
+  if (
+    mfConfig.experiments?.externalRuntime ||
+    mfConfig.experiments?.provideExternalRuntime
+  ) {
+    mfConfig.experiments = {
+      ...mfConfig.experiments,
+      ...(mfConfig.experiments.externalRuntime
+        ? { externalRuntime: false }
+        : {}),
+      ...(mfConfig.experiments.provideExternalRuntime
+        ? { provideExternalRuntime: false }
+        : {}),
+    };
+  }
   mfConfig.dts = false;
   mfConfig.dev = false;
 
@@ -457,9 +484,46 @@ export const moduleFederationConfigPlugin = (
   setup: async api => {
     const modernjsConfig = api.getConfig();
     const isEdgeWorkerOnly = isEdgeWorkerOnlyConfig(modernjsConfig);
+    const isRscEnabled = Boolean(modernjsConfig?.server?.rsc);
     const mfConfig = await getMFConfig(userConfig.originPluginOptions);
-    if (mfConfig.exposes && Object.keys(mfConfig.exposes).length) {
-      const { appDirectory, metaName } = api.getAppContext();
+    const { appDirectory, internalDirectory, metaName } = api.getAppContext();
+    const rawAssetPrefix = modernjsConfig.output?.assetPrefix;
+    const configuredServiceOrigin =
+      userConfig.originPluginOptions.serviceProvider?.origin;
+    let buildRscAssetPrefix: string | undefined;
+    if (
+      typeof rawAssetPrefix === 'string' &&
+      /^[a-z][a-z\d+.-]*:/i.test(rawAssetPrefix)
+    ) {
+      buildRscAssetPrefix = rawAssetPrefix;
+    } else if (configuredServiceOrigin) {
+      const pathPart =
+        typeof rawAssetPrefix === 'string' &&
+        rawAssetPrefix &&
+        rawAssetPrefix !== 'auto'
+          ? rawAssetPrefix
+          : '/';
+      buildRscAssetPrefix = new URL(pathPart, `${configuredServiceOrigin}/`)
+        .href;
+    }
+    const preparedRscExposes = isRscEnabled
+      ? prepareRscServiceExposes({
+          exposes: mfConfig.exposes,
+          appDirectory,
+          internalDirectory,
+          containerName: mfConfig.name,
+          defaultIsService: Boolean(
+            userConfig.originPluginOptions.serviceProvider ||
+            modernjsConfig.deploy?.worker?.ssr,
+          ),
+          buildAssetPrefix: buildRscAssetPrefix,
+        })
+      : undefined;
+    if (
+      !preparedRscExposes &&
+      mfConfig.exposes &&
+      Object.keys(mfConfig.exposes).length
+    ) {
       mfConfig.exposes = markRootExposes(
         mfConfig.exposes,
         appDirectory,
@@ -469,6 +533,82 @@ export const moduleFederationConfigPlugin = (
     const csrConfig = userConfig.csrConfig || cloneConfig(mfConfig);
     const ssrConfig = userConfig.ssrConfig || cloneConfig(mfConfig);
     const workerConfig = userConfig.workerConfig || cloneConfig(mfConfig);
+    const autoShared = userConfig.originPluginOptions.autoShared;
+    if (autoShared) {
+      csrConfig.shared = applyAutoShared(
+        csrConfig.shared,
+        autoShared,
+        appDirectory,
+      );
+      ssrConfig.shared = applyAutoShared(
+        ssrConfig.shared,
+        autoShared,
+        appDirectory,
+      );
+      workerConfig.shared = applyAutoShared(
+        workerConfig.shared,
+        autoShared,
+        appDirectory,
+      );
+    } else if (appDirectory && !isRscEnabled) {
+      csrConfig.shared = resolveSharedRequiredVersions(
+        csrConfig.shared,
+        appDirectory,
+      );
+      ssrConfig.shared = resolveSharedRequiredVersions(
+        ssrConfig.shared,
+        appDirectory,
+      );
+      workerConfig.shared = resolveSharedRequiredVersions(
+        workerConfig.shared,
+        appDirectory,
+      );
+    }
+    const services = userConfig.originPluginOptions.services || {};
+    const remotes = serviceRemotes(mfConfig.remotes);
+    const discovery = resolveDiscoveryOptions(
+      userConfig.originPluginOptions.discovery,
+      appDirectory,
+    );
+    const isRscConsumerHost = Boolean(
+      (mfConfig.remotes &&
+        (Array.isArray(mfConfig.remotes)
+          ? mfConfig.remotes.length > 0
+          : Object.keys(mfConfig.remotes).length > 0)) ||
+      Object.keys(services).length > 0 ||
+      discovery.enabled,
+    );
+    if (preparedRscExposes) {
+      csrConfig.exposes = preparedRscExposes.csrExposes;
+      ssrConfig.exposes = preparedRscExposes.ssrExposes;
+      userConfig.rscServiceExposeKeys = preparedRscExposes.rscExposeKeys;
+      userConfig.rscServerAnchorPath = preparedRscExposes.serverAnchorPath;
+      csrConfig.shared = sanitizeRscSharedConfig(csrConfig.shared, {
+        appDirectory,
+        ensureReactPair: true,
+      });
+      ssrConfig.shared = sanitizeRscSharedConfig(ssrConfig.shared, {
+        appDirectory,
+        isServerOrWorker: true,
+      });
+      workerConfig.shared = sanitizeRscSharedConfig(workerConfig.shared, {
+        appDirectory,
+        isServerOrWorker: true,
+      });
+    } else if (isRscEnabled) {
+      csrConfig.shared = sanitizeRscSharedConfig(csrConfig.shared, {
+        appDirectory,
+        ensureReactPair: isRscConsumerHost,
+      });
+      ssrConfig.shared = sanitizeRscSharedConfig(ssrConfig.shared, {
+        appDirectory,
+        isServerOrWorker: true,
+      });
+      workerConfig.shared = sanitizeRscSharedConfig(workerConfig.shared, {
+        appDirectory,
+        isServerOrWorker: true,
+      });
+    }
     if (
       !isEdgeWorkerOnly &&
       typeof userConfig.originPluginOptions.ssr === 'object' &&
@@ -536,13 +676,6 @@ export const moduleFederationConfigPlugin = (
         });
       }
     }
-    const services = userConfig.originPluginOptions.services || {};
-    const remotes = serviceRemotes(mfConfig.remotes);
-    const appContext = api.getAppContext();
-    const discovery = resolveDiscoveryOptions(
-      userConfig.originPluginOptions.discovery,
-      appContext.appDirectory,
-    );
     if (discovery.enabled) {
       if (discovery.resolverPath) {
         const watched = discovery.resolverPath;
@@ -662,7 +795,10 @@ export const moduleFederationConfigPlugin = (
     userConfig.csrConfig = csrConfig;
     userConfig.workerConfig = workerConfig;
     const enableSSR = Boolean(
-      userConfig.userConfig?.ssr ?? Boolean(modernjsConfig?.server?.ssr),
+      userConfig.userConfig?.ssr ??
+      (Boolean(modernjsConfig?.server?.ssr) ||
+        Boolean(modernjsConfig?.deploy?.worker?.ssr) ||
+        Boolean(modernjsConfig?.server?.rsc)),
     );
 
     api.modifyBundlerChain(chain => {
@@ -670,10 +806,16 @@ export const moduleFederationConfigPlugin = (
       if (skipByTarget(target)) {
         return;
       }
+      preparedRscExposes?.ensureFiles();
       const isWeb = isWebTarget(target);
       const isWorker = isWebWorkerTarget(target);
       if (isWorker) {
         hasWorkerBuild = true;
+        if (isRscEnabled && (remotes.length || discovery.enabled)) {
+          chain
+            .plugin('modern-mf-rsc-server-runtime-init')
+            .use(RscServerRuntimeInitPlugin, [workerConfig.name || 'modern']);
+        }
         addMyTypes2Ignored(chain, workerConfig);
         setDefaultOptimizationTarget(
           workerConfig,
@@ -719,18 +861,19 @@ export const moduleFederationConfigPlugin = (
             modernjsConfig.output?.distPath?.worker || 'worker',
           );
 
+        const workerExposes = ssrConfig.exposes || mfConfig.exposes;
         const hasExposes = Boolean(
-          mfConfig.exposes &&
-          (Array.isArray(mfConfig.exposes)
-            ? mfConfig.exposes.length > 0
-            : Object.keys(mfConfig.exposes).length > 0),
+          workerExposes &&
+          (Array.isArray(workerExposes)
+            ? workerExposes.length > 0
+            : Object.keys(workerExposes).length > 0),
         );
-        if (enableSSR && hasExposes && mfConfig.exposes) {
+        if (enableSSR && hasExposes && workerExposes) {
           userConfig.edgeServiceEntryPath = writeEdgeServiceProviderEntry({
             appDirectory: currentAppContext.appDirectory,
             internalDirectory: currentAppContext.internalDirectory,
             cliDirectory: __dirname,
-            exposes: mfConfig.exposes,
+            exposes: workerExposes,
             basePaths: serviceProviderBasePaths(modernjsConfig.server?.baseUrl),
             manifestFileName: getManifestFileName(csrConfig.manifest)
               .manifestFileName,
@@ -741,7 +884,14 @@ export const moduleFederationConfigPlugin = (
         return;
       }
 
-      if (!isWeb) hasNodeBuild = true;
+      if (!isWeb) {
+        hasNodeBuild = true;
+        if (isRscEnabled && (remotes.length || discovery.enabled)) {
+          chain
+            .plugin('modern-mf-rsc-server-runtime-init')
+            .use(RscServerRuntimeInitPlugin, [ssrConfig.name || 'modern']);
+        }
+      }
       addMyTypes2Ignored(chain, !isWeb ? ssrConfig : csrConfig);
 
       const targetMFConfig = !isWeb ? ssrConfig : csrConfig;
@@ -771,6 +921,11 @@ export const moduleFederationConfigPlugin = (
       });
 
       if (isWeb) {
+        if (userConfig.rscServiceExposeKeys?.length && csrConfig.name) {
+          chain
+            .plugin('modern-mf-rsc-container-runtime')
+            .use(RscContainerRuntimePlugin, [csrConfig.name]);
+        }
         userConfig.distOutputDir =
           chain.output.get('path') || api.getAppContext().distDirectory;
       } else if (enableSSR) {

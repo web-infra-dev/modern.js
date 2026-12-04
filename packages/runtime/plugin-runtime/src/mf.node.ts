@@ -7,6 +7,8 @@ export {
   ReactRemote,
   createModernReactRemote,
   useRemoteBasename,
+  type ModernReactRemoteByIdProps,
+  type ModernReactRemoteComponent,
 } from './mf/remote.node';
 export type {
   CreateReactRemoteOptions,

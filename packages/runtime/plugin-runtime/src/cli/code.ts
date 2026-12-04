@@ -169,7 +169,7 @@ export const generateCode = async (
           );
         }
 
-        if (ssrMode && enableAsyncEntry) {
+        if ((ssrMode || config.server.rsc) && enableAsyncEntry) {
           const bootstrapServerFile = path.resolve(
             internalDirectory,
             `./${entryName}/${ENTRY_SERVER_BOOTSTRAP_FILE_NAME}`,

@@ -280,13 +280,16 @@ export const routerPlugin = (
               );
               return App ? <App>{routerWrapper}</App> : routerWrapper;
             } else {
-              return App ? (
-                <App>
+              // Match RouterContent's 3-child sibling shape in plugin.tsx so React's
+              // tree-based useId() generates identical IDs between RSC SSR and hydration.
+              const rscRouterWrapper = (
+                <ActiveMemoryRouteContext.Provider value={memoryState}>
                   <RSCStaticRouter basename={basename} />
-                </App>
-              ) : (
-                <RSCStaticRouter basename={basename} />
+                  <EmptyComponent />
+                  <EmptyComponent />
+                </ActiveMemoryRouteContext.Provider>
               );
+              return App ? <App>{rscRouterWrapper}</App> : rscRouterWrapper;
             }
           }) as React.FC<any>;
         };
@@ -296,3 +299,5 @@ export const routerPlugin = (
     },
   };
 };
+
+const EmptyComponent = () => null;

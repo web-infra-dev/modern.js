@@ -1,5 +1,9 @@
+import fs from 'fs';
+import { createRequire } from 'module';
 import path from 'path';
-import type { RsbuildPlugin, Rspack } from '@rsbuild/core';
+import { rspack } from '@rsbuild/core';
+import type { RsbuildPlugin, RsbuildTarget, Rspack } from '@rsbuild/core';
+import { SERVICE_WORKER_ENVIRONMENT_NAME } from '../shared/utils';
 
 // Constants for RSC configuration
 const ASYNC_STORAGE_PATTERN = /universal[/\\]async_storage/;
@@ -32,10 +36,37 @@ const isAsyncStorageExclude = (exclude: unknown) => {
  * 4. Adding entry name virtual module for client-side entries
  * 5. Adding 'use server-entry' directive to route components
  */
-export function pluginRscConfig(): RsbuildPlugin {
+export interface PluginRscConfigOptions {
+  serverEnvironment?: string;
+  serverTarget?: RsbuildTarget;
+}
+
+export function pluginRscConfig(
+  options: PluginRscConfigOptions = {},
+): RsbuildPlugin {
+  const serverEnvironment = options.serverEnvironment || 'server';
+  const serverTarget = options.serverTarget;
+
   return {
     name: 'builder:rsc-config',
     setup(api) {
+      // rsbuild-plugin-rsc merges `output.target = 'node'` onto its server
+      // environment. Preserve `web-worker` when compiling RSC for Edge Workers.
+      if (serverTarget === 'web-worker') {
+        api.modifyRsbuildConfig({
+          order: 'post',
+          handler(config) {
+            const env = config.environments?.[serverEnvironment];
+            if (env) {
+              env.output = {
+                ...env.output,
+                target: 'web-worker',
+              };
+            }
+          },
+        });
+      }
+
       // Cache for dynamically imported Layers to avoid multiple imports
       let layersCache: { ssr: string; rsc: string } | null = null;
       const getLayers = async () => {
@@ -49,13 +80,90 @@ export function pluginRscConfig(): RsbuildPlugin {
         return layersCache;
       };
 
+      const isRscServerEnv = (
+        target: unknown,
+        envName: string | undefined,
+      ): boolean =>
+        target === 'node' ||
+        target === 'web-worker' ||
+        target === 'webworker' ||
+        envName === 'server' ||
+        envName === SERVICE_WORKER_ENVIRONMENT_NAME ||
+        envName === 'serviceWorker' ||
+        envName === serverEnvironment;
+
       // Add 'use server-entry' directive to route components
       // Match:
       // 1. layout.[tj]sx, page.[tj]sx, and $.[tj]sx files in routes directory (conventional routing)
       // 2. App.[tj]sx files anywhere (self-controlled routing)
       api.modifyBundlerChain({
-        handler: (chain, { isServer }) => {
-          if (isServer) {
+        handler: (chain, { isServer, isWebWorker, environment }) => {
+          if (
+            isServer ||
+            isWebWorker ||
+            environment?.name === serverEnvironment
+          ) {
+            // SWC's RSC transform injects `react-server-dom-rspack/server` into any
+            // `'use client'` file, including files inside pnpm-isolated node_modules
+            // packages (e.g. `@modern-js/runtime/mf`). Resolve the package root once
+            // from the application context so strict pnpm resolution always succeeds.
+            let rsdRspackDir: string | undefined;
+            const rsdPackageJson = 'react-server-dom-rspack/package.json';
+            const resolveFromRoots = [
+              path.join(api.context.rootPath, 'package.json'),
+              path.join(process.cwd(), 'package.json'),
+            ];
+            for (const fromFile of resolveFromRoots) {
+              try {
+                const scopedRequire = createRequire(fromFile);
+                rsdRspackDir = path.dirname(
+                  scopedRequire.resolve(rsdPackageJson),
+                );
+                break;
+              } catch {
+                // Try the next resolution root.
+              }
+            }
+            if (isWebWorker || serverTarget === 'web-worker') {
+              chain.resolve.conditionNames
+                .add('workerd')
+                .add('worker')
+                .add('...');
+              // Rspack's built-in SWC RSC transform injects `react-server-dom-rspack/server`
+              // or `server.node`. Redirect to the WinterTC-safe `.edge` entries for Edge /
+              // webworker builds so zero Node built-ins (`stream`/`crypto`/`util`) are pulled in.
+              const serverEdgeTarget = rsdRspackDir
+                ? path.join(rsdRspackDir, 'server.edge.js')
+                : 'react-server-dom-rspack/server.edge';
+              const clientEdgeTarget = rsdRspackDir
+                ? path.join(rsdRspackDir, 'client.edge.js')
+                : 'react-server-dom-rspack/client.edge';
+              chain.resolve.alias.set(
+                'react-server-dom-rspack/server$',
+                serverEdgeTarget,
+              );
+              chain.resolve.alias.set(
+                'react-server-dom-rspack/server.node$',
+                serverEdgeTarget,
+              );
+              chain.resolve.alias.set(
+                'react-server-dom-rspack/client$',
+                clientEdgeTarget,
+              );
+              chain.resolve.alias.set(
+                'react-server-dom-rspack/client.node$',
+                clientEdgeTarget,
+              );
+            } else if (rsdRspackDir) {
+              chain.resolve.alias.set(
+                'react-server-dom-rspack/server$',
+                path.join(rsdRspackDir, 'server.edge.js'),
+              );
+              chain.resolve.alias.set(
+                'react-server-dom-rspack/client$',
+                path.join(rsdRspackDir, 'client.edge.js'),
+              );
+            }
             // Pattern 1: Match route files in routes directory (conventional routing)
             // Matches: layout.tsx, layout.ts, layout.jsx, layout.js
             //         page.tsx, page.ts, page.jsx, page.js
@@ -74,18 +182,27 @@ export function pluginRscConfig(): RsbuildPlugin {
               `(${routeFilePattern.source}|${appFilePattern.source})`,
             );
 
-            // Use path.resolve to handle both TypeScript source and compiled JavaScript
-            // Try require.resolve first, fallback to path.resolve if it fails
-            let loaderPath: string;
-            try {
-              loaderPath =
-                require.resolve('../shared/rsc/rsc-server-entry-loader');
-            } catch {
-              // Fallback for test environments where require.resolve may not work with TS files
-              loaderPath = path.resolve(
-                __dirname,
-                '../shared/rsc/rsc-server-entry-loader',
-              );
+            // Resolve compiled loader across CJS (.js), ESM (.mjs), and test (.ts) builds
+            const loaderBase = path.resolve(
+              __dirname,
+              '../shared/rsc/rsc-server-entry-loader',
+            );
+            let loaderPath: string | undefined;
+            for (const ext of ['.mjs', '.js', '.cjs', '.ts']) {
+              const candidate = `${loaderBase}${ext}`;
+              if (fs.existsSync(candidate)) {
+                loaderPath = candidate;
+                break;
+              }
+            }
+            if (!loaderPath) {
+              try {
+                loaderPath = require.resolve(
+                  '../shared/rsc/rsc-server-entry-loader',
+                );
+              } catch {
+                loaderPath = loaderBase;
+              }
             }
 
             chain.module
@@ -104,11 +221,10 @@ export function pluginRscConfig(): RsbuildPlugin {
       });
 
       api.modifyRspackConfig(async (config, utils) => {
-        // Check if this is a server build by checking target or environment name
+        // Check if this is a server or Edge worker build by checking target or environment name
         const isServer =
-          config.target === 'node' ||
-          utils.target === 'node' ||
-          utils.environment?.name === 'server';
+          isRscServerEnv(config.target, utils.environment?.name) ||
+          isRscServerEnv(utils.target, utils.environment?.name);
 
         if (!isServer) {
           return;
@@ -117,7 +233,30 @@ export function pluginRscConfig(): RsbuildPlugin {
         // Dynamically import Layers to avoid CJS -> ESM require() issue
         const Layers = await getLayers();
 
-        // 1. Add layer configuration to server-side entries
+        // 1. For Edge / web-worker RSC builds, redirect any Node-specific
+        // `react-server-dom-rspack/*.node` imports (including those injected by
+        // Rspack's built-in RSC transform) to their WinterTC `.edge` equivalents.
+        const isWorkerBuild =
+          config.target === 'webworker' ||
+          utils.target === 'web-worker' ||
+          serverTarget === 'web-worker' ||
+          utils.environment?.name === SERVICE_WORKER_ENVIRONMENT_NAME;
+        if (isWorkerBuild) {
+          config.plugins ||= [];
+          config.plugins.push(
+            new rspack.NormalModuleReplacementPlugin(
+              /react-server-dom-rspack[/\\](server|client)\.node(\.js)?$/,
+              resource => {
+                resource.request = resource.request.replace(
+                  /(server|client)\.node(\.js)?$/,
+                  '$1.edge$2',
+                );
+              },
+            ),
+          );
+        }
+
+        // 2. Add layer configuration to server-side entries
         if (config.entry) {
           const entries = config.entry;
           const newEntries: Record<
@@ -221,6 +360,7 @@ export async function getRscPlugins(
   enableRsc: boolean,
   internalDirectory: string,
   environments?: { server?: string; client?: string },
+  serverTarget?: RsbuildTarget,
 ): Promise<RsbuildPlugin[]> {
   if (enableRsc) {
     const routesFileReg = new RegExp(
@@ -234,10 +374,19 @@ export async function getRscPlugins(
       pluginRSC({
         ...(environments ? { environments } : {}),
         layers: {
-          rsc: [/render[/\\].*[/\\]server[/\\]rsc/, /AppProxy/, routesFileReg],
+          ssr: [/mf-rsc-server-/],
+          rsc: [
+            /render[/\\].*[/\\]server[/\\]rsc/,
+            /AppProxy/,
+            /mf-rsc-entry-/,
+            routesFileReg,
+          ],
         },
       }),
-      pluginRscConfig(),
+      pluginRscConfig({
+        serverEnvironment: environments?.server,
+        serverTarget,
+      }),
     ];
   }
   return [];
