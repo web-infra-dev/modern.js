@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Rspack } from '@rsbuild/core';
 import type { moduleFederationPlugin } from '@module-federation/sdk';
+import { resolveSharedRequiredVersions } from './sharedConfig';
 
 export const RSC_ASSET_PREFIX_SYMBOL = Symbol.for(
   'modern-js.mf.rsc.asset-prefix',
@@ -138,7 +139,9 @@ function isExcludedRscSharedKey(
 ): boolean {
   if (
     pkg === 'react-server-dom-rspack' ||
-    pkg.startsWith('react-server-dom-rspack/')
+    pkg.startsWith('react-server-dom-rspack/') ||
+    pkg === 'react/jsx-runtime' ||
+    pkg === 'react/jsx-dev-runtime'
   ) {
     return true;
   }
@@ -195,7 +198,12 @@ export function sanitizeRscSharedConfig(
       }
     }
     if (!options.ensureReactPair || isServerOrWorker) {
-      return filtered as moduleFederationPlugin.Shared;
+      return isServerOrWorker
+        ? (filtered as moduleFederationPlugin.Shared)
+        : resolveSharedRequiredVersions(
+            filtered as moduleFederationPlugin.Shared,
+            options.appDirectory,
+          );
     }
     const merged: Record<string, any> = {};
     for (const item of filtered) {
@@ -205,7 +213,10 @@ export function sanitizeRscSharedConfig(
         Object.assign(merged, item);
       }
     }
-    return ensurePairedReactShared(merged, reactRange);
+    return resolveSharedRequiredVersions(
+      ensurePairedReactShared(merged, reactRange),
+      options.appDirectory,
+    );
   }
 
   const next: Record<string, any> = {};
@@ -217,10 +228,16 @@ export function sanitizeRscSharedConfig(
   }
 
   if (!options.ensureReactPair || isServerOrWorker) {
-    return shared ? next : undefined;
+    if (!shared) return undefined;
+    return isServerOrWorker
+      ? next
+      : resolveSharedRequiredVersions(next, options.appDirectory);
   }
 
-  return ensurePairedReactShared(next, reactRange);
+  return resolveSharedRequiredVersions(
+    ensurePairedReactShared(next, reactRange),
+    options.appDirectory,
+  );
 }
 
 function ensurePairedReactShared(

@@ -18,6 +18,7 @@ import {
   prepareRscServiceExposes,
   sanitizeRscSharedConfig,
 } from './rscServiceExposes';
+import { applyAutoShared, resolveSharedRequiredVersions } from './sharedConfig';
 import {
   moduleFederationPlugin,
   encodeName,
@@ -512,6 +513,37 @@ export const moduleFederationConfigPlugin = (
     const csrConfig = userConfig.csrConfig || cloneConfig(mfConfig);
     const ssrConfig = userConfig.ssrConfig || cloneConfig(mfConfig);
     const workerConfig = userConfig.workerConfig || cloneConfig(mfConfig);
+    const autoShared = userConfig.originPluginOptions.autoShared;
+    if (autoShared) {
+      csrConfig.shared = applyAutoShared(
+        csrConfig.shared,
+        autoShared,
+        appDirectory,
+      );
+      ssrConfig.shared = applyAutoShared(
+        ssrConfig.shared,
+        autoShared,
+        appDirectory,
+      );
+      workerConfig.shared = applyAutoShared(
+        workerConfig.shared,
+        autoShared,
+        appDirectory,
+      );
+    } else if (appDirectory && !isRscEnabled) {
+      csrConfig.shared = resolveSharedRequiredVersions(
+        csrConfig.shared,
+        appDirectory,
+      );
+      ssrConfig.shared = resolveSharedRequiredVersions(
+        ssrConfig.shared,
+        appDirectory,
+      );
+      workerConfig.shared = resolveSharedRequiredVersions(
+        workerConfig.shared,
+        appDirectory,
+      );
+    }
     const services = userConfig.originPluginOptions.services || {};
     const remotes = serviceRemotes(mfConfig.remotes);
     const discovery = resolveDiscoveryOptions(

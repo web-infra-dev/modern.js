@@ -112,8 +112,14 @@ describe('RSC Service App dual-sided compilation & WinterTC runtime', () => {
       expect(
         state.csrConfig.shared['react-server-dom-rspack/client.browser'],
       ).toBeUndefined();
-      expect(state.csrConfig.shared.react).toEqual({ singleton: true });
-      expect(state.csrConfig.shared['react-dom']).toEqual({ singleton: true });
+      expect(state.csrConfig.shared.react).toEqual({
+        singleton: true,
+        requiredVersion: expect.stringMatching(/^\^\d+\.0\.0$/),
+      });
+      expect(state.csrConfig.shared['react-dom']).toEqual({
+        singleton: true,
+        requiredVersion: expect.stringMatching(/^\^\d+\.0\.0$/),
+      });
       expect(state.ssrConfig.shared['react-server-dom-rspack']).toBeUndefined();
       expect(
         state.workerConfig.shared['react-server-dom-rspack'],
@@ -846,4 +852,146 @@ export default async function ProductList({ category = 'books' }: { category?: s
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it('fast-resolves unified requiredVersion from package.json / node_modules, excludes react/jsx-runtime on RSC, and supports opt-in autoShared', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-auto-shared-'));
+    try {
+      const srcDir = path.join(tmpDir, 'src');
+      fs.mkdirSync(srcDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(srcDir, 'ProductList.tsx'),
+        `export default function ProductList() { return <div>ok</div>; }\n`,
+        'utf8',
+      );
+      // Case 1: Concrete semver in package.json + catalog:/workspace: fallback via node_modules
+      const nmReactDom = path.join(tmpDir, 'node_modules', 'react-dom');
+      const nmCustom = path.join(tmpDir, 'node_modules', 'acme-ui');
+      fs.mkdirSync(nmReactDom, { recursive: true });
+      fs.mkdirSync(nmCustom, { recursive: true });
+      fs.writeFileSync(
+        path.join(nmReactDom, 'package.json'),
+        JSON.stringify({ name: 'react-dom', version: '19.3.1' }),
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(nmCustom, 'package.json'),
+        JSON.stringify({ name: 'acme-ui', version: '2.4.1' }),
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(tmpDir, 'package.json'),
+        JSON.stringify({
+          name: 'test-rsc-app',
+          dependencies: {
+            react: '^19.2.0',
+            'react-dom': 'catalog:',
+            'acme-ui': 'workspace:*',
+          },
+        }),
+        'utf8',
+      );
+
+      // Without autoShared: does NOT inject react-dom/client implicitly, DOES backfill unified requiredVersion & strip react/jsx-runtime
+      const manualState: any = {
+        originPluginOptions: {
+          config: {
+            name: 'manual_rsc',
+            exposes: { './ProductList': './src/ProductList.tsx' },
+            shared: {
+              react: { singleton: true },
+              'react/jsx-runtime': { singleton: true },
+              'react-dom': { singleton: true },
+              'acme-ui': { singleton: false },
+              'pinned-lib': { singleton: true, requiredVersion: false },
+            },
+          },
+          serviceProvider: { origin: 'https://manual.workers.dev' },
+        },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: path.join(tmpDir, 'dist'),
+      };
+
+      const t0 = performance.now();
+      await moduleFederationConfigPlugin(manualState).setup!({
+        getConfig: () => ({
+          server: { ssr: false, rsc: true },
+          deploy: { worker: { ssr: true } },
+        }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, '.modern-js'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+      const elapsedMs = performance.now() - t0;
+      expect(elapsedMs).toBeLessThan(50);
+
+      expect(manualState.csrConfig.shared['react/jsx-runtime']).toBeUndefined();
+      expect(manualState.csrConfig.shared['react-dom/client']).toBeUndefined();
+      expect(manualState.csrConfig.shared.react).toEqual({
+        singleton: true,
+        requiredVersion: '^19.2.0',
+      });
+      expect(manualState.csrConfig.shared['react-dom']).toEqual({
+        singleton: true,
+        requiredVersion: '^19.0.0',
+      });
+      expect(manualState.csrConfig.shared['acme-ui']).toEqual({
+        singleton: false,
+        requiredVersion: '^2.4.1',
+      });
+      expect(manualState.csrConfig.shared['pinned-lib']).toEqual({
+        singleton: true,
+        requiredVersion: false,
+      });
+
+      // Case 2: With autoShared: true -> explicitly shares react, react-dom, and react-dom/client with unified requiredVersion (and keeps server/worker RSC isolated)
+      const autoState: any = {
+        originPluginOptions: {
+          autoShared: true,
+          config: {
+            name: 'auto_rsc',
+            exposes: { './ProductList': './src/ProductList.tsx' },
+          },
+          serviceProvider: { origin: 'https://auto.workers.dev' },
+        },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: path.join(tmpDir, 'dist'),
+      };
+
+      await moduleFederationConfigPlugin(autoState).setup!({
+        getConfig: () => ({
+          server: { ssr: false, rsc: true },
+          deploy: { worker: { ssr: true } },
+        }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, '.modern-js-auto'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+
+      expect(autoState.csrConfig.shared).toEqual({
+        react: { singleton: true, requiredVersion: '^19.2.0' },
+        'react-dom': { singleton: true, requiredVersion: '^19.0.0' },
+        'react-dom/client': { singleton: true, requiredVersion: '^19.0.0' },
+      });
+      expect(autoState.ssrConfig.shared).toEqual({});
+      expect(autoState.workerConfig.shared).toEqual({});
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

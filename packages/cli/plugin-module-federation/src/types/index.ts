@@ -15,6 +15,15 @@ export interface DiscoveryOptions {
   timeoutMs?: number;
 }
 
+export interface AutoSharedOptions {
+  /**
+   * Share `react`, `react-dom`, and `react-dom/client` as singletons with
+   * unified `requiredVersion` resolved from the project's `package.json`.
+   * @default true
+   */
+  react?: boolean;
+}
+
 export interface PluginOptions {
   /** Optional container name when enabling built-in MF without module-federation.config.ts. */
   name?: string;
@@ -34,6 +43,12 @@ export interface PluginOptions {
    * @default true
    */
   autoOptimization?: boolean;
+  /**
+   * Opt-in preset to automatically share React runtime packages (`react`,
+   * `react-dom`, `react-dom/client`) as singletons.
+   * @default false
+   */
+  autoShared?: boolean | AutoSharedOptions;
   ssr?:
     | {
         distOutputDir?: string;

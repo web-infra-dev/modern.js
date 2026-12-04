@@ -364,3 +364,28 @@ export default {
 
 </Tab>
 </Tabs>
+
+## 共享依赖与 `autoShared`
+
+Service App（尤其是开启 `server.rsc: true` 的 RSC Service App）在浏览器水合时会使用 `react-dom/client`。若仅共享 `react` 与 `react-dom`，生产者仍会额外打包一份独立的 `react-dom/client` 副本（约 65 KB gzip）。
+
+推荐在宿主与生产者两端显式共享 `'react-dom/client'`（或使用前缀 `'react-dom/'`），也可以在 `modern.config.ts` 中显式开启 `moduleFederation.autoShared: true` 交由框架统一配置：
+
+```ts title="modern.config.ts"
+export default defineConfig({
+  moduleFederation: {
+    autoShared: true,
+    config: {
+      name: 'rsc_products',
+      exposes: {
+        './ProductList': './src/exports/ProductList.tsx',
+      },
+    },
+    serviceProvider: {
+      origin: 'https://products.example.com',
+    },
+  },
+});
+```
+
+> 框架会自动从应用 `package.json`（及已安装依赖版本）解析并补齐缺省的 `requiredVersion`，确保应用代码、框架生成的客户端桥接壳与 `@module-federation/bridge-react` 收敛到同一个共享模块实例，无需手动维护版本号。
