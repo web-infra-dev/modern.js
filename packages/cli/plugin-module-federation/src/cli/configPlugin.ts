@@ -232,6 +232,12 @@ export const patchMFConfig = (
     return mfConfig;
   }
 
+  if (mfConfig.experiments?.externalRuntime) {
+    mfConfig.experiments = {
+      ...mfConfig.experiments,
+      externalRuntime: false,
+    };
+  }
   mfConfig.dts = false;
   mfConfig.dev = false;
 
@@ -284,6 +290,20 @@ export const patchWorkerMFConfig = (
     mfConfig.shared = eagerShared;
   }
   mfConfig.manifest = false;
+  if (
+    mfConfig.experiments?.externalRuntime ||
+    mfConfig.experiments?.provideExternalRuntime
+  ) {
+    mfConfig.experiments = {
+      ...mfConfig.experiments,
+      ...(mfConfig.experiments.externalRuntime
+        ? { externalRuntime: false }
+        : {}),
+      ...(mfConfig.experiments.provideExternalRuntime
+        ? { provideExternalRuntime: false }
+        : {}),
+    };
+  }
   mfConfig.dts = false;
   mfConfig.dev = false;
 
