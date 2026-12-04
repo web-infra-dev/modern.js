@@ -114,13 +114,65 @@ function normalizeExposes(
   return entries;
 }
 
-function resolveExposeFilePath(appDirectory: string, request: string): string {
+function splitResourceQueryAndHash(request: string): {
+  filePart: string;
+  suffix: string;
+} {
   const queryIndex = request.indexOf('?');
-  const filePart = queryIndex >= 0 ? request.slice(0, queryIndex) : request;
+  const hashIndex = request.indexOf('#');
+  const splitIndex =
+    queryIndex >= 0 && hashIndex >= 0
+      ? Math.min(queryIndex, hashIndex)
+      : queryIndex >= 0
+        ? queryIndex
+        : hashIndex;
+  if (splitIndex < 0) {
+    return { filePart: request, suffix: '' };
+  }
+  return {
+    filePart: request.slice(0, splitIndex),
+    suffix: request.slice(splitIndex),
+  };
+}
+
+function isRelativeOrAbsolutePathRequest(filePart: string): boolean {
+  return (
+    filePart.startsWith('./') ||
+    filePart.startsWith('../') ||
+    filePart === '.' ||
+    filePart === '..' ||
+    filePart.startsWith('/') ||
+    path.isAbsolute(filePart)
+  );
+}
+
+function resolveExposeFilePath(
+  appDirectory: string,
+  request: string,
+): string | undefined {
+  const { filePart } = splitResourceQueryAndHash(request);
+  if (!isRelativeOrAbsolutePathRequest(filePart)) {
+    return undefined;
+  }
   const resolved = path.isAbsolute(filePart)
     ? filePart
     : path.resolve(appDirectory, filePart);
   return resolved.replaceAll('\\', '/');
+}
+
+function resolveExposeImportSpecifier(
+  appDirectory: string,
+  request: string,
+): string {
+  const { filePart, suffix } = splitResourceQueryAndHash(request);
+  if (!isRelativeOrAbsolutePathRequest(filePart)) {
+    // Keep bare package / alias specifiers (e.g. 'core-js/stable', '@/init') untouched.
+    return request;
+  }
+  const resolved = path.isAbsolute(filePart)
+    ? filePart
+    : path.resolve(appDirectory, filePart);
+  return `${resolved.replaceAll('\\', '/')}${suffix}`;
 }
 
 function readSourceIfExists(resolvedBase: string): string | undefined {
@@ -395,11 +447,17 @@ export function prepareRscServiceExposes(
 
   for (const entry of entries) {
     const isDataExpose = entry.key.endsWith('.data');
-    const resolvedSource = resolveExposeFilePath(
+    const resolvedFilePath = resolveExposeFilePath(
       options.appDirectory,
       entry.request,
     );
-    const sourceText = readSourceIfExists(resolvedSource);
+    const resolvedImportSpec = resolveExposeImportSpecifier(
+      options.appDirectory,
+      entry.request,
+    );
+    const sourceText = resolvedFilePath
+      ? readSourceIfExists(resolvedFilePath)
+      : undefined;
     const alreadyManualRscServer = Boolean(
       sourceText?.includes('@module-federation/bridge-react/rsc-server'),
     );
@@ -424,13 +482,13 @@ export function prepareRscServiceExposes(
     const preloadImports = entry.preloadRequests
       .map(
         req =>
-          `import ${JSON.stringify(resolveExposeFilePath(options.appDirectory, req))};\n`,
+          `import ${JSON.stringify(resolveExposeImportSpecifier(options.appDirectory, req))};\n`,
       )
       .join('');
     const rscEntrySource = `'use server-entry';
 ${preloadImports}import React from 'react';
 import { renderRsc } from '@modern-js/render/rsc';
-import TargetExport from ${JSON.stringify(resolvedSource)};
+import TargetExport from ${JSON.stringify(resolvedImportSpec)};
 
 export function renderRscExpose(
   props: Record<string, unknown>,
@@ -568,7 +626,7 @@ export default createBridgeComponent({
 });
 `;
 
-    const clientWrapperSource = `import type * as TargetModule from ${JSON.stringify(resolvedSource)};
+    const clientWrapperSource = `import type * as TargetModule from ${JSON.stringify(resolvedImportSpec)};
 import { createRoot, hydrateRoot } from 'react-dom/client';
 // @ts-ignore react-server-dom-rspack does not ship standalone declaration files
 import { createFromReadableStream } from 'react-server-dom-rspack/client.browser';
