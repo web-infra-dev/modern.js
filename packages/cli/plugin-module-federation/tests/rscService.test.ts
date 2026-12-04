@@ -1146,4 +1146,172 @@ export default React.memo(ProductListInner);\n`,
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('uses AST default-export analysis so type imports, string literals, and non-factory imports still wrap as RSC Service while manual provider factories skip wrapping', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-rsc-ast-'));
+    try {
+      const srcDir = path.join(tmpDir, 'src');
+      fs.mkdirSync(srcDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, 'package.json'),
+        JSON.stringify({
+          name: 'ast-rsc-test',
+          imports: {
+            '#ManualSubpath': './src/ManualProvider.ts',
+          },
+        }),
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(tmpDir, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            baseUrl: '.',
+            paths: {
+              '@/*': ['./src/*'],
+            },
+          },
+        }),
+        'utf8',
+      );
+
+      // 1. Type-only import from '@module-federation/bridge-react/rsc-server'
+      fs.writeFileSync(
+        path.join(srcDir, 'TypeOnlyImport.tsx'),
+        `import type { BridgeSSRRequest, createBridgeRscServerComponent } from '@module-federation/bridge-react/rsc-server';
+export default function TypeOnlyImport(props: { req?: BridgeSSRRequest }) {
+  return <section>{String(Boolean(props.req))}</section>;
+}\n`,
+        'utf8',
+      );
+
+      // 2. String literal mentioning '@module-federation/bridge-react/rsc-server' (even import-like text)
+      fs.writeFileSync(
+        path.join(srcDir, 'StringLiteralComp.tsx'),
+        `export default function StringLiteralComp() {
+  return 'import { createBridgeRscServerComponent } from "@module-federation/bridge-react/rsc-server"';
+}\n`,
+        'utf8',
+      );
+
+      // 3. Value import of a non-factory constant + inline type specifier
+      fs.writeFileSync(
+        path.join(srcDir, 'ProtocolConstComp.tsx'),
+        `import {
+  BRIDGE_RSC_SNAPSHOT_PROTOCOL,
+  type createBridgeRscServerComponent,
+} from '@module-federation/bridge-react/rsc-server';
+export default function ProtocolConstComp() {
+  return <div>{BRIDGE_RSC_SNAPSHOT_PROTOCOL}</div>;
+}\n`,
+        'utf8',
+      );
+
+      // 4. Genuine manual Bridge RSC server provider (aliased import + const + TS cast + named default export)
+      fs.writeFileSync(
+        path.join(srcDir, 'ManualProvider.ts'),
+        `import { createBridgeRscServerComponent as createProvider } from '@module-federation/bridge-react/rsc-server';
+const provider = (createProvider({
+  isService: true,
+  renderRscStream: () => new ReadableStream(),
+  decodeRscStream: () => Promise.resolve(null),
+  renderHtmlStream: async () => ({ stream: new ReadableStream() }),
+}) as unknown);
+export { provider as default };\n`,
+        'utf8',
+      );
+
+      // 5. Re-export of manual Bridge RSC server provider
+      fs.writeFileSync(
+        path.join(srcDir, 'ReExportedProvider.ts'),
+        `export { default } from './ManualProvider';\n`,
+        'utf8',
+      );
+
+      const state: any = {
+        originPluginOptions: {
+          config: {
+            name: 'ast_rsc',
+            exposes: {
+              './TypeOnly': {
+                import: './src/TypeOnlyImport.tsx',
+                isService: true,
+              },
+              './StringLiteral': {
+                import: './src/StringLiteralComp.tsx',
+                isService: true,
+              },
+              './ProtocolConst': {
+                import: './src/ProtocolConstComp',
+                isService: true,
+              },
+              './Manual': {
+                import: './src/ManualProvider.ts',
+                isService: true,
+              },
+              './ReExportedManual': {
+                import: './src/ReExportedProvider.ts',
+                isService: true,
+              },
+              './SubpathManual': {
+                import: '#ManualSubpath',
+                isService: true,
+              },
+              './AliasManual': {
+                import: '@/ManualProvider',
+                isService: true,
+              },
+            },
+          },
+          serviceProvider: { origin: 'https://ast.example.com' },
+        },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: path.join(tmpDir, 'dist'),
+      };
+
+      await moduleFederationConfigPlugin(state).setup!({
+        getConfig: () => ({ server: { ssr: true, rsc: true } }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, '.modern-js'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+
+      // Ordinary components MUST be wrapped with generated client shells and server wrappers
+      for (const key of ['./TypeOnly', './StringLiteral', './ProtocolConst']) {
+        expect(path.basename(state.csrConfig.exposes[key])).toMatch(
+          /^mf-rsc-client-/,
+        );
+        expect(path.basename(state.ssrConfig.exposes[key])).toMatch(
+          /^mf-rsc-server-/,
+        );
+      }
+
+      // Genuine manual Bridge providers MUST NOT be double-wrapped
+      expect(state.csrConfig.exposes['./Manual']).toEqual({
+        import: './src/ManualProvider.ts',
+      });
+      expect(state.ssrConfig.exposes['./Manual']).toEqual({
+        import: './src/ManualProvider.ts',
+      });
+      expect(state.csrConfig.exposes['./ReExportedManual']).toEqual({
+        import: './src/ReExportedProvider.ts',
+      });
+      expect(state.csrConfig.exposes['./SubpathManual']).toEqual({
+        import: '#ManualSubpath',
+      });
+      expect(state.csrConfig.exposes['./AliasManual']).toEqual({
+        import: '@/ManualProvider',
+      });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

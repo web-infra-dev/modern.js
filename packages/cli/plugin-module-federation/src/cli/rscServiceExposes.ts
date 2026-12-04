@@ -1,7 +1,14 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { readTsConfigWithExtends } from '@modern-js/utils';
+import {
+  type MatchPath,
+  createMatchPath,
+} from '@modern-js/utils/tsconfig-paths';
 import type { Rspack } from '@rsbuild/core';
+import { parseSync, type Expression } from '@swc/core';
 import {
   isRequiredVersion,
   type moduleFederationPlugin,
@@ -177,17 +184,27 @@ function resolveExposeImportSpecifier(
   return `${resolved.replaceAll('\\', '/')}${suffix}`;
 }
 
-function readSourceIfExists(resolvedBase: string): string | undefined {
+const SOURCE_EXTENSIONS = [
+  '.tsx',
+  '.ts',
+  '.jsx',
+  '.js',
+  '.mjs',
+  '.mts',
+  '.cjs',
+  '.cts',
+];
+
+function findExistingModuleFile(resolvedBase: string): string | undefined {
   const candidates = [
     resolvedBase,
-    ...['.tsx', '.ts', '.jsx', '.js', '.mjs', '.mts'].map(
-      ext => `${resolvedBase}${ext}`,
-    ),
+    ...SOURCE_EXTENSIONS.map(ext => `${resolvedBase}${ext}`),
+    ...SOURCE_EXTENSIONS.map(ext => path.join(resolvedBase, `index${ext}`)),
   ];
   for (const candidate of candidates) {
     try {
       if (fs.statSync(candidate).isFile()) {
-        return fs.readFileSync(candidate, 'utf8');
+        return candidate;
       }
     } catch {
       // Ignore missing candidates.
@@ -196,25 +213,463 @@ function readSourceIfExists(resolvedBase: string): string | undefined {
   return undefined;
 }
 
-function hasRealManualRscServerImport(sourceText: string | undefined): boolean {
-  const pkg = '@module-federation/bridge-react/rsc-server';
-  if (!sourceText || !sourceText.includes(pkg)) {
-    return false;
+function findNearestPackageJson(startDir: string): string | undefined {
+  let current = path.resolve(startDir);
+  for (;;) {
+    const candidate = path.join(current, 'package.json');
+    try {
+      if (fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Ignore missing package.json at this level.
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return undefined;
+    }
+    current = parent;
   }
-  const withoutComments = sourceText
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:\\])\/\/.*$/gm, '$1');
-  if (!withoutComments.includes(pkg)) {
-    return false;
+}
+
+function createTsconfigResolver(
+  appDirectory: string,
+): (specifier: string) => string | undefined {
+  let cachedMatcher: MatchPath | null | undefined;
+  return (specifier: string): string | undefined => {
+    if (cachedMatcher === undefined) {
+      try {
+        const tsconfigPath = path.join(appDirectory, 'tsconfig.json');
+        if (fs.existsSync(tsconfigPath)) {
+          const tsconfig = readTsConfigWithExtends(tsconfigPath);
+          const paths = tsconfig.compilerOptions?.paths;
+          const baseUrl =
+            tsconfig.baseUrl ?? tsconfig.pathsBaseDir ?? appDirectory;
+          cachedMatcher =
+            paths && Object.keys(paths).length > 0
+              ? createMatchPath(baseUrl, paths)
+              : null;
+        } else {
+          cachedMatcher = null;
+        }
+      } catch {
+        cachedMatcher = null;
+      }
+    }
+    if (!cachedMatcher) return undefined;
+    try {
+      const matched = cachedMatcher(
+        specifier,
+        undefined,
+        undefined,
+        SOURCE_EXTENSIONS,
+      );
+      return matched ? findExistingModuleFile(matched) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+}
+
+function resolveLocalModuleFile(
+  request: string,
+  baseDir: string,
+  appDirectory: string,
+  resolveTsconfigPath: (specifier: string) => string | undefined,
+): string | undefined {
+  const { filePart } = splitResourceQueryAndHash(request);
+  if (!filePart) return undefined;
+  if (isRelativeOrAbsolutePathRequest(filePart)) {
+    const resolvedBase = path.isAbsolute(filePart)
+      ? filePart
+      : path.resolve(baseDir, filePart);
+    return findExistingModuleFile(resolvedBase);
   }
+  if (filePart.startsWith('#')) {
+    const pkgJson =
+      findNearestPackageJson(baseDir) ?? findNearestPackageJson(appDirectory);
+    if (pkgJson) {
+      try {
+        const resolved = createRequire(pkgJson).resolve(filePart);
+        const existing = findExistingModuleFile(resolved);
+        if (
+          existing &&
+          !existing.replaceAll('\\', '/').includes('/node_modules/')
+        ) {
+          return existing;
+        }
+      } catch {
+        // Fall through to tsconfig paths if unresolved.
+      }
+    }
+  }
+  const tsconfigMatched = resolveTsconfigPath(filePart);
+  if (
+    tsconfigMatched &&
+    !tsconfigMatched.replaceAll('\\', '/').includes('/node_modules/')
+  ) {
+    return tsconfigMatched;
+  }
+  return undefined;
+}
+
+function isBridgeProviderPackage(moduleSource: string): boolean {
   return (
-    /\b(?:import|export)\b[\s\S]*?['"]@module-federation\/bridge-react\/rsc-server['"]/.test(
-      withoutComments,
-    ) ||
-    /\b(?:import|require)\s*\(\s*['"]@module-federation\/bridge-react\/rsc-server['"]\s*\)/.test(
-      withoutComments,
-    )
+    moduleSource === '@module-federation/bridge-react/rsc-server' ||
+    moduleSource === '@module-federation/bridge-react/rsc-client' ||
+    moduleSource === '@module-federation/bridge-react' ||
+    moduleSource === '@module-federation/bridge-react/v18' ||
+    moduleSource === '@module-federation/bridge-react/v19' ||
+    /^@[^/]+\/runtime\/mf$/.test(moduleSource)
   );
+}
+
+function isBridgeProviderFactoryExport(
+  moduleSource: string,
+  exportName: string,
+): boolean {
+  if (moduleSource === '@module-federation/bridge-react/rsc-server') {
+    return exportName === 'createBridgeRscServerComponent';
+  }
+  if (moduleSource === '@module-federation/bridge-react/rsc-client') {
+    return exportName === 'createBridgeRscClientComponent';
+  }
+  if (
+    moduleSource === '@module-federation/bridge-react' ||
+    moduleSource === '@module-federation/bridge-react/v18' ||
+    moduleSource === '@module-federation/bridge-react/v19'
+  ) {
+    return exportName === 'createBridgeComponent';
+  }
+  if (/^@[^/]+\/runtime\/mf$/.test(moduleSource)) {
+    return (
+      exportName === 'createBridgeComponent' ||
+      exportName === 'createModernBridgeComponent'
+    );
+  }
+  return false;
+}
+
+function unwrapExpression(expression: Expression): Expression {
+  let current = expression;
+  while (
+    current.type === 'TsAsExpression' ||
+    current.type === 'TsSatisfiesExpression' ||
+    current.type === 'TsConstAssertion' ||
+    current.type === 'TsTypeAssertion' ||
+    current.type === 'TsNonNullExpression' ||
+    current.type === 'TsInstantiation' ||
+    current.type === 'ParenthesisExpression'
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function extractRequirePackage(expression: Expression): string | undefined {
+  const unwrapped = unwrapExpression(expression);
+  if (
+    unwrapped.type !== 'CallExpression' ||
+    unwrapped.callee.type !== 'Identifier' ||
+    unwrapped.callee.value !== 'require' ||
+    unwrapped.arguments.length !== 1 ||
+    unwrapped.arguments[0].spread
+  ) {
+    return undefined;
+  }
+  const arg = unwrapExpression(unwrapped.arguments[0].expression);
+  if (arg.type === 'StringLiteral') {
+    return arg.value;
+  }
+  if (
+    arg.type === 'TemplateLiteral' &&
+    arg.expressions.length === 0 &&
+    arg.quasis.length === 1
+  ) {
+    return arg.quasis[0].cooked ?? arg.quasis[0].raw;
+  }
+  return undefined;
+}
+
+/**
+ * Determine via AST analysis (never executing application code) whether the
+ * target export (`default` on the entry module) is produced by calling a Bridge
+ * Provider factory (`createBridgeRscServerComponent`, `createBridgeComponent`,
+ * etc.). Mentions in comments, string literals, `import type`, or non-factory
+ * value imports never trigger false positives.
+ */
+function isManualBridgeProviderExport(
+  filePath: string,
+  appDirectory: string,
+  resolveTsconfigPath: (specifier: string) => string | undefined,
+  targetExportName = 'default',
+  visited = new Set<string>(),
+): boolean {
+  const visitKey = `${filePath}::${targetExportName}`;
+  if (visited.has(visitKey) || visited.size > 16) {
+    return false;
+  }
+  const nextVisited = new Set(visited);
+  nextVisited.add(visitKey);
+
+  let sourceText: string;
+  try {
+    sourceText = fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return false;
+  }
+
+  let parsedModule: ReturnType<typeof parseSync>;
+  try {
+    parsedModule = parseSync(sourceText, {
+      syntax: 'typescript',
+      decorators: true,
+      tsx: !/\.[mc]?ts$/i.test(filePath),
+    });
+  } catch {
+    return false;
+  }
+  if (parsedModule.type !== 'Module') {
+    return false;
+  }
+
+  const factoryBindings = new Set<string>();
+  const namespaceBindings = new Map<string, string>();
+  const localImports = new Map<
+    string,
+    { source: string; importedName: string }
+  >();
+  const constants = new Map<string, Expression>();
+  const exportedConsts = new Set<string>();
+  const moduleDir = path.dirname(filePath);
+
+  for (const item of parsedModule.body) {
+    if (item.type === 'ImportDeclaration' && !item.typeOnly) {
+      const from = item.source.value;
+      for (const specifier of item.specifiers) {
+        if (specifier.type === 'ImportSpecifier') {
+          if (specifier.isTypeOnly) continue;
+          const importedName =
+            specifier.imported?.value || specifier.local.value;
+          if (isBridgeProviderFactoryExport(from, importedName)) {
+            factoryBindings.add(specifier.local.value);
+          } else {
+            localImports.set(specifier.local.value, {
+              source: from,
+              importedName,
+            });
+          }
+        } else if (specifier.type === 'ImportNamespaceSpecifier') {
+          if (isBridgeProviderPackage(from)) {
+            namespaceBindings.set(specifier.local.value, from);
+          }
+        } else if (specifier.type === 'ImportDefaultSpecifier') {
+          if (isBridgeProviderPackage(from)) {
+            namespaceBindings.set(specifier.local.value, from);
+          } else {
+            localImports.set(specifier.local.value, {
+              source: from,
+              importedName: 'default',
+            });
+          }
+        }
+      }
+      continue;
+    }
+
+    const varDecl =
+      item.type === 'VariableDeclaration'
+        ? item
+        : item.type === 'ExportDeclaration' &&
+            item.declaration.type === 'VariableDeclaration'
+          ? item.declaration
+          : undefined;
+    const isExportedVar = item.type === 'ExportDeclaration';
+    if (varDecl && !varDecl.declare && varDecl.kind === 'const') {
+      for (const declarator of varDecl.declarations) {
+        if (!declarator.init) continue;
+        const requiredPkg = extractRequirePackage(declarator.init);
+        if (declarator.id.type === 'Identifier') {
+          constants.set(declarator.id.value, declarator.init);
+          if (isExportedVar) {
+            exportedConsts.add(declarator.id.value);
+          }
+          if (requiredPkg && isBridgeProviderPackage(requiredPkg)) {
+            namespaceBindings.set(declarator.id.value, requiredPkg);
+          }
+        } else if (
+          declarator.id.type === 'ObjectPattern' &&
+          requiredPkg &&
+          isBridgeProviderPackage(requiredPkg)
+        ) {
+          for (const prop of declarator.id.properties) {
+            if (
+              prop.type === 'AssignmentPatternProperty' &&
+              isBridgeProviderFactoryExport(requiredPkg, prop.key.value)
+            ) {
+              factoryBindings.add(prop.key.value);
+            } else if (
+              prop.type === 'KeyValuePatternProperty' &&
+              (prop.key.type === 'Identifier' ||
+                prop.key.type === 'StringLiteral') &&
+              prop.value.type === 'Identifier' &&
+              isBridgeProviderFactoryExport(requiredPkg, prop.key.value)
+            ) {
+              factoryBindings.add(prop.value.value);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const resolveExpression = (
+    expression: Expression,
+    seen = new Set<string>(),
+  ): Expression => {
+    const unwrapped = unwrapExpression(expression);
+    if (unwrapped.type !== 'Identifier' || !constants.has(unwrapped.value)) {
+      return unwrapped;
+    }
+    if (seen.has(unwrapped.value)) {
+      return unwrapped;
+    }
+    const nextSeen = new Set(seen);
+    nextSeen.add(unwrapped.value);
+    return resolveExpression(constants.get(unwrapped.value)!, nextSeen);
+  };
+
+  const followLocalSpecifier = (
+    specifier: string,
+    exportName: string,
+  ): boolean => {
+    const nextFile = resolveLocalModuleFile(
+      specifier,
+      moduleDir,
+      appDirectory,
+      resolveTsconfigPath,
+    );
+    if (!nextFile) return false;
+    return isManualBridgeProviderExport(
+      nextFile,
+      appDirectory,
+      resolveTsconfigPath,
+      exportName,
+      nextVisited,
+    );
+  };
+
+  const isProviderFactoryResult = (expression: Expression): boolean => {
+    const resolved = resolveExpression(expression);
+    if (resolved.type === 'Identifier') {
+      const imported = localImports.get(resolved.value);
+      if (imported) {
+        return followLocalSpecifier(imported.source, imported.importedName);
+      }
+      return false;
+    }
+    if (
+      resolved.type !== 'CallExpression' ||
+      resolved.callee.type === 'Super' ||
+      resolved.callee.type === 'Import'
+    ) {
+      return false;
+    }
+    const callee = resolveExpression(resolved.callee);
+    if (callee.type === 'Identifier') {
+      return factoryBindings.has(callee.value);
+    }
+    if (callee.type === 'MemberExpression') {
+      let propName: string | undefined;
+      if (callee.property.type === 'Identifier') {
+        propName = callee.property.value;
+      } else if (callee.property.type === 'Computed') {
+        const computedExpr = unwrapExpression(callee.property.expression);
+        if (computedExpr.type === 'StringLiteral') {
+          propName = computedExpr.value;
+        }
+      }
+      if (!propName) return false;
+      const obj = resolveExpression(callee.object);
+      const pkg =
+        obj.type === 'Identifier'
+          ? namespaceBindings.get(obj.value)
+          : extractRequirePackage(obj);
+      return Boolean(pkg && isBridgeProviderFactoryExport(pkg, propName));
+    }
+    return false;
+  };
+
+  if (targetExportName === 'default') {
+    for (const item of parsedModule.body) {
+      if (item.type === 'ExportDefaultExpression') {
+        if (isProviderFactoryResult(item.expression)) {
+          return true;
+        }
+      } else if (item.type === 'ExportDefaultDeclaration') {
+        return false;
+      } else if (
+        item.type === 'ExpressionStatement' &&
+        item.expression.type === 'AssignmentExpression' &&
+        item.expression.operator === '=' &&
+        item.expression.left.type === 'MemberExpression' &&
+        item.expression.left.property.type === 'Identifier'
+      ) {
+        const leftObj = item.expression.left.object;
+        const prop = item.expression.left.property.value;
+        const isModuleExports =
+          leftObj.type === 'Identifier' &&
+          ((leftObj.value === 'module' && prop === 'exports') ||
+            (leftObj.value === 'exports' && prop === 'default'));
+        if (isModuleExports && isProviderFactoryResult(item.expression.right)) {
+          return true;
+        }
+      }
+    }
+  } else if (
+    exportedConsts.has(targetExportName) &&
+    constants.has(targetExportName) &&
+    isProviderFactoryResult(constants.get(targetExportName)!)
+  ) {
+    return true;
+  }
+
+  for (const item of parsedModule.body) {
+    if (item.type === 'ExportNamedDeclaration' && !item.typeOnly) {
+      for (const specifier of item.specifiers) {
+        if (specifier.type !== 'ExportSpecifier' || specifier.isTypeOnly) {
+          continue;
+        }
+        const exportedName = specifier.exported?.value || specifier.orig.value;
+        if (exportedName !== targetExportName) continue;
+        const origName = specifier.orig.value;
+        if (item.source) {
+          if (followLocalSpecifier(item.source.value, origName)) {
+            return true;
+          }
+        } else if (constants.has(origName)) {
+          if (isProviderFactoryResult(constants.get(origName)!)) {
+            return true;
+          }
+        } else if (localImports.has(origName)) {
+          const imported = localImports.get(origName)!;
+          if (followLocalSpecifier(imported.source, imported.importedName)) {
+            return true;
+          }
+        }
+      }
+    } else if (
+      targetExportName !== 'default' &&
+      item.type === 'ExportAllDeclaration' &&
+      !(item as { typeOnly?: boolean }).typeOnly
+    ) {
+      if (followLocalSpecifier(item.source.value, targetExportName)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 function writeIfChanged(filePath: string, content: string): void {
@@ -467,6 +922,7 @@ export function prepareRscServiceExposes(
   const csrExposes: Record<string, RawExposeValue> = {};
   const ssrExposes: Record<string, RawExposeValue> = {};
   const pendingFiles: Array<{ filePath: string; content: string }> = [];
+  const resolveTsconfigPath = createTsconfigResolver(options.appDirectory);
 
   for (const entry of entries) {
     const isDataExpose = entry.key.endsWith('.data');
@@ -480,15 +936,27 @@ export function prepareRscServiceExposes(
     );
     const resolvedTypeSpec =
       resolvedFilePath ?? splitResourceQueryAndHash(entry.request).filePart;
-    const sourceText = resolvedFilePath
-      ? readSourceIfExists(resolvedFilePath)
-      : undefined;
-    const alreadyManualRscServer = hasRealManualRscServerImport(sourceText);
-    const shouldWrapAsRscService =
+    const eligibleForRscService =
       !isDataExpose &&
-      !alreadyManualRscServer &&
       entry.explicitIsService !== false &&
       (entry.explicitIsService === true || options.defaultIsService);
+    const entrySourceFile = eligibleForRscService
+      ? resolveLocalModuleFile(
+          entry.request,
+          options.appDirectory,
+          options.appDirectory,
+          resolveTsconfigPath,
+        )
+      : undefined;
+    const alreadyManualBridgeProvider = entrySourceFile
+      ? isManualBridgeProviderExport(
+          entrySourceFile,
+          options.appDirectory,
+          resolveTsconfigPath,
+        )
+      : false;
+    const shouldWrapAsRscService =
+      eligibleForRscService && !alreadyManualBridgeProvider;
 
     if (!shouldWrapAsRscService) {
       csrExposes[entry.key] = cloneRawExposeValue(entry.rawValue);
