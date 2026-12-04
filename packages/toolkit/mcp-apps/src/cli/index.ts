@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRsbuild } from '@rsbuild/core';
 import type { AppTools, CliPlugin } from '@modern-js/app-tools';
 import { validateViewsConfig, type McpViewsConfig } from '../manifest';
@@ -105,8 +105,6 @@ const packageRoot = () =>
   path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const packageFile = (filename: string) =>
   path.resolve(packageRoot(), 'dist/esm', filename);
-const stdioBinFile = () =>
-  path.resolve(packageRoot(), 'bin/modern-mcp-stdio.js');
 
 export const mcpAppsPlugin = (
   options: McpAppsPluginOptions = {},
@@ -710,11 +708,20 @@ export const mcpAppsPlugin = (
         `${JSON.stringify({ url: mcpUrl, inline: useInline }, null, 2)}\n`,
       );
       if (useInline) {
+        const launcher = path.join(ctx.internalDirectory, 'mcp-apps/stdio.mjs');
+        // Keep pnpm's physical package path inside the generated launcher. Resolve
+        // discovery relative to this file so wrapping frameworks use their own directory.
+        await writeArtifact(
+          launcher,
+          `import { runStdioBridgeCli } from ${JSON.stringify(pathToFileURL(path.resolve(packageRoot(), 'dist/esm-node/stdio.mjs')).href)};\n` +
+            `import { fileURLToPath } from 'node:url';\n` +
+            `await runStdioBridgeCli(process.argv.slice(2), fileURLToPath(new URL('./dev-server.json', import.meta.url)));\n`,
+        );
         const connector = {
           mcpServers: {
             app: {
               command: process.execPath,
-              args: [stdioBinFile(), '--cwd', ctx.appDirectory],
+              args: [launcher],
             },
           },
         };
