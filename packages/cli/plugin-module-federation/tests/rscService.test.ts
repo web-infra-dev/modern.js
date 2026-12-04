@@ -1228,6 +1228,65 @@ export { provider as default };\n`,
         'utf8',
       );
 
+      // 6. Local factory module re-exporting and wrapping createBridgeRscServerComponent
+      fs.writeFileSync(
+        path.join(srcDir, 'factory.ts'),
+        `import { createBridgeRscServerComponent } from '@module-federation/bridge-react/rsc-server';
+export { createBridgeRscServerComponent as make } from '@module-federation/bridge-react/rsc-server';
+export function makeWrapped(options: any) {
+  return createBridgeRscServerComponent(options);
+}\n`,
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(srcDir, 'FromReExportedFactory.ts'),
+        `import { make } from './factory';
+export default make({
+  isService: true,
+  renderRscStream: () => new ReadableStream(),
+  decodeRscStream: () => Promise.resolve(null),
+  renderHtmlStream: async () => ({ stream: new ReadableStream() }),
+});\n`,
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(srcDir, 'FromWrappedFactory.ts'),
+        `import * as factoryNs from './factory';
+export default factoryNs.makeWrapped({
+  isService: true,
+  renderRscStream: () => new ReadableStream(),
+  decodeRscStream: () => Promise.resolve(null),
+  renderHtmlStream: async () => ({ stream: new ReadableStream() }),
+});\n`,
+        'utf8',
+      );
+
+      // 7. Manual provider from @module-federation/bridge-react/server and @modern-js/runtime/mf/server
+      fs.writeFileSync(
+        path.join(srcDir, 'BridgeServerProvider.ts'),
+        `import { createBridgeComponent } from '@module-federation/bridge-react/server';
+export default createBridgeComponent({ rootComponent: () => null });\n`,
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(srcDir, 'RuntimeMfServerProvider.ts'),
+        `import { createModernBridgeComponent } from '@modern-js/runtime/mf/server';
+export default createModernBridgeComponent({ rootComponent: () => null });\n`,
+        'utf8',
+      );
+
+      // 8. Local non-provider HOC wrapper around an ordinary Server Component
+      fs.writeFileSync(
+        path.join(srcDir, 'LocalHocComp.tsx'),
+        `function withBoundary(Comp: any) {
+  return Comp;
+}
+export default withBoundary(function LocalHocComp() {
+  return <div>hoc</div>;
+});\n`,
+        'utf8',
+      );
+
       const state: any = {
         originPluginOptions: {
           config: {
@@ -1245,6 +1304,10 @@ export { provider as default };\n`,
                 import: './src/ProtocolConstComp',
                 isService: true,
               },
+              './LocalHoc': {
+                import: './src/LocalHocComp.tsx',
+                isService: true,
+              },
               './Manual': {
                 import: './src/ManualProvider.ts',
                 isService: true,
@@ -1259,6 +1322,22 @@ export { provider as default };\n`,
               },
               './AliasManual': {
                 import: '@/ManualProvider',
+                isService: true,
+              },
+              './ReExportedFactoryManual': {
+                import: './src/FromReExportedFactory.ts',
+                isService: true,
+              },
+              './WrappedFactoryManual': {
+                import: './src/FromWrappedFactory.ts',
+                isService: true,
+              },
+              './BridgeServerManual': {
+                import: './src/BridgeServerProvider.ts',
+                isService: true,
+              },
+              './RuntimeMfServerManual': {
+                import: './src/RuntimeMfServerProvider.ts',
                 isService: true,
               },
             },
@@ -1285,7 +1364,12 @@ export { provider as default };\n`,
       } as any);
 
       // Ordinary components MUST be wrapped with generated client shells and server wrappers
-      for (const key of ['./TypeOnly', './StringLiteral', './ProtocolConst']) {
+      for (const key of [
+        './TypeOnly',
+        './StringLiteral',
+        './ProtocolConst',
+        './LocalHoc',
+      ]) {
         expect(path.basename(state.csrConfig.exposes[key])).toMatch(
           /^mf-rsc-client-/,
         );
@@ -1309,6 +1393,18 @@ export { provider as default };\n`,
       });
       expect(state.csrConfig.exposes['./AliasManual']).toEqual({
         import: '@/ManualProvider',
+      });
+      expect(state.csrConfig.exposes['./ReExportedFactoryManual']).toEqual({
+        import: './src/FromReExportedFactory.ts',
+      });
+      expect(state.csrConfig.exposes['./WrappedFactoryManual']).toEqual({
+        import: './src/FromWrappedFactory.ts',
+      });
+      expect(state.csrConfig.exposes['./BridgeServerManual']).toEqual({
+        import: './src/BridgeServerProvider.ts',
+      });
+      expect(state.csrConfig.exposes['./RuntimeMfServerManual']).toEqual({
+        import: './src/RuntimeMfServerProvider.ts',
       });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
