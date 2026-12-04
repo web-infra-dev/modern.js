@@ -196,6 +196,27 @@ function readSourceIfExists(resolvedBase: string): string | undefined {
   return undefined;
 }
 
+function hasRealManualRscServerImport(sourceText: string | undefined): boolean {
+  const pkg = '@module-federation/bridge-react/rsc-server';
+  if (!sourceText || !sourceText.includes(pkg)) {
+    return false;
+  }
+  const withoutComments = sourceText
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+  if (!withoutComments.includes(pkg)) {
+    return false;
+  }
+  return (
+    /\b(?:import|export)\b[\s\S]*?['"]@module-federation\/bridge-react\/rsc-server['"]/.test(
+      withoutComments,
+    ) ||
+    /\b(?:import|require)\s*\(\s*['"]@module-federation\/bridge-react\/rsc-server['"]\s*\)/.test(
+      withoutComments,
+    )
+  );
+}
+
 function writeIfChanged(filePath: string, content: string): void {
   const existing = fs.existsSync(filePath)
     ? fs.readFileSync(filePath, 'utf8')
@@ -462,9 +483,7 @@ export function prepareRscServiceExposes(
     const sourceText = resolvedFilePath
       ? readSourceIfExists(resolvedFilePath)
       : undefined;
-    const alreadyManualRscServer = Boolean(
-      sourceText?.includes('@module-federation/bridge-react/rsc-server'),
-    );
+    const alreadyManualRscServer = hasRealManualRscServerImport(sourceText);
     const shouldWrapAsRscService =
       !isDataExpose &&
       !alreadyManualRscServer &&
@@ -494,6 +513,13 @@ ${preloadImports}import React from 'react';
 import { renderRsc } from '@modern-js/render/rsc';
 import TargetExport from ${JSON.stringify(resolvedImportSpec)};
 
+function isRenderableComponent(value: unknown): value is React.ComponentType<any> {
+  return (
+    typeof value === 'function' ||
+    (typeof value === 'object' && value !== null && '$$typeof' in value)
+  );
+}
+
 export function renderRscExpose(
   props: Record<string, unknown>,
   options: {
@@ -503,17 +529,16 @@ export function renderRscExpose(
     onError?: (error: unknown) => void;
   },
 ) {
-  const Component =
-    typeof TargetExport === 'function'
-      ? TargetExport
-      : (TargetExport as { default?: React.ComponentType<any> })?.default;
-  if (typeof Component !== 'function') {
+  const candidate = isRenderableComponent(TargetExport)
+    ? TargetExport
+    : (TargetExport as { default?: unknown })?.default;
+  if (!isRenderableComponent(candidate)) {
     throw new Error(
       ${JSON.stringify(`RSC Service expose '${entry.key}' must export a default React Server Component.`)},
     );
   }
   return renderRsc({
-    element: React.createElement(Component, props),
+    element: React.createElement(candidate, props),
     ...options,
   });
 }
@@ -630,7 +655,8 @@ export default createBridgeComponent({
 });
 `;
 
-    const clientWrapperSource = `import type * as TargetModule from ${JSON.stringify(resolvedTypeSpec)};
+    const clientWrapperSource = `import type * as React from 'react';
+import type * as TargetModule from ${JSON.stringify(resolvedTypeSpec)};
 import { createRoot, hydrateRoot } from 'react-dom/client';
 // @ts-ignore react-server-dom-rspack does not ship standalone declaration files
 import { createFromReadableStream } from 'react-server-dom-rspack/client.browser';
@@ -639,11 +665,15 @@ import { createBridgeRscClientComponent as createBridgeComponent } from '@module
 type TargetExport = typeof TargetModule extends { default: infer D }
   ? D
   : unknown;
-type TargetProps = TargetExport extends (props: infer P) => any
+type TargetProps = TargetExport extends React.ComponentType<infer P>
   ? P extends object
     ? P
     : Record<string, unknown>
-  : Record<string, unknown>;
+  : TargetExport extends (props: infer P) => any
+    ? P extends object
+      ? P
+      : Record<string, unknown>
+    : Record<string, unknown>;
 
 export default createBridgeComponent<TargetProps>({
   isService: true,

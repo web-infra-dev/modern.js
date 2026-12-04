@@ -133,4 +133,43 @@ describe('@modern-js/render/rsc WinterTC Edge compatibility', () => {
       ).length,
     ).toBeGreaterThanOrEqual(2);
   });
+
+  it('injects 1 MiB non-UTF-8 binary RSC payload via renderCSRWithRSC without RangeError stack overflow', () => {
+    const binaryScript = `
+      globalThis.__rspack_rsc_manifest__ = {
+        clientManifest: {},
+        moduleLoading: { prefix: '/' },
+        serverManifest: {},
+        serverConsumerModuleMap: {},
+        entryCssFiles: {},
+        entryJsFiles: [],
+      };
+      globalThis.RSPACK_RSC_MANIFEST = globalThis.__rspack_rsc_manifest__;
+
+      const React = await import('react');
+      const { renderCSRWithRSC } = await import('@modern-js/render/rsc');
+
+      // Pass a 1 MiB 0xFF Uint8Array prop into RSC tree so Flight emits a 1 MiB binary chunk
+      const oneMiB = new Uint8Array(1024 * 1024).fill(0xff);
+      const rscRoot = React.createElement('div', { 'data-len': oneMiB.byteLength }, oneMiB);
+
+      const response = await renderCSRWithRSC({
+        html: '<!DOCTYPE html><html><head></head><body><div id="root"></div></body></html>',
+        rscRoot,
+      });
+      const html = await response.text();
+      console.log(JSON.stringify({ len: html.length, hasClose: html.includes('</body></html>') }));
+    `;
+    const output = execFileSync(
+      process.execPath,
+      ['--conditions=react-server', '--input-type=module', '-e', binaryScript],
+      {
+        cwd: path.resolve(__dirname, '..'),
+        encoding: 'utf8',
+      },
+    );
+    const parsed = JSON.parse(output.trim());
+    expect(parsed.len).toBeGreaterThan(1024 * 1024);
+    expect(parsed.hasClose).toBe(true);
+  });
 });

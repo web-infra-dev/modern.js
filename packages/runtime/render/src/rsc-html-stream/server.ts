@@ -182,6 +182,23 @@ export function injectRSCPayload(
   return { writable: inner.writable, readable };
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  const CHUNK_SIZE = 0x2000;
+  let binary = '';
+  for (let offset = 0; offset < bytes.byteLength; offset += CHUNK_SIZE) {
+    const slice = bytes.subarray(
+      offset,
+      Math.min(offset + CHUNK_SIZE, bytes.byteLength),
+    );
+    let part = '';
+    for (let i = 0; i < slice.byteLength; i++) {
+      part += String.fromCharCode(slice[i]);
+    }
+    binary += part;
+  }
+  return btoa(binary);
+}
+
 async function writeRSCStream(
   rscStream: ReadableStream,
   enqueue: (chunk: Uint8Array) => boolean,
@@ -205,7 +222,7 @@ async function writeRSCStream(
           enqueue,
         );
       } catch {
-        const base64 = JSON.stringify(btoa(String.fromCodePoint(...chunk)));
+        const base64 = JSON.stringify(bytesToBase64(chunk));
         ok = writeChunk(
           `Uint8Array.from(atob(${base64}), m => m.codePointAt(0))`,
           enqueue,

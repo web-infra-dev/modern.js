@@ -1003,9 +1003,12 @@ export default async function ProductList({ category = 'books' }: { category?: s
       fs.mkdirSync(srcDir, { recursive: true });
       fs.writeFileSync(
         path.join(srcDir, 'ProductList.tsx'),
-        `export default function ProductList(props: { category: string; count?: number }) {
+        `// Note: automatically wrapped with @module-federation/bridge-react/rsc-server by Modern.js
+import React from 'react';
+function ProductListInner(props: { category: string; count?: number }) {
   return <section>{props.category}</section>;
-}\n`,
+}
+export default React.memo(ProductListInner);\n`,
         'utf8',
       );
       fs.writeFileSync(path.join(srcDir, 'init.ts'), `export const ready = 1;\n`, 'utf8');
@@ -1087,6 +1090,7 @@ export default async function ProductList({ category = 'books' }: { category?: s
       expect(entryCode).toContain('import "core-js/stable";');
       expect(entryCode).toMatch(/import ".*\/src\/init\.ts\?target=rsc";/);
       expect(entryCode).toMatch(/ProductList\.tsx\?rsc"/);
+      expect(entryCode).toContain("'$$typeof' in value");
 
       const subpathClientSource = fs.readFileSync(
         state.csrConfig.exposes['./SubpathImport'],
