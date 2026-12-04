@@ -82,7 +82,7 @@ describe('RSC Service App dual-sided compilation & WinterTC runtime', () => {
       expect(csrSource).toContain('react-server-dom-rspack/client.browser');
       expect(csrSource).toContain('isService: true');
       expect(csrSource).toMatch(
-        /^import type TargetExport from .*ProductList/m,
+        /^import type \* as TargetModule from .*ProductList/m,
       );
       expect(csrSource).not.toMatch(/^import\s+(?!type\b).*ProductList/m);
       expect(csrSource).not.toContain('SERVER_ONLY_SECRET_DB_TOKEN');
@@ -990,6 +990,137 @@ export default async function ProductList({ category = 'books' }: { category?: s
       });
       expect(autoState.ssrConfig.shared).toEqual({});
       expect(autoState.workerConfig.shared).toEqual({});
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not leak react.import onto paired react-dom, preserves array exposes on non-service entries, and type-checks generated client shells cleanly', async () => {
+    const ts = require('typescript') as typeof import('typescript');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-rsc-review-'));
+    try {
+      const srcDir = path.join(tmpDir, 'src');
+      fs.mkdirSync(srcDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(srcDir, 'ProductList.tsx'),
+        `export default function ProductList(props: { category: string; count?: number }) {
+  return <section>{props.category}</section>;
+}\n`,
+        'utf8',
+      );
+      fs.writeFileSync(path.join(srcDir, 'init.ts'), `export const ready = 1;\n`, 'utf8');
+      fs.writeFileSync(path.join(srcDir, 'Tools.ts'), `export const tool = 'hammer';\n`, 'utf8');
+
+      const state: any = {
+        originPluginOptions: {
+          config: {
+            name: 'mixed_rsc',
+            exposes: {
+              './ProductList': {
+                import: ['./src/init.ts', './src/ProductList.tsx'],
+                isService: true,
+              },
+              './Tools': {
+                import: ['./src/init.ts', './src/Tools.ts'],
+                name: 'tools_chunk',
+                isService: false,
+              },
+              './RawArray': ['./src/init.ts', './src/Tools.ts'],
+            },
+            shared: {
+              react: {
+                import: 'react',
+                packageName: 'react',
+                singleton: true,
+              },
+            },
+          },
+          serviceProvider: { origin: 'https://mixed.example.com' },
+        },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: path.join(tmpDir, 'dist'),
+      };
+
+      await moduleFederationConfigPlugin(state).setup!({
+        getConfig: () => ({ server: { ssr: true, rsc: true } }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, '.modern-js'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+
+      // 1. Paired react-dom MUST NOT inherit `import: 'react'` or `packageName: 'react'`
+      expect(state.csrConfig.shared.react.import).toBe('react');
+      expect(state.csrConfig.shared['react-dom'].import).toBeUndefined();
+      expect(state.csrConfig.shared['react-dom'].packageName).toBeUndefined();
+      expect(state.csrConfig.shared['react-dom'].singleton).toBe(true);
+
+      // 2. Non-RSC array exposes (`isService: false`) MUST keep their full import array intact
+      expect(state.csrConfig.exposes['./Tools']).toEqual({
+        import: ['./src/init.ts', './src/Tools.ts'],
+        name: 'tools_chunk',
+      });
+      // For `./RawArray` without `isService: false`, defaultIsService is true because serviceProvider is set,
+      // so verify `./ProductList` preload import was preserved in mf-rsc-entry-* as well
+      const ssrWrapperPath = state.ssrConfig.exposes['./ProductList'];
+      const ssrWrapperCode = fs.readFileSync(ssrWrapperPath, 'utf8');
+      const entryRel = ssrWrapperCode.match(/from\s+"(\.\/mf-rsc-entry-[^"]+)"/)![1];
+      const entryCode = fs.readFileSync(
+        path.join(path.dirname(ssrWrapperPath), `${entryRel}.tsx`),
+        'utf8',
+      );
+      expect(entryCode).toContain('init.ts');
+      expect(entryCode).toContain('ProductList.tsx');
+
+      // 3. Generated mf-rsc-client-*.ts MUST pass TypeScript checking without TS2749 on function default exports
+      const clientWrapperPath = state.csrConfig.exposes['./ProductList'];
+      const reactTypesDir = path.dirname(
+        require.resolve('@types/react/package.json', { paths: [process.cwd()] }),
+      );
+      const reactDomTypesDir = path.dirname(
+        require.resolve('@types/react-dom/package.json', {
+          paths: [process.cwd()],
+        }),
+      );
+      const bridgePkgDir = path.dirname(
+        require.resolve('@module-federation/bridge-react/package.json', {
+          paths: [process.cwd()],
+        }),
+      );
+      const compilerOptions: import('typescript').CompilerOptions = {
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+        jsx: ts.JsxEmit.ReactJSX,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+        paths: {
+          react: [path.join(reactTypesDir, 'index.d.ts')],
+          'react/jsx-runtime': [path.join(reactTypesDir, 'jsx-runtime.d.ts')],
+          'react-dom/client': [path.join(reactDomTypesDir, 'client.d.ts')],
+          '@module-federation/bridge-react/rsc-client': [
+            path.join(bridgePkgDir, 'dist/rsc-client.d.ts'),
+          ],
+        },
+      };
+      const program = ts.createProgram([clientWrapperPath], compilerOptions);
+      const diagnostics = ts.getPreEmitDiagnostics(
+        program,
+        program.getSourceFile(clientWrapperPath),
+      );
+      expect(
+        diagnostics.map(d =>
+          `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, '\n')}`,
+        ),
+      ).toEqual([]);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

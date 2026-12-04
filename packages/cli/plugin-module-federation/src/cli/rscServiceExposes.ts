@@ -2,7 +2,10 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Rspack } from '@rsbuild/core';
-import type { moduleFederationPlugin } from '@module-federation/sdk';
+import {
+  isRequiredVersion,
+  type moduleFederationPlugin,
+} from '@module-federation/sdk';
 import { resolveSharedRequiredVersions } from './sharedConfig';
 
 export const RSC_ASSET_PREFIX_SYMBOL = Symbol.for(
@@ -13,14 +16,35 @@ type ExposeObjectEntry = {
   import: string | string[];
   name?: string;
   isService?: boolean;
+  [key: string]: unknown;
 };
+
+type RawExposeValue =
+  | string
+  | string[]
+  | {
+      import: string | string[];
+      name?: string;
+      [key: string]: unknown;
+    };
 
 type NormalizedExpose = {
   key: string;
   request: string;
+  preloadRequests: string[];
+  rawValue: RawExposeValue;
   name?: string;
   explicitIsService?: boolean;
 };
+
+function cloneRawExposeValue(raw: RawExposeValue): RawExposeValue {
+  if (typeof raw === 'string') return raw;
+  if (Array.isArray(raw)) return [...raw];
+  return {
+    ...raw,
+    import: Array.isArray(raw.import) ? [...raw.import] : raw.import,
+  };
+}
 
 function normalizeExposes(
   exposes: moduleFederationPlugin.Exposes | undefined,
@@ -29,28 +53,50 @@ function normalizeExposes(
   const entries: NormalizedExpose[] = [];
   const add = (key: string, value: unknown) => {
     if (typeof value === 'string') {
-      entries.push({ key, request: value });
+      entries.push({
+        key,
+        request: value,
+        preloadRequests: [],
+        rawValue: value,
+      });
       return;
     }
-    if (Array.isArray(value) && typeof value[0] === 'string') {
-      entries.push({ key, request: value[0] });
+    if (
+      Array.isArray(value) &&
+      value.length > 0 &&
+      value.every((v): v is string => typeof v === 'string')
+    ) {
+      entries.push({
+        key,
+        request: value[value.length - 1],
+        preloadRequests: value.slice(0, -1),
+        rawValue: [...value],
+      });
       return;
     }
     if (value && typeof value === 'object' && 'import' in value) {
       const obj = value as ExposeObjectEntry;
-      const request =
+      const imports =
         typeof obj.import === 'string'
-          ? obj.import
-          : Array.isArray(obj.import) && typeof obj.import[0] === 'string'
-            ? obj.import[0]
+          ? [obj.import]
+          : Array.isArray(obj.import) &&
+              obj.import.length > 0 &&
+              obj.import.every((v): v is string => typeof v === 'string')
+            ? obj.import
             : undefined;
-      if (request) {
+      if (imports) {
+        const { isService, ...rest } = obj;
         entries.push({
           key,
-          request,
+          request: imports[imports.length - 1],
+          preloadRequests: imports.slice(0, -1),
+          rawValue: {
+            ...rest,
+            import: Array.isArray(obj.import) ? [...imports] : imports[0],
+          },
           name: obj.name,
           explicitIsService:
-            typeof obj.isService === 'boolean' ? obj.isService : undefined,
+            typeof isService === 'boolean' ? isService : undefined,
         });
       }
     }
@@ -240,6 +286,46 @@ export function sanitizeRscSharedConfig(
   );
 }
 
+const PAIRED_REACT_POLICY_KEYS = [
+  'singleton',
+  'strictVersion',
+  'eager',
+  'shareScope',
+  'requiredVersion',
+  'issuerLayer',
+  'layer',
+  'allowNodeModulesSuffixMatch',
+  'treeShaking',
+] as const;
+
+function clonePairedReactPolicy(
+  source: unknown,
+  reactRange?: string,
+): Record<string, any> | string | boolean {
+  const fallback = {
+    singleton: false,
+    ...(reactRange ? { requiredVersion: reactRange } : {}),
+  };
+  if (typeof source === 'boolean') return source;
+  if (typeof source === 'string') {
+    return isRequiredVersion(source) ? source : fallback;
+  }
+  if (source && typeof source === 'object' && !Array.isArray(source)) {
+    const cfg = source as Record<string, any>;
+    const paired: Record<string, any> = {};
+    for (const key of PAIRED_REACT_POLICY_KEYS) {
+      if (cfg[key] !== undefined) {
+        paired[key] = cfg[key];
+      }
+    }
+    if (paired.requiredVersion === undefined && reactRange) {
+      paired.requiredVersion = reactRange;
+    }
+    return paired;
+  }
+  return fallback;
+}
+
 function ensurePairedReactShared(
   shared: Record<string, any>,
   reactRange?: string,
@@ -255,15 +341,9 @@ function ensurePairedReactShared(
     shared.react = { ...defaultEntry };
     shared['react-dom'] = { ...defaultEntry };
   } else if (hasReact && !hasReactDom) {
-    shared['react-dom'] =
-      typeof shared.react === 'object' && shared.react !== null
-        ? { ...shared.react }
-        : shared.react;
+    shared['react-dom'] = clonePairedReactPolicy(shared.react, reactRange);
   } else if (!hasReact && hasReactDom) {
-    shared.react =
-      typeof shared['react-dom'] === 'object' && shared['react-dom'] !== null
-        ? { ...shared['react-dom'] }
-        : shared['react-dom'];
+    shared.react = clonePairedReactPolicy(shared['react-dom'], reactRange);
   }
   return shared;
 }
@@ -282,8 +362,8 @@ export interface PrepareRscServiceExposesOptions {
 
 export interface PreparedRscServiceExposes {
   rscExposeKeys: string[];
-  csrExposes: Record<string, string | { import: string; name?: string }>;
-  ssrExposes: Record<string, string | { import: string; name?: string }>;
+  csrExposes: Record<string, RawExposeValue>;
+  ssrExposes: Record<string, RawExposeValue>;
   /** Static `Layers.ssr` anchor file referencing every generated server expose wrapper so Node MF container entries populate Rspack's React Client Manifest. */
   serverAnchorPath: string;
   /** Re-ensure generated wrapper files exist on disk (e.g. after app-tools empties internalDirectory). */
@@ -309,10 +389,8 @@ export function prepareRscServiceExposes(
     path.join(options.appDirectory, 'node_modules', '.modern-js');
   const rscExposeKeys: string[] = [];
   const serverWrapperSlugs: string[] = [];
-  const csrExposes: Record<string, string | { import: string; name?: string }> =
-    {};
-  const ssrExposes: Record<string, string | { import: string; name?: string }> =
-    {};
+  const csrExposes: Record<string, RawExposeValue> = {};
+  const ssrExposes: Record<string, RawExposeValue> = {};
   const pendingFiles: Array<{ filePath: string; content: string }> = [];
 
   for (const entry of entries) {
@@ -332,11 +410,8 @@ export function prepareRscServiceExposes(
       (entry.explicitIsService === true || options.defaultIsService);
 
     if (!shouldWrapAsRscService) {
-      const clean = entry.name
-        ? { import: entry.request, name: entry.name }
-        : entry.request;
-      csrExposes[entry.key] = clean;
-      ssrExposes[entry.key] = clean;
+      csrExposes[entry.key] = cloneRawExposeValue(entry.rawValue);
+      ssrExposes[entry.key] = cloneRawExposeValue(entry.rawValue);
       continue;
     }
 
@@ -346,8 +421,14 @@ export function prepareRscServiceExposes(
     const serverWrapperFile = path.join(targetDir, `mf-rsc-server-${slug}.ts`);
     const clientWrapperFile = path.join(targetDir, `mf-rsc-client-${slug}.ts`);
 
+    const preloadImports = entry.preloadRequests
+      .map(
+        req =>
+          `import ${JSON.stringify(resolveExposeFilePath(options.appDirectory, req))};\n`,
+      )
+      .join('');
     const rscEntrySource = `'use server-entry';
-import React from 'react';
+${preloadImports}import React from 'react';
 import { renderRsc } from '@modern-js/render/rsc';
 import TargetExport from ${JSON.stringify(resolvedSource)};
 
@@ -487,12 +568,15 @@ export default createBridgeComponent({
 });
 `;
 
-    const clientWrapperSource = `import type TargetExport from ${JSON.stringify(resolvedSource)};
+    const clientWrapperSource = `import type * as TargetModule from ${JSON.stringify(resolvedSource)};
 import { createRoot, hydrateRoot } from 'react-dom/client';
 // @ts-ignore react-server-dom-rspack does not ship standalone declaration files
 import { createFromReadableStream } from 'react-server-dom-rspack/client.browser';
 import { createBridgeRscClientComponent as createBridgeComponent } from '@module-federation/bridge-react/rsc-client';
 
+type TargetExport = typeof TargetModule extends { default: infer D }
+  ? D
+  : unknown;
 type TargetProps = TargetExport extends (props: infer P) => any
   ? P extends object
     ? P
@@ -503,8 +587,10 @@ export default createBridgeComponent<TargetProps>({
   isService: true,
   decodeRscStream: (stream: ReadableStream<Uint8Array>) =>
     createFromReadableStream(stream),
-  hydrateRoot,
-  createRoot,
+  hydrateRoot: (container, children, options) =>
+    hydrateRoot(container as Element, children, options),
+  createRoot: (container, options) =>
+    createRoot(container as Element, options),
 });
 `;
 
