@@ -294,6 +294,10 @@ export default () => {
 };
 ```
 
+:::warning
+请将 `handle` 视为只读，不要在其中写入请求或用户相关的数据。生产环境的 SSR 中，服务端的所有请求共享路由对象及其 `handle`，渲染某个请求时做的修改会被之后的请求看到。请求相关的数据请通过 [Data Loader](/guides/basic-features/data/data-fetch) 或 React 状态传递。
+:::
+
 ## 无路径布局
 
 当目录名以 `__` 开头时，对应的目录名不会转换为实际的路由路径，例如以下文件目录：
