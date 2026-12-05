@@ -57,7 +57,7 @@
     "normalize-path": "3.0.0"
   },
   "peerDependencies": {
-    "react-router-dom": ">=7.18.4"
+    "react-router-dom": ">=7.18.7"
   },
   "peerDependenciesMeta": {
     "react-router-dom": {
@@ -72,7 +72,7 @@
     "@types/node": "^20",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.4",
+    "react-router-dom": "^7.18.7",
     "typescript": "^5"
   },
   "sideEffects": false,
