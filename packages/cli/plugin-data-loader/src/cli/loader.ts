@@ -64,10 +64,9 @@ export default async function loader(
         ? `./${path.basename(this.resourcePath, ext).replace(/\.(data|loader)$/, '.data.client')}`
         : decodeURIComponent(options.clientData);
     const resolve = this.getResolve({
-      extensions: [
-        ext,
-        ...JS_EXTENSIONS.filter(candidate => candidate !== ext),
-      ],
+      extensions: ext
+        ? [ext, ...JS_EXTENSIONS.filter(candidate => candidate !== ext)]
+        : [...JS_EXTENSIONS],
       fullySpecified: false,
     });
     const clientModule = await resolve(

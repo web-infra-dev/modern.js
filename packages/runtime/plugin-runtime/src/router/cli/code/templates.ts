@@ -268,7 +268,7 @@ export const fileSystemRoutes = async ({
     }
 
     const clientDataStr = clientData
-      ? `&clientData=${encodeURIComponent(slash(clientData))}`
+      ? `&clientData=${encodeURIComponent(formatImportPath(clientData))}`
       : '';
     const retain = inValidSSRRoute ?? false;
     if (nestedRoutesEntry) {

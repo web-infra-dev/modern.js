@@ -161,7 +161,7 @@ export const walk = async (options: {
   const pageRoutes: NestedRouteForCli[] = [];
   const splatRoutes: NestedRouteForCli[] = [];
 
-  const items = await fs.readdir(dirname);
+  const items = (await fs.readdir(dirname)).sort();
 
   for (const item of items) {
     const itemPath = path.join(dirname, item);
