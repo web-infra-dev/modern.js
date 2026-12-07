@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { yaml } from '@modern-js/utils';
 import { isRequiredVersion, type moduleFederationPlugin } from '@module-federation/sdk';
 import type { AutoSharedOptions } from '../types';
 
@@ -25,7 +26,7 @@ const NON_CONCRETE_SPEC_PREFIXES = [
   'https:',
 ];
 
-function isConcreteSemverRange(spec: string | undefined): spec is string {
+function isConcreteSemverRange(spec: string | undefined): boolean {
   if (typeof spec !== 'string') return false;
   const trimmed = spec.trim();
   if (!trimmed || trimmed === '*' || trimmed === 'latest' || trimmed === 'next') {
@@ -67,16 +68,103 @@ function readAppPackageManifest(appDirectory: string): AppPackageManifest | unde
   }
 }
 
-function createPackageVersionResolver(appDirectory: string) {
+type PnpmWorkspaceCatalogs = {
+  catalog?: Record<string, unknown>;
+  catalogs?: Record<string, Record<string, unknown>>;
+};
+
+function readNearestPnpmWorkspaceCatalogs(
+  startDir: string,
+): PnpmWorkspaceCatalogs | null {
+  let current = path.resolve(startDir);
+  for (;;) {
+    for (const filename of ['pnpm-workspace.yaml', 'pnpm-workspace.yml']) {
+      const candidate = path.join(current, filename);
+      try {
+        if (fs.statSync(candidate).isFile()) {
+          const parsed = yaml.load(fs.readFileSync(candidate, 'utf8'));
+          return parsed && typeof parsed === 'object'
+            ? (parsed as PnpmWorkspaceCatalogs)
+            : null;
+        }
+      } catch {
+        // Ignore unreadable or missing workspace manifest at this directory.
+      }
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return null;
+    }
+    current = parent;
+  }
+}
+
+function resolveCatalogVersionSpec(
+  workspaceCatalogs: PnpmWorkspaceCatalogs | null,
+  declaredSpec: string,
+  basePkg: string,
+): string | undefined {
+  if (!workspaceCatalogs) return undefined;
+  const catalogName = declaredSpec.slice('catalog:'.length).trim() || 'default';
+  const rawEntry =
+    catalogName === 'default'
+      ? (workspaceCatalogs.catalog?.[basePkg] ??
+        workspaceCatalogs.catalogs?.default?.[basePkg])
+      : workspaceCatalogs.catalogs?.[catalogName]?.[basePkg];
+  if (rawEntry === undefined || rawEntry === null) {
+    return undefined;
+  }
+  const spec = String(rawEntry).trim();
+  return isConcreteSemverRange(spec) ? spec : undefined;
+}
+
+function resolveInstalledPackageJson(
+  req: NodeRequire,
+  basePkg: string,
+): string | undefined {
+  try {
+    return req.resolve(`${basePkg}/package.json`);
+  } catch {
+    try {
+      const entry = req.resolve(basePkg);
+      let current = path.dirname(entry);
+      for (;;) {
+        const candidate = path.join(current, 'package.json');
+        if (fs.existsSync(candidate)) {
+          const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as {
+            name?: string;
+          };
+          if (parsed.name === basePkg) return candidate;
+        }
+        const parent = path.dirname(current);
+        if (parent === current) break;
+        current = parent;
+      }
+    } catch {
+      // Ignore unresolvable package.
+    }
+    return undefined;
+  }
+}
+
+export function createPackageVersionResolver(appDirectory: string) {
   const appManifest = readAppPackageManifest(appDirectory);
   const cache = new Map<string, string | undefined>();
   let appRequire: NodeRequire | undefined;
+  let workspaceCatalogs: PnpmWorkspaceCatalogs | null | undefined;
 
   const getRequire = () => {
     if (!appRequire) {
       appRequire = createRequire(path.join(appDirectory, 'package.json'));
     }
     return appRequire;
+  };
+
+  const getWorkspaceCatalogs = () => {
+    if (workspaceCatalogs === undefined) {
+      workspaceCatalogs = readNearestPnpmWorkspaceCatalogs(appDirectory);
+    }
+    return workspaceCatalogs;
   };
 
   return (basePkg: string): string | undefined => {
@@ -88,27 +176,35 @@ function createPackageVersionResolver(appDirectory: string) {
       appManifest?.dependencies?.[basePkg] ??
       appManifest?.peerDependencies?.[basePkg] ??
       appManifest?.devDependencies?.[basePkg];
+    const trimmedDeclared = declared?.trim();
 
-    if (isConcreteSemverRange(declared)) {
-      cache.set(basePkg, declared.trim());
-      return declared.trim();
+    if (trimmedDeclared && isConcreteSemverRange(trimmedDeclared)) {
+      cache.set(basePkg, trimmedDeclared);
+      return trimmedDeclared;
+    }
+
+    if (trimmedDeclared?.startsWith('catalog:')) {
+      const fromCatalog = resolveCatalogVersionSpec(
+        getWorkspaceCatalogs(),
+        trimmedDeclared,
+        basePkg,
+      );
+      if (fromCatalog) {
+        cache.set(basePkg, fromCatalog);
+        return fromCatalog;
+      }
     }
 
     let resolved: string | undefined;
     try {
-      const pkgJsonPath = getRequire().resolve(`${basePkg}/package.json`);
-      const installed = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as {
-        version?: string;
-      };
-      const version = installed.version?.trim();
-      if (version) {
-        if (version.includes('-')) {
-          resolved = version;
-        } else if (basePkg === 'react' || basePkg === 'react-dom') {
-          const major = version.split('.')[0];
-          resolved = major && /^\d+$/.test(major) ? `^${major}.0.0` : `^${version}`;
-        } else {
-          resolved = `^${version}`;
+      const pkgJsonPath = resolveInstalledPackageJson(getRequire(), basePkg);
+      if (pkgJsonPath) {
+        const installed = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as {
+          version?: string;
+        };
+        const version = installed.version?.trim();
+        if (version) {
+          resolved = version.includes('-') ? version : `^${version}`;
         }
       }
     } catch {
@@ -239,8 +335,9 @@ export function applyAutoShared(
     record,
     'react-dom/',
   );
+  // `'react-dom/'` only matches subpaths (`react-dom/client`, etc.), NOT bare `'react-dom'`.
   const targetKeys = hasReactDomPrefix
-    ? ['react']
+    ? ['react', 'react-dom']
     : ['react', 'react-dom', 'react-dom/client'];
 
   for (const key of targetKeys) {

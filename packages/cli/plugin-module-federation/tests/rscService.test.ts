@@ -114,11 +114,11 @@ describe('RSC Service App dual-sided compilation & WinterTC runtime', () => {
       ).toBeUndefined();
       expect(state.csrConfig.shared.react).toEqual({
         singleton: true,
-        requiredVersion: expect.stringMatching(/^\^\d+\.0\.0$/),
+        requiredVersion: expect.stringMatching(/^\^\d+\.\d+\.\d+$/),
       });
       expect(state.csrConfig.shared['react-dom']).toEqual({
         singleton: true,
-        requiredVersion: expect.stringMatching(/^\^\d+\.0\.0$/),
+        requiredVersion: expect.stringMatching(/^\^\d+\.\d+\.\d+$/),
       });
       expect(state.ssrConfig.shared['react-server-dom-rspack']).toBeUndefined();
       expect(
@@ -939,7 +939,7 @@ export default async function ProductList({ category = 'books' }: { category?: s
       });
       expect(manualState.csrConfig.shared['react-dom']).toEqual({
         singleton: true,
-        requiredVersion: '^19.0.0',
+        requiredVersion: '^19.3.1',
       });
       expect(manualState.csrConfig.shared['acme-ui']).toEqual({
         singleton: false,
@@ -984,8 +984,8 @@ export default async function ProductList({ category = 'books' }: { category?: s
 
       expect(autoState.csrConfig.shared).toEqual({
         react: { singleton: true, requiredVersion: '^19.2.0' },
-        'react-dom': { singleton: true, requiredVersion: '^19.0.0' },
-        'react-dom/client': { singleton: true, requiredVersion: '^19.0.0' },
+        'react-dom': { singleton: true, requiredVersion: '^19.3.1' },
+        'react-dom/client': { singleton: true, requiredVersion: '^19.3.1' },
       });
       expect(autoState.ssrConfig.shared).toEqual({});
       expect(autoState.workerConfig.shared).toEqual({});
@@ -1688,6 +1688,297 @@ export default function Card({ title = 'Hello' }: { title?: string }) {
     } finally {
       process.env.NODE_ENV = prevNodeEnv;
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("autoShared keeps bare 'react-dom' when 'react-dom/' prefix is configured (skipping only 'react-dom/client') and respects explicit bare 'react-dom' settings", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-auto-shared-prefix-'));
+    try {
+      fs.writeFileSync(
+        path.join(tmpDir, 'package.json'),
+        JSON.stringify({
+          name: 'prefix-shared-app',
+          dependencies: {
+            react: '^19.3.1',
+            'react-dom': '^19.3.1',
+          },
+        }),
+        'utf8',
+      );
+
+      // Case A: `'react-dom/'` configured without bare `'react-dom'` -> skips `'react-dom/client'`, fills bare `'react-dom'` with `singleton: true`
+      const prefixState: any = {
+        originPluginOptions: {
+          autoShared: true,
+          config: {
+            name: 'prefix_host',
+            shared: {
+              'react-dom/': { singleton: true },
+            },
+          },
+        },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: path.join(tmpDir, 'dist'),
+      };
+
+      await moduleFederationConfigPlugin(prefixState).setup!({
+        getConfig: () => ({ server: { ssr: false } }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, '.modern-js'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+
+      expect(prefixState.csrConfig.shared).toEqual({
+        'react-dom/': { singleton: true },
+        react: { singleton: true, requiredVersion: '^19.3.1' },
+        'react-dom': { singleton: true, requiredVersion: '^19.3.1' },
+      });
+      expect(prefixState.csrConfig.shared['react-dom/client']).toBeUndefined();
+
+      // Case B: `'react-dom/'` AND explicit bare `'react-dom'` configured -> preserves user settings on bare `'react-dom'`
+      const explicitBareState: any = {
+        originPluginOptions: {
+          autoShared: true,
+          config: {
+            name: 'explicit_bare_host',
+            shared: {
+              'react-dom/': { singleton: true },
+              'react-dom': { singleton: false, eager: true },
+            },
+          },
+        },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: path.join(tmpDir, 'dist'),
+      };
+
+      await moduleFederationConfigPlugin(explicitBareState).setup!({
+        getConfig: () => ({ server: { ssr: false } }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, '.modern-js-explicit'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+
+      expect(explicitBareState.csrConfig.shared).toEqual({
+        'react-dom/': { singleton: true },
+        react: { singleton: true, requiredVersion: '^19.3.1' },
+        'react-dom': {
+          singleton: false,
+          eager: true,
+          requiredVersion: '^19.3.1',
+        },
+      });
+      expect(
+        explicitBareState.csrConfig.shared['react-dom/client'],
+      ).toBeUndefined();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves pnpm catalog: declarations first, falls back to ^<installedVersion> for React & React DOM without autoShared, and rejects older minor 19.2.8', async () => {
+    const { satisfy } = require('@module-federation/runtime-tools/runtime') as {
+      satisfy: (version: string, range: string) => boolean;
+    };
+    const wsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-pnpm-catalog-'));
+    try {
+      // 1. Workspace with pnpm-workspace.yaml default + named catalogs (without autoShared)
+      fs.writeFileSync(
+        path.join(wsRoot, 'pnpm-workspace.yaml'),
+        [
+          'packages:',
+          '  - apps/*',
+          'catalog:',
+          '  react: ^19.3.0',
+          'catalogs:',
+          '  ui:',
+          '    react-dom: ~19.3.1',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      const catalogApp = path.join(wsRoot, 'apps', 'remote-a');
+      fs.mkdirSync(path.join(catalogApp, 'node_modules', 'react'), {
+        recursive: true,
+      });
+      fs.mkdirSync(path.join(catalogApp, 'node_modules', 'react-dom'), {
+        recursive: true,
+      });
+      fs.writeFileSync(
+        path.join(catalogApp, 'node_modules', 'react', 'package.json'),
+        JSON.stringify({ name: 'react', version: '19.3.1' }),
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(catalogApp, 'node_modules', 'react-dom', 'package.json'),
+        JSON.stringify({ name: 'react-dom', version: '19.3.1' }),
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(catalogApp, 'package.json'),
+        JSON.stringify({
+          name: 'remote-a',
+          dependencies: {
+            react: 'catalog:',
+            'react-dom': 'catalog:ui',
+          },
+        }),
+        'utf8',
+      );
+
+      const catalogState: any = {
+        originPluginOptions: {
+          config: {
+            name: 'remote_a',
+            shared: {
+              react: { singleton: true, strictVersion: true },
+              'react-dom': { singleton: true, strictVersion: true },
+            },
+          },
+        },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: path.join(catalogApp, 'dist'),
+      };
+
+      await moduleFederationConfigPlugin(catalogState).setup!({
+        getConfig: () => ({ server: { ssr: false } }),
+        getAppContext: () => ({
+          appDirectory: catalogApp,
+          distDirectory: path.join(catalogApp, 'dist'),
+          internalDirectory: path.join(catalogApp, '.modern-js'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+
+      expect(catalogState.csrConfig.shared).toEqual({
+        react: {
+          singleton: true,
+          strictVersion: true,
+          requiredVersion: '^19.3.0',
+        },
+        'react-dom': {
+          singleton: true,
+          strictVersion: true,
+          requiredVersion: '~19.3.1',
+        },
+      });
+      expect(satisfy('19.2.8', catalogState.csrConfig.shared.react.requiredVersion)).toBe(false);
+      expect(satisfy('19.2.8', catalogState.csrConfig.shared['react-dom'].requiredVersion)).toBe(false);
+
+      // 2. Fallback when catalog definition is unavailable -> uses installed 19.3.1 as lower bound (^19.3.1), rejecting 19.2.8
+      const standaloneDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'mf-catalog-fallback-'),
+      );
+      try {
+        fs.mkdirSync(path.join(standaloneDir, 'node_modules', 'react'), {
+          recursive: true,
+        });
+        fs.mkdirSync(path.join(standaloneDir, 'node_modules', 'react-dom'), {
+          recursive: true,
+        });
+        fs.writeFileSync(
+          path.join(standaloneDir, 'node_modules', 'react', 'package.json'),
+          JSON.stringify({ name: 'react', version: '19.3.1' }),
+          'utf8',
+        );
+        fs.writeFileSync(
+          path.join(standaloneDir, 'node_modules', 'react-dom', 'package.json'),
+          JSON.stringify({ name: 'react-dom', version: '19.3.1' }),
+          'utf8',
+        );
+        fs.writeFileSync(
+          path.join(standaloneDir, 'package.json'),
+          JSON.stringify({
+            name: 'remote-fallback',
+            dependencies: {
+              react: 'catalog:',
+              'react-dom': 'catalog:',
+            },
+          }),
+          'utf8',
+        );
+
+        const fallbackState: any = {
+          originPluginOptions: {
+            config: {
+              name: 'remote_fallback',
+              shared: {
+                react: { singleton: true, strictVersion: true },
+                'react-dom': { singleton: true, strictVersion: true },
+              },
+            },
+          },
+          userConfig: {},
+          assetResources: {},
+          assetFileNames: {},
+          distOutputDir: path.join(standaloneDir, 'dist'),
+        };
+
+        await moduleFederationConfigPlugin(fallbackState).setup!({
+          getConfig: () => ({ server: { ssr: false } }),
+          getAppContext: () => ({
+            appDirectory: standaloneDir,
+            distDirectory: path.join(standaloneDir, 'dist'),
+            internalDirectory: path.join(standaloneDir, '.modern-js'),
+            metaName: 'modern-js',
+          }),
+          config: rs.fn(),
+          modifyBundlerChain: rs.fn(),
+          _internalServerPlugins: rs.fn(),
+        } as any);
+
+        expect(fallbackState.csrConfig.shared).toEqual({
+          react: {
+            singleton: true,
+            strictVersion: true,
+            requiredVersion: '^19.3.1',
+          },
+          'react-dom': {
+            singleton: true,
+            strictVersion: true,
+            requiredVersion: '^19.3.1',
+          },
+        });
+        expect(
+          satisfy('19.2.8', fallbackState.csrConfig.shared.react.requiredVersion),
+        ).toBe(false);
+        expect(
+          satisfy(
+            '19.2.8',
+            fallbackState.csrConfig.shared['react-dom'].requiredVersion,
+          ),
+        ).toBe(false);
+        expect(
+          satisfy('19.3.1', fallbackState.csrConfig.shared.react.requiredVersion),
+        ).toBe(true);
+        expect(
+          satisfy('19.4.0', fallbackState.csrConfig.shared.react.requiredVersion),
+        ).toBe(true);
+      } finally {
+        fs.rmSync(standaloneDir, { recursive: true, force: true });
+      }
+    } finally {
+      fs.rmSync(wsRoot, { recursive: true, force: true });
     }
   });
 });

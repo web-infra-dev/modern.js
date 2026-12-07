@@ -26,7 +26,10 @@ import {
   isRequiredVersion,
   type moduleFederationPlugin,
 } from '@module-federation/sdk';
-import { resolveSharedRequiredVersions } from './sharedConfig';
+import {
+  createPackageVersionResolver,
+  resolveSharedRequiredVersions,
+} from './sharedConfig';
 
 export const RSC_ASSET_PREFIX_SYMBOL = Symbol.for(
   'modern-js.mf.rsc.asset-prefix',
@@ -1657,24 +1660,6 @@ function createSlug(exposeKey: string): string {
   return `${cleaned || 'root'}-${hash}`;
 }
 
-function detectInstalledReactRange(appDirectory: string): string | undefined {
-  try {
-    const reactPkgPath = require.resolve('react/package.json', {
-      paths: [appDirectory],
-    });
-    const pkg = JSON.parse(fs.readFileSync(reactPkgPath, 'utf8')) as {
-      version?: string;
-    };
-    const major = pkg.version?.split('.')[0];
-    if (major && /^\d+$/.test(major)) {
-      return `^${major}.0.0`;
-    }
-  } catch {
-    // Ignore when react cannot be resolved from appDirectory.
-  }
-  return undefined;
-}
-
 function isExcludedRscSharedKey(
   pkg: string,
   isServerOrWorker = false,
@@ -1722,8 +1707,11 @@ export function sanitizeRscSharedConfig(
     isServerOrWorker?: boolean;
   },
 ): moduleFederationPlugin.Shared | undefined {
-  const reactRange = detectInstalledReactRange(options.appDirectory);
   const isServerOrWorker = Boolean(options.isServerOrWorker);
+  const resolvePkgVersion = createPackageVersionResolver(options.appDirectory);
+  const reactRange =
+    resolvePkgVersion('react') ?? resolvePkgVersion('react-dom');
+  const reactDomRange = resolvePkgVersion('react-dom') ?? reactRange;
 
   if (Array.isArray(shared)) {
     const filtered: Array<string | Record<string, any>> = [];
@@ -1756,7 +1744,7 @@ export function sanitizeRscSharedConfig(
       }
     }
     return resolveSharedRequiredVersions(
-      ensurePairedReactShared(merged, reactRange),
+      ensurePairedReactShared(merged, reactRange, reactDomRange),
       options.appDirectory,
     );
   }
@@ -1777,7 +1765,7 @@ export function sanitizeRscSharedConfig(
   }
 
   return resolveSharedRequiredVersions(
-    ensurePairedReactShared(next, reactRange),
+    ensurePairedReactShared(next, reactRange, reactDomRange),
     options.appDirectory,
   );
 }
@@ -1796,11 +1784,11 @@ const PAIRED_REACT_POLICY_KEYS = [
 
 function clonePairedReactPolicy(
   source: unknown,
-  reactRange?: string,
+  defaultRange?: string,
 ): Record<string, any> | string | boolean {
   const fallback = {
     singleton: false,
-    ...(reactRange ? { requiredVersion: reactRange } : {}),
+    ...(defaultRange ? { requiredVersion: defaultRange } : {}),
   };
   if (typeof source === 'boolean') return source;
   if (typeof source === 'string') {
@@ -1814,8 +1802,8 @@ function clonePairedReactPolicy(
         paired[key] = cfg[key];
       }
     }
-    if (paired.requiredVersion === undefined && reactRange) {
-      paired.requiredVersion = reactRange;
+    if (paired.requiredVersion === undefined && defaultRange) {
+      paired.requiredVersion = defaultRange;
     }
     return paired;
   }
@@ -1825,19 +1813,22 @@ function clonePairedReactPolicy(
 function ensurePairedReactShared(
   shared: Record<string, any>,
   reactRange?: string,
+  reactDomRange?: string,
 ): Record<string, any> {
-  const defaultEntry = {
-    singleton: false,
-    ...(reactRange ? { requiredVersion: reactRange } : {}),
-  };
   const hasReact = Object.prototype.hasOwnProperty.call(shared, 'react');
   const hasReactDom = Object.prototype.hasOwnProperty.call(shared, 'react-dom');
 
   if (!hasReact && !hasReactDom) {
-    shared.react = { ...defaultEntry };
-    shared['react-dom'] = { ...defaultEntry };
+    shared.react = {
+      singleton: false,
+      ...(reactRange ? { requiredVersion: reactRange } : {}),
+    };
+    shared['react-dom'] = {
+      singleton: false,
+      ...(reactDomRange ? { requiredVersion: reactDomRange } : {}),
+    };
   } else if (hasReact && !hasReactDom) {
-    shared['react-dom'] = clonePairedReactPolicy(shared.react, reactRange);
+    shared['react-dom'] = clonePairedReactPolicy(shared.react, reactDomRange);
   } else if (!hasReact && hasReactDom) {
     shared.react = clonePairedReactPolicy(shared['react-dom'], reactRange);
   }
