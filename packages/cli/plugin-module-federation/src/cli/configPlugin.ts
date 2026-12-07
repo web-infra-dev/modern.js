@@ -671,6 +671,7 @@ export const moduleFederationConfigPlugin = (
                 modernjsConfig.server?.baseUrl,
               ),
               cache: provider?.cache,
+              ...(provider?.cors !== undefined ? { cors: provider.cors } : {}),
             },
           });
           return { plugins };
@@ -769,7 +770,14 @@ export const moduleFederationConfigPlugin = (
           services: Object.fromEntries(
             Object.entries(services).map(([id, policy]) => [
               id,
-              { timeoutMs: policy.timeoutMs },
+              {
+                ...(policy.timeoutMs !== undefined
+                  ? { timeoutMs: policy.timeoutMs }
+                  : {}),
+                ...(policy.direct !== undefined
+                  ? { direct: policy.direct }
+                  : {}),
+              },
             ]),
           ),
         },
@@ -879,6 +887,7 @@ export const moduleFederationConfigPlugin = (
             manifestFileName: getManifestFileName(csrConfig.manifest)
               .manifestFileName,
             cache: userConfig.originPluginOptions.serviceProvider?.cache,
+            cors: userConfig.originPluginOptions.serviceProvider?.cors,
           });
           userConfig.edgeServiceEntryName = EDGE_SERVICE_ENTRY_NAME;
         }

@@ -5,6 +5,8 @@ import {
 } from '@module-federation/sdk';
 import type { BridgeServiceCacheOptions } from '@module-federation/bridge-react/service-node';
 
+export type ServiceProviderCorsOptions = boolean | string | string[];
+
 export interface ServiceProviderOptions {
   /** Public HTTP origin. Development defaults to the actual Modern dev server. */
   origin?: string;
@@ -12,6 +14,12 @@ export interface ServiceProviderOptions {
   paths?: Record<string, string>;
   /** Completed-render caching is disabled unless explicitly configured. */
   cache?: BridgeServiceCacheOptions;
+  /**
+   * Optional CORS policy for pure static CSR hosts opting into `direct: true`
+   * (`true` for `*`, or a single origin / list of allowed HTTP(S) origins).
+   * Disabled by default; same-origin server ingress is recommended when a Host server exists.
+   */
+  cors?: ServiceProviderCorsOptions;
 }
 
 export const SERVICE_PROVIDER_PATH = '_modern/mf/service/';

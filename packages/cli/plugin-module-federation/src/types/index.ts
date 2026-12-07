@@ -1,6 +1,17 @@
 import type { moduleFederationPlugin } from '@module-federation/sdk';
 import type { StatsAssetResource } from '@module-federation/rsbuild-plugin/utils';
-import type { BridgeServices } from '@module-federation/bridge-react/service-node';
+import type { BridgeServicePolicy } from '@module-federation/bridge-react/service-node';
+
+export type ModernBridgeServicePolicy = BridgeServicePolicy & {
+  /**
+   * Allow pure static CSR hosts (without a Host server / BFF ingress) to request
+   * the Producer's CORS-enabled Service endpoint directly.
+   * @default false
+   */
+  direct?: boolean;
+};
+
+export type ModernBridgeServices = Record<string, ModernBridgeServicePolicy>;
 import type { ServiceProviderOptions } from '../serviceProvider';
 import type { SSRApplicationOptions } from '@modern-js/server-core/node';
 
@@ -34,7 +45,7 @@ export interface PluginOptions {
   /** Public Host origin when a trusted gateway terminates TLS or rewrites Host. */
   serviceOrigin?: string;
   /** Optional Host request policies. Service addresses come from the Snapshot. */
-  services?: BridgeServices;
+  services?: ModernBridgeServices;
   config?: moduleFederationPlugin.ModuleFederationPluginOptions;
   configPath?: string;
   /**
