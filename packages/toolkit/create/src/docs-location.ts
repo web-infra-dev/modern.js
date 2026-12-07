@@ -86,33 +86,3 @@ export function isModernProject(cwd: string): boolean {
     return false;
   }
 }
-
-/**
- * Renders the managed block. Kept deliberately short: the one instruction that
- * matters is "read the docs before you code" — knowledge belongs in the docs,
- * not in a file that sits in every agent's context on every turn.
- */
-export function buildBlock(markerName: string): string {
-  return [
-    `<!-- BEGIN:${markerName} -->`,
-    '',
-    '# Modern.js: read the docs before you code',
-    '',
-    `> Documentation: **\`${DOCS_PATH}\`**`,
-    `> Index: \`${DOCS_PATH}llms.txt\` — start here when unsure which page to open`,
-    '',
-    'These docs ship inside the package, so they match the Modern.js',
-    'version this project installed exactly. Your training data is likely',
-    'outdated — **treat them as the source of truth**, and do not answer',
-    'from memory on Modern.js configuration, APIs or directory conventions.',
-    '',
-    '**🟢 Read the docs before you touch anything, except for:**',
-    '',
-    '- Writing ordinary React components (not route components)',
-    '- Editing CSS or style files',
-    '- Adding utility functions or business logic',
-    '- Installing ordinary npm packages (unrelated to Modern.js)',
-    '',
-    `<!-- END:${markerName} -->`,
-  ].join('\n');
-}

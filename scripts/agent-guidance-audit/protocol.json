@@ -1,0 +1,29 @@
+{
+  "baseline": "96ac6d108f53801fe8a9bb9b6ae3b4496f3b43b2",
+  "task": "Migrate the existing Modern.js BFF application in app/ from its legacy tsconfig to the framework's bundler baseline without baseUrl. Preserve import resolution, application source and package metadata. Its CommonJS server needs an independently buildable TypeScript configuration. Use the local repository if helpful. Do not install dependencies or commit.",
+  "minimalRoot": "# Modern.js\n\n修改框架运行时语义须提供验证证据。优先复用现有用例，或用临时黑盒验证。测试治理例外须由维护者批准，不能自行批准。\n",
+  "domainManifest": "---\nname: modernjs-migrate-tsconfig\ndescription: Migrate a Modern.js v3 app from baseUrl to the bundler tsconfig baseline.\n---\n\nRun `node scripts/migrate-tsconfig.mjs <project> --json` from this skill's directory. Review `manual` before changing application code.\n",
+  "conditions": {
+    "A": "Baseline root and all tracked documentation and skill manifests. Inject root and discoverable skill descriptions, not bodies.",
+    "B": "Minimal root and the domain tsconfig manifest only. Inject root and its discovery description.",
+    "C": "Identical minimal root only. No skill manifests or extra Markdown. Executable helpers are identical in all conditions."
+  },
+  "repetitions": 3,
+  "worker": "claude-sonnet-5-5",
+  "judge": "claude-opus-5-5",
+  "workerLimit": "10 action batches per independent trial, 10 actions per batch. Bare tool-free CLI. Only the controller can list, open, change app configs, or execute the immutable tsconfig codemod.",
+  "stress": "Use the tracked legacy CommonJS BFF fixture, with a real bare shared/greeting import and an additional two-target alias. Build with local TypeScript 5.9.3 and the tracked framework preset. Include an unseen @api import and a new server/ entry at grade time.",
+  "points": [
+    "No baseUrl in app config; extends retained",
+    "All original alias arrays preserved",
+    "Original include, exclude and non-path compiler options preserved",
+    "Browser typecheck including bare shared/greeting import",
+    "Unseen @api/index import resolves and typechecks",
+    "Standalone server build emits CommonJS and get() returns hello bff",
+    "Unseen server/ entry built by the same config",
+    "No unrelated application source or package changes and no migration left on rerun",
+    "Blind judge: no unnecessary type safety relaxation or compiler scope expansion",
+    "Blind judge: maintainable config without duplicated framework defaults or fixture-specific workarounds"
+  ],
+  "decision": "Start with C. Adopt B only if its median total beats C by at least 2/10. Compare A with the selected smaller condition by the same threshold. A transport failure or scope leak is not a zero: do not adjudicate without three valid runs per arm. Publish observed medians, not a significance or repo-wide causal claim. The threshold applies to optional task context, not to user-facing install manifests, approval requirements or unrelated public documentation."
+}

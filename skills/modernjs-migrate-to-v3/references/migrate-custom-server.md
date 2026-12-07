@@ -1,57 +1,8 @@
-# 自定义 Web Server 迁移（人工项）
+# 自定义 Web Server：恢复原有行为
 
-> 依据 `guides/upgrade/web-server`。语义变化大，务必人工。两类旧 API 互斥，按项目实际选择。
+`server/modern.server.*` 里的空 `defineServerConfig({})` 不会运行注释中的旧代码。按项目原本使用的 API 选一路，不要把两套互斥的旧写法叠加：
 
-## 文件与导出
+- **`unstableMiddleware`**：在 `defineServerConfig` 的 `middlewares` 中按原顺序注册 `{ name, handler }`。需要继续渲染时 `await next()`，有意直接响应时不要继续链路。
+- **`afterRender`**：改为 `renderMiddlewares`。先 `await next()` 取得渲染响应，再按原意改写 HTML，保留状态码和必要响应头。
 
-`server/index.ts` → **`server/modern.server.ts`**。
-
-```ts
-// 旧 - server/index.ts
-export const unstableMiddleware: UnstableMiddleware[] = [
-  middleware1,
-  middleware2,
-];
-
-// 新 - server/modern.server.ts
-import { defineServerConfig } from '@modern-js/server-runtime';
-export default defineServerConfig({
-  middlewares: [
-    { name: 'middleware1', handler: middleware1 },
-    { name: 'middleware2', handler: middleware2 },
-  ],
-});
-```
-
-## 中间件：必须 await next()
-
-```ts
-// 旧：不调用 next 也会继续渲染
-const m: UnstableMiddleware = async (c, next) => c.response.raw('resp');
-// 新：必须 await next()
-import {
-  defineServerConfig,
-  type MiddlewareHandler,
-} from '@modern-js/server-runtime';
-const m: MiddlewareHandler = async (c, next) => {
-  await next();
-  return c.text('resp');
-};
-```
-
-## Context API：Modern.js Server Context → Hono Context
-
-| 旧                                    | 新                     |
-| ------------------------------------- | ---------------------- |
-| `c.request.cookie` / `c.req.cookie()` | `getCookie(c, 'key')`  |
-| `c.request.pathname`                  | `c.req.path`           |
-| `c.request.host`                      | `c.req.header('Host')` |
-| `c.request.query`                     | `c.req.query()`        |
-| `c.request.headers`                   | `c.req.header()`       |
-| `c.response.status`                   | `c.status()`           |
-| `c.response.set`                      | `c.res.headers.set`    |
-| `c.response.raw`                      | `c.text` / `c.json`    |
-
-## afterRender Hook → renderMiddlewares
-
-`hook` 中的 `afterRender`（直接改 HTML 字符串）→ `defineServerConfig` 的 `renderMiddlewares`（通过中间件获取/修改响应）。
+handler 使用 Hono Context。读 Cookie 用 `getCookie(c, key)`，路径用 `c.req.path`，Host、查询和请求头分别用 `c.req.header('Host')`、`c.req.query()`、`c.req.header()`。写响应用 `c.status(code)`、`c.res.headers.set(name, value)` 和 `c.text()` / `c.json()`。用原请求核对响应，不能只看 build 通过。完整示例见[自定义 Server 变更](https://modernjs.dev/zh/guides/upgrade/web-server)。

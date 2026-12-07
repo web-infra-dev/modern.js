@@ -62,6 +62,24 @@ describe('project tooling', () => {
   });
 });
 
+describe('stock application template', () => {
+  it('lets the BFF skill wire the generated homepage without creating a fallback route', () => {
+    runCreate(['my-app']);
+    const app = path.join(workdir, 'my-app');
+    const enable = path.resolve(
+      __dirname,
+      '../../../../skills/modernjs-feature-enable/scripts/enable.mjs',
+    );
+    execFileSync(process.execPath, [enable, 'bff', app], { cwd: workdir });
+    expect(
+      fs.readFileSync(path.join(app, 'src/routes/page.tsx'), 'utf8'),
+    ).toContain('@api/hello');
+    expect(fs.existsSync(path.join(app, 'src/routes/bff-demo/page.tsx'))).toBe(
+      false,
+    );
+  });
+});
+
 describe('agent files generation', () => {
   it('generates only AGENTS.md by default, with a hint', () => {
     const output = runCreate(['my-app']);
@@ -275,15 +293,10 @@ describe('docs location by version', () => {
     expect(fs.existsSync(path.join(workdir, 'AGENTS.md'))).toBe(false);
   });
 
-  it('keeps the Modern.js template block in step with the generated block', () => {
-    // New projects copy the template; existing ones get a generated block.
-    // Compare the managed block, allowing extra guidance in the template.
+  it('installs only the managed template block in an existing project', () => {
     writePkg('3.8.0');
     runCreate(['--agents-md-only']);
 
-    // Compared by content, not bytes: without a .gitattributes rule the
-    // template checks out with CRLF on Windows, while the generated block is
-    // always joined with \n.
     const readNormalized = (file: string) =>
       fs.readFileSync(file, 'utf-8').replace(/\r\n/g, '\n').trim();
 

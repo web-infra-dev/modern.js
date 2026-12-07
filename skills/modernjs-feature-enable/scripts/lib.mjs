@@ -657,21 +657,14 @@ export function classifyProject(dir) {
 // 当前已知的废弃命令（stale doc），供 report/scan 输出，避免引导用户走旧命令
 export const DEPRECATED = {
   removedCommands: ['modern new', 'modern upgrade'],
-  evidence:
-    'guides/upgrade/other.md:107,111 —— Modern.js 3.0 已移除 modern new / modern upgrade，需按文档手动操作',
+  evidence: 'guides/upgrade/other.md「new 命令和 upgrade 命令移除」',
   staleDocs: [
     'packages/document/docs/{zh,en}/apis/app/commands.mdx 仍残留 `## modern new`，为 stale doc，不可作为现行依据',
   ],
-  note: '本 skill 即「按文档手动启用功能」的自动化等价物；不要执行 modern new。',
+  note: '本工具仅处理能力矩阵中的启用项，不要执行 modern new。',
 };
 
-// 功能能力矩阵（scan 与 enable 共用单一事实源）。tier：
-//   'auto'     —— 插件式可全自动闭环（装依赖 + modern.config 插件 + 必要文件/示例）
-//   'scaffold' —— 配置/脚手架式可自动化：生成可构建骨架 + 依赖/配置，但业务语义需人工补（report 说明）
-//   'manual'   —— 需架构决策，v3 无足够源码/文档依据自动化 → 输出可执行 checklist + 原因，不静默假启用
-// 依据：bff/ssg=cli/plugin-bff·plugin-ssg；styled-components=cli/plugin-styled-components；
-//   tailwind=v3 改 Rsbuild 原生（guides/basic-features/css/tailwindcss.mdx）；server=server-runtime + server/modern.server.ts；
-//   microFrontend=v3 无 plugin-garfish，按 module federation / masterApp 架构决策。
+// Scan tiers describe the automation offered, not whether the app builds.
 export const FEATURE_CATALOG = [
   {
     key: 'bff',
@@ -703,8 +696,6 @@ export const FEATURE_CATALOG = [
     tier: 'scaffold',
     doc: 'references/other-features.md',
   },
-  // 微前端不在本矩阵的「可启用项」里（v3 无 plugin-garfish，是 module federation / masterApp 的架构决策）。
-  // 仍保留能力知识：references/other-features.md 有说明，enable.mjs microFrontend 会给独立方案指引（非静默缺失）。
 ];
 
 export const TIER_LABEL = {

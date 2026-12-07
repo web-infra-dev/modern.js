@@ -54,6 +54,15 @@ function prepare(fixture) {
   };
 }
 
+function withStockHomepage(fixture) {
+  const app = prepare(fixture);
+  fs.copyFileSync(
+    path.join(REPO, 'packages/toolkit/create/template/src/routes/page.tsx'),
+    path.join(app.work, 'src/routes/page.tsx'),
+  );
+  return app;
+}
+
 try {
   // ===== BFF：未启用 → 启用 =====
   console.log('== feature-enable bff (v3-app-no-bff) ==');
@@ -81,6 +90,18 @@ try {
   check(
     'scan: microFrontend 不在「可启用项」矩阵里（按张翔反馈移除）',
     !/microFrontend（/.test(scanOut),
+  );
+
+  const { features } = JSON.parse(
+    a.read('.agents/runs/modernjs-feature-enable/context.json'),
+  );
+  check(
+    'scan: each feature points to a shipped reference',
+    Object.values(features).every(({ doc }) =>
+      fs
+        .statSync(path.resolve(SCRIPTS, '..', doc), { throwIfNoEntry: false })
+        ?.isFile(),
+    ),
   );
 
   execFileSync('node', [path.join(SCRIPTS, 'enable.mjs'), 'bff', a.work], {
@@ -628,7 +649,7 @@ try {
 
   // ===== D. BFF 端到端示例：默认模板首页 → 安全接首页 =====
   console.log('== D1. bff e2e: default template homepage → patch 首页 ==');
-  const dp = prepare('v3-app-default-page');
+  const dp = withStockHomepage('v3-app-default-page');
   execFileSync('node', [path.join(SCRIPTS, 'enable.mjs'), 'bff', dp.work], {
     encoding: 'utf8',
   });
@@ -659,7 +680,7 @@ try {
 
   // ===== D2. BFF：已有 api 不覆盖，复用真实函数 =====
   console.log('== D2. bff e2e: existing api reused (no overwrite) ==');
-  const ea = prepare('v3-app-bff-existing-api');
+  const ea = withStockHomepage('v3-app-bff-existing-api');
   execFileSync('node', [path.join(SCRIPTS, 'enable.mjs'), 'bff', ea.work], {
     encoding: 'utf8',
   });
@@ -675,6 +696,87 @@ try {
     '默认首页接入复用的 @api/hello 调用',
     /@api\/hello/.test(ea.read('src/routes/page.tsx')),
   );
+
+  // Two occupied API names and an edited starter page must all survive enable.
+  const collision = withStockHomepage('v3-app-bff-existing-api');
+  const originalFiles = new Map([
+    [
+      'api/lambda/hello.ts',
+      Buffer.from("export const post = () => 'one';\r\n"),
+    ],
+    [
+      'api/lambda/bff-demo.ts',
+      Buffer.from("export const post = () => 'two';\n"),
+    ],
+    [
+      'src/routes/page.tsx',
+      Buffer.from(
+        collision
+          .read('src/routes/page.tsx')
+          .replace('Welcome to', 'Customer portal'),
+      ),
+    ],
+  ]);
+  for (const [rel, bytes] of originalFiles) {
+    fs.writeFileSync(path.join(collision.work, rel), bytes);
+  }
+  execFileSync('node', [
+    path.join(SCRIPTS, 'enable.mjs'),
+    'bff',
+    collision.work,
+  ]);
+  for (const [rel, bytes] of originalFiles) {
+    check(
+      `BFF preserves bytes: ${rel}`,
+      fs.readFileSync(path.join(collision.work, rel)).equals(bytes),
+    );
+  }
+  check(
+    'BFF demo uses a fresh API without replacing the customized starter page',
+    collision.has('src/routes/bff-demo/page.tsx') &&
+      collision
+        .read('src/routes/bff-demo/page.tsx')
+        .includes("from '@api/bff-demo-2'") &&
+      collision.has('api/lambda/bff-demo-2.ts'),
+  );
+
+  // The router uses the extensionless page path as the route ID.
+  for (const [homeExt, demoExt] of [
+    ['tsx', 'jsx'],
+    ['jsx', 'tsx'],
+    ['js', 'ts'],
+    ['ts', 'js'],
+  ]) {
+    const app = prepare('v3-app-no-bff');
+    const routes = path.join(app.work, 'src/routes');
+    const demoDir = path.join(routes, 'bff-demo');
+    const home = `page.${homeExt}`,
+      demo = `page.${demoExt}`;
+    const homeSource =
+      "export default function Home() { return 'Get started by editing'; }\r\n";
+    const demoSource =
+      "export default function Demo() { return 'My existing route'; }\n";
+    if (homeExt !== 'tsx')
+      fs.renameSync(path.join(routes, 'page.tsx'), path.join(routes, home));
+    fs.writeFileSync(path.join(routes, home), homeSource);
+    fs.mkdirSync(demoDir);
+    fs.writeFileSync(path.join(demoDir, demo), demoSource);
+    execFileSync(process.execPath, [
+      path.join(SCRIPTS, 'enable.mjs'),
+      'bff',
+      app.work,
+    ]);
+    check(
+      `BFF preserves existing / (${home}) and /bff-demo (${demo}) without duplicate routes`,
+      fs
+        .readdirSync(routes)
+        .filter(f => f.startsWith('page.'))
+        .join() === home &&
+        fs.readdirSync(demoDir).join() === demo &&
+        fs.readFileSync(path.join(routes, home), 'utf8') === homeSource &&
+        fs.readFileSync(path.join(demoDir, demo), 'utf8') === demoSource,
+    );
+  }
 
   // ===== D3. server 骨架化 =====
   console.log('== D3. enable server (scaffold) ==');
@@ -795,18 +897,21 @@ try {
       mfReport.manual.some(m => /\[1\]/.test(m)),
   );
   check(
-    'microFrontend: 明确「未改任何文件 + 架构方案」、complete=false、不报启用成功',
-    /未改任何文件/.test(mfReport.manual.join('\n')) &&
-      mfReport.complete === false,
+    'microFrontend: 只给架构方案，不报启用成功',
+    mfReport.complete === false && mfReport.install === null,
   );
   check(
     'microFrontend: 未改写 modern.config / package.json',
-    !/garfish|masterApp/.test(mf.read('modern.config.ts')),
+    ['modern.config.ts', 'package.json'].every(rel =>
+      fs
+        .readFileSync(path.join(HERE, 'fixtures/v3-app-no-bff', rel))
+        .equals(fs.readFileSync(path.join(mf.work, rel))),
+    ),
   );
 
   // ===== D7. BFF：已有 api/lambda/index.ts → import @api/index（不是裸 @api，alias 才解析得到）=====
   console.log('== D7. bff e2e: existing index.ts → @api/index import ==');
-  const ix = prepare('v3-app-bff-index-api');
+  const ix = withStockHomepage('v3-app-bff-index-api');
   execFileSync('node', [path.join(SCRIPTS, 'enable.mjs'), 'bff', ix.work], {
     encoding: 'utf8',
   });
@@ -951,7 +1056,7 @@ try {
   console.log(
     '== D12. bff e2e: existing `export async function get` reused ==',
   );
-  const fg = prepare('v3-app-bff-fn-get');
+  const fg = withStockHomepage('v3-app-bff-fn-get');
   execFileSync('node', [path.join(SCRIPTS, 'enable.mjs'), 'bff', fg.work], {
     encoding: 'utf8',
   });

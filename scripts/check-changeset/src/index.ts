@@ -17,7 +17,27 @@ type NewChangeset = Changeset & {
 
 function checkChangeset(packages: Package[], changesets: NewChangeset[]) {
   for (const changeset of changesets) {
-    const { id, releases } = changeset;
+    const { id, releases, summary } = changeset;
+    // `changeset --empty` is not a release note for a published package.
+    if (releases.length === 0) continue;
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) {
+      throw Error(`${id}.md: use a kebab-case changeset filename`);
+    }
+    const lines = summary.trim().split(/\r?\n/);
+    const prefix = /^(?:feat|fix|perf|docs|chore)(?:\([^)]+\))?: \S/;
+    if (
+      lines.length !== 3 ||
+      lines[1].trim() !== '' ||
+      !prefix.test(lines[0]) ||
+      !prefix.test(lines[2]) ||
+      !/[a-z]/i.test(lines[0].slice(lines[0].indexOf(':') + 1)) ||
+      /\p{Script=Han}/u.test(lines[0]) ||
+      !/\p{Script=Han}/u.test(lines[2])
+    ) {
+      throw Error(
+        `${id}.md: expected a prefixed English summary, a blank line, and a prefixed Chinese summary (see .changeset/README.md)`,
+      );
+    }
     releases.forEach(release => {
       if (!id.includes('modern-3') && release.type === 'major') {
         throw Error(

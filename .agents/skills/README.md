@@ -1,9 +1,5 @@
-# 维护者 Skills
+# 框架维护者 Skills
 
-本目录存放开发 Modern.js 仓库时使用的 Skills，目前提供 [dependency-audit](dependency-audit/SKILL.md) 做依赖健康检查。
+[dependency-audit](dependency-audit/SKILL.md) 用于审计仓库依赖。维护者 Skill 在这里维护并标记 `metadata.internal: true`，`.claude/skills` 链接到本目录。
 
-本目录的 Skill 在 frontmatter 中设置 `metadata.internal: true`，避免出现在 `skills` CLI 的默认安装列表中。
-
-直接在本目录新增或修改 Skill。`.claude/skills` 是指向这里的相对软链接，与源码一起提交到 Git，无需安装或同步。`.agents/runs/` 和工具的本地配置不提交。
-
-面向 Modern.js 应用开发者分发的 Skills 放在根目录 [`skills/`](../../skills/README.md)。
+面向应用开发者发布的 Skill 见[公共索引](../../skills/README.md)。

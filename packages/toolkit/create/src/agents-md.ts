@@ -1,9 +1,9 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { applyAgentsMd } from './agent-files';
 import {
   BUNDLED_SINCE,
   DOCS_PATH,
-  buildBlock,
   isModernProject,
   resolveVersion,
   supportsBundledDocs,
@@ -24,7 +24,7 @@ const AGENTS_MESSAGES: Record<string, string> = {
   unchanged: localeKeys.agentsCmd.unchanged,
 };
 
-export function runAgentsMd(_templateDir: string, targetDir: string): void {
+export function runAgentsMd(templateDir: string, targetDir: string): void {
   if (!fs.existsSync(targetDir)) {
     console.error(
       i18n.t(localeKeys.agentsCmd.targetNotFound, { dir: targetDir }),
@@ -53,7 +53,12 @@ export function runAgentsMd(_templateDir: string, targetDir: string): void {
     return;
   }
 
-  const block = buildBlock(MARKER_NAME);
+  const template = fs.readFileSync(path.join(templateDir, 'AGENTS.md'), 'utf8');
+  const block = template.match(
+    /<!-- BEGIN:modernjs-agent-rules -->[\s\S]*?<!-- END:modernjs-agent-rules -->/,
+  )?.[0];
+  if (!block)
+    throw new Error('Missing managed block in the AGENTS.md template');
   const result = applyAgentsMd({ targetDir, block, markerName: MARKER_NAME });
 
   console.log(i18n.t(AGENTS_MESSAGES[result], { file: 'AGENTS.md' }));

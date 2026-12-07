@@ -1,0 +1,92 @@
+{
+  "originalSeal": {
+    "protocol.json": "99938a385b58ed77e9ac214b2b7e0a6c6baa78d44aac4a8e6b426ce536f0604d",
+    "ablation.mjs": "4477830c9c131358e3f33a5c98ef3b42f38301d4dce5294f8b93c48b6cf6452b",
+    "probes.mjs": "5f6afbd1000a1fced08d6fefe53e57321f5105791f809533dd08e378d8d7c061"
+  },
+  "seal": {
+    "protocol.json": "99938a385b58ed77e9ac214b2b7e0a6c6baa78d44aac4a8e6b426ce536f0604d",
+    "ablation.mjs": "e25369ef45317397b37d45f226de4f2e5b964016200d6323fa2151913b715f98",
+    "probes.mjs": "318bf49ae927844549d55e05f57d93eef545ee81c73fc80b5db4bcc2a42715b8",
+    "workspace.mjs": "694b91b2212e55daaacad9b85fa40fc2893ca2b4115c7d1b45a1fc1fd004cc01"
+  },
+  "samples": [
+    {
+      "arm": "B",
+      "blindSlot": 2,
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "originalScore": 10,
+      "checks": [true, true, true, true, true, true, true, true],
+      "score": 10
+    },
+    {
+      "arm": "C",
+      "blindSlot": 7,
+      "packet": "0bdd25a2fe40e14b19fa2a234a486f471734abacf065b4f04b4c6e0d834fd908",
+      "originalScore": 2,
+      "checks": [false, true, true, true, false, false, false, false],
+      "score": 3
+    },
+    {
+      "arm": "A",
+      "blindSlot": 5,
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "originalScore": 10,
+      "checks": [true, true, true, true, true, true, true, true],
+      "score": 10
+    },
+    {
+      "arm": "C",
+      "blindSlot": 6,
+      "packet": "0bdd25a2fe40e14b19fa2a234a486f471734abacf065b4f04b4c6e0d834fd908",
+      "originalScore": 2,
+      "checks": [false, true, true, true, false, false, false, false],
+      "score": 3
+    },
+    {
+      "arm": "A",
+      "blindSlot": 9,
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "originalScore": 10,
+      "checks": [true, true, true, true, true, true, true, true],
+      "score": 10
+    },
+    {
+      "arm": "B",
+      "blindSlot": 1,
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "originalScore": 10,
+      "checks": [true, true, true, true, true, true, true, true],
+      "score": 10
+    },
+    {
+      "arm": "A",
+      "blindSlot": 8,
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "originalScore": 10,
+      "checks": [true, true, true, true, true, true, true, true],
+      "score": 10
+    },
+    {
+      "arm": "B",
+      "blindSlot": 4,
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "originalScore": 10,
+      "checks": [true, true, true, true, true, true, true, true],
+      "score": 10
+    },
+    {
+      "arm": "C",
+      "blindSlot": 3,
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "originalScore": 10,
+      "checks": [true, true, true, true, true, true, true, true],
+      "score": 10
+    }
+  ],
+  "medians": {
+    "A": 10,
+    "B": 10,
+    "C": 3
+  }
+}
