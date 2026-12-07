@@ -206,8 +206,20 @@ function deployment(
       const provider = remote?.default();
       if (!provider?.renderStream)
         throw Error('Service application has no Node renderStream provider.');
-      const result = await provider.renderStream(info);
       const snapshot = match.remoteSnapshot;
+      const renderInfo =
+        snapshot &&
+        'publicPath' in snapshot &&
+        typeof snapshot.publicPath === 'string'
+          ? Object.assign(
+              { ...info },
+              {
+                [Symbol.for('modern-js.mf.rsc.asset-prefix')]:
+                  snapshot.publicPath,
+              },
+            )
+          : info;
+      const result = await provider.renderStream(renderInfo);
       const metadata =
         snapshot && 'modules' in snapshot
           ? snapshot.modules.find(

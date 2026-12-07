@@ -28,14 +28,20 @@ function wrapStream(
   stream: ReadableStream,
   originalStream: ReactDOMServerReadableStream,
 ): ReactDOMServerReadableStream {
-  const wrappedStream = Object.create(stream);
+  // Attach ReactDOMServerReadableStream properties (such as `allReady`) directly
+  // onto the native ReadableStream rather than `Object.create(stream)` so V8 /
+  // Cloudflare `workerd` brand checks pass when `.getReader()` / `.cancel()` run.
+  const target = stream as unknown as Record<string, unknown>;
   for (const prop of Object.keys(originalStream)) {
-    if (!(prop in wrappedStream)) {
-      wrappedStream[prop] =
+    if (!(prop in target)) {
+      target[prop] =
         originalStream[prop as keyof ReactDOMServerReadableStream];
     }
   }
-  return wrappedStream as ReactDOMServerReadableStream;
+  if (!('allReady' in target) && originalStream.allReady) {
+    target.allReady = originalStream.allReady;
+  }
+  return target as unknown as ReactDOMServerReadableStream;
 }
 
 export const renderSSRStream = async (
@@ -84,10 +90,19 @@ export const renderSSRStream = async (
       cssFiles = Object.values(entryCssFiles).flat();
     }
 
+    const rootChildren =
+      cssFiles.length > 0 ? (
+        <>
+          {children}
+          <CSSLinks cssFiles={cssFiles} />
+        </>
+      ) : (
+        children
+      );
+
     const htmlStream = await renderToReadableStream(
       <ServerElementsProvider elements={elements}>
-        <CSSLinks cssFiles={cssFiles} />
-        {children}
+        {rootChildren}
       </ServerElementsProvider>,
       {
         ...options,
@@ -95,10 +110,12 @@ export const renderSSRStream = async (
       },
     );
 
-    // Create a pipeline that injects RSC payload
+    // Create a pipeline that injects RSC payload.
+    // Modern.js wraps the inner React fragment with `shellBefore`/`shellAfter`,
+    // so closing `</body></html>` tags belong to the outer shell, not the fragment.
     const stream = htmlStream.pipeThrough(
       injectRSCPayload(rscPayloadStream, {
-        injectClosingTags: true,
+        injectClosingTags: false,
       }),
     );
 

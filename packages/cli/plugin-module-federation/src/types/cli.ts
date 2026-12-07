@@ -9,7 +9,7 @@ import type { ModuleFederationConfig } from './index';
 // Keeping the adapter structural avoids a package/build dependency on app-tools.
 export interface FederationAppConfig {
   moduleFederation?: ModuleFederationConfig;
-  server?: Pick<ServerUserConfig, 'ssr' | 'port' | 'baseUrl'>;
+  server?: Pick<ServerUserConfig, 'ssr' | 'port' | 'baseUrl' | 'rsc'>;
   source?: {
     enableAsyncEntry?: boolean;
     alias?: NonNullable<BuilderConfig['source']>['alias'];
@@ -22,7 +22,10 @@ export interface FederationAppConfig {
       setupMiddlewares?: SetupMiddlewares;
     };
   tools?: BuilderConfig['tools'];
-  output?: Pick<NonNullable<BuilderConfig['output']>, 'distPath' | 'target'>;
+  output?: Pick<
+    NonNullable<BuilderConfig['output']>,
+    'distPath' | 'target' | 'assetPrefix'
+  >;
   environments?: RsbuildConfig['environments'];
   deploy?: {
     worker?: {

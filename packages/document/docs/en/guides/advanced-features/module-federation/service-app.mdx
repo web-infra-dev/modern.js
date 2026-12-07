@@ -364,3 +364,28 @@ export default {
 
 </Tab>
 </Tabs>
+
+## Shared Dependencies and `autoShared`
+
+Service Apps (especially RSC Service Apps with `server.rsc: true`) import `react-dom/client` during browser hydration. Sharing only `react` and `react-dom` leaves a duplicate `react-dom/client` bundle (~65 KB gzip) inside the producer's exposed client assets.
+
+Either include `'react-dom/client'` (or the prefix `'react-dom/'`) in `shared` on both host and producer, or opt into `moduleFederation.autoShared: true` in `modern.config.ts`:
+
+```ts title="modern.config.ts"
+export default defineConfig({
+  moduleFederation: {
+    autoShared: true,
+    config: {
+      name: 'rsc_products',
+      exposes: {
+        './ProductList': './src/exports/ProductList.tsx',
+      },
+    },
+    serviceProvider: {
+      origin: 'https://products.example.com',
+    },
+  },
+});
+```
+
+> Modern.js automatically backfills omitted `requiredVersion` fields from your project's `package.json` (falling back to the installed package version), keeping user `"use client"` modules, generated bridge wrappers, and `@module-federation/bridge-react` unified under a single consume-shared module ID.

@@ -49,6 +49,9 @@ export const bridgeStreamPlugin = (): RuntimePlugin<
             input as unknown as Readable,
           ) as unknown as NodeJS.ReadWriteStream;
         },
+        processReadableStream(input) {
+          return controller.processReadableStream(input);
+        },
         abort(reason?: unknown) {
           controller?.abort(reason);
         },

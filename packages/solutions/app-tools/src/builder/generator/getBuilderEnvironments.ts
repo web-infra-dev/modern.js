@@ -58,8 +58,9 @@ export function getBuilderEnvironments(
     delete tempBuilderConfig.output.copy;
   }
 
+  const useWorkerTarget = isServiceWorker(normalizedConfig);
   const useNodeTarget =
-    isUseRsc(normalizedConfig) ||
+    (isUseRsc(normalizedConfig) && !useWorkerTarget) ||
     (isProd() ? isUseSSRBundle(normalizedConfig) : isSSR(normalizedConfig));
 
   if (useNodeTarget) {
@@ -100,8 +101,6 @@ export function getBuilderEnvironments(
       },
     };
   }
-
-  const useWorkerTarget = isServiceWorker(normalizedConfig);
 
   if (useWorkerTarget) {
     environments[SERVICE_WORKER_ENVIRONMENT_NAME] = {

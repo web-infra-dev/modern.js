@@ -40,6 +40,7 @@ export function resolveActivation(
         shared: {
           react: { singleton: true },
           'react-dom': { singleton: true },
+          'react-dom/client': { singleton: true },
         },
       };
     } else {

@@ -79,6 +79,26 @@ export class BridgeSSRPlugin {
     const isWorker = isWebWorkerTarget(target);
     if (!isNode && !isWorker) return;
 
+    const resolveRuntimeClientMf = () => {
+      try {
+        const runtimePkg = require.resolve(
+          `@${this.metaName}/runtime/package.json`,
+          {
+            paths: [compiler.context, __dirname],
+          },
+        );
+        const pkg = JSON.parse(fs.readFileSync(runtimePkg, 'utf8'));
+        const entry = resolveExportTarget(
+          path.dirname(runtimePkg),
+          pkg.exports?.['./mf']?.default,
+        );
+        return entry;
+      } catch {
+        return undefined;
+      }
+    };
+    const runtimeClientMfModule = resolveRuntimeClientMf();
+
     const resolved = this.contextModule
       ? {
           contextModule: this.contextModule,
@@ -91,6 +111,8 @@ export class BridgeSSRPlugin {
     compiler.hooks.normalModuleFactory.tap('ModernBridgeSSRPlugin', factory => {
       factory.hooks.beforeResolve.tap('ModernBridgeSSRPlugin', data => {
         if (!data) return;
+        const issuerLayer = (data as { contextInfo?: { issuerLayer?: string } })
+          .contextInfo?.issuerLayer;
         if (
           data.request === '@module-federation/bridge-react/ssr' ||
           (/^\.\/ssr\.(?:[mc]js|(?:es|cjs)\.js)$/.test(data.request) &&
@@ -133,7 +155,18 @@ export class BridgeSSRPlugin {
           data.request === `@${this.metaName}/runtime/mf` ||
           data.request === '@modern-js/runtime/mf'
         ) {
-          data.request = '@modern-js/runtime/mf/server';
+          // Inside RSC (`react-server-components` layer), resolve to the client
+          // `'use client'` module path so ServerPlugin and ClientPlugin share the
+          // exact same Client Manifest module ID while Layers.ssr still selects
+          // the server/edge `@module-federation/bridge-react/base` entry.
+          if (
+            issuerLayer === 'react-server-components' &&
+            runtimeClientMfModule
+          ) {
+            data.request = runtimeClientMfModule;
+          } else {
+            data.request = '@modern-js/runtime/mf/server';
+          }
         } else if (
           data.request === `@${this.metaName}/runtime/internal/route-scope` ||
           data.request === '@modern-js/runtime/internal/route-scope'

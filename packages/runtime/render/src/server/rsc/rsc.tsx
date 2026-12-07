@@ -1,22 +1,67 @@
-export { renderToReadableStream } from 'react-server-dom-rspack/server.node';
+export { renderToReadableStream } from 'react-server-dom-rspack/server.edge';
 import {
+  decodeReply,
   loadServerAction,
   renderToReadableStream,
-} from 'react-server-dom-rspack/server.node';
-import { decodeReply } from 'react-server-dom-rspack/server.node';
-export { createFromReadableStream } from 'react-server-dom-rspack/client.node';
+} from 'react-server-dom-rspack/server.edge';
+export { createFromReadableStream } from 'react-server-dom-rspack/client.edge';
 export {
   registerClientReference,
   registerServerReference,
-} from 'react-server-dom-rspack/server.node';
+} from 'react-server-dom-rspack/server.edge';
 
-type RenderRscOptions = {
-  element: React.ReactElement;
+declare const RSPACK_RSC_MANIFEST:
+  | {
+      moduleLoading?: {
+        prefix: string;
+        crossOrigin?: string | null;
+      };
+      [key: string]: unknown;
+    }
+  | undefined;
+
+export type RenderRscModuleLoading = {
+  prefix: string;
+  crossOrigin?: string | null;
 };
 
+export type RenderRscOptions = {
+  element: React.ReactElement;
+  /** Override `__rspack_rsc_manifest__.moduleLoading` for this Flight stream (e.g. Producer absolute asset prefix). */
+  moduleLoading?: RenderRscModuleLoading;
+  identifierPrefix?: string;
+  signal?: AbortSignal;
+  onError?: (error: unknown) => void;
+};
+
+function getRspackRscManifest() {
+  try {
+    return RSPACK_RSC_MANIFEST;
+  } catch {
+    return (
+      globalThis as { __rspack_rsc_manifest__?: typeof RSPACK_RSC_MANIFEST }
+    ).__rspack_rsc_manifest__;
+  }
+}
+
 export const renderRsc = (options: RenderRscOptions) => {
-  const readable = renderToReadableStream(options.element);
-  return readable;
+  const { element, moduleLoading, ...streamOptions } = options;
+  const manifest = getRspackRscManifest();
+  const previousModuleLoading = manifest?.moduleLoading;
+  if (manifest && moduleLoading) {
+    manifest.moduleLoading = moduleLoading;
+  }
+  try {
+    const readable = renderToReadableStream(
+      element,
+      Object.keys(streamOptions).length ? streamOptions : undefined,
+    );
+    return readable;
+  } finally {
+    if (manifest && moduleLoading) {
+      manifest.moduleLoading = previousModuleLoading;
+    }
+  }
 };
 
 export const handleAction = async (req: Request) => {

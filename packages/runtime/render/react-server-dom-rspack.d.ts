@@ -76,6 +76,7 @@ declare module 'react-server-dom-rspack/server.node' {
         columnNumber: number,
       ) => boolean;
       onError?: (error: unknown) => void;
+      identifierPrefix?: string;
       signal?: AbortSignal;
       debugChannel?: {
         readable?: ReadableStream;
@@ -172,6 +173,7 @@ declare module 'react-server-dom-rspack/server.edge' {
         columnNumber: number,
       ) => boolean;
       onError?: (error: unknown) => void;
+      identifierPrefix?: string;
       signal?: AbortSignal;
       debugChannel?: {
         readable?: ReadableStream;
@@ -247,6 +249,7 @@ declare module 'react-server-dom-rspack/server.browser' {
         columnNumber: number,
       ) => boolean;
       onError?: (error: unknown) => void;
+      identifierPrefix?: string;
       signal?: AbortSignal;
       debugChannel?: {
         readable?: ReadableStream;

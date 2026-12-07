@@ -1,4 +1,7 @@
+'use client';
+
 import React, { useContext, useEffect, useMemo, useRef } from 'react';
+import { getInstance, loadRemote } from '@module-federation/enhanced/runtime';
 import {
   ReactRemote as CoreReactRemote,
   type CreateReactRemoteOptions,
@@ -16,6 +19,24 @@ import { addBasename, normalizeBasename, removeBasename } from './location';
 
 import { useMountBasename } from './remote.routing';
 export { useRemoteBasename } from './remote.routing';
+
+export type ModernReactRemoteByIdProps<
+  Props extends object = Record<string, unknown>,
+> = Omit<CreateReactRemoteOptions, 'remote'> & {
+  /** Serializable MF module ID (e.g. `'producer/ProductList'`) for RSC Server Component hosts. */
+  id: string;
+  remote?: never;
+  props?: Props;
+};
+
+export interface ModernReactRemoteComponent extends ReactRemoteComponent {
+  <Props extends object = Record<string, unknown>>(
+    options: ModernReactRemoteByIdProps<Props>,
+  ): React.ReactElement | null;
+}
+
+type ModernReactRemoteInputProps =
+  ReactRemoteProps | ModernReactRemoteByIdProps;
 
 function RoutedRemote({
   props,
@@ -84,9 +105,63 @@ function RoutedRemote({
   );
 }
 
+function ServerRoutedRemote({
+  inferBasename = false,
+  ...options
+}: ReactRemoteProps & { inferBasename?: boolean }) {
+  const basename = useMountBasename(options.basename, inferBasename);
+  return <CoreReactRemote key={basename} {...options} basename={basename} />;
+}
+
+function resolveDefaultFederationInstance() {
+  const local = getInstance();
+  if (local) return local;
+  const instances = (
+    globalThis as {
+      __FEDERATION__?: {
+        __INSTANCES__?: Array<ReturnType<typeof getInstance>>;
+      };
+    }
+  ).__FEDERATION__?.__INSTANCES__;
+  return instances?.[0] ?? null;
+}
+
 /** Generic consumption stays independent unless a mount prefix is supplied. */
-function ModernReactRemote(options: ReactRemoteProps) {
+function ModernReactRemote(input: ModernReactRemoteInputProps) {
+  const id = 'id' in input ? input.id : undefined;
+  const rawRemote = 'remote' in input ? input.remote : undefined;
+  const activeInstance = input.instance || resolveDefaultFederationInstance();
+  const resolvedRemote = useMemo(() => {
+    if (rawRemote) return rawRemote;
+    if (typeof id === 'string' && id) {
+      return () => {
+        const active = activeInstance || resolveDefaultFederationInstance();
+        return active ? active.loadRemote(id) : loadRemote(id);
+      };
+    }
+    throw new Error(
+      'ReactRemote requires either a `remote` loader function or a remote `id`.',
+    );
+  }, [id, rawRemote, activeInstance]);
+  const options = useMemo(() => {
+    const { id: _id, ...rest } = input as ModernReactRemoteInputProps & {
+      id?: string;
+    };
+    return {
+      ...rest,
+      ...(activeInstance ? { instance: activeInstance } : {}),
+      remote: resolvedRemote,
+    } as ReactRemoteProps;
+  }, [input, resolvedRemote, activeInstance]);
+
   const context = useContext(UNSAFE_NavigationContext);
+  if (typeof window === 'undefined') {
+    return context ? (
+      <ServerRoutedRemote {...options} />
+    ) : (
+      <CoreReactRemote {...options} />
+    );
+  }
   return context ? (
     <RoutedRemote {...options} />
   ) : (
@@ -96,7 +171,7 @@ function ModernReactRemote(options: ReactRemoteProps) {
 
 // Keep the framework adapter on Core's callable contracts so remote source,
 // export selection and business-props inference cannot diverge between entries.
-export const ReactRemote = ModernReactRemote as ReactRemoteComponent;
+export const ReactRemote = ModernReactRemote as ModernReactRemoteComponent;
 
 export const createReactRemote = ((options: CreateReactRemoteOptions) =>
   (props: Record<string, unknown>) => (
@@ -105,9 +180,12 @@ export const createReactRemote = ((options: CreateReactRemoteOptions) =>
 
 /** Use in the Modern route that owns the application's URL. */
 export const createModernReactRemote = ((options: CreateReactRemoteOptions) =>
-  (props: Record<string, unknown>) => (
-    <RoutedRemote {...options} inferBasename props={props} />
-  )) as CreateReactRemote;
+  (props: Record<string, unknown>) =>
+    typeof window === 'undefined' ? (
+      <ServerRoutedRemote {...options} inferBasename props={props} />
+    ) : (
+      <RoutedRemote {...options} inferBasename props={props} />
+    )) as CreateReactRemote;
 
 /** Browser history compatibility for explicit mounts without a Modern Router. */
 function BrowserRemote(options: ReactRemoteProps) {

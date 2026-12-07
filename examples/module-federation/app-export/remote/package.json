@@ -16,8 +16,8 @@
     "@modern-js/runtime": "latest",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@fafec36",
-    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@fafec36"
+    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@7f19a86",
+    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@7f19a86"
   },
   "devDependencies": {
     "@modern-js/app-tools": "latest",
