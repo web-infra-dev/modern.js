@@ -17,12 +17,8 @@ export default function Layout() {
       <Link to="user/profile" className="user-profile-btn" prefetch="intent">
         /user/profile
       </Link>
-      <Link
-        to="error/route/data/loader"
-        className="loader-error-btn"
-        prefetch="intent"
-      >
-        /error/route/data/loader
+      <Link to="error/loader" className="loader-error-btn" prefetch="intent">
+        /error/loader
       </Link>
       <Link
         to="error/response"
