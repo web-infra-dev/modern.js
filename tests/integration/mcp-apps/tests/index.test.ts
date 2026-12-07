@@ -1,6 +1,17 @@
 import path from 'node:path';
+import os from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
-import { readFile, writeFile, readdir } from 'node:fs/promises';
+import {
+  readFile,
+  writeFile,
+  readdir,
+  mkdtemp,
+  mkdir,
+  copyFile,
+  rm,
+} from 'node:fs/promises';
 import {
   createIsolatedTestApp,
   getPort,
@@ -168,6 +179,73 @@ describe('manifest-based MCP Apps', () => {
       );
       if (name === 'todos')
         expect(resource.contents[0].text).toContain('modern-mcp-config');
+    }
+  });
+
+  it('connects through the generated short stdio launcher from another working directory and framework directory', async () => {
+    const isolated = await createIsolatedTestApp(appDir, {
+      parentDir: path.resolve(appDir, '../..'),
+    });
+    const temporary = await mkdtemp(path.join(os.tmpdir(), 'mcp-stdio-'));
+    try {
+      const configPath = path.join(isolated.appDir, 'modern.config.ts');
+      await writeFile(
+        configPath,
+        (await readFile(configPath, 'utf8')).replace(
+          "views: './mcp-views.json'",
+          "views: './mcp-views.json', inline: 'dev'",
+        ),
+      );
+      port = await getPort();
+      app = await launchApp(isolated.appDir, port);
+      const directory = path.join(
+        isolated.appDir,
+        'node_modules/.modern-js/mcp-apps',
+      );
+      const request = `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`;
+      const listTools = (launcher: string) => {
+        const output = execFileSync(process.execPath, [launcher], {
+          cwd: temporary,
+          input: request,
+          encoding: 'utf8',
+          timeout: 15_000,
+        });
+        const message = JSON.parse(output.trim());
+        expect(message.error).toBeUndefined();
+        expect(
+          message.result.tools.map((tool: { name: string }) => tool.name),
+        ).toContain('list_todos');
+      };
+      const launcher = path.join(directory, 'stdio.mjs');
+      // The server URL is printed before asynchronous compile hooks finish.
+      // Wait for the atomically written launcher before starting the bridge.
+      await expect.poll(() => existsSync(launcher)).toBe(true);
+      listTools(launcher);
+      // Wrappers choose a different internal directory. Discovery must follow
+      // the launcher rather than fall back to the original Modern.js directory.
+      const wrapped = path.join(temporary, 'node_modules/.edenx/mcp-apps');
+      await mkdir(wrapped, { recursive: true });
+      await copyFile(
+        path.join(directory, 'stdio.mjs'),
+        path.join(wrapped, 'stdio.mjs'),
+      );
+      await writeFile(
+        path.join(wrapped, 'dev-server.json'),
+        JSON.stringify({ url: `http://127.0.0.1:${port}/api/mcp` }),
+      );
+      listTools(path.join(wrapped, 'stdio.mjs'));
+      await writeFile(
+        path.join(wrapped, 'dev-server.json'),
+        JSON.stringify({ url: `http://localhost:${port}/api/mcp` }),
+      );
+      listTools(path.join(wrapped, 'stdio.mjs'));
+    } finally {
+      if (app) {
+        await killApp(app);
+        app = undefined;
+      }
+      await isolated.cleanup();
+      await rm(temporary, { recursive: true, force: true });
     }
   });
 
