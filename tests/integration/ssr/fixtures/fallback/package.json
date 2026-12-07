@@ -1,6 +1,6 @@
 {
   "name": "ssr-base-fallback-test",
-  "version": "2.66.11",
+  "version": "0.0.0-canary-20261207165336",
   "private": true,
   "scripts": {
     "dev": "modern dev"
