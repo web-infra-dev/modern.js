@@ -1,6 +1,7 @@
 import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 import {
   readFile,
@@ -215,7 +216,11 @@ describe('manifest-based MCP Apps', () => {
           message.result.tools.map((tool: { name: string }) => tool.name),
         ).toContain('list_todos');
       };
-      listTools(path.join(directory, 'stdio.mjs'));
+      const launcher = path.join(directory, 'stdio.mjs');
+      // The server URL is printed before asynchronous compile hooks finish.
+      // Wait for the atomically written launcher before starting the bridge.
+      await expect.poll(() => existsSync(launcher)).toBe(true);
+      listTools(launcher);
       // Wrappers choose a different internal directory. Discovery must follow
       // the launcher rather than fall back to the original Modern.js directory.
       const wrapped = path.join(temporary, 'node_modules/.edenx/mcp-apps');
