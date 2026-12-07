@@ -1,12 +1,12 @@
-import { promisify } from 'util';
-import { logger } from '@modern-js/utils';
+import path from 'node:path';
+import { JS_EXTENSIONS } from '@modern-js/utils';
 import type { Rspack } from '@rsbuild/core';
 import { generateClient } from './generateClient';
 
 type Context = {
   mapFile: string;
   loaderId: string;
-  clientData?: boolean;
+  clientData?: string | boolean;
   action: boolean;
   inline: boolean;
   routeId: string;
@@ -57,23 +57,30 @@ export default async function loader(
   }
 
   if (options.clientData) {
-    const readFile = promisify(this.fs.readFile);
-    try {
-      const clientDataPath = this.resourcePath.includes('.loader.')
-        ? this.resourcePath.replace('.loader.', '.data.client.')
-        : this.resourcePath.replace('.data.', '.data.client.');
-
-      this.addDependency(clientDataPath);
-
-      const clientDataContent = await readFile(clientDataPath);
-      return clientDataContent;
-    } catch {
-      if (process.env.NODE_ENV === 'development') {
-        logger.error(
-          `Failed to read the clientData file ${options.clientData}`,
-        );
-      }
+    const ext = path.extname(this.resourcePath);
+    // Older route manifests only carry a boolean flag for the sibling module.
+    const request =
+      options.clientData === true
+        ? `./${path.basename(this.resourcePath, ext).replace(/\.(data|loader)$/, '.data.client')}`
+        : decodeURIComponent(options.clientData);
+    const resolve = this.getResolve({
+      extensions: [
+        ext,
+        ...JS_EXTENSIONS.filter(candidate => candidate !== ext),
+      ],
+      fullySpecified: false,
+    });
+    const clientModule = await resolve(
+      path.dirname(this.resourcePath),
+      request,
+    );
+    if (!clientModule) {
+      throw new Error(
+        `Cannot resolve client loader ${request} for ${this.resourcePath}`,
+      );
     }
+    const reexports = options.inline ? '*' : '{ default }';
+    return `export ${reexports} from ${JSON.stringify(clientModule)};`;
   }
 
   const code = generateClient({

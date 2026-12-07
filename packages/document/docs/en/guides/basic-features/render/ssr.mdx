@@ -79,6 +79,8 @@ By default, in SSR applications, the `loader` function only executes on the serv
 
 Modern.js supports adding a `.data.client` file, also named exported as `loader`, in SSR applications. If the Data Loader fails to execute on the server side, or when navigating on the client side, it will execute the `loader` function on the client side instead of sending a data request to the SSR service.
 
+For file-based routes, `page.data.ts` and `page.data.client.ts` can be used together. The bundler resolves the client loader as its own module and reports a build error if the configured module cannot be found.
+
 ```ts title="page.data.client.ts"
 import cache from 'my-cache';
 
