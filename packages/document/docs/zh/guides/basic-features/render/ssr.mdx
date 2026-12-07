@@ -83,8 +83,6 @@ export default () => {
 
 Modern.js 支持在 SSR 应用中额外添加 `.data.client` 文件，同样具名导出 `loader`。此时 SSR 应用在服务端执行 Data Loader 报错降级，或浏览器端切换路由时，会像 CSR 应用一样在浏览器端执行该 `loader` 函数，而不是再向 SSR 服务发送数据请求。
 
-在约定式路由中，`page.data.ts` 可以搭配 `page.data.client.ts` 使用。构建器将客户端 loader 作为独立模块解析。如果找不到已指定的客户端模块，构建会报错。
-
 ```ts title="page.data.client.ts"
 import cache from 'my-cache';
 
