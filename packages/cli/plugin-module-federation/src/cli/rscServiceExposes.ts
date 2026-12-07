@@ -1848,12 +1848,165 @@ export interface PrepareRscServiceExposesOptions {
   exposes: moduleFederationPlugin.Exposes | undefined;
   appDirectory: string;
   internalDirectory?: string;
+  /** Framework metaName (defaults to `'modern-js'`), used to resolve `@<metaName>/runtime/rsc/*`. */
+  metaName?: string;
   /** MF container name (`csrConfig.name`) used to prefer container-scoped entry CSS files. */
   containerName?: string;
   /** Whether serviceProvider or Edge Worker SSR is enabled (auto-opts RSC exposes in unless `isService: false`). */
   defaultIsService: boolean;
   /** Build-time Producer absolute asset prefix (optional fallback when runtime prefix is absent). */
   buildAssetPrefix?: string;
+}
+
+/**
+ * Walk `node_modules` directories upward from `startDir` the same way Rspack's
+ * `enhanced-resolve` does (ignoring `process.env.NODE_PATH`, which pnpm sets in
+ * CLI scripts and would falsely succeed in Node `require.resolve` while failing
+ * in Rspack).
+ */
+function hasPackageInNodeModulesChain(
+  startDir: string,
+  packageName: string,
+): boolean {
+  let current = path.resolve(startDir);
+  for (;;) {
+    if (path.basename(current) !== 'node_modules') {
+      const candidate = path.join(current, 'node_modules', packageName);
+      if (fs.existsSync(candidate)) {
+        return true;
+      }
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return false;
+    }
+    current = parent;
+  }
+}
+
+function resolvePackageEsmSubpathFromSelf(
+  packageName: string,
+  esmRelativePath: string,
+): string | undefined {
+  try {
+    const entry = require.resolve(packageName);
+    let current = path.dirname(entry);
+    for (;;) {
+      const pkgJsonPath = path.join(current, 'package.json');
+      if (fs.existsSync(pkgJsonPath)) {
+        const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as {
+          name?: string;
+        };
+        if (pkgJson.name === packageName) {
+          const esmCandidate = path.join(current, esmRelativePath);
+          if (fs.existsSync(esmCandidate)) {
+            return esmCandidate.replaceAll('\\', '/');
+          }
+          break;
+        }
+      }
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  } catch {
+    // Ignore when unresolvable from self.
+  }
+  return undefined;
+}
+
+function resolveSelfSubpath(specifier: string): string | undefined {
+  try {
+    return require.resolve(specifier).replaceAll('\\', '/');
+  } catch {
+    return undefined;
+  }
+}
+
+interface GeneratedRscRuntimeSpecifiers {
+  rscRenderSpec: string;
+  rscDomEdgeSpec: string;
+  rscDomBrowserSpec: string;
+  bridgeRscServerSpec: string;
+  bridgeRscClientSpec: string;
+}
+
+/**
+ * Resolve runtime imports written into `.modern-js/mf-rsc-*` so strict pnpm
+ * isolated layouts work out-of-the-box:
+ * - Standard Modern.js RSC apps depend on `@<metaName>/runtime` (not directly on
+ *   `@modern-js/render` or `@module-federation/bridge-react`), so `renderRsc`
+ *   routes through `@<metaName>/runtime/rsc/server` and Bridge RSC entries fall
+ *   back to `@modern-js/plugin-module-federation`'s own declared dependencies.
+ * - Standalone Builder setups without `@<metaName>/runtime` fall back to
+ *   `@modern-js/plugin-module-federation`'s declared `@modern-js/render` dependency.
+ */
+function resolveGeneratedRscRuntimeSpecifiers(
+  appDirectory: string,
+  targetDir: string,
+  metaName: string,
+): GeneratedRscRuntimeSpecifiers {
+  const nodeModulesDir = path.join(appDirectory, 'node_modules');
+  const hasAppNodeModules =
+    fs.existsSync(nodeModulesDir) &&
+    fs.readdirSync(nodeModulesDir).some(name => name !== '.modern-js');
+  const runtimePkg = `@${metaName}/runtime`;
+  const runtimeRscServerSpec = `${runtimePkg}/rsc/server`;
+  const runtimeRscClientSpec = `${runtimePkg}/rsc/client`;
+  const hasRuntimePkg =
+    hasAppNodeModules && hasPackageInNodeModulesChain(targetDir, runtimePkg);
+  const hasBridgeReactPkg =
+    hasAppNodeModules &&
+    hasPackageInNodeModulesChain(targetDir, '@module-federation/bridge-react');
+  const hasRscDomPkg =
+    hasAppNodeModules &&
+    hasPackageInNodeModulesChain(targetDir, 'react-server-dom-rspack');
+
+  let rscRenderSpec = runtimeRscServerSpec;
+  if (hasAppNodeModules) {
+    if (hasRuntimePkg) {
+      rscRenderSpec = runtimeRscServerSpec;
+    } else if (hasPackageInNodeModulesChain(targetDir, '@modern-js/render')) {
+      rscRenderSpec = '@modern-js/render/rsc';
+    } else {
+      rscRenderSpec =
+        resolveSelfSubpath('@modern-js/render/rsc') ?? runtimeRscServerSpec;
+    }
+  }
+
+  const rscDomEdgeSpec =
+    hasAppNodeModules && !hasRscDomPkg && hasRuntimePkg
+      ? runtimeRscServerSpec
+      : 'react-server-dom-rspack/client.edge';
+
+  const rscDomBrowserSpec =
+    hasAppNodeModules && !hasRscDomPkg && hasRuntimePkg
+      ? runtimeRscClientSpec
+      : 'react-server-dom-rspack/client.browser';
+
+  const bridgeRscServerSpec =
+    !hasAppNodeModules || hasBridgeReactPkg
+      ? '@module-federation/bridge-react/rsc-server'
+      : (resolvePackageEsmSubpathFromSelf(
+          '@module-federation/bridge-react',
+          'dist/rsc-server.mjs',
+        ) ?? '@module-federation/bridge-react/rsc-server');
+
+  const bridgeRscClientSpec =
+    !hasAppNodeModules || hasBridgeReactPkg
+      ? '@module-federation/bridge-react/rsc-client'
+      : (resolvePackageEsmSubpathFromSelf(
+          '@module-federation/bridge-react',
+          'dist/rsc-client.mjs',
+        ) ?? '@module-federation/bridge-react/rsc-client');
+
+  return {
+    rscRenderSpec,
+    rscDomEdgeSpec,
+    rscDomBrowserSpec,
+    bridgeRscServerSpec,
+    bridgeRscClientSpec,
+  };
 }
 
 export interface PreparedRscServiceExposes {
@@ -1893,6 +2046,8 @@ export function prepareRscServiceExposes(
     options.appDirectory,
     resolveTsconfigPath,
   );
+  const metaName = options.metaName || 'modern-js';
+  let runtimeSpecs: GeneratedRscRuntimeSpecifiers | undefined;
 
   for (const entry of entries) {
     const isDataExpose = entry.key.endsWith('.data');
@@ -1932,6 +2087,11 @@ export function prepareRscServiceExposes(
     }
 
     fs.mkdirSync(targetDir, { recursive: true });
+    runtimeSpecs ??= resolveGeneratedRscRuntimeSpecifiers(
+      options.appDirectory,
+      targetDir,
+      metaName,
+    );
     const slug = createSlug(entry.key);
     const rscEntryFile = path.join(targetDir, `mf-rsc-entry-${slug}.tsx`);
     const serverWrapperFile = path.join(targetDir, `mf-rsc-server-${slug}.ts`);
@@ -1945,7 +2105,7 @@ export function prepareRscServiceExposes(
       .join('');
     const rscEntrySource = `'use server-entry';
 ${preloadImports}import React from 'react';
-import { renderRsc } from '@modern-js/render/rsc';
+import { renderRsc } from ${JSON.stringify(runtimeSpecs.rscRenderSpec)};
 import TargetExport from ${JSON.stringify(resolvedImportSpec)};
 
 function isRenderableComponent(value: unknown): value is React.ComponentType<any> {
@@ -1982,8 +2142,8 @@ export function renderRscExpose(
     const buildPrefix = options.buildAssetPrefix || '';
     const containerName = options.containerName || '';
     const serverWrapperSource = `import { renderToReadableStream } from 'react-dom/server.edge';
-import { createFromReadableStream } from 'react-server-dom-rspack/client.edge';
-import { createBridgeRscServerComponent as createBridgeComponent } from '@module-federation/bridge-react/rsc-server';
+import { createFromReadableStream } from ${JSON.stringify(runtimeSpecs.rscDomEdgeSpec)};
+import { createBridgeRscServerComponent as createBridgeComponent } from ${JSON.stringify(runtimeSpecs.bridgeRscServerSpec)};
 import { renderRscExpose } from ${JSON.stringify(`./mf-rsc-entry-${slug}`)};
 
 declare const __rspack_rsc_manifest__:
@@ -2094,8 +2254,8 @@ export default createBridgeComponent({
 import type * as TargetModule from ${JSON.stringify(resolvedTypeSpec)};
 import { createRoot, hydrateRoot } from 'react-dom/client';
 // @ts-ignore react-server-dom-rspack does not ship standalone declaration files
-import { createFromReadableStream } from 'react-server-dom-rspack/client.browser';
-import { createBridgeRscClientComponent as createBridgeComponent } from '@module-federation/bridge-react/rsc-client';
+import { createFromReadableStream } from ${JSON.stringify(runtimeSpecs.rscDomBrowserSpec)};
+import { createBridgeRscClientComponent as createBridgeComponent } from ${JSON.stringify(runtimeSpecs.bridgeRscClientSpec)};
 
 type TargetExport = typeof TargetModule extends { default: infer D }
   ? D

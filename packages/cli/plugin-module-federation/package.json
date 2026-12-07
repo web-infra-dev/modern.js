@@ -70,6 +70,7 @@
   "dependencies": {
     "@modern-js/builder": "workspace:*",
     "@modern-js/plugin": "workspace:*",
+    "@modern-js/render": "workspace:*",
     "@modern-js/server": "workspace:*",
     "@modern-js/server-core": "workspace:*",
     "@modern-js/utils": "workspace:*",
@@ -97,7 +98,8 @@
   "peerDependencies": {
     "@module-federation/enhanced": ">=2.9.5",
     "react": ">=18.3.1",
-    "react-dom": ">=18.3.1"
+    "react-dom": ">=18.3.1",
+    "react-server-dom-rspack": "0.1.0"
   },
   "peerDependenciesMeta": {
     "@module-federation/enhanced": {
@@ -107,6 +109,9 @@
       "optional": true
     },
     "react-dom": {
+      "optional": true
+    },
+    "react-server-dom-rspack": {
       "optional": true
     }
   },

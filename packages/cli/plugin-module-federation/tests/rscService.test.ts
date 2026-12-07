@@ -104,7 +104,7 @@ describe('RSC Service App dual-sided compilation & WinterTC runtime', () => {
         'utf8',
       );
       expect(entrySource.startsWith("'use server-entry';")).toBe(true);
-      expect(entrySource).toContain('@modern-js/render/rsc');
+      expect(entrySource).toContain('@modern-js/runtime/rsc/server');
       expect(entrySource).toContain('ProductList');
 
       // 3. MF shared: react-server-dom-rspack excluded; react + react-dom paired consistently
@@ -562,7 +562,6 @@ describe('RSC Service App dual-sided compilation & WinterTC runtime', () => {
       );
 
       linkDep('@modern-js/plugin-module-federation', pkgDir);
-      linkDep('@modern-js/render', renderDir);
       for (const dep of [
         'react',
         'react-dom',
@@ -1500,6 +1499,194 @@ module.exports.default = function Product() { return null; };\n`,
         import: './src/CjsModuleExportsDefault.cjs',
       });
     } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('builds a real Rspack RSC Service Producer in strict pnpm layout where only @modern-js/runtime is linked (neither @modern-js/render nor @module-federation/bridge-react in app node_modules)', async () => {
+    const repoRoot = path.resolve(__dirname, '../../../..');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-rsc-pnpm-iso-'));
+
+    const linkDep = (name: string, target: string) => {
+      const dest = path.join(tmpDir, 'node_modules', name);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      if (!fs.existsSync(dest)) {
+        fs.symlinkSync(target, dest);
+      }
+    };
+
+    const findPkgDir = (pkgName: string, roots: string[]): string => {
+      for (const root of roots) {
+        const candidate = path.join(root, 'node_modules', pkgName);
+        if (fs.existsSync(candidate)) return candidate;
+      }
+      throw new Error(`Could not locate ${pkgName} for strict pnpm RSC test`);
+    };
+
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const pkgDir = path.resolve(__dirname, '..');
+      const runtimeDir = path.join(repoRoot, 'packages/runtime/plugin-runtime');
+      const renderDir = path.join(repoRoot, 'packages/runtime/render');
+      const searchRoots = [runtimeDir, pkgDir, renderDir, repoRoot];
+
+      fs.writeFileSync(
+        path.join(tmpDir, 'package.json'),
+        JSON.stringify(
+          {
+            name: 'rsc-strict-pnpm-app',
+            private: true,
+            dependencies: {
+              '@modern-js/runtime': 'workspace:*',
+              react: '^19.3.1',
+              'react-dom': '^19.3.1',
+              'react-server-dom-rspack': '0.1.0',
+            },
+          },
+          null,
+          2,
+        ),
+      );
+
+      // Mirror `tests/integration/rsc-ssr-routes` strict pnpm layout:
+      // NO `@modern-js/render` and NO `@module-federation/bridge-react` in app/node_modules!
+      linkDep('@modern-js/runtime', runtimeDir);
+      linkDep('@modern-js/plugin-module-federation', pkgDir);
+      for (const dep of [
+        'react',
+        'react-dom',
+        'react-server-dom-rspack',
+        '@swc/helpers',
+      ]) {
+        linkDep(dep, findPkgDir(dep, searchRoots));
+      }
+
+      expect(
+        fs.existsSync(path.join(tmpDir, 'node_modules', '@modern-js/render')),
+      ).toBe(false);
+      expect(
+        fs.existsSync(
+          path.join(tmpDir, 'node_modules', '@module-federation/bridge-react'),
+        ),
+      ).toBe(false);
+
+      const srcDir = path.join(tmpDir, 'src');
+      fs.mkdirSync(srcDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(srcDir, 'Card.tsx'),
+        `import React from 'react';
+export default function Card({ title = 'Hello' }: { title?: string }) {
+  return <article>{title}</article>;
+}\n`,
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(srcDir, 'index.tsx'),
+        `export default function App() { return null; }\n`,
+        'utf8',
+      );
+
+      const modernConfig: any = {
+        server: { ssr: false, rsc: true },
+        deploy: { worker: { ssr: true } },
+        output: { minify: false },
+        moduleFederation: {
+          config: {
+            name: 'rsc_pnpm_iso',
+            filename: 'remoteEntry.js',
+            dts: false,
+            exposes: { './Card': './src/Card.tsx' },
+          },
+          serviceProvider: { origin: 'https://iso.example' },
+        },
+      };
+      const appContext = {
+        appDirectory: tmpDir,
+        distDirectory: path.join(tmpDir, 'dist'),
+        internalDirectory: path.join(tmpDir, 'node_modules', '.modern-js'),
+        metaName: 'modern-js',
+      };
+
+      const chainHooks: Array<(chain: any, utils: any) => void> = [];
+      const collectedBuilderPlugins: any[] = [];
+      const afterBuildHooks: Array<() => Promise<void> | void> = [];
+      await builtinModuleFederationPlugin().setup!({
+        getConfig: () => modernConfig,
+        getAppContext: () => appContext,
+        config: (cb: () => any) => {
+          const cfg = cb();
+          if (cfg?.builderPlugins) {
+            collectedBuilderPlugins.push(...cfg.builderPlugins);
+          }
+        },
+        modifyBundlerChain: (cb: any) => chainHooks.push(cb),
+        _internalRuntimePlugins: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+        onAfterBuild: (cb: any) => afterBuildHooks.push(cb),
+        onDevCompileDone: rs.fn(),
+        addWatchFiles: rs.fn(),
+        isPluginExists: () => false,
+      } as any);
+
+      const generatedEntries = fs
+        .readdirSync(appContext.internalDirectory)
+        .filter(name => name.startsWith('mf-rsc-entry-'));
+      expect(generatedEntries.length).toBe(1);
+      const entryCode = fs.readFileSync(
+        path.join(appContext.internalDirectory, generatedEntries[0]),
+        'utf8',
+      );
+      expect(entryCode).toContain('@modern-js/runtime/rsc/server');
+      expect(entryCode).not.toContain("'@modern-js/render/rsc'");
+
+      const builder = await createBuilder({
+        cwd: tmpDir,
+        internalDirectory: appContext.internalDirectory,
+        config: {
+          mode: 'production',
+          server: { rsc: true },
+          output: { minify: false },
+          environments: {
+            client: {
+              source: { entry: { index: path.join(srcDir, 'index.tsx') } },
+              output: { target: 'web' },
+            },
+            [SERVICE_WORKER_ENVIRONMENT_NAME]: {
+              source: { entry: { index: path.join(srcDir, 'index.tsx') } },
+              output: {
+                target: 'web-worker',
+                distPath: { root: 'dist/worker' },
+              },
+            },
+          },
+        },
+      });
+      builder.addPlugins([
+        {
+          name: 'test:mf-chain-bridge',
+          setup(api: any) {
+            api.modifyBundlerChain((chain: any, utils: any) => {
+              for (const hook of chainHooks) hook(chain, utils);
+            });
+          },
+        },
+        ...collectedBuilderPlugins,
+      ]);
+
+      await builder.build();
+      for (const afterHook of afterBuildHooks) {
+        await afterHook();
+      }
+
+      expect(
+        fs.existsSync(path.join(tmpDir, 'dist/worker/mf-service-provider.js')),
+      ).toBe(true);
+      expect(fs.existsSync(path.join(tmpDir, 'dist/remoteEntry.js'))).toBe(
+        true,
+      );
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

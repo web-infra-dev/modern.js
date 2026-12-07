@@ -511,6 +511,7 @@ export const moduleFederationConfigPlugin = (
           exposes: mfConfig.exposes,
           appDirectory,
           internalDirectory,
+          metaName,
           containerName: mfConfig.name,
           defaultIsService: Boolean(
             userConfig.originPluginOptions.serviceProvider ||
