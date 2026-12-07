@@ -627,10 +627,15 @@ describe('Edge / webworker Service mode configuration', () => {
       remotes: { weather: 'weather@https://weather.example/mf-manifest.json' },
       shared: { react: { singleton: true } },
       library: { type: 'commonjs-module', name: 'edge_app' },
+      experiments: { externalRuntime: true, provideExternalRuntime: true },
     };
     patchWorkerMFConfig(config);
     expect(config.exposes).toBeUndefined();
     expect(config.library).toBeUndefined();
+    expect(config.experiments).toEqual({
+      externalRuntime: false,
+      provideExternalRuntime: false,
+    });
     expect(config.shared).toEqual({
       react: { singleton: true, eager: true },
     });

@@ -296,7 +296,17 @@ export function createStaticBridgeServiceProvider(
               `Service expose '${route.expose}' has no server renderStream provider.`,
             );
           }
-          const result = await provider.renderStream(info);
+          const renderInfo =
+            'publicPath' in snapshot && typeof snapshot.publicPath === 'string'
+              ? Object.assign(
+                  { ...info },
+                  {
+                    [Symbol.for('modern-js.mf.rsc.asset-prefix')]:
+                      snapshot.publicPath,
+                  },
+                )
+              : info;
+          const result = await provider.renderStream(renderInfo);
           const client = () => ({
             name: manifest.name,
             expose: route.expose === '.' ? './' : route.expose,

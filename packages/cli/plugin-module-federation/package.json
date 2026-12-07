@@ -70,21 +70,24 @@
   "dependencies": {
     "@modern-js/builder": "workspace:*",
     "@modern-js/plugin": "workspace:*",
+    "@modern-js/render": "workspace:*",
     "@modern-js/server": "workspace:*",
     "@modern-js/server-core": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@fafec36",
-    "@module-federation/node": "https://pkg.pr.new/module-federation/core/@module-federation/node@fafec36",
-    "@module-federation/rsbuild-plugin": "https://pkg.pr.new/module-federation/core/@module-federation/rsbuild-plugin@fafec36",
-    "@module-federation/sdk": "https://pkg.pr.new/module-federation/core/@module-federation/sdk@fafec36",
+    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@7f19a86",
+    "@module-federation/node": "https://pkg.pr.new/module-federation/core/@module-federation/node@7f19a86",
+    "@module-federation/rsbuild-plugin": "https://pkg.pr.new/module-federation/core/@module-federation/rsbuild-plugin@7f19a86",
+    "@module-federation/sdk": "https://pkg.pr.new/module-federation/core/@module-federation/sdk@7f19a86",
     "@rsbuild/core": "2.3.4",
+    "@swc/core": "1.16.22",
     "@swc/helpers": "^0.5.17",
     "jiti": "^2.7.0"
   },
   "devDependencies": {
     "@modern-js/rslib": "workspace:*",
     "@modern-js/server-runtime": "workspace:*",
-    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@fafec36",
+    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@7f19a86",
+    "@module-federation/runtime-tools": "https://pkg.pr.new/module-federation/core/@module-federation/runtime-tools@7f19a86",
     "@rspack/core": "2.2.9",
     "@scripts/rstest-config": "workspace:*",
     "@types/node": "^20",
@@ -95,7 +98,8 @@
   "peerDependencies": {
     "@module-federation/enhanced": ">=2.9.5",
     "react": ">=18.3.1",
-    "react-dom": ">=18.3.1"
+    "react-dom": ">=18.3.1",
+    "react-server-dom-rspack": "0.1.0"
   },
   "peerDependenciesMeta": {
     "@module-federation/enhanced": {
@@ -105,6 +109,9 @@
       "optional": true
     },
     "react-dom": {
+      "optional": true
+    },
+    "react-server-dom-rspack": {
       "optional": true
     }
   },
