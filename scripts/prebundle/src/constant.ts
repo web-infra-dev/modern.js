@@ -1,6 +1,6 @@
-import { join } from 'path';
+import { dirname, join, relative, sep } from 'path';
 import glob from 'fast-glob';
-import { copyFileSync } from 'fs-extra';
+import { copyFileSync, copySync } from 'fs-extra';
 import { replaceFileContent } from './helper';
 import type { TaskConfig } from './types';
 
@@ -36,16 +36,26 @@ export const TASKS: TaskConfig[] = [
     packageName: '@modern-js/utils',
     dependencies: [
       // zero dependency
-      'address',
+      { name: 'address' },
       'filesize',
       'minimist',
-      'commander',
+      {
+        name: 'commander',
+        emitFiles: [
+          {
+            path: 'index.mjs',
+            content:
+              "import commander from './index.js';\n" +
+              'export const { Command, program } = commander;\n',
+          },
+        ],
+      },
       'import-lazy',
       'dotenv',
       'dotenv-expand',
       'url-join',
       'slash',
-      'nanoid',
+      { name: 'nanoid' },
       {
         name: 'upath',
         afterBundle(task) {
@@ -85,9 +95,23 @@ export const TASKS: TaskConfig[] = [
       },
       'execa',
       'fs-extra',
-      'browserslist',
-      'chokidar',
-      'fast-glob',
+      { name: 'browserslist' },
+      { name: 'chokidar' },
+      {
+        name: 'fast-glob',
+        afterBundle(task) {
+          // dts-packer assumes nested dependencies have a root index.d.ts.
+          for (const file of glob.sync('**/*.d.ts', { cwd: task.distPath })) {
+            const root = relative(dirname(file), '.').split(sep).join('/');
+            replaceFileContent(join(task.distPath, file), content =>
+              content.replace(
+                /(?:\.\.\/)+(@nodelib\/[\w.]+)'/g,
+                `${root}/$1/out'`,
+              ),
+            );
+          }
+        },
+      },
       {
         name: 'globby',
         externals: {
@@ -103,7 +127,28 @@ export const TASKS: TaskConfig[] = [
       },
       {
         name: 'inquirer',
+        emitDts: false,
+        afterBundle(task) {
+          // Preserve side-effect imports and the public RxJS Observable type.
+          const typesRoot = dirname(
+            require.resolve('@types/inquirer/package.json'),
+          );
+          copySync(join(typesRoot, 'lib'), join(task.distPath, 'lib'));
+          const entry = join(task.distPath, 'index.d.ts');
+          copyFileSync(join(typesRoot, 'index.d.ts'), entry);
+          replaceFileContent(entry, content =>
+            content.replace('from "through"', 'from "./through"'),
+          );
+          copySync(
+            require.resolve('@types/through/index.d.ts', {
+              paths: [typesRoot],
+            }),
+            join(task.distPath, 'through/index.d.ts'),
+          );
+        },
         externals: {
+          rxjs: 'rxjs',
+          '/^rxjs(/.*)/': 'rxjs$1',
           ora: '../ora',
           chalk: '../chalk',
           'strip-ansi': '../strip-ansi',
@@ -111,6 +156,14 @@ export const TASKS: TaskConfig[] = [
       },
       {
         name: 'tsconfig-paths',
+        emitFiles: [
+          {
+            path: 'index.mjs',
+            content:
+              "import tsConfigPaths from './index.js';\n" +
+              'export const { register, createMatchPath, matchFromAbsolutePaths, createMatchPathAsync, matchFromAbsolutePathsAsync } = tsConfigPaths;\n',
+          },
+        ],
         externals: {
           json5: '../json5',
           minimist: '../minimist',
