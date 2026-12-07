@@ -254,7 +254,14 @@ export const scanSpecifiers = (
     syntax: typescript ? 'typescript' : 'ecmascript',
     ...(typescript
       ? { tsx, decorators: true }
-      : { jsx: true, decorators: true }),
+      : // tsc keeps this syntax as is for a recent `target`.
+        {
+          jsx: true,
+          decorators: true,
+          decoratorsBeforeExport: true,
+          autoAccessors: true,
+          explicitResourceManagement: true,
+        }),
     target: 'esnext',
     comments: false,
   } as Parameters<typeof parseSync>[1]);

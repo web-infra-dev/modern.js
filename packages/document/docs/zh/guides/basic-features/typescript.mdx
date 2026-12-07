@@ -58,7 +58,7 @@ Modern.js 通过 `@modern-js/tsconfig` 提供共享的 TypeScript 预设。一�
 
 ## 没有 `tsconfig.server.json` 会怎样
 
-框架按「`server.tsconfigPath` → `tsconfig.server.json` → `tsconfig.json`」的顺序解析服务端配置。按约定使用 `tsconfig.server.json` 时，启动会打印一行日志说明实际使用的文件。回退到 `tsconfig.json` 时，产物照样跟随 `package.json#type`（CommonJS 项目仍是 `require`），不会打印提示；只有它的 `module` 是 ES Module 取值、而项目又不是 `type: module` 时，服务端代码改用 `module: CommonJS` 编译，与旧版 base 预设一致。`type: module` 项目不会被改写。完整规则见 [server.tsconfigPath](/configure/app/server/tsconfig-path)。
+框架按「`server.tsconfigPath` → `tsconfig.server.json` → `tsconfig.json`」的顺序解析服务端配置。按约定使用 `tsconfig.server.json` 时，启动会打印一行日志说明实际使用的文件。无论用的是哪一份配置，产物都跟随 `package.json#type`（CommonJS 项目仍是 `require`），不会打印提示：它实际生效的 `module` 是 ES Module 取值、而项目又不是 `type: module` 时，服务端代码改用 `module: CommonJS` 编译，与旧版 base 预设一致。`type: module` 项目不会被改写。完整规则见 [server.tsconfigPath](/configure/app/server/tsconfig-path)。
 
 ## 迁移存量项目
 

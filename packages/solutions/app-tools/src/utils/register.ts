@@ -1,13 +1,17 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createSwcOptions, registerSwc } from '@modern-js/server-utils';
+import {
+  createSwcOptions,
+  readTsNodeOptions,
+  registerSwc,
+  resolveRuntimeCompilerOptions,
+} from '@modern-js/server-utils';
 import {
   fs,
   type Alias,
   getAliasConfig,
   mergeAlias,
-  readTsConfigWithExtends,
   resolveServerTsconfigInfo,
 } from '@modern-js/utils';
 import type { ConfigChain } from '@rsbuild/core';
@@ -166,12 +170,10 @@ export const setupTsRuntime = async (
 
   // The tsconfig `"ts-node"` section keeps working without ts-node: its
   // `compilerOptions` win over the project file and `require` is preloaded.
-  const { raw, compilerOptions } = readTsConfigWithExtends(tsconfigPath);
-  const tsNodeOptions = raw['ts-node'] ?? {};
-  const swcCompilerOptions = {
-    ...compilerOptions,
-    ...tsNodeOptions.compilerOptions,
-  };
+  const swcCompilerOptions = resolveRuntimeCompilerOptions(
+    appDir,
+    tsconfigPath,
+  );
 
   if (options.moduleType === 'module') {
     const { registerSwcModuleHooks } = await import('../esm/register-esm.mjs');
@@ -213,8 +215,7 @@ export const setupTsRuntime = async (
   });
 
   const appRequire = createRequire(path.join(appDir, 'package.json'));
-  const preloads: string[] = [].concat(tsNodeOptions.require ?? []);
-  for (const request of preloads) {
+  for (const request of readTsNodeOptions(tsconfigPath).require) {
     try {
       appRequire(request);
     } catch (error) {

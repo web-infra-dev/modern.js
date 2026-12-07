@@ -25,13 +25,13 @@ The server tsconfig is resolved in this order; the first hit wins:
 2. **Convention**: `<appDirectory>/tsconfig.server.json`, used automatically when it exists.
 3. **Fallback**: `<appDirectory>/tsconfig.json`.
 
-In the first two cases the file is used as is, apart from always emitting (see below).
+In the first two cases the file is used as is, apart from always emitting and the `module` rule below.
 
-## Fallback override rule
+## `module` override rule
 
 `@modern-js/tsconfig/base` is a bundler-oriented config (`module: ESNext`, `moduleResolution: bundler`). Compiled as is, it would emit ES modules that a CommonJS project cannot `require()`.
 
-So **only when falling back to `tsconfig.json`**, the framework checks:
+So, whichever of the three files is used, the framework checks:
 
 | Condition                                                                                                                                                                                           | Behavior                                                                                                                                                                                                                                                                    |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

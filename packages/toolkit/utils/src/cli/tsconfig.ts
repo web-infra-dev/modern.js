@@ -22,8 +22,8 @@ export interface ServerTsconfigInfo {
   source: ServerTsconfigSource;
   /**
    * Compiler options the framework has to force on top of the file. Only set
-   * for the `fallback` source, when the effective `module` is an ESM value
-   * while the project is CommonJS (`package.json#type` is not `module`).
+   * when the effective `module` is an ESM value while the project is
+   * CommonJS (`package.json#type` is not `module`).
    * The server compile picks the `moduleResolution` that goes with it for the
    * project's TypeScript version.
    */
@@ -110,9 +110,10 @@ const logConventionTsconfig = (tsconfigPath: string) => {
  * Precedence: explicit `server.tsconfigPath` → `<appDir>/tsconfig.server.json`
  * → `<appDir>/tsconfig.json`.
  *
- * Only the fallback may be rewritten: a bundler-mode `tsconfig.json`
- * (`module: ESNext`) in a CommonJS project would emit ES modules that Node
- * cannot `require()`, so the framework compiles server code with
+ * An ESM `module` in a CommonJS project (such as the bundler-mode base
+ * preset's `ESNext`, in `tsconfig.json` or inherited by a configured file)
+ * would emit ES modules that Node cannot `require()`, so the framework
+ * compiles server code with
  * `module: CommonJS` instead, as the previous base preset did: `import()`
  * becomes `require()` and extensionless specifiers keep working. `type:
  * module` projects keep their ESM output untouched.
@@ -126,7 +127,7 @@ export const resolveServerTsconfigInfo = (
   if (resolved.source === 'convention') {
     logConventionTsconfig(resolved.path);
   }
-  if (resolved.source !== 'fallback' || !fs.existsSync(resolved.path)) {
+  if (!fs.existsSync(resolved.path)) {
     return resolved;
   }
 

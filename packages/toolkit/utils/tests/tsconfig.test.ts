@@ -22,6 +22,8 @@ describe('resolveServerTsconfigInfo', () => {
     expect(info).toEqual({
       path: path.join(appDir, 'custom/tsconfig.custom.json'),
       source: 'explicit',
+      // The file extends the bundler-mode base (ESNext) in a commonjs project.
+      compilerOverrides: { module: 'CommonJS' },
     });
     expect(resolveServerTsconfig(appDir, 'custom/tsconfig.custom.json')).toBe(
       info.path,
@@ -32,13 +34,13 @@ describe('resolveServerTsconfigInfo', () => {
     const appDir = fixture('explicit');
     const absolute = path.join(appDir, 'custom/tsconfig.custom.json');
 
-    expect(resolveServerTsconfigInfo(appDir, absolute)).toEqual({
+    expect(resolveServerTsconfigInfo(appDir, absolute)).toMatchObject({
       path: absolute,
       source: 'explicit',
     });
   });
 
-  it('never rewrites an explicit config even if it emits ESM in a commonjs project', () => {
+  it('overrides an explicit config that emits ESM in a commonjs project', () => {
     const appDir = fixture('explicit');
     // custom/tsconfig.custom.json extends the bundler-mode base (ESNext).
     const info = resolveServerTsconfigInfo(
@@ -47,7 +49,7 @@ describe('resolveServerTsconfigInfo', () => {
       { moduleType: 'commonjs' },
     );
 
-    expect(info.compilerOverrides).toBeUndefined();
+    expect(info.compilerOverrides).toEqual({ module: 'CommonJS' });
   });
 
   it('uses tsconfig.server.json by convention and says so once', () => {
@@ -70,7 +72,7 @@ describe('resolveServerTsconfigInfo', () => {
     }
   });
 
-  it('never rewrites the convention file', () => {
+  it('does not rewrite a NodeNext convention file', () => {
     // tsconfig.json of this fixture is ESNext; the convention file wins and
     // its own module options are trusted.
     const info = resolveServerTsconfigInfo(fixture('convention'), undefined, {
