@@ -467,25 +467,21 @@ mcpAppsPlugin({
 });
 ```
 
-When `pnpm dev` starts, the terminal prints a ready-to-copy connector config using the built-in lightweight `modern-mcp-stdio` bridge script, which forwards stdio JSON-RPC messages directly to the running HTTP dev server (for example `http://localhost:8088/api/mcp`):
+When `pnpm dev` starts, the terminal prints a ready-to-copy connector config using a generated project-local launcher, which forwards stdio JSON-RPC messages directly to the running HTTP dev server (for example `http://localhost:8088/api/mcp`):
 
 ```json
 {
   "mcpServers": {
     "app": {
       "command": "node",
-      "args": [
-        "<app>/node_modules/@modern-js/mcp-apps/bin/modern-mcp-stdio.js",
-        "--cwd",
-        "<app>"
-      ]
+      "args": ["<app>/node_modules/.modern-js/mcp-apps/stdio.mjs"]
     }
   }
 }
 ```
 
 - **Request handling**: The development server handles HTTP requests through the application’s BFF routes, custom Hono middleware, and server plugins. Pass `--header "Authorization: Bearer <token>"` (repeatable) if your middleware expects custom headers.
-- **Dynamic port discovery**: The generated connector uses `--cwd <app-dir>` to read `node_modules/.modern-js/mcp-apps/dev-server.json` written by `modern dev` on each request. A fixed HTTP MCP URL is also supported.
+- **Dynamic port discovery**: The launcher reads `dev-server.json` beside itself on each request, so no `--cwd` or port is needed. Wrapping frameworks use their own internal directory, so copy the terminal output. Replace `<app>` with the absolute project path. Start the development server after reinstalling dependencies to regenerate the launcher. A fixed HTTP MCP URL can also be supplied with `--url`.
 - **Incremental rebuilds**: In inline mode, local component views are built by an isolated watch compiler into self-contained HTML (inlining JS, CSS, and imported assets, up to 5 MiB per view, without injecting `<base>` or localhost CSP). Edits take effect on the next card read without affecting normal app page HMR. If `mcp-views.json` mixes local views and Module Federation views, local views are inlined while MF views use the HTTP shell.
 - **Clean stdio stream**: Dev logs stay in your `pnpm dev` terminal while the bridge reserves `stdout` strictly for JSON-RPC. If `modern dev` is stopped or restarting, the bridge returns a JSON-RPC error instead of exiting and recovers automatically once the dev server is back.
 
