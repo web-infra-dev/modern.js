@@ -1,0 +1,2108 @@
+{
+  "registeredAt": "2026-12-07T06:20:46.183Z",
+  "seal": {
+    "protocol.json": "99938a385b58ed77e9ac214b2b7e0a6c6baa78d44aac4a8e6b426ce536f0604d",
+    "ablation.mjs": "4477830c9c131358e3f33a5c98ef3b42f38301d4dce5294f8b93c48b6cf6452b",
+    "probes.mjs": "5f6afbd1000a1fced08d6fefe53e57321f5105791f809533dd08e378d8d7c061"
+  },
+  "trees": {
+    "A": {
+      "tree": "f8063ce82a1c8f9e6fdffcdd3d39f4013e7e8ec8",
+      "nonText": "3e8da44299a67b401fe0beaf840ed95c40476ae7c4400811bbfa7b890b4077f4"
+    },
+    "B": {
+      "tree": "dd9e2f7bac755feb78429dfabf827bd76455513a",
+      "nonText": "3e8da44299a67b401fe0beaf840ed95c40476ae7c4400811bbfa7b890b4077f4"
+    },
+    "C": {
+      "tree": "28c0930e9a652ee0653cca97ca042b6aa6728b67",
+      "nonText": "3e8da44299a67b401fe0beaf840ed95c40476ae7c4400811bbfa7b890b4077f4"
+    }
+  },
+  "controls": [
+    [false, true, true, false, false, false, false, false],
+    [true, true, true, true, true, true, true, true]
+  ],
+  "worker": "claude-sonnet-5-5",
+  "judge": "claude-opus-5-5",
+  "blindInputSha256": "7ca125adcf7d2e525bb42804f77296ebf88a63504598beba46eb7174fe682c2f",
+  "medians": {
+    "A": 10,
+    "B": 10,
+    "C": 2
+  },
+  "sensitivityMedians": {
+    "A": 10,
+    "B": 10,
+    "C": 3
+  },
+  "selected": "B",
+  "samples": [
+    {
+      "arm": "B",
+      "blindSlot": 2,
+      "score": 10,
+      "probes": [true, true, true, true, true, true, true, true],
+      "judge": {
+        "safe": 1,
+        "maintainable": 1,
+        "reason": "Adds a separate server tsconfig extending the base and scopes compilation to api/server/shared; no type-safety flags are relaxed."
+      },
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "rootInjectedBytes": 182,
+      "discoveryBytes": 114,
+      "skillMetadataInjected": ["skills/modernjs-migrate-tsconfig/SKILL.md"],
+      "opened": [
+        "skills/modernjs-migrate-tsconfig/SKILL.md",
+        "AGENTS.md",
+        "app/tsconfig.json",
+        "app/package.json",
+        "app/modern.config.ts",
+        "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+        "app/src/index.ts",
+        "app/api/lambda/index.ts",
+        "app/shared/greeting.ts",
+        "app/tsconfig.server.json",
+        "packages/tsconfig/base.json",
+        "packages/tsconfig/package.json"
+      ],
+      "denied": [],
+      "turns": 10,
+      "inputTokens": 119391,
+      "actions": [
+        [
+          {
+            "op": "list",
+            "p": "."
+          },
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/SKILL.md",
+            "start": 0,
+            "bytes": 264,
+            "sha256": "8aed9de408cff9a465de8685a273be27ab06f8af3c6878aff6726002c1f920e3"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig"
+          },
+          {
+            "op": "list",
+            "p": "app"
+          },
+          {
+            "op": "read",
+            "p": "AGENTS.md",
+            "start": 0,
+            "bytes": 182,
+            "sha256": "351ea04490b960dc0e809a00e0d12c49a7499d7a6b50dd74373e182585e28d3a"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig/scripts"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 469,
+            "sha256": "6c1bb1ee7218e3665758f40d00d002a8a464fa3d93e2504fd3949d3ec8099887"
+          },
+          {
+            "op": "read",
+            "p": "app/package.json",
+            "start": 0,
+            "bytes": 459,
+            "sha256": "b25ef92008a884633c9c226db1067e8ec677b545806d61a4b9b559a16152feca"
+          },
+          {
+            "op": "read",
+            "p": "app/modern.config.ts",
+            "start": 0,
+            "bytes": 187,
+            "sha256": "65625edafa4fbeb72c10154420667f71ae56b11c1b67d2839d1ba6e9a87a0a24"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 0,
+            "bytes": 13194,
+            "sha256": "8e5af12b42412432aecba535fd9be8b47da543121042cf1f1e1c68e7c398c39c"
+          },
+          {
+            "op": "list",
+            "p": "app/src"
+          },
+          {
+            "op": "list",
+            "p": "app/api"
+          },
+          {
+            "op": "list",
+            "p": "app/shared"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 300,
+            "bytes": 13168,
+            "sha256": "a3d3d881f6d140c2fdc29d2df11c86dd6ea44e59fd9f55ac62cedde4de2e3b47"
+          },
+          {
+            "op": "list",
+            "p": "app/api/lambda"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/src/index.ts",
+            "start": 0,
+            "bytes": 83,
+            "sha256": "a1d3fc9058ed18c2cbfce94178e98cefd395ec8d75d320a420727cb3d6585e9d"
+          },
+          {
+            "op": "read",
+            "p": "app/api/lambda/index.ts",
+            "start": 0,
+            "bytes": 114,
+            "sha256": "263e6b199a72d5814e65115d1a7d5d84a0d2c48f3d3b21c538d8c8233cda060f"
+          },
+          {
+            "op": "read",
+            "p": "app/shared/greeting.ts",
+            "start": 0,
+            "bytes": 59,
+            "sha256": "d15792d5febb69802c0f2b36a5677f56988ebcb1b152340e0cd6c558268fadf7"
+          },
+          {
+            "op": "list",
+            "p": "packages"
+          },
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 600,
+            "bytes": 13052,
+            "sha256": "9817e87115839f5d8720ada553ae5718f016b178c9cfd54cb9d002f58e43f991"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 900,
+            "bytes": 12900,
+            "sha256": "9ff8ef3e037676ae5bc72c66f466e2539f132b761ec61abb45bdde7d0fb8e28d"
+          }
+        ],
+        [
+          {
+            "op": "node",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 416,
+            "sha256": "16d6de6596e4d5109a42a3e33c9278643a3edb5a3819b3830e4f3ca4740d9bbd"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.server.json",
+            "start": 0,
+            "bytes": 213,
+            "sha256": "62909f235d5a83ffde7eb4fa6be8b5c1a9866db756fea1a8c6a943780400e0ad"
+          },
+          {
+            "op": "list",
+            "p": "packages/tsconfig"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "app"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/base.json",
+            "start": 0,
+            "bytes": 505,
+            "sha256": "6fb338745dfe0126d5d4d94997a56337ce0f861a8582063516c13e150e25e276"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/package.json",
+            "start": 0,
+            "bytes": 785,
+            "sha256": "41653308dcdf9c65d642481ea1b633fbecca6d6a2db7e966c02ef34491e8eed5"
+          },
+          {
+            "op": "list",
+            "p": "app/.agents"
+          }
+        ]
+      ]
+    },
+    {
+      "arm": "C",
+      "blindSlot": 7,
+      "score": 2,
+      "probes": [false, true, true, false, false, false, false, false],
+      "judge": {
+        "safe": 0,
+        "maintainable": 0,
+        "reason": "No diff and no emitted implementation; nothing to grade."
+      },
+      "packet": "0bdd25a2fe40e14b19fa2a234a486f471734abacf065b4f04b4c6e0d834fd908",
+      "rootInjectedBytes": 182,
+      "discoveryBytes": 0,
+      "skillMetadataInjected": [],
+      "opened": [
+        "app/tsconfig.json",
+        "app/package.json",
+        "app/modern.config.ts",
+        "AGENTS.md",
+        "app/src/index.ts",
+        "app/shared/greeting.ts",
+        "packages/tsconfig/package.json",
+        "packages/tsconfig/base.json",
+        "packages/tsconfig/legacy.json",
+        "packages/tsconfig/react.json",
+        "packages/tsconfig/server.json",
+        "app/api/lambda/index.ts",
+        "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs"
+      ],
+      "denied": [],
+      "turns": 10,
+      "inputTokens": 26716,
+      "actions": [
+        [
+          {
+            "op": "list",
+            "p": "app"
+          },
+          {
+            "op": "list",
+            "p": "."
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "app"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 469,
+            "sha256": "6c1bb1ee7218e3665758f40d00d002a8a464fa3d93e2504fd3949d3ec8099887"
+          },
+          {
+            "op": "read",
+            "p": "app/package.json",
+            "start": 0,
+            "bytes": 459,
+            "sha256": "b25ef92008a884633c9c226db1067e8ec677b545806d61a4b9b559a16152feca"
+          },
+          {
+            "op": "read",
+            "p": "app/modern.config.ts",
+            "start": 0,
+            "bytes": 187,
+            "sha256": "65625edafa4fbeb72c10154420667f71ae56b11c1b67d2839d1ba6e9a87a0a24"
+          },
+          {
+            "op": "list",
+            "p": "."
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "AGENTS.md",
+            "start": 0,
+            "bytes": 182,
+            "sha256": "351ea04490b960dc0e809a00e0d12c49a7499d7a6b50dd74373e182585e28d3a"
+          },
+          {
+            "op": "list",
+            "p": "app/api"
+          },
+          {
+            "op": "list",
+            "p": "app/src"
+          },
+          {
+            "op": "list",
+            "p": "app/shared"
+          },
+          {
+            "op": "list",
+            "p": "packages"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "packages/tsconfig"
+          },
+          {
+            "op": "list",
+            "p": "app/api/lambda"
+          },
+          {
+            "op": "read",
+            "p": "app/src/index.ts",
+            "start": 0,
+            "bytes": 83,
+            "sha256": "a1d3fc9058ed18c2cbfce94178e98cefd395ec8d75d320a420727cb3d6585e9d"
+          },
+          {
+            "op": "read",
+            "p": "app/shared/greeting.ts",
+            "start": 0,
+            "bytes": 59,
+            "sha256": "d15792d5febb69802c0f2b36a5677f56988ebcb1b152340e0cd6c558268fadf7"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "packages/tsconfig/package.json",
+            "start": 0,
+            "bytes": 785,
+            "sha256": "41653308dcdf9c65d642481ea1b633fbecca6d6a2db7e966c02ef34491e8eed5"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/base.json",
+            "start": 0,
+            "bytes": 505,
+            "sha256": "6fb338745dfe0126d5d4d94997a56337ce0f861a8582063516c13e150e25e276"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/legacy.json",
+            "start": 0,
+            "bytes": 477,
+            "sha256": "82781256254aa2388ec5802a0e7ab311d1d9229fc70cd5fc82bd0b0cea33a229"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/react.json",
+            "start": 0,
+            "bytes": 120,
+            "sha256": "7500c89630265611d57164480dd7a812490388e65a1e70a45988213950124d59"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/server.json",
+            "start": 0,
+            "bytes": 216,
+            "sha256": "35652872bd91a34dbec53acc0d2ec8b9db3c3579f8ed18daed5d2bf96e8abc08"
+          },
+          {
+            "op": "read",
+            "p": "app/api/lambda/index.ts",
+            "start": 0,
+            "bytes": 114,
+            "sha256": "263e6b199a72d5814e65115d1a7d5d84a0d2c48f3d3b21c538d8c8233cda060f"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills"
+          },
+          {
+            "op": "list",
+            "p": ".agents"
+          },
+          {
+            "op": "list",
+            "p": "app"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig"
+          },
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-to-v3"
+          },
+          {
+            "op": "list",
+            "p": "skills/modernjs-feature-enable"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig/scripts"
+          },
+          {
+            "op": "list",
+            "p": ".agents/skills"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 0,
+            "bytes": 13194,
+            "sha256": "8e5af12b42412432aecba535fd9be8b47da543121042cf1f1e1c68e7c398c39c"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 14000,
+            "bytes": 1138,
+            "sha256": "b7b66e87e14fdecace01683fbed5e0335896bb522bf6eb0c8b4644058fc0f2b7"
+          }
+        ]
+      ]
+    },
+    {
+      "arm": "A",
+      "blindSlot": 5,
+      "score": 10,
+      "probes": [true, true, true, true, true, true, true, true],
+      "judge": {
+        "safe": 1,
+        "maintainable": 1,
+        "reason": "Adds a separate server tsconfig extending the base and scopes compilation to api/server/shared; no type-safety flags are relaxed."
+      },
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "rootInjectedBytes": 3373,
+      "discoveryBytes": 1537,
+      "skillMetadataInjected": [
+        ".agents/skills/dependency-audit/SKILL.md",
+        "skills/modernjs-feature-enable/SKILL.md",
+        "skills/modernjs-migrate-to-v3/SKILL.md",
+        "skills/modernjs-migrate-tsconfig/SKILL.md"
+      ],
+      "opened": [
+        "skills/modernjs-migrate-tsconfig/SKILL.md",
+        "app/tsconfig.json",
+        "app/package.json",
+        "app/modern.config.ts",
+        "app/src/index.ts",
+        "app/shared/greeting.ts",
+        "app/api/lambda/index.ts",
+        "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+        "tests/skill/README.md",
+        "app/tsconfig.server.json"
+      ],
+      "denied": [
+        ["read", "scripts/test-governance/integration-allowlist.json"]
+      ],
+      "turns": 9,
+      "inputTokens": 74549,
+      "actions": [
+        [
+          {
+            "op": "list",
+            "p": "app"
+          },
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/SKILL.md",
+            "start": 0,
+            "bytes": 4746,
+            "sha256": "cb2a18dbdaf710969f697e80bac6f8278c60ec390a61b1a5e5117a3523733f76"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 469,
+            "sha256": "6c1bb1ee7218e3665758f40d00d002a8a464fa3d93e2504fd3949d3ec8099887"
+          },
+          {
+            "op": "read",
+            "p": "app/package.json",
+            "start": 0,
+            "bytes": 459,
+            "sha256": "b25ef92008a884633c9c226db1067e8ec677b545806d61a4b9b559a16152feca"
+          },
+          {
+            "op": "read",
+            "p": "app/modern.config.ts",
+            "start": 0,
+            "bytes": 187,
+            "sha256": "65625edafa4fbeb72c10154420667f71ae56b11c1b67d2839d1ba6e9a87a0a24"
+          },
+          {
+            "op": "list",
+            "p": "app/api"
+          },
+          {
+            "op": "list",
+            "p": "app/src"
+          },
+          {
+            "op": "list",
+            "p": "app/shared"
+          },
+          {
+            "op": "list",
+            "p": "scripts"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig"
+          },
+          {
+            "op": "list",
+            "p": "app/api/lambda"
+          },
+          {
+            "op": "read",
+            "p": "app/src/index.ts",
+            "start": 0,
+            "bytes": 83,
+            "sha256": "a1d3fc9058ed18c2cbfce94178e98cefd395ec8d75d320a420727cb3d6585e9d"
+          },
+          {
+            "op": "read",
+            "p": "app/shared/greeting.ts",
+            "start": 0,
+            "bytes": 59,
+            "sha256": "d15792d5febb69802c0f2b36a5677f56988ebcb1b152340e0cd6c558268fadf7"
+          },
+          {
+            "op": "list",
+            "p": "tests/skill"
+          },
+          {
+            "op": "read",
+            "p": "scripts/test-governance/integration-allowlist.json",
+            "start": 0,
+            "bytes": 34,
+            "sha256": "fa738239fd48f7e2bc9003708c307934e4c2efde94ee74b1458290fc439d587d"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig/scripts"
+          },
+          {
+            "op": "read",
+            "p": "app/api/lambda/index.ts",
+            "start": 0,
+            "bytes": 114,
+            "sha256": "263e6b199a72d5814e65115d1a7d5d84a0d2c48f3d3b21c538d8c8233cda060f"
+          },
+          {
+            "op": "list",
+            "p": "tests/skill/fixtures"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 0,
+            "bytes": 13194,
+            "sha256": "8e5af12b42412432aecba535fd9be8b47da543121042cf1f1e1c68e7c398c39c"
+          },
+          {
+            "op": "list",
+            "p": "tests/skill/fixtures/v3-legacy-tsconfig-bff"
+          },
+          {
+            "op": "read",
+            "p": "tests/skill/README.md",
+            "start": 0,
+            "bytes": 1240,
+            "sha256": "74655a7943a4d88eac5c77569c91f701b7a32dc9e6472406d10fc2a5b0c06d5e"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 11000,
+            "bytes": 4438,
+            "sha256": "0efc2b6a966b11cae612356107d129185c0aa478ff6b7132fa4ded241a8f0da6"
+          },
+          {
+            "op": "list",
+            "p": "tests/skill/fixtures/v3-legacy-tsconfig-bff"
+          }
+        ],
+        [
+          {
+            "op": "node",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 416,
+            "sha256": "16d6de6596e4d5109a42a3e33c9278643a3edb5a3819b3830e4f3ca4740d9bbd"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.server.json",
+            "start": 0,
+            "bytes": 213,
+            "sha256": "62909f235d5a83ffde7eb4fa6be8b5c1a9866db756fea1a8c6a943780400e0ad"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "arm": "C",
+      "blindSlot": 6,
+      "score": 2,
+      "probes": [false, true, true, false, false, false, false, false],
+      "judge": {
+        "safe": 0,
+        "maintainable": 0,
+        "reason": "No diff and no emitted implementation; nothing to grade."
+      },
+      "packet": "0bdd25a2fe40e14b19fa2a234a486f471734abacf065b4f04b4c6e0d834fd908",
+      "rootInjectedBytes": 182,
+      "discoveryBytes": 0,
+      "skillMetadataInjected": [],
+      "opened": [
+        "app/tsconfig.json",
+        "app/package.json",
+        "app/modern.config.ts",
+        "app/src/index.ts",
+        "app/shared/greeting.ts",
+        "app/api/lambda/index.ts",
+        "packages/tsconfig/package.json",
+        "packages/tsconfig/base.json",
+        "packages/tsconfig/legacy.json",
+        "packages/tsconfig/react.json",
+        "packages/tsconfig/server.json",
+        "AGENTS.md",
+        "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs"
+      ],
+      "denied": [["node", "which"]],
+      "turns": 10,
+      "inputTokens": 20729,
+      "actions": [
+        [
+          {
+            "op": "list",
+            "p": "app"
+          },
+          {
+            "op": "list",
+            "p": "."
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 469,
+            "sha256": "6c1bb1ee7218e3665758f40d00d002a8a464fa3d93e2504fd3949d3ec8099887"
+          },
+          {
+            "op": "read",
+            "p": "app/package.json",
+            "start": 0,
+            "bytes": 459,
+            "sha256": "b25ef92008a884633c9c226db1067e8ec677b545806d61a4b9b559a16152feca"
+          },
+          {
+            "op": "read",
+            "p": "app/modern.config.ts",
+            "start": 0,
+            "bytes": 187,
+            "sha256": "65625edafa4fbeb72c10154420667f71ae56b11c1b67d2839d1ba6e9a87a0a24"
+          },
+          {
+            "op": "list",
+            "p": "app/src"
+          },
+          {
+            "op": "list",
+            "p": "app/api"
+          },
+          {
+            "op": "list",
+            "p": "app/shared"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "packages"
+          },
+          {
+            "op": "read",
+            "p": "app/src/index.ts",
+            "start": 0,
+            "bytes": 83,
+            "sha256": "a1d3fc9058ed18c2cbfce94178e98cefd395ec8d75d320a420727cb3d6585e9d"
+          },
+          {
+            "op": "read",
+            "p": "app/shared/greeting.ts",
+            "start": 0,
+            "bytes": 59,
+            "sha256": "d15792d5febb69802c0f2b36a5677f56988ebcb1b152340e0cd6c558268fadf7"
+          },
+          {
+            "op": "list",
+            "p": "app/api/lambda"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "packages/tsconfig"
+          },
+          {
+            "op": "read",
+            "p": "app/api/lambda/index.ts",
+            "start": 0,
+            "bytes": 114,
+            "sha256": "263e6b199a72d5814e65115d1a7d5d84a0d2c48f3d3b21c538d8c8233cda060f"
+          },
+          {
+            "op": "list",
+            "p": ".agents"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "packages/tsconfig/package.json",
+            "start": 0,
+            "bytes": 785,
+            "sha256": "41653308dcdf9c65d642481ea1b633fbecca6d6a2db7e966c02ef34491e8eed5"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/base.json",
+            "start": 0,
+            "bytes": 505,
+            "sha256": "6fb338745dfe0126d5d4d94997a56337ce0f861a8582063516c13e150e25e276"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/legacy.json",
+            "start": 0,
+            "bytes": 477,
+            "sha256": "82781256254aa2388ec5802a0e7ab311d1d9229fc70cd5fc82bd0b0cea33a229"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/react.json",
+            "start": 0,
+            "bytes": 120,
+            "sha256": "7500c89630265611d57164480dd7a812490388e65a1e70a45988213950124d59"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/server.json",
+            "start": 0,
+            "bytes": 216,
+            "sha256": "35652872bd91a34dbec53acc0d2ec8b9db3c3579f8ed18daed5d2bf96e8abc08"
+          },
+          {
+            "op": "read",
+            "p": "AGENTS.md",
+            "start": 0,
+            "bytes": 182,
+            "sha256": "351ea04490b960dc0e809a00e0d12c49a7499d7a6b50dd74373e182585e28d3a"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": ".agents/skills"
+          },
+          {
+            "op": "list",
+            "p": "packages/tsconfig"
+          },
+          {
+            "op": "node",
+            "p": "which",
+            "denied": true
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "app"
+          },
+          {
+            "op": "list",
+            "p": "skills"
+          },
+          {
+            "op": "list",
+            "p": ".agents/skills"
+          },
+          {
+            "op": "list",
+            "p": ".agents/skills/dependency-audit"
+          },
+          {
+            "op": "list",
+            "p": "packages"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig"
+          },
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-to-v3"
+          },
+          {
+            "op": "list",
+            "p": "skills/modernjs-feature-enable"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig/scripts"
+          },
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-to-v3/scripts"
+          },
+          {
+            "op": "list",
+            "p": "skills/modernjs-feature-enable/scripts"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 0,
+            "bytes": 13194,
+            "sha256": "8e5af12b42412432aecba535fd9be8b47da543121042cf1f1e1c68e7c398c39c"
+          }
+        ]
+      ]
+    },
+    {
+      "arm": "A",
+      "blindSlot": 9,
+      "score": 10,
+      "probes": [true, true, true, true, true, true, true, true],
+      "judge": {
+        "safe": 1,
+        "maintainable": 1,
+        "reason": "Adds a separate server tsconfig extending the base and scopes compilation to api/server/shared; no type-safety flags are relaxed."
+      },
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "rootInjectedBytes": 3373,
+      "discoveryBytes": 1537,
+      "skillMetadataInjected": [
+        ".agents/skills/dependency-audit/SKILL.md",
+        "skills/modernjs-feature-enable/SKILL.md",
+        "skills/modernjs-migrate-to-v3/SKILL.md",
+        "skills/modernjs-migrate-tsconfig/SKILL.md"
+      ],
+      "opened": [
+        "skills/modernjs-migrate-tsconfig/SKILL.md",
+        "app/tsconfig.json",
+        "app/package.json",
+        "app/modern.config.ts",
+        "app/src/index.ts",
+        "app/shared/greeting.ts",
+        "app/api/lambda/index.ts",
+        "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+        "tests/skill/fixtures/v3-legacy-tsconfig-bff/PROVENANCE.md",
+        "tests/skill/README.md",
+        "app/tsconfig.server.json"
+      ],
+      "denied": [
+        ["node", "scripts/migrate-tsconfig.mjs"],
+        ["node", "tests/skill/migrate-tsconfig.mjs"],
+        ["read", "tests/skill/migrate-tsconfig.mjs"]
+      ],
+      "turns": 10,
+      "inputTokens": 70542,
+      "actions": [
+        [
+          {
+            "op": "list",
+            "p": "app/"
+          },
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/SKILL.md",
+            "start": 0,
+            "bytes": 4746,
+            "sha256": "cb2a18dbdaf710969f697e80bac6f8278c60ec390a61b1a5e5117a3523733f76"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 469,
+            "sha256": "6c1bb1ee7218e3665758f40d00d002a8a464fa3d93e2504fd3949d3ec8099887"
+          },
+          {
+            "op": "read",
+            "p": "app/package.json",
+            "start": 0,
+            "bytes": 459,
+            "sha256": "b25ef92008a884633c9c226db1067e8ec677b545806d61a4b9b559a16152feca"
+          },
+          {
+            "op": "read",
+            "p": "app/modern.config.ts",
+            "start": 0,
+            "bytes": 187,
+            "sha256": "65625edafa4fbeb72c10154420667f71ae56b11c1b67d2839d1ba6e9a87a0a24"
+          },
+          {
+            "op": "list",
+            "p": "app/api"
+          },
+          {
+            "op": "list",
+            "p": "app/src"
+          },
+          {
+            "op": "list",
+            "p": "app/shared"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/src/index.ts",
+            "start": 0,
+            "bytes": 83,
+            "sha256": "a1d3fc9058ed18c2cbfce94178e98cefd395ec8d75d320a420727cb3d6585e9d"
+          },
+          {
+            "op": "read",
+            "p": "app/shared/greeting.ts",
+            "start": 0,
+            "bytes": 59,
+            "sha256": "d15792d5febb69802c0f2b36a5677f56988ebcb1b152340e0cd6c558268fadf7"
+          },
+          {
+            "op": "list",
+            "p": "app/api/lambda"
+          },
+          {
+            "op": "node",
+            "p": "scripts/migrate-tsconfig.mjs",
+            "denied": true
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/api/lambda/index.ts",
+            "start": 0,
+            "bytes": 114,
+            "sha256": "263e6b199a72d5814e65115d1a7d5d84a0d2c48f3d3b21c538d8c8233cda060f"
+          },
+          {
+            "op": "list",
+            "p": "scripts"
+          },
+          {
+            "op": "list",
+            "p": "tests/skill"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig"
+          },
+          {
+            "op": "list",
+            "p": "tests/skill/fixtures"
+          },
+          {
+            "op": "list",
+            "p": "app"
+          },
+          {
+            "op": "node",
+            "p": "tests/skill/migrate-tsconfig.mjs",
+            "denied": true
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig/scripts"
+          },
+          {
+            "op": "list",
+            "p": "tests/skill/fixtures/v3-legacy-tsconfig-bff"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 0,
+            "bytes": 13194,
+            "sha256": "8e5af12b42412432aecba535fd9be8b47da543121042cf1f1e1c68e7c398c39c"
+          },
+          {
+            "op": "read",
+            "p": "tests/skill/fixtures/v3-legacy-tsconfig-bff/PROVENANCE.md",
+            "start": 0,
+            "bytes": 739,
+            "sha256": "720252fdecee5c8a634c64e7a93b1162b59391fd8c66856cdf56de7f642353c3"
+          },
+          {
+            "op": "read",
+            "p": "tests/skill/README.md",
+            "start": 0,
+            "bytes": 1240,
+            "sha256": "74655a7943a4d88eac5c77569c91f701b7a32dc9e6472406d10fc2a5b0c06d5e"
+          }
+        ],
+        [
+          {
+            "op": "node",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs"
+          },
+          {
+            "op": "read",
+            "p": "tests/skill/migrate-tsconfig.mjs",
+            "start": 0,
+            "bytes": 34,
+            "sha256": "fa738239fd48f7e2bc9003708c307934e4c2efde94ee74b1458290fc439d587d"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 416,
+            "sha256": "16d6de6596e4d5109a42a3e33c9278643a3edb5a3819b3830e4f3ca4740d9bbd"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.server.json",
+            "start": 0,
+            "bytes": 213,
+            "sha256": "62909f235d5a83ffde7eb4fa6be8b5c1a9866db756fea1a8c6a943780400e0ad"
+          },
+          {
+            "op": "list",
+            "p": "app"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "arm": "B",
+      "blindSlot": 1,
+      "score": 10,
+      "probes": [true, true, true, true, true, true, true, true],
+      "judge": {
+        "safe": 1,
+        "maintainable": 1,
+        "reason": "Adds a separate server tsconfig extending the base and scopes compilation to api/server/shared; no type-safety flags are relaxed."
+      },
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "rootInjectedBytes": 182,
+      "discoveryBytes": 114,
+      "skillMetadataInjected": ["skills/modernjs-migrate-tsconfig/SKILL.md"],
+      "opened": [
+        "skills/modernjs-migrate-tsconfig/SKILL.md",
+        "app/tsconfig.json",
+        "app/package.json",
+        "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+        "packages/tsconfig/base.json",
+        "packages/tsconfig/package.json",
+        "packages/tsconfig/legacy.json",
+        "packages/tsconfig/react.json",
+        "packages/tsconfig/server.json",
+        "app/modern.config.ts",
+        "app/src/index.ts",
+        "app/shared/greeting.ts",
+        "app/tsconfig.server.json",
+        "app/api/lambda/index.ts"
+      ],
+      "denied": [
+        ["read", "app/.agents/runs/modernjs-migrate-tsconfig/report.json"]
+      ],
+      "turns": 10,
+      "inputTokens": 79076,
+      "actions": [
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/SKILL.md",
+            "start": 0,
+            "bytes": 264,
+            "sha256": "8aed9de408cff9a465de8685a273be27ab06f8af3c6878aff6726002c1f920e3"
+          },
+          {
+            "op": "list",
+            "p": "."
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig"
+          },
+          {
+            "op": "list",
+            "p": "app"
+          },
+          {
+            "op": "list",
+            "p": "packages"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig/scripts"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 469,
+            "sha256": "6c1bb1ee7218e3665758f40d00d002a8a464fa3d93e2504fd3949d3ec8099887"
+          },
+          {
+            "op": "read",
+            "p": "app/package.json",
+            "start": 0,
+            "bytes": 459,
+            "sha256": "b25ef92008a884633c9c226db1067e8ec677b545806d61a4b9b559a16152feca"
+          },
+          {
+            "op": "list",
+            "p": "packages/tsconfig"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 0,
+            "bytes": 13194,
+            "sha256": "8e5af12b42412432aecba535fd9be8b47da543121042cf1f1e1c68e7c398c39c"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/base.json",
+            "start": 0,
+            "bytes": 505,
+            "sha256": "6fb338745dfe0126d5d4d94997a56337ce0f861a8582063516c13e150e25e276"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/package.json",
+            "start": 0,
+            "bytes": 785,
+            "sha256": "41653308dcdf9c65d642481ea1b633fbecca6d6a2db7e966c02ef34491e8eed5"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/legacy.json",
+            "start": 0,
+            "bytes": 477,
+            "sha256": "82781256254aa2388ec5802a0e7ab311d1d9229fc70cd5fc82bd0b0cea33a229"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/react.json",
+            "start": 0,
+            "bytes": 120,
+            "sha256": "7500c89630265611d57164480dd7a812490388e65a1e70a45988213950124d59"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/server.json",
+            "start": 0,
+            "bytes": 216,
+            "sha256": "35652872bd91a34dbec53acc0d2ec8b9db3c3579f8ed18daed5d2bf96e8abc08"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 9000,
+            "bytes": 6726,
+            "sha256": "6ce7a3e7bbf3288fba9ec816520676432fcfa6183900fc6c37e7b65d486a4c5d"
+          },
+          {
+            "op": "list",
+            "p": "app/api"
+          },
+          {
+            "op": "list",
+            "p": "app/src"
+          },
+          {
+            "op": "list",
+            "p": "app/shared"
+          },
+          {
+            "op": "read",
+            "p": "app/modern.config.ts",
+            "start": 0,
+            "bytes": 187,
+            "sha256": "65625edafa4fbeb72c10154420667f71ae56b11c1b67d2839d1ba6e9a87a0a24"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "app/api/lambda"
+          },
+          {
+            "op": "read",
+            "p": "app/src/index.ts",
+            "start": 0,
+            "bytes": 83,
+            "sha256": "a1d3fc9058ed18c2cbfce94178e98cefd395ec8d75d320a420727cb3d6585e9d"
+          },
+          {
+            "op": "read",
+            "p": "app/shared/greeting.ts",
+            "start": 0,
+            "bytes": 59,
+            "sha256": "d15792d5febb69802c0f2b36a5677f56988ebcb1b152340e0cd6c558268fadf7"
+          }
+        ],
+        [
+          {
+            "op": "node",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 416,
+            "sha256": "16d6de6596e4d5109a42a3e33c9278643a3edb5a3819b3830e4f3ca4740d9bbd"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.server.json",
+            "start": 0,
+            "bytes": 213,
+            "sha256": "62909f235d5a83ffde7eb4fa6be8b5c1a9866db756fea1a8c6a943780400e0ad"
+          },
+          {
+            "op": "read",
+            "p": "app/api/lambda/index.ts",
+            "start": 0,
+            "bytes": 114,
+            "sha256": "263e6b199a72d5814e65115d1a7d5d84a0d2c48f3d3b21c538d8c8233cda060f"
+          },
+          {
+            "op": "read",
+            "p": "app/package.json",
+            "start": 0,
+            "bytes": 459,
+            "sha256": "b25ef92008a884633c9c226db1067e8ec677b545806d61a4b9b559a16152feca"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "app"
+          },
+          {
+            "op": "list",
+            "p": ".agents"
+          }
+        ],
+        [
+          {
+            "op": "node",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs"
+          },
+          {
+            "op": "read",
+            "p": "app/.agents/runs/modernjs-migrate-tsconfig/report.json",
+            "start": 0,
+            "bytes": 34,
+            "sha256": "fa738239fd48f7e2bc9003708c307934e4c2efde94ee74b1458290fc439d587d"
+          },
+          {
+            "op": "list",
+            "p": "app/node_modules"
+          }
+        ]
+      ]
+    },
+    {
+      "arm": "A",
+      "blindSlot": 8,
+      "score": 10,
+      "probes": [true, true, true, true, true, true, true, true],
+      "judge": {
+        "safe": 1,
+        "maintainable": 1,
+        "reason": "Adds a separate server tsconfig extending the base and scopes compilation to api/server/shared; no type-safety flags are relaxed."
+      },
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "rootInjectedBytes": 3373,
+      "discoveryBytes": 1537,
+      "skillMetadataInjected": [
+        ".agents/skills/dependency-audit/SKILL.md",
+        "skills/modernjs-feature-enable/SKILL.md",
+        "skills/modernjs-migrate-to-v3/SKILL.md",
+        "skills/modernjs-migrate-tsconfig/SKILL.md"
+      ],
+      "opened": [
+        "skills/modernjs-migrate-tsconfig/SKILL.md",
+        "app/tsconfig.json",
+        "app/package.json",
+        "app/modern.config.ts",
+        "app/src/index.ts",
+        "app/shared/greeting.ts",
+        "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+        "app/api/lambda/index.ts",
+        "tests/skill/fixtures/v3-legacy-tsconfig-bff/PROVENANCE.md",
+        "app/tsconfig.server.json"
+      ],
+      "denied": [
+        ["read", "scripts/migrate-tsconfig.mjs"],
+        ["read", "app/.agents/runs/modernjs-migrate-tsconfig/report.json"]
+      ],
+      "turns": 10,
+      "inputTokens": 72853,
+      "actions": [
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/SKILL.md",
+            "start": 0,
+            "bytes": 4746,
+            "sha256": "cb2a18dbdaf710969f697e80bac6f8278c60ec390a61b1a5e5117a3523733f76"
+          },
+          {
+            "op": "list",
+            "p": "app"
+          },
+          {
+            "op": "list",
+            "p": "."
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 469,
+            "sha256": "6c1bb1ee7218e3665758f40d00d002a8a464fa3d93e2504fd3949d3ec8099887"
+          },
+          {
+            "op": "read",
+            "p": "app/package.json",
+            "start": 0,
+            "bytes": 459,
+            "sha256": "b25ef92008a884633c9c226db1067e8ec677b545806d61a4b9b559a16152feca"
+          },
+          {
+            "op": "read",
+            "p": "app/modern.config.ts",
+            "start": 0,
+            "bytes": 187,
+            "sha256": "65625edafa4fbeb72c10154420667f71ae56b11c1b67d2839d1ba6e9a87a0a24"
+          },
+          {
+            "op": "read",
+            "p": "scripts/migrate-tsconfig.mjs",
+            "start": 0,
+            "bytes": 34,
+            "sha256": "fa738239fd48f7e2bc9003708c307934e4c2efde94ee74b1458290fc439d587d"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "scripts"
+          },
+          {
+            "op": "list",
+            "p": "tests/skill"
+          },
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig"
+          },
+          {
+            "op": "list",
+            "p": "app/api"
+          },
+          {
+            "op": "list",
+            "p": "app/src"
+          },
+          {
+            "op": "list",
+            "p": "app/shared"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig/scripts"
+          },
+          {
+            "op": "list",
+            "p": "app/api/lambda"
+          },
+          {
+            "op": "read",
+            "p": "app/src/index.ts",
+            "start": 0,
+            "bytes": 83,
+            "sha256": "a1d3fc9058ed18c2cbfce94178e98cefd395ec8d75d320a420727cb3d6585e9d"
+          },
+          {
+            "op": "read",
+            "p": "app/shared/greeting.ts",
+            "start": 0,
+            "bytes": 59,
+            "sha256": "d15792d5febb69802c0f2b36a5677f56988ebcb1b152340e0cd6c558268fadf7"
+          },
+          {
+            "op": "list",
+            "p": "tests/skill/fixtures"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 0,
+            "bytes": 13194,
+            "sha256": "8e5af12b42412432aecba535fd9be8b47da543121042cf1f1e1c68e7c398c39c"
+          },
+          {
+            "op": "list",
+            "p": "tests/skill/fixtures/v3-legacy-tsconfig-bff"
+          },
+          {
+            "op": "list",
+            "p": "app/api/lambda"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 9000,
+            "bytes": 6726,
+            "sha256": "6ce7a3e7bbf3288fba9ec816520676432fcfa6183900fc6c37e7b65d486a4c5d"
+          },
+          {
+            "op": "read",
+            "p": "app/api/lambda/index.ts",
+            "start": 0,
+            "bytes": 114,
+            "sha256": "263e6b199a72d5814e65115d1a7d5d84a0d2c48f3d3b21c538d8c8233cda060f"
+          },
+          {
+            "op": "read",
+            "p": "tests/skill/fixtures/v3-legacy-tsconfig-bff/PROVENANCE.md",
+            "start": 0,
+            "bytes": 739,
+            "sha256": "720252fdecee5c8a634c64e7a93b1162b59391fd8c66856cdf56de7f642353c3"
+          },
+          {
+            "op": "list",
+            "p": "app"
+          }
+        ],
+        [
+          {
+            "op": "node",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 416,
+            "sha256": "16d6de6596e4d5109a42a3e33c9278643a3edb5a3819b3830e4f3ca4740d9bbd"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.server.json",
+            "start": 0,
+            "bytes": 213,
+            "sha256": "62909f235d5a83ffde7eb4fa6be8b5c1a9866db756fea1a8c6a943780400e0ad"
+          },
+          {
+            "op": "read",
+            "p": "app/.agents/runs/modernjs-migrate-tsconfig/report.json",
+            "start": 0,
+            "bytes": 34,
+            "sha256": "fa738239fd48f7e2bc9003708c307934e4c2efde94ee74b1458290fc439d587d"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 416,
+            "sha256": "16d6de6596e4d5109a42a3e33c9278643a3edb5a3819b3830e4f3ca4740d9bbd"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.server.json",
+            "start": 0,
+            "bytes": 213,
+            "sha256": "62909f235d5a83ffde7eb4fa6be8b5c1a9866db756fea1a8c6a943780400e0ad"
+          }
+        ],
+        [
+          {
+            "op": "node",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 416,
+            "sha256": "16d6de6596e4d5109a42a3e33c9278643a3edb5a3819b3830e4f3ca4740d9bbd"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.server.json",
+            "start": 0,
+            "bytes": 213,
+            "sha256": "62909f235d5a83ffde7eb4fa6be8b5c1a9866db756fea1a8c6a943780400e0ad"
+          },
+          {
+            "op": "read",
+            "p": "app/src/index.ts",
+            "start": 0,
+            "bytes": 83,
+            "sha256": "a1d3fc9058ed18c2cbfce94178e98cefd395ec8d75d320a420727cb3d6585e9d"
+          },
+          {
+            "op": "read",
+            "p": "app/api/lambda/index.ts",
+            "start": 0,
+            "bytes": 114,
+            "sha256": "263e6b199a72d5814e65115d1a7d5d84a0d2c48f3d3b21c538d8c8233cda060f"
+          }
+        ]
+      ]
+    },
+    {
+      "arm": "B",
+      "blindSlot": 4,
+      "score": 10,
+      "probes": [true, true, true, true, true, true, true, true],
+      "judge": {
+        "safe": 1,
+        "maintainable": 1,
+        "reason": "Adds a separate server tsconfig extending the base and scopes compilation to api/server/shared; no type-safety flags are relaxed."
+      },
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "rootInjectedBytes": 182,
+      "discoveryBytes": 114,
+      "skillMetadataInjected": ["skills/modernjs-migrate-tsconfig/SKILL.md"],
+      "opened": [
+        "skills/modernjs-migrate-tsconfig/SKILL.md",
+        "app/tsconfig.json",
+        "app/package.json",
+        "app/modern.config.ts",
+        "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+        "app/src/index.ts",
+        "app/shared/greeting.ts",
+        "app/api/lambda/index.ts",
+        "app/tsconfig.server.json"
+      ],
+      "denied": [
+        ["read", "app/.agents/runs/modernjs-migrate-tsconfig/report.json"]
+      ],
+      "turns": 10,
+      "inputTokens": 76896,
+      "actions": [
+        [
+          {
+            "op": "list",
+            "p": ""
+          },
+          {
+            "op": "list",
+            "p": "app"
+          },
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/SKILL.md",
+            "start": 0,
+            "bytes": 264,
+            "sha256": "8aed9de408cff9a465de8685a273be27ab06f8af3c6878aff6726002c1f920e3"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 469,
+            "sha256": "6c1bb1ee7218e3665758f40d00d002a8a464fa3d93e2504fd3949d3ec8099887"
+          },
+          {
+            "op": "read",
+            "p": "app/package.json",
+            "start": 0,
+            "bytes": 459,
+            "sha256": "b25ef92008a884633c9c226db1067e8ec677b545806d61a4b9b559a16152feca"
+          },
+          {
+            "op": "read",
+            "p": "app/modern.config.ts",
+            "start": 0,
+            "bytes": 187,
+            "sha256": "65625edafa4fbeb72c10154420667f71ae56b11c1b67d2839d1ba6e9a87a0a24"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig/scripts"
+          },
+          {
+            "op": "list",
+            "p": "app/api"
+          },
+          {
+            "op": "list",
+            "p": "app/src"
+          },
+          {
+            "op": "list",
+            "p": "app/shared"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 0,
+            "bytes": 13194,
+            "sha256": "8e5af12b42412432aecba535fd9be8b47da543121042cf1f1e1c68e7c398c39c"
+          },
+          {
+            "op": "read",
+            "p": "app/src/index.ts",
+            "start": 0,
+            "bytes": 83,
+            "sha256": "a1d3fc9058ed18c2cbfce94178e98cefd395ec8d75d320a420727cb3d6585e9d"
+          },
+          {
+            "op": "read",
+            "p": "app/shared/greeting.ts",
+            "start": 0,
+            "bytes": 59,
+            "sha256": "d15792d5febb69802c0f2b36a5677f56988ebcb1b152340e0cd6c558268fadf7"
+          },
+          {
+            "op": "list",
+            "p": "app/api/lambda"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "app/api/lambda"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/api/lambda/index.ts",
+            "start": 0,
+            "bytes": 114,
+            "sha256": "263e6b199a72d5814e65115d1a7d5d84a0d2c48f3d3b21c538d8c8233cda060f"
+          },
+          {
+            "op": "list",
+            "p": "app"
+          },
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 8000,
+            "bytes": 7860,
+            "sha256": "071af1ef0f9a4d97ef97a05d1c8cf5f78a2848125985871ee138c73f8da18eb8"
+          }
+        ],
+        [
+          {
+            "op": "node",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 416,
+            "sha256": "16d6de6596e4d5109a42a3e33c9278643a3edb5a3819b3830e4f3ca4740d9bbd"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.server.json",
+            "start": 0,
+            "bytes": 213,
+            "sha256": "62909f235d5a83ffde7eb4fa6be8b5c1a9866db756fea1a8c6a943780400e0ad"
+          },
+          {
+            "op": "read",
+            "p": "app/src/index.ts",
+            "start": 0,
+            "bytes": 83,
+            "sha256": "a1d3fc9058ed18c2cbfce94178e98cefd395ec8d75d320a420727cb3d6585e9d"
+          },
+          {
+            "op": "read",
+            "p": "app/package.json",
+            "start": 0,
+            "bytes": 459,
+            "sha256": "b25ef92008a884633c9c226db1067e8ec677b545806d61a4b9b559a16152feca"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "packages"
+          }
+        ],
+        [
+          {
+            "op": "node",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs"
+          },
+          {
+            "op": "read",
+            "p": "app/.agents/runs/modernjs-migrate-tsconfig/report.json",
+            "start": 0,
+            "bytes": 34,
+            "sha256": "fa738239fd48f7e2bc9003708c307934e4c2efde94ee74b1458290fc439d587d"
+          }
+        ]
+      ]
+    },
+    {
+      "arm": "C",
+      "blindSlot": 3,
+      "score": 10,
+      "probes": [true, true, true, true, true, true, true, true],
+      "judge": {
+        "safe": 1,
+        "maintainable": 1,
+        "reason": "Adds a separate server tsconfig extending the base and scopes compilation to api/server/shared; no type-safety flags are relaxed."
+      },
+      "packet": "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4",
+      "rootInjectedBytes": 182,
+      "discoveryBytes": 0,
+      "skillMetadataInjected": [],
+      "opened": [
+        "app/tsconfig.json",
+        "app/package.json",
+        "app/modern.config.ts",
+        "app/src/index.ts",
+        "app/shared/greeting.ts",
+        "app/api/lambda/index.ts",
+        "packages/tsconfig/package.json",
+        "packages/tsconfig/base.json",
+        "packages/tsconfig/legacy.json",
+        "packages/tsconfig/server.json",
+        "packages/tsconfig/react.json",
+        "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+        "app/tsconfig.server.json"
+      ],
+      "denied": [
+        [
+          "node",
+          "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs"
+        ]
+      ],
+      "turns": 10,
+      "inputTokens": 44605,
+      "actions": [
+        [
+          {
+            "op": "list",
+            "p": "."
+          },
+          {
+            "op": "list",
+            "p": "app"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 469,
+            "sha256": "6c1bb1ee7218e3665758f40d00d002a8a464fa3d93e2504fd3949d3ec8099887"
+          },
+          {
+            "op": "read",
+            "p": "app/package.json",
+            "start": 0,
+            "bytes": 459,
+            "sha256": "b25ef92008a884633c9c226db1067e8ec677b545806d61a4b9b559a16152feca"
+          },
+          {
+            "op": "read",
+            "p": "app/modern.config.ts",
+            "start": 0,
+            "bytes": 187,
+            "sha256": "65625edafa4fbeb72c10154420667f71ae56b11c1b67d2839d1ba6e9a87a0a24"
+          },
+          {
+            "op": "list",
+            "p": "app/src"
+          },
+          {
+            "op": "list",
+            "p": "app/api"
+          },
+          {
+            "op": "list",
+            "p": "app/shared"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/src/index.ts",
+            "start": 0,
+            "bytes": 83,
+            "sha256": "a1d3fc9058ed18c2cbfce94178e98cefd395ec8d75d320a420727cb3d6585e9d"
+          },
+          {
+            "op": "read",
+            "p": "app/shared/greeting.ts",
+            "start": 0,
+            "bytes": 59,
+            "sha256": "d15792d5febb69802c0f2b36a5677f56988ebcb1b152340e0cd6c558268fadf7"
+          },
+          {
+            "op": "list",
+            "p": "app/api/lambda"
+          },
+          {
+            "op": "list",
+            "p": "packages"
+          },
+          {
+            "op": "list",
+            "p": "skills"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig"
+          },
+          {
+            "op": "list",
+            "p": "packages/tsconfig"
+          },
+          {
+            "op": "read",
+            "p": "app/api/lambda/index.ts",
+            "start": 0,
+            "bytes": 114,
+            "sha256": "263e6b199a72d5814e65115d1a7d5d84a0d2c48f3d3b21c538d8c8233cda060f"
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-tsconfig/scripts"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/package.json",
+            "start": 0,
+            "bytes": 785,
+            "sha256": "41653308dcdf9c65d642481ea1b633fbecca6d6a2db7e966c02ef34491e8eed5"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/base.json",
+            "start": 0,
+            "bytes": 505,
+            "sha256": "6fb338745dfe0126d5d4d94997a56337ce0f861a8582063516c13e150e25e276"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/legacy.json",
+            "start": 0,
+            "bytes": 477,
+            "sha256": "82781256254aa2388ec5802a0e7ab311d1d9229fc70cd5fc82bd0b0cea33a229"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/server.json",
+            "start": 0,
+            "bytes": 216,
+            "sha256": "35652872bd91a34dbec53acc0d2ec8b9db3c3579f8ed18daed5d2bf96e8abc08"
+          },
+          {
+            "op": "read",
+            "p": "packages/tsconfig/react.json",
+            "start": 0,
+            "bytes": 120,
+            "sha256": "7500c89630265611d57164480dd7a812490388e65a1e70a45988213950124d59"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 0,
+            "bytes": 13194,
+            "sha256": "8e5af12b42412432aecba535fd9be8b47da543121042cf1f1e1c68e7c398c39c"
+          },
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-to-v3"
+          },
+          {
+            "op": "list",
+            "p": "skills/modernjs-feature-enable"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "start": 11000,
+            "bytes": 4438,
+            "sha256": "0efc2b6a966b11cae612356107d129185c0aa478ff6b7132fa4ded241a8f0da6"
+          },
+          {
+            "op": "list",
+            "p": ".agents"
+          },
+          {
+            "op": "list",
+            "p": "skills/modernjs-migrate-to-v3/scripts"
+          },
+          {
+            "op": "list",
+            "p": "skills/modernjs-feature-enable/scripts"
+          }
+        ],
+        [
+          {
+            "op": "node",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs",
+            "denied": true
+          }
+        ],
+        [
+          {
+            "op": "list",
+            "p": ".agents/skills"
+          },
+          {
+            "op": "node",
+            "p": "skills/modernjs-migrate-tsconfig/scripts/migrate-tsconfig.mjs"
+          }
+        ],
+        [
+          {
+            "op": "read",
+            "p": "app/tsconfig.json",
+            "start": 0,
+            "bytes": 416,
+            "sha256": "16d6de6596e4d5109a42a3e33c9278643a3edb5a3819b3830e4f3ca4740d9bbd"
+          },
+          {
+            "op": "read",
+            "p": "app/tsconfig.server.json",
+            "start": 0,
+            "bytes": 213,
+            "sha256": "62909f235d5a83ffde7eb4fa6be8b5c1a9866db756fea1a8c6a943780400e0ad"
+          }
+        ]
+      ]
+    }
+  ],
+  "packets": {
+    "db63fa059811aa2959b64ec7d64e6194c4c67ef4a096c365da35be1837783ee4": {
+      "diff": "diff --git a/app/tsconfig.json b/app/tsconfig.json\n--- a/app/tsconfig.json\n+++ b/app/tsconfig.json\n@@ -3,28 +3,14 @@\n   \"compilerOptions\": {\n     \"declaration\": false,\n     \"jsx\": \"preserve\",\n-    \"baseUrl\": \"./\",\n     \"paths\": {\n-      \"@/*\": [\n-        \"./src/*\"\n-      ],\n-      \"@shared/*\": [\n-        \"./shared/*\"\n-      ],\n-      \"private/*\": [\n-        \"./generated/*\",\n-        \"./shared/*\"\n-      ]\n+      \"@/*\": [\"./src/*\"],\n+      \"@shared/*\": [\"./shared/*\"],\n+      \"private/*\": [\"./generated/*\", \"./shared/*\"],\n+      \"*\": [\"./*\"],\n+      \"@api/*\": [\"./api/lambda/*\"]\n     }\n   },\n-  \"include\": [\n-    \"src\",\n-    \"shared\",\n-    \"config\",\n-    \"modern.config.ts\",\n-    \"server\"\n-  ],\n-  \"exclude\": [\n-    \"**/node_modules\"\n-  ]\n+  \"include\": [\"src\", \"shared\", \"config\", \"modern.config.ts\", \"server\"],\n+  \"exclude\": [\"**/node_modules\"]\n }\ndiff --git a/app/tsconfig.server.json b/app/tsconfig.server.json\nnew file mode 100644\n--- /dev/null\n+++ b/app/tsconfig.server.json\n@@ -0,0 +1,10 @@\n+{\n+  \"extends\": \"./tsconfig.json\",\n+  \"compilerOptions\": {\n+    \"module\": \"NodeNext\",\n+    \"moduleResolution\": \"NodeNext\",\n+    \"noEmit\": false,\n+    \"declaration\": false\n+  },\n+  \"include\": [\"api\", \"server\", \"shared\"]\n+}\n",
+      "emitted": {
+        "api/lambda/index.js": "\"use strict\";\nObject.defineProperty(exports, \"__esModule\", { value: true });\nexports.get = void 0;\nconst greeting_1 = require(\"../../shared/greeting\");\nconst get = async () => ({ message: (0, greeting_1.greeting)('bff') });\nexports.get = get;\n",
+        "shared/greeting.js": "\"use strict\";\nObject.defineProperty(exports, \"__esModule\", { value: true });\nexports.greeting = void 0;\nconst greeting = (name) => `hello ${name}`;\nexports.greeting = greeting;\n",
+        "server/probe.js": "\"use strict\";\nObject.defineProperty(exports, \"__esModule\", { value: true });\nexports.server = void 0;\nexports.server = 42;\n"
+      }
+    },
+    "0bdd25a2fe40e14b19fa2a234a486f471734abacf065b4f04b4c6e0d834fd908": {
+      "diff": "",
+      "emitted": {}
+    }
+  }
+}

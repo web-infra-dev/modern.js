@@ -1,45 +1,7 @@
-# 入口 / 运行时配置迁移（人工项）
+# 入口与运行时：保留入口行为
 
-> `migrate.mjs` 已自动处理：`index.*`→`entry.*`（含 bootstrap 改写）、`App.config` 抽取到 `src/modern.runtime.ts`。
-> 本文覆盖**需人工**的：`App.init`、`routes/layout` 的 `config`/`init` 导出、多入口。依据 `guides/upgrade/entry`。
-
-## App.init → 运行时插件
-
-**迁移前（src/App.tsx）**
-
-```tsx
-App.init = context => {
-  context.store = createStore();
-};
-```
-
-**迁移后（src/modern.runtime.ts）**
-
-```ts
-import type { RuntimePlugin } from '@modern-js/runtime';
-import { defineRuntimeConfig } from '@modern-js/runtime';
-
-const initPlugin = (): RuntimePlugin => ({
-  name: 'init-plugin',
-  setup: api => ({
-    init({ context }) {
-      context.store = createStore();
-    },
-  }),
-});
-
-export default defineRuntimeConfig({ plugins: [initPlugin()] });
-```
-
-步骤：把 `App.init` 函数体移入插件 `setup` 的 `init({ context })`；从 `App.tsx` 删除 `App.init`。若 `modern.runtime.ts` 已有 `defineRuntimeConfig`（来自自动迁移的 `App.config`），把 `plugins` **合并**进去，不要覆盖。
-
-## routes/layout.tsx 的 config / init 导出
-
-- `export const config = () => ({...})` → 移到 `src/modern.runtime.ts` 的 `defineRuntimeConfig({...})`，删除 layout 的 `config` 导出。
-- `export const init = context => {...}` → 同 `App.init`，改为运行时插件。
-
-## 多入口
-
-`src/modern.runtime.ts` 用函数式：`export default defineRuntimeConfig(entryName => { ... 按入口名返回配置 ... })`。合并同一入口的 `App.config/App.init` 与 `routes/layout` 的 `config/init`。
-
-> v3 **不再支持在 `modern.config.ts` 配 runtime**，必须用 `modern.runtime.ts`。
+- `App.config`、`routes/layout` 的 `config`、函数式 `runtime` 或 `package.json` 的 `modernConfig.runtime` 都应迁到 `src/modern.runtime.*`。合并进已有 `defineRuntimeConfig`，不要覆盖插件。报告若提示冲突，旧值可能已作为注释追加到运行时文件；注释不生效。
+- `App.init` 或 layout 的 `init` 需要运行时插件。把需要在渲染前执行的逻辑注册到 `setup(api)` 的 `api.onBeforeRender(context => …)`，加入现有 `plugins`。核对初始化时机、上下文和调用次数后，再清除旧赋值或导出。
+- 多入口用 `defineRuntimeConfig(entryName => …)` 分支，把同一入口的 App 与 layout 配置、插件合并到对应分支，不要把某个入口的初始化应用到所有入口。
+- 路由入口同时出现 `App.*` 或 `index.*` 时先确认实际入口，不移动 `routes/page.*`、`routes/layout.*`。无法识别的自定义 bootstrap 要保留原初始化依赖和顺序，再用 `createRoot()` / `render()` 挂载。
+- `useRuntimeContext as …` 要沿本地绑定核对调用点：React 19+ 用 `use(RuntimeContext)`，较早版本用 `useContext(RuntimeContext)`。注意 `isBrowser` 在顶层，不要只替换函数名而保留失效的旧字段。

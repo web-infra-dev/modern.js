@@ -448,11 +448,17 @@ function workspaceVersions(repoRoot) {
 
 function renderTemplate(content, versions) {
   const modernVersion = versions.get('@modern-js/runtime') || 'latest';
-  return content
-    .replace(/{{packageName}}/g, 'modern-user-app')
-    .replace(/{{version}}/g, modernVersion)
-    .replace(/{{#unless isSubproject}}/g, '')
-    .replace(/{{\/unless}}/g, '');
+  return (
+    content
+      .replace(/{{packageName}}/g, 'modern-user-app')
+      .replace(/{{version}}/g, modernVersion)
+      // The audit profiles the standalone app, not an MCP or MF template.
+      .replace(/{{#if (?:isMcp|mf)}}[\s\S]*?{{\/if}}/g, '')
+      .replace(
+        /{{#unless (?:isMcp|isSubproject)}}([\s\S]*?){{\/unless}}/g,
+        '$1',
+      )
+  );
 }
 
 function copyRenderedTemplate(src, dest, versions) {
@@ -894,7 +900,7 @@ function main() {
     printPackageReport(report, options.top);
   }
 
-  process.exit(options.failOnFindings && hasFindings(report) ? 1 : 0);
+  process.exitCode = options.failOnFindings && hasFindings(report) ? 1 : 0;
 }
 
 main();

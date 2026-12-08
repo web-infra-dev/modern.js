@@ -9,7 +9,7 @@ on:
   # Triggers the workflow on pull request events but only for the main branch
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
 
   merge_group:
 
@@ -42,28 +42,45 @@ jobs:
       - name: Install Dependencies
         run: pnpm install --ignore-scripts
 
+      - name: Check PR title against the commit convention
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$PR_TITLE" | pnpm exec commitlint
+
       - name: Lint package.json
         run: pnpm run lint:package-json
 
       - name: Check Source Dependencies
         run: pnpm run check-source-dependencies
 
-      - name: Check Test Governance
+      - name: Check Test Governance and Markdown Prose
         env:
-          TEST_GOVERNANCE_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-          # PRs use the checked-out merge candidate, including the current base policy.
-          TEST_GOVERNANCE_HEAD: ${{ github.event.merge_group.head_sha || github.sha }}
+          DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          # Compare the checked-out merge candidate to its event base, not the PR tip's parent.
+          DIFF_HEAD: ${{ github.event.merge_group.head_sha || github.sha }}
           TEST_GOVERNANCE_EVENT: ${{ github.event_name }}
           TEST_GOVERNANCE_PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
-          base="$TEST_GOVERNANCE_BASE"
-          if [ -z "$base" ]; then
-            base="$(git rev-parse "${TEST_GOVERNANCE_HEAD}^")"
-          fi
+          base="${DIFF_BASE:-${DIFF_HEAD}^}"
           if [ "$TEST_GOVERNANCE_EVENT" = "pull_request" ]; then
-            pnpm check-test-governance --base "$base" --head "$TEST_GOVERNANCE_HEAD" --require-approval
+            pnpm check-test-governance --base "$base" --head "$DIFF_HEAD" --require-approval
           else
-            pnpm check-test-governance --base "$base" --head "$TEST_GOVERNANCE_HEAD"
+            pnpm check-test-governance --base "$base" --head "$DIFF_HEAD"
+          fi
+          pnpm lint:md-prose --base "$base" --head "$DIFF_HEAD"
+
+      - name: Exercise changed user skills
+        env:
+          DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          DIFF_HEAD: ${{ github.event.merge_group.head_sha || github.sha }}
+        run: |
+          base="${DIFF_BASE:-${DIFF_HEAD}^}"
+          changed=$(git diff --name-only "$base" "$DIFF_HEAD" -- skills/ tests/skill/)
+          if [ -n "$changed" ]; then
+            node tests/skill/run.mjs
+            node tests/skill/feature-enable.mjs
+            node tests/skill/migrate-tsconfig.mjs
           fi
 
       - name: Check Lint and Formatting

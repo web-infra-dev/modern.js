@@ -1,11 +1,8 @@
 #!/usr/bin/env node
-// 在一个**已有的 Modern.js v3 应用**里启用可选功能（手动等价于已废弃的 `modern new`）。
-//   node scripts/enable.mjs <feature> <projectDir> [--json]
-// 已自动化：bff、ssg（依据当前 v3 文档 components/enable-bff.mdx / enable-ssg.mdx）。
-// 其余功能见 references/other-features.md（manual checklist），后续逐个自动化。
-// CJS（module.exports/require）配置插入 require 绑定；插不进/定位不到一律进 manual，不写半成品。
+// node scripts/enable.mjs <feature> <projectDir> [--install] [--json]
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -303,9 +300,10 @@ function ensureTsconfigInclude(dir, entry) {
 
 // 4) BFF 端到端示例：真实 api 函数（export const get）+ 前端页面调用（依据 bff/function.mdx）
 const BFF_API_HELLO = "export const get = async () => 'Hello Modern.js';\n";
-// 仅 Modern.js generator 默认模板首页才可安全替换：用其签名短语「Get started by editing」判定
-// （自定义的 "Welcome to my app" 等不应命中——否则会覆盖用户首页；不确定就走 bff-demo 路由）。
-const DEFAULT_PAGE_MARKERS = /Get started by editing/;
+// SHA-256 of packages/toolkit/create/template/src/routes/page.tsx (LF).
+// The installed skill has no monorepo checkout. Unknown templates use /bff-demo.
+const STOCK_HOME_SHA256 =
+  'b6bcbca5721c9821600442dc840c799132f896b2d195d24386c7b376946b480a';
 
 function bffExamplePage(importPath, fn) {
   const imp =
@@ -383,38 +381,49 @@ function ensureBffApi(dir) {
       );
       return { importPath: relImport(anyDefault), fn: 'default' };
     }
-    // 已有 api 但无可复用函数：创建不冲突的示例（不覆盖任何文件）
-    const target = fs.existsSync(path.join(lambdaDir, 'hello.ts'))
-      ? path.join(lambdaDir, 'bff-demo.ts')
-      : path.join(lambdaDir, 'hello.ts');
-    fs.writeFileSync(target, BFF_API_HELLO);
-    const name = path.basename(target).replace(/\.ts$/, '');
+  }
+  fs.mkdirSync(lambdaDir, { recursive: true });
+  for (let i = 0; ; i++) {
+    const name = i === 0 ? 'hello' : i === 1 ? 'bff-demo' : `bff-demo-${i}`;
+    const base = path.join(lambdaDir, name);
+    if (['.js', '.jsx', '.tsx'].some(ext => fs.existsSync(base + ext)))
+      continue;
+    try {
+      fs.writeFileSync(`${base}.ts`, BFF_API_HELLO, { flag: 'wx' });
+    } catch (error) {
+      if (error.code === 'EEXIST') continue;
+      throw error;
+    }
     note(
       changed,
-      `已有 api/ 但无可复用函数：新建 api/lambda/${name}.ts（未改动你已有 API）`,
+      `scaffold：api/lambda/${name}.ts（export const get）BFF 函数`,
     );
     return { importPath: `@api/${name}`, fn: 'get' };
   }
-  fs.mkdirSync(lambdaDir, { recursive: true });
-  fs.writeFileSync(path.join(lambdaDir, 'hello.ts'), BFF_API_HELLO);
-  note(changed, 'scaffold：api/lambda/hello.ts（export const get）BFF 函数');
-  return { importPath: '@api/hello', fn: 'get' };
+}
+
+// These all map to the same route ID. The installed skill is standalone.
+function findRoutePage(dir) {
+  return ['page.tsx', 'page.jsx', 'page.ts', 'page.js']
+    .map(file => path.join(dir, file))
+    .find(file => fs.lstatSync(file, { throwIfNoEntry: false }));
 }
 
 // 把 BFF 调用示例接进项目真实页面：默认模板首页可安全替换则替换，否则新建 bff-demo 路由；已有 @api 引用则幂等跳过。
 function wireBffExample(dir, api) {
   const routesDir = path.join(dir, 'src', 'routes');
   const example = bffExamplePage(api.importPath, api.fn);
-  const pageFile = ['page.tsx', 'page.jsx']
-    .map(f => path.join(routesDir, f))
-    .find(fs.existsSync);
+  const pageFile = findRoutePage(routesDir);
   if (pageFile) {
-    const content = readText(pageFile);
+    const content = fs.lstatSync(pageFile).isFile() ? readText(pageFile) : '';
     if (/@api\//.test(content)) {
       note(manual, 'src/routes/page 已引用 @api/*：未重复改写（幂等）');
       return;
     }
-    if (DEFAULT_PAGE_MARKERS.test(content)) {
+    const hash = createHash('sha256')
+      .update(content.replaceAll('\r\n', '\n'))
+      .digest('hex');
+    if (hash === STOCK_HOME_SHA256) {
       fs.writeFileSync(pageFile, example);
       note(
         changed,
@@ -422,13 +431,17 @@ function wireBffExample(dir, api) {
       );
       return;
     }
-    const demo = path.join(routesDir, 'bff-demo', 'page.tsx');
-    if (fs.existsSync(demo)) {
-      note(manual, 'src/routes/bff-demo/page.tsx 已存在：未覆盖（幂等）');
+    const demoDir = path.join(routesDir, 'bff-demo');
+    const existingDemo = findRoutePage(demoDir);
+    if (existingDemo) {
+      note(
+        manual,
+        `src/routes/bff-demo/${path.basename(existingDemo)} 已存在：保留原页面，不另建示例页`,
+      );
       return;
     }
-    fs.mkdirSync(path.dirname(demo), { recursive: true });
-    fs.writeFileSync(demo, example);
+    fs.mkdirSync(demoDir, { recursive: true });
+    fs.writeFileSync(path.join(demoDir, 'page.tsx'), example, { flag: 'wx' });
     note(
       changed,
       '已有自定义首页未改动；新建 BFF 示例页 src/routes/bff-demo/page.tsx（访问路径 /bff-demo）',
@@ -436,7 +449,7 @@ function wireBffExample(dir, api) {
     return;
   }
   if (fs.existsSync(routesDir)) {
-    fs.writeFileSync(path.join(routesDir, 'page.tsx'), example);
+    fs.writeFileSync(path.join(routesDir, 'page.tsx'), example, { flag: 'wx' });
     note(changed, '生成首页 src/routes/page.tsx 并接入 BFF 调用示例');
     return;
   }
@@ -633,14 +646,12 @@ function enableServer(dir) {
 // 需架构决策、暂不自动化的能力：输出可执行 checklist + 原因（不 unsupported、不静默假启用）
 const MANUAL_PLANS = {
   microFrontend: {
-    label: '微前端（Module Federation / masterApp）',
-    reason:
-      'v3 已无 @modern-js/plugin-garfish；微前端是主/子应用拓扑的架构决策（基座、子应用清单、路由分发），自动化会改坏语义。',
+    label: '微前端',
+    reason: '主机与远端如何独立部署、如何分配路由是架构决策，不是启用插件。',
     checklist: [
-      '确定拓扑：主应用（masterApp）/ 子应用，以及通信与路由分发方式',
-      '主应用：在 src/modern.runtime.ts 配 masterApp（apps 列表，见 components/micro-master-manifest-config.mdx）',
-      '子应用：暴露入口、配置 manifest（见 components/micro-runtime-config.mdx）',
-      '依据现行文档 components/micro-frontend.mdx 选择 Module Federation / Garfish 运行时方案',
+      '划分主机和远端，确定路由归属与通信契约',
+      '如选用 Module Federation，参考 examples/module-federation/app-export 配置远端 exposes 和主机 remotes',
+      '独立启动并验证主机能加载远端模块',
     ],
   },
 };
@@ -699,8 +710,6 @@ function detectPackageManager(dir) {
 }
 function runInstall(dir) {
   const pm = detectPackageManager(dir);
-  // 用 --ignore-scripts：跳过 postinstall/native build，避免 pnpm 10/11 的 ERR_PNPM_IGNORED_BUILDS
-  // （build 脚本未批准）导致 install 直接失败——这也是 review 一直用的可稳定通过的命令。
   try {
     execFileSync(pm, ['install', '--ignore-scripts'], {
       cwd: dir,
@@ -710,7 +719,7 @@ function runInstall(dir) {
     return {
       pm,
       ok: true,
-      note: `已用 ${pm} install --ignore-scripts（跳过 postinstall/native build；如需原生构建脚本可 \`${pm} approve-builds\` 批准后重装）`,
+      note: `已用 ${pm} install --ignore-scripts 安装依赖，未运行安装脚本`,
     };
   } catch (e) {
     const stderr = String(e.stderr || e.stdout || e.message || e).slice(0, 600);
@@ -718,7 +727,7 @@ function runInstall(dir) {
       pm,
       ok: false,
       error: stderr,
-      hint: `请手动安装：${pm} install --ignore-scripts；若报 ERR_PNPM_IGNORED_BUILDS，先 \`${pm} approve-builds\` 批准 build 脚本后重装`,
+      hint: `修复报错后请手动安装：${pm} install --ignore-scripts`,
     };
   }
 }
@@ -737,7 +746,7 @@ function main() {
       [
         '用法：node scripts/enable.mjs <feature> <projectDir>',
         `可执行（自动 / 骨架）：${Object.keys(FEATURES).join(', ')}`,
-        `需架构决策（输出 checklist，不会改文件）：${Object.keys(MANUAL_PLANS).join(', ')}`,
+        `仅输出架构方案：${Object.keys(MANUAL_PLANS).join(', ')}`,
         '先跑 scan.mjs 看完整能力矩阵。',
       ].join('\n'),
     );
@@ -767,10 +776,9 @@ function main() {
   if (FEATURES[feature]) {
     FEATURES[feature].run(dir);
   } else {
-    // 需架构决策：输出可执行 checklist + 原因（不 unsupported、不静默假启用、**未改任何文件**）
     note(
       manual,
-      `未改任何文件——${plan.label} 不是本 skill 的自动启用项，是架构方案，请按独立方案处理（见 references/other-features.md）`,
+      `未改应用源码或依赖——${plan.label} 是架构方案，见 references/other-features.md`,
     );
     note(manual, `原因：${plan.reason}`);
     plan.checklist.forEach((c, i) => note(manual, `  [${i + 1}] ${c}`));
@@ -784,7 +792,7 @@ function main() {
   if (doInstall && !isManualDecision) {
     install = runInstall(dir);
     if (install.ok) {
-      note(changed, `${install.note}，可直接 modern dev/build`);
+      note(changed, install.note);
     } else {
       // 失败要诚实：记 manual（含 stderr + 补救命令），并让进程**非 0 退出**，不把「一步到位」报告成正常完成
       note(
@@ -820,8 +828,9 @@ function main() {
     return;
   }
   if (isManualDecision) {
-    // 架构决策项：不报「启用成功」，明确未改文件 + 给 checklist
-    console.log(`📋 ${label}：架构决策项（**未改任何文件**）（${dir}）`);
+    console.log(
+      `📋 ${label}：架构决策项（仅写报告，不改应用源码或依赖）（${dir}）`,
+    );
     console.log('\n需按独立架构方案处理，可执行 checklist：');
     for (const m of manual) console.log(`  - ${m}`);
     console.log(
@@ -834,21 +843,8 @@ function main() {
   for (const c of changed) console.log(`  - ${c}`);
   console.log(`\n🔴 人工清单 ${manual.length} 项：`);
   for (const m of manual) console.log(`  - ${m}`);
-  const nextHint =
-    feature === 'bff'
-      ? 'api/lambda/hello.ts(export const get) + 前端页面已 import 调用，modern dev 后访问页面可见 BFF 返回'
-      : feature === 'ssg'
-        ? 'modern build 会预渲染为静态 HTML（可在 output.ssg 细化按入口/路由）'
-        : feature === 'tailwindcss'
-          ? "CSS 已自动接入 src/routes/layout（import '../tailwind.css'）；如需手动接入：src/routes 下用 '../tailwind.css'、src 根入口用 './tailwind.css'，之后即可用 class"
-          : feature === 'server'
-            ? 'server/modern.server.ts 为骨架，按需补 middlewares/renderMiddlewares'
-            : '按对应 reference / checklist 完成后续配置';
-  const installStep = install?.ok
-    ? `依赖已装（${install.pm}）→ 直接 modern dev/build`
-    : 'pnpm install → modern dev/build';
   console.log(
-    `\n下一步：${installStep}；${nextHint}。报告见 .agents/runs/modernjs-feature-enable/report.json`,
+    '\n报告见 .agents/runs/modernjs-feature-enable/report.json。处理待办并安装依赖后，用应用的 dev 或 build 命令验证。',
   );
 }
 

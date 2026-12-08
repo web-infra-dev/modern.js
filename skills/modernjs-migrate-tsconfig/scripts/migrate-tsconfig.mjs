@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 把项目 tsconfig 迁到 @modern-js/tsconfig 的 bundler 基线。
-//   node scripts/migrate-tsconfig.mjs <projectDir> [--json]
+//   node scripts/migrate-tsconfig.mjs <projectDir> [--require-clean] [--json]
 //
 // 结果写进 <projectDir>/.agents/runs/modernjs-migrate-tsconfig/report.json 的 changed / manual。
 //
@@ -15,6 +15,7 @@
 //   baseUrl 写在 extends 的父配置里：父配置不改，提示人工按同样规则处理
 // 幂等：重复执行不会产生新的改写；type: "module" 的项目不会生成 tsconfig.server.json。
 
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -445,6 +446,22 @@ function main() {
   if (!fs.existsSync(path.join(dir, 'tsconfig.json'))) {
     console.error(`未找到 tsconfig.json: ${dir}`);
     process.exit(1);
+  }
+  if (args.includes('--require-clean')) {
+    const status = spawnSync(
+      'git',
+      ['status', '--porcelain', '--untracked-files=normal'],
+      {
+        cwd: dir,
+        encoding: 'utf8',
+      },
+    );
+    if (status.status !== 0 || status.stdout !== '') {
+      console.error(
+        '无法确认 Git 工作区干净，未执行迁移。请检查目标，或先保存已有改动。',
+      );
+      process.exit(1);
+    }
   }
   const result = migrateTsconfig(dir);
   writeReport(dir, result);

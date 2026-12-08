@@ -77,6 +77,49 @@ function prepare(mutate = () => {}) {
 }
 
 try {
+  const guarded = prepare();
+  const original = guarded.read('tsconfig.json');
+  const runGuard = () =>
+    spawnSync(process.execPath, [
+      CODEMOD,
+      guarded.work,
+      '--require-clean',
+      '--json',
+    ]);
+  const unchanged = () =>
+    guarded.read('tsconfig.json') === original &&
+    !guarded.has('tsconfig.server.json') &&
+    !guarded.has('.agents');
+  check(
+    '[guard] 非 Git 工作区不改文件',
+    runGuard().status !== 0 && unchanged(),
+  );
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: guarded.work, stdio: 'pipe' });
+  git('init', '-q');
+  check(
+    '[guard] 新文件未跟踪时不改文件',
+    runGuard().status !== 0 && unchanged(),
+  );
+  git('add', '.');
+  check('[guard] 有暂存改动时不改文件', runGuard().status !== 0 && unchanged());
+  git(
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    '-c',
+    'core.hooksPath=/dev/null',
+    'commit',
+    '--no-gpg-sign',
+    '-qm',
+    'fixture',
+  );
+  check(
+    '[guard] 工作区干净时正常执行',
+    runGuard().status === 0 && guarded.has('tsconfig.server.json'),
+  );
+
   console.log('== 1. 旧创建模板 + BFF + CommonJS ==');
   const legacy = prepare();
   const r1 = legacy.run();

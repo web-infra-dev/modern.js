@@ -1,61 +1,16 @@
 ---
 name: dependency-audit
-description: 审计 Modern.js 仓库依赖健康度，默认直接扫描整仓并从维护者与 Modern 用户 app 两个视角输出报告，覆盖幽灵依赖、循环依赖、重复多版本、安装体积与安装耗时。在「review 依赖改动、pnpm 严格模式报错、构建变慢、包边界不清」时使用。
+description: 为 Modern.js 维护者排查未声明依赖、源码循环引用和重复版本，比较仓库与用户应用的安装体积、耗时。适用于审查依赖改动、pnpm 严格模式缺包或安装变慢。
 user-invocable: true
+disable-model-invocation: true
 metadata:
   internal: true
 ---
 
-# dependency-audit
+# 依赖审计
 
-依赖健康体检 + 优化建议，面向**开发 Modern.js 仓库的维护者**。
+运行 `pnpm audit:dependencies` 查看整仓与默认应用两份报告。此命令不安装，但会重建 `.agents/runs/dependency-audit/user-app-fixture`。要保留原现场，加 `--keep-user-app-fixture`。只查一个包时，追加包目录，不生成应用。
 
-> 状态：P1 进行中。`scripts/audit.mjs` 默认可直接扫描整个 Modern.js 仓库并输出双视角报告。仍支持显式传入单个包目录做聚焦分析。
+只有要实测生成应用的安装耗时时，才直接运行 `node .agents/skills/dependency-audit/scripts/audit.mjs`。若传入 `--user-app=<目录>`，安装会发生在指定应用而非临时应用。`--measure-install` 则会在仓库根安装。在已有应用或仓库根安装前须先征得同意。
 
-## 何时触发
-
-- `import` 的包在 pnpm 严格模式下报 "module not found"（疑似幽灵依赖）
-- 构建/安装变慢、产物体积上涨，想定位归因
-- review 一个改 `package.json` / 新增依赖的 PR
-- 检查高风险包是否把运行时依赖误放到 `devDependencies`
-- 例行依赖体检
-
-## SOP
-
-1. **直接跑整仓报告**（在仓库根执行）：
-   ```bash
-   node .agents/skills/dependency-audit/scripts/audit.mjs
-   ```
-   默认输出：
-   - **维护者视角**：整仓 package manifest、源码依赖、lockfile 重复多版本、已安装体积。安装耗时默认不推断，可用 `--measure-install` 实测。
-   - **Modern 用户 app 视角**：默认从 create 模板生成一个 user app fixture，并在该 fixture 内独立 install，输出用户应用依赖问题、重复版本、安装耗时和落盘体积。fixture 默认复用 `.agents/runs/dependency-audit/user-app-fixture`，需要保留当次现场时显式加 `--keep-user-app-fixture`，需要跳过 install 时显式加 `--skip-user-app-install`。
-2. **按需聚焦单包**：
-   ```bash
-   node .agents/skills/dependency-audit/scripts/audit.mjs packages/solutions/app-tools
-   ```
-3. **机器可读 / CI**：
-   ```bash
-   node .agents/skills/dependency-audit/scripts/audit.mjs --json
-   node .agents/skills/dependency-audit/scripts/audit.mjs --fail-on-findings
-   node .agents/skills/dependency-audit/scripts/audit.mjs --skip-user-app-install
-   node .agents/skills/dependency-audit/scripts/audit.mjs --keep-user-app-fixture
-   ```
-4. **解读 & 给修复**：
-   - 幽灵依赖 → 补 `package.json` 声明，或移除多余 import。**不手改 lockfile**。
-   - 循环依赖 → 给最短断环建议。
-   - 重复多版本 → `pnpm dedupe` 视角收敛。
-
-## 安全红线
-
-- 只读分析 + 给建议。**不自动改 lockfile / dist / node_modules**。
-- 改 `package.json` 前先展示 diff、让人确认。
-
-## 能力 roadmap
-
-- [x] 幽灵依赖（import 的外部包未在 deps/devDeps/peerDeps/optionalDeps 声明）
-- [x] 循环依赖（相对 import 构图找环 + 断环建议）
-- [x] 重复多版本（读 `pnpm-lock.yaml`，找多版本包 + `pnpm dedupe`/overrides 建议）
-- [x] 安装体积归因（`size-audit.mjs`，数据优先：无 node_modules 不推断）
-- [ ] 安装耗时归因（需实测 install）
-- [ ] peer/dev/prod 放置校验、`exports`/`types` 正确性
-- [ ] 接 AST（替换正则提取，消除 codegen 模板字符串误报）
+核对源码使用处后再建议补声明或断环，重复版本先核对版本范围与 peer 约束。安装体积不是构建产物体积，总耗时不能归因到单个包，未测量就标为未知。只给修复建议，不手改锁文件。修改已有 `package.json` 前展示拟议 diff 并取得确认。
