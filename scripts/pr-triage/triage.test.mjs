@@ -744,6 +744,56 @@ describe('declarative triage rules', () => {
     expect(() => loadRules(rules)).toThrow(/duplicate alert code/);
   });
 
+  it('uses the default workflow rule ahead of control-file and renders its evidence once', () => {
+    const result = analyze({ commit: 'c77afa5035' });
+    expect(result.controls).toContain('.github/workflows/pr-triage.yml');
+    expect(result).toMatchObject({
+      tier: 'deep',
+      shouldComment: true,
+      rule: { id: 'workflow-review' },
+      alerts: [
+        { code: 'workflow-edit', severity: 'hard', ruleId: 'workflow-review' },
+      ],
+    });
+    expect(render(result).split('\n').slice(1)).toEqual([
+      expect.stringContaining('｜工作流有改动**'),
+      '- 涉及 `.github/workflows/pr-triage.yml`。',
+    ]);
+  });
+
+  it('breaks deep ties by declarative rule order before broad status fallbacks', () => {
+    const spec = custom('stats', { minFiles: 1 });
+    const rules = withRule(spec);
+    const commit = 'c77afa5035';
+    const result = analyze({ commit, author: 'renovate', rules });
+    expect(result.renovate).toBe(true);
+    expect(result.rule.id).toBe(spec.id);
+    const lines = render(result, { rules }).split('\n');
+    expect(lines[1]).toContain(spec.title);
+    expect(lines.slice(2)).toEqual([
+      `- Changed ${result.files.length} files`,
+      '- 涉及 `.github/workflows/pr-triage.yml`。',
+    ]);
+  });
+
+  it('lets a custom deep rule explain a manifest contract change', () => {
+    const rules = withRule(custom('stats', { minFiles: 1 }));
+    const result = analyze({ commit: '227399a5f1', rules });
+    expect(result.contracts.length).toBeGreaterThan(0);
+    expect(result.rule.id).toBe('custom-review');
+  });
+
+  it('retains the broken-script headline and evidence when a custom deep rule also matches', () => {
+    const spec = custom('stats', { minFiles: 1 });
+    const rules = withRule(spec);
+    const result = analyze({ commit: '132992725b', rules });
+    expect(result.rule.id).toBe('static-alert');
+    expect(result.alerts.map(a => a.code)).toContain(spec.alert.code);
+    const lines = render(result, { rules }).split('\n');
+    expect(lines[1]).toContain(rules.alerts['broken-script'].title);
+    expect(lines[2]).toContain('.github/workflows/diff.yml:46');
+  });
+
   it('detects the deleted script with the default literal command roots', () => {
     const { alerts } = analyze({ commit: '132992725b' });
     expect(alerts).toContainEqual(

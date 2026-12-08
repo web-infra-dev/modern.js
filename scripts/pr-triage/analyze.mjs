@@ -423,9 +423,7 @@ export function analyze({
       'static-alert',
       alerts.some(a => a.severity === 'hard') ? 'deep' : 'standard',
     );
-  if (renovate) status('renovate', 'deep');
-  if (controls.length) status('control-file', 'deep');
-  if (deps.contracts.length) status('manifest-contract', 'deep');
+  let primitiveParseError = false;
   for (const spec of config.rules) {
     if (!spec.enabled || ['status', 'builtin'].includes(spec.type)) continue;
     let vars;
@@ -440,7 +438,7 @@ export function analyze({
       });
     } catch (error) {
       if (error.code !== 'BABEL_PARSE_ERROR') throw error;
-      status('parse-error', 'standard');
+      primitiveParseError = true;
       continue;
     }
     if (!vars) continue;
@@ -453,6 +451,10 @@ export function analyze({
           : spec.tier;
     candidates.push({ tier, rule: { id: spec.id, title: spec.title, vars } });
   }
+  if (primitiveParseError) status('parse-error', 'standard');
+  if (renovate) status('renovate', 'deep');
+  if (controls.length) status('control-file', 'deep');
+  if (deps.contracts.length) status('manifest-contract', 'deep');
   if (!candidates.some(c => c.tier !== 'low-effort')) {
     try {
       const rule = lowRule(

@@ -131,14 +131,15 @@ for (const sha of [
   console.log(`\n#${pr}\n${render(result)}`);
 }
 
-// Snapshot from the pre-configuration engine, in first-parent order.
+// First-parent snapshots with workflow-review enabled. Compared with c77afa5035,
+// only PRs touching .github/workflows/** gained workflow-edit evidence.
 const historical = all.map(({ result: r }) =>
   JSON.stringify([r.head, r.tier, r.score, r.shouldComment, render(r)]),
 );
 assert.equal(
   createHash('sha256').update(historical.join('\n')).digest('hex'),
   fullWindow
-    ? 'defdfb30436b3f1df60a3f107350bc6e39b443c962884a9a7136635fd4969559'
-    : 'aa4df813599cf7d71928c69013ae5a1fdb4586bc26089d45acd9f8d182143bb1',
+    ? '554f2377482bec7b909965e2bdd09438417a9a012867979338c19a3c410da16e'
+    : 'b39c320792822c245f60d6a3f65d561f28a1264bf131bbba9b8d10ca0b687d39',
   'historical tiers, scores, comment decisions and Markdown cards',
 );

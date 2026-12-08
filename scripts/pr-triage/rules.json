@@ -207,6 +207,18 @@
   },
   "rules": [
     {
+      "id": "workflow-review",
+      "enabled": true,
+      "type": "path",
+      "files": [".github/workflows/**"],
+      "match": "any",
+      "tier": "deep",
+      "alert": { "code": "workflow-edit", "severity": "hard" },
+      "comment": true,
+      "title": "工作流有改动",
+      "facts": ["涉及 {few:files}。"]
+    },
+    {
       "id": "lock-dedupe",
       "type": "builtin",
       "enabled": true,

@@ -89,7 +89,9 @@ node scripts/pr-triage/cli.mjs --help
 
 `path` 的 all 要求每个改动文件都通过状态、包含及排除条件。清单规则同时指定字段和依赖时，两者须在同一清单命中。diff 检查两端的改动行。AST 的 `direction` 默认为 `added`，按文件和符号比较两端全文的出现次数，仅从改动行中报告净新增项。`removed` 报告净删除，`both` 保留两端全部命中。`side` 标识证据来自 head 或 base。清单规则必须至少指定 fields 或 dependencies，exports 字段的键序变化也算改动。publishedOnly 要求至少一端是 publishedDirs 内具名、非私有的工作区。
 
-例如，添加以下规则可为工作流改动提供专门的证据和发卡条件。
+默认配置已启用以下 `workflow-review` 规则。修改 `.github/workflows/**` 会触发硬警报 `workflow-edit` 并发卡。
+
+在同一档位内，内置警报（`static-alert`）优先，其次是按配置顺序命中的声明式规则，然后是 Renovate、控制文件和清单契约等状态规则，最后是内置低精力规则和默认回退规则。
 
 ```json
 {
