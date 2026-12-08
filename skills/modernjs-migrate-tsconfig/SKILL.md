@@ -1,15 +1,11 @@
 ---
 name: modernjs-migrate-tsconfig
-description: 把 Modern.js 3 应用的 tsconfig 迁到 bundler 基线：把 baseUrl 等价改写成 paths、补 BFF 的 @api/* 别名、为 CommonJS 项目生成 tsconfig.server.json。在「升级 TypeScript 6/7 后 tsconfig 报 TS5101/TS5102（baseUrl 废弃/移除）、升级到 bundler 模式的 @modern-js/tsconfig 基线、BFF 服务端编译提示缺少 tsconfig.server.json」时使用。升级 Modern.js 3.14+ 后出现 TS7016 / TS2307 / TS1202 / TS1203 新类型错误时也使用。
+description: 把 Modern.js 3 应用的 tsconfig 迁到 bundler 基线：把 baseUrl 等价改写成 paths、补 BFF 的 @api/* 别名、为 CommonJS 项目生成 tsconfig.server.json。在「升级 TypeScript 6/7 后 tsconfig 报 TS5101/TS5102（baseUrl 废弃/移除）、升级到 bundler 模式的 @modern-js/tsconfig 基线、BFF 服务端编译提示缺少 tsconfig.server.json」时使用。
 ---
 
 # Migrate Modern.js tsconfig
 
 本 skill 只改 `projectDir` 下的 `tsconfig.json`，必要时新增 `tsconfig.server.json`，不动源码。规则以文档 `guides/basic-features/typescript`「迁移存量项目」为准。
-
-## 升级后出现新的类型错误
-
-升级到 3.14 及以上版本后出现 TS7016 / TS2307 / TS1202 / TS1203 时，不运行本 skill 的脚本，按文档 `guides/troubleshooting/builder`「升级 Modern.js 后出现 TS7016、TS2307 或 TS1202 类型错误？」处理：把 `extends` 改为 `@modern-js/tsconfig/legacy`。
 
 ## 前置检查
 
