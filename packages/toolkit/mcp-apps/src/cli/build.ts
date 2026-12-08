@@ -63,15 +63,16 @@ function mergeCsp(...sources: Array<UiCsp | undefined>): UiCsp | undefined {
 }
 
 export function viewEntryName(name: string) {
-  const label =
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9-]+/g, '-')
-      .replace(/-+/g, '-')
-      .slice(0, 48)
-      .replace(/^-+|-+$/g, '') || 'view';
-  const hash = createHash('sha256').update(name).digest('hex').slice(0, 12);
-  return `mcp-ui-${label}-${hash}`;
+  const label = name
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!label || label.length > 48)
+    throw new Error(
+      `MCP component view ${JSON.stringify(name)} must normalize to 1-48 lowercase letters, digits or hyphens. Rename the view.`,
+    );
+  return `mcp-ui-${label}`;
 }
 export interface MfManifest {
   name: string;
@@ -146,9 +147,6 @@ export function createUiManifest(
     const resource = typeof source === 'string' ? undefined : source.resource;
     const resourceFields = {
       ...(resource ? { resource: structuredClone(resource) } : {}),
-      ...(typeof source !== 'string' && source.path !== undefined
-        ? { path: source.path, http: true }
-        : {}),
       ...(typeof source !== 'string' && source.http !== undefined
         ? { http: source.http }
         : {}),

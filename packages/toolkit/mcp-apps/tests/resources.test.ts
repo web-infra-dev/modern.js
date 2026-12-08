@@ -558,7 +558,6 @@ describe('plugin package MCP endpoints', () => {
       _internalServerPlugins: () => {},
       addWatchFiles: () => {},
       modifyEntrypoints: () => {},
-      modifyServerRoutes: () => {},
       modifyRsbuildConfig: () => {},
       onAfterCreateCompiler: () => {},
       onDevCompileDone: () => {},
@@ -637,111 +636,6 @@ describe('plugin package MCP endpoints', () => {
 });
 
 describe('optional card HTTP pages', () => {
-  it.each(['/people/mcp-apps/app-123/todos', '/mcp-views/custom-card'])(
-    'serves custom path %s and keeps its resource URI independent',
-    async pathname => {
-      const value = manifest();
-      value.views.local = {
-        html: './ui/card.html',
-        path: pathname,
-        resource: { uri: 'ui://people/app-123/todos' },
-        ui: {},
-      };
-      const filename = path.join(
-        directory,
-        `custom-path-${crypto.randomUUID()}.json`,
-      );
-      await writeFile(filename, JSON.stringify(value));
-      const handler = createUiViewHandler({ manifest: filename });
-      const request = new Request(`https://app.example${pathname}`);
-      const views = await resolveUiViews({ manifest: filename, request });
-      expect(views.local.url).toBe(request.url);
-      const response = await handler(request);
-      expect(response?.status).toBe(200);
-      expect(await response?.text()).toContain('modern-mcp-bootstrap');
-      expect(
-        (await handler(new Request(request.url, { method: 'HEAD' })))?.status,
-      ).toBe(200);
-      expect(
-        (await handler(new Request(request.url, { method: 'POST' })))?.status,
-      ).toBe(405);
-      expect(
-        (await handler(new Request('https://app.example/mcp-views/local')))
-          ?.status,
-      ).toBe(404);
-      expect(
-        await handler(new Request('https://app.example/unrelated')),
-      ).toBeUndefined();
-      const session = await connect(filename, { request });
-      try {
-        expect(session.uris.local).toBe('ui://people/app-123/todos');
-        const resource = await session.client.readResource({
-          uri: session.uris.local,
-        });
-        expect(resource.contents[0].text).toContain('<body>Hello</body>');
-      } finally {
-        await session.close();
-      }
-    },
-  );
-
-  it.each([
-    'relative',
-    '//other.example/card',
-    '/',
-    '/trailing/',
-    '/a/../b',
-    '/a?x=1',
-    '/a#x',
-    '/has space',
-    '/a\\b',
-    '/a%2fb',
-    '/a%5cb',
-    '/a%00b',
-    '/bad%ZZ',
-  ])('rejects non-canonical view path %s', async pathname => {
-    const filename = path.join(
-      directory,
-      `bad-path-${crypto.randomUUID()}.json`,
-    );
-    await writeFile(
-      filename,
-      JSON.stringify({
-        ...manifest(),
-        views: { local: { html: './ui/card.html', path: pathname, ui: {} } },
-      }),
-    );
-    await expect(resolveUiViews({ manifest: filename })).rejects.toThrow(
-      'Invalid view path',
-    );
-  });
-
-  it('rejects duplicate paths and paths conflicting with default HTTP views', async () => {
-    for (const pathname of ['/shared', '/mcp-views/other']) {
-      const filename = path.join(
-        directory,
-        `duplicate-${crypto.randomUUID()}.json`,
-      );
-      await writeFile(
-        filename,
-        JSON.stringify({
-          ...manifest(),
-          views: {
-            local: { html: './ui/card.html', path: pathname, ui: {} },
-            other: {
-              html: './ui/card.html',
-              ...(pathname === '/shared' ? { path: pathname } : { http: true }),
-              ui: {},
-            },
-          },
-        }),
-      );
-      await expect(resolveUiViews({ manifest: filename })).rejects.toThrow(
-        'Duplicate view path',
-      );
-    }
-  });
-
   it('serves only opted-in cards while retaining resource rendering for all cards', async () => {
     const value = manifest();
     value.views.enabled = { html: './ui/card.html', http: true, ui: {} };
@@ -794,8 +688,6 @@ describe('optional card HTTP pages', () => {
   it.each([
     { html: './ui/card.html', http: 'true', ui: {} },
     { entry: 'main', http: true, ui: {} },
-    { entry: 'main', path: '/home', ui: {} },
-    { html: './ui/card.html', path: '/home', http: false, ui: {} },
   ])('rejects invalid card HTTP declarations $http', async view => {
     const filename = path.join(
       directory,

@@ -133,8 +133,6 @@ export interface ResolvedUiView {
   entry?: string;
   /** Whether this card is explicitly served over HTTP. */
   http?: boolean;
-  /** Custom HTTP pathname for this component card. */
-  path?: string;
   /** Absolute page URL, resolved on access. Requires an entry URL and an application origin for relative paths. */
   readonly url: string;
   ui: UiMetadata;
@@ -184,7 +182,6 @@ export async function resolveUiViews(
     const resourceFields = {
       ...(view.resource ? { resource: structuredClone(view.resource) } : {}),
       ...(view.http !== undefined ? { http: view.http } : {}),
-      ...(view.path !== undefined ? { path: view.path, http: true } : {}),
     };
     if ('entry' in view) {
       views[name] = {
@@ -279,12 +276,12 @@ export async function resolveUiViews(
     Object.defineProperty(views[name], 'url', {
       enumerable: true,
       get: () => {
-        if (!('entry' in view) && view.http !== true && !view.path)
+        if (!('entry' in view) && view.http !== true)
           throw new Error(`View ${name} requires http: true for URL delivery`);
         const source =
           'entry' in view
             ? view.url
-            : (view.path ?? `${UI_VIEW_PATH}${encodeURIComponent(name)}`);
+            : `${UI_VIEW_PATH}${encodeURIComponent(name)}`;
         if (source === undefined)
           throw new Error(`Entry view ${name} requires a configured URL`);
         if (!source.startsWith('/')) return assertHttpUrl(source).href;
@@ -362,51 +359,18 @@ export const UI_VIEW_PATH = '/mcp-views/';
 export function createUiViewHandler(options: RegisterUiOptions = {}) {
   return async (request: Request): Promise<Response | undefined> => {
     const pathname = new URL(request.url).pathname;
+    if (!pathname.startsWith(UI_VIEW_PATH)) return undefined;
     let name: string;
-    const source = options.manifest ?? requestUiOptions.get(request)?.manifest;
-    if (!pathname.startsWith(UI_VIEW_PATH)) {
-      if (!source) return undefined;
-      let manifest: UiManifest;
-      try {
-        ({ manifest } = await loadUiManifest(
-          source,
-          options.mode ?? 'production',
-        ));
-      } catch (error) {
-        // Dev requests can arrive before the first build writes its manifest.
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-          return undefined;
-        throw error;
-      }
-      const match = Object.entries(manifest.views).find(
-        ([, view]) => view.path === pathname,
-      );
-      if (!match) return undefined;
-      name = match[0];
-    } else {
-      try {
-        name = decodeURIComponent(pathname.slice(UI_VIEW_PATH.length));
-      } catch {
-        return new Response('Invalid view name', { status: 400 });
-      }
-      // A custom path may itself live under /mcp-views/.
-      if (source) {
-        const { manifest } = await loadUiManifest(
-          source,
-          options.mode ?? 'production',
-        );
-        const match = Object.entries(manifest.views).find(
-          ([, view]) => view.path === pathname,
-        );
-        if (match) name = match[0];
-      }
+    try {
+      name = decodeURIComponent(pathname.slice(UI_VIEW_PATH.length));
+    } catch {
+      return new Response('Invalid view name', { status: 400 });
     }
     const views = await resolveUiViews({ ...options, request });
     if (
       !Object.hasOwn(views, name) ||
       views[name].entry ||
-      (views[name].http !== true && !views[name].path) ||
-      (views[name].path !== undefined && views[name].path !== pathname)
+      views[name].http !== true
     )
       return new Response('View not found', { status: 404 });
     if (request.method !== 'GET' && request.method !== 'HEAD')

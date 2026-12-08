@@ -489,30 +489,37 @@ Entry connection browser events are notifications for non-React consumers, not s
 
 For applications also embedded in ordinary iframes, set `mcpAppsPlugin({ entryAutoConnect: false })` to disable the injected handshake. Call `connectEntryMcpApp()` from `@modern-js/mcp-apps/react` only when your application integration explicitly selects MCP mode. Repeated calls reuse the active connection. Top-level and server-side calls do nothing. A failed connection releases the App instance so an explicit call can retry. Host identity is established by the SDK handshake, not by iframe detection.
 
-### Custom component paths
+### Component entry names and application routes
 
-A component view can declare a stable HTTP `path` without knowing the generated
-`mcp-ui-<name>-<hash>` entry name:
+Local component views generate readable entry names such as `mcp-ui-todos`.
+The view name is lowercased, characters other than ASCII letters, digits or
+hyphens are replaced with hyphens, repeated hyphens are collapsed, and
+leading/trailing hyphens are removed.
+The normalized name must contain 1–48 characters. Names are not truncated.
+If two views normalize to the same entry, or a generated entry conflicts with an
+application entry, the build fails with a rename hint. These checks also apply to
+inline component builds.
 
-```json
-{
-  "views": {
-    "todos": {
-      "component": "./src/components/Todos.tsx",
-      "path": "/people/mcp-apps/app-123/todos",
-      "resource": { "uri": "ui://people/mcp-apps/app-123/todos" }
-    }
-  }
-}
+For non-inline component pages, reuse the application's existing `server.routes`
+configuration to customize the HTTP route:
+
+```ts
+export default {
+  server: {
+    routes: {
+      'mcp-ui-todos': {
+        route: '/people/mcp-apps/app-123/todos',
+      },
+    },
+  },
+};
 ```
 
-`path` enables HTTP delivery, updates the component entry in `route.json`, and is
-returned by `resolveUiViews().todos.url`. It also works with inline component builds.
-Paths must be unique, canonical root-relative URL pathnames without a query,
-fragment, trailing slash or encoded separator. They cannot conflict with application
-routes or default HTTP view paths. `http: false` conflicts with `path`.
-Only component views accept `path`. Existing application entries use `url`, and
-expose views retain `/mcp-views/<name>`. The internal entry hash is unchanged.
-The resource URI is configured separately and does not follow the HTTP path.
-Omitting `path` preserves existing routing. When a custom path is configured, the
-resource handler no longer serves that card at `/mcp-views/<name>`.
+No additional MCP-specific route option is required. This maps the application
+page route and its `route.json` entry. It does not change the MCP endpoint, the
+`ui://` resource URI, or the optional `/mcp-views/<name>` HTTP resource handler.
+Inline views do not create application entries and do not use `server.routes`.
+
+Component entry names and generated HTML filenames previously included a hash.
+Rebuild and redeploy together, and update any `server.routes` keys or direct links
+that refer to the old names. MCP resource URIs are unchanged.

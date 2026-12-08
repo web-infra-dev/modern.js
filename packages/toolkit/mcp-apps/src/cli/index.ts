@@ -211,19 +211,29 @@ export const mcpAppsPlugin = (
             `View ${name} references missing application entry: ${view.entry}`,
           );
       }
+      // Validate all component names before writing generated entries. Normalized
+      // names are also the public keys used by server.routes.
+      const componentNames = new Map<string, string>();
+      for (const [name, view] of Object.entries(definition.views)) {
+        if (typeof view !== 'string' && !('component' in view)) continue;
+        const entryName = viewEntryName(name);
+        const previous = componentNames.get(entryName);
+        if (previous !== undefined)
+          throw new Error(
+            `MCP component views ${JSON.stringify(previous)} and ${JSON.stringify(name)} generate the same entry ${entryName}. Rename one of the views.`,
+          );
+        if (entrypoints.some(entry => entry.entryName === entryName))
+          throw new Error(
+            `MCP entry conflicts with application entry: ${entryName}. Rename the view or application entry.`,
+          );
+        componentNames.set(entryName, name);
+      }
       for (const [name, viewSource] of Object.entries(definition.views)) {
         if (typeof viewSource !== 'string' && !('component' in viewSource))
           continue;
         const component =
           typeof viewSource === 'string' ? viewSource : viewSource.component;
         const entryName = viewEntryName(name);
-        if (
-          !useInline &&
-          entrypoints.some(entry => entry.entryName === entryName)
-        )
-          throw new Error(
-            `MCP entry conflicts with application entry: ${entryName}`,
-          );
         const entry = path.join(entryDir, `${entryName}.jsx`);
         const mountEntry =
           !useInline && enableAsyncEntry
@@ -509,35 +519,6 @@ export const mcpAppsPlugin = (
       }
       // Local cards use the application multi-entry pipeline unless inline mode is enabled.
       return { entrypoints };
-    });
-
-    api.modifyServerRoutes(({ routes }) => {
-      if (!definition) return { routes };
-      const next = [...routes];
-      for (const [name, view] of Object.entries(definition.views)) {
-        if (typeof view === 'string' || !view.path) continue;
-        const entryName = viewEntryName(name);
-        if (
-          next.some(
-            route =>
-              route.urlPath === view.path && route.entryName !== entryName,
-          )
-        )
-          throw new Error(
-            `MCP view path conflicts with application route: ${view.path}`,
-          );
-        const existing = next.find(route => route.entryName === entryName);
-        if (existing) existing.urlPath = view.path;
-        else
-          next.push({
-            urlPath: view.path,
-            entryName,
-            entryPath: `mcp-apps/ui/${entryName}.html`,
-            isSPA: true,
-            isSSR: false,
-          });
-      }
-      return { routes: next };
     });
 
     api.modifyRsbuildConfig(config => {
