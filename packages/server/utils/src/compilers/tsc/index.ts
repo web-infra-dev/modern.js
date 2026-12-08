@@ -5,7 +5,7 @@ import {
   logger,
   readTsConfigWithExtends,
 } from '@modern-js/utils';
-import type { CompileFunc } from '../../common';
+import type { CompileFunc, CompileOptions, IConfig } from '../../common';
 import { copyFiles } from '../swc';
 import { listRootFiles } from '../swc/files';
 import {
@@ -22,6 +22,19 @@ import { shiftInlineSourceMap, shiftSourceMapFile } from './sourcemap';
 const JS_OUTPUT = /\.[cm]?js$/;
 const DECLARATION_OUTPUT = /\.d\.[cm]?ts$/;
 
+const inputsUnchanged = async (files: string[], since: number) =>
+  (
+    await Promise.all(
+      [...new Set(files)].map(async file => {
+        try {
+          return (await fs.stat(file)).ctimeMs < since;
+        } catch {
+          return false;
+        }
+      }),
+    )
+  ).every(Boolean);
+
 /**
  * Compile `api/`, `server/` and `shared/` with the project's own `tsc`
  * command: one run type-checks and emits the whole program, as the
@@ -32,44 +45,33 @@ const DECLARATION_OUTPUT = /\.d\.[cm]?ts$/;
  * them rewritten to relative specifiers afterwards, together with the `.js`
  * extensions native ESM output needs.
  */
-export const compileByTsc: CompileFunc = async (
-  appDirectory,
-  config,
-  compileOptions,
-) => {
-  const {
-    sourceDirs,
-    distDir,
-    tsconfigPath,
-    compilerOverrides,
-    parallelBuild,
-  } = compileOptions;
+async function emitTypeScript(
+  appDirectory: string,
+  compileOptions: CompileOptions,
+  outDir = compileOptions.distDir,
+) {
+  const { sourceDirs, distDir, tsconfigPath, compilerOverrides } =
+    compileOptions;
   if (!tsconfigPath) {
     return;
   }
-  validateCompilerOverrides(compilerOverrides);
-  const { compilerOptions } = readTsConfigWithExtends(tsconfigPath);
+  const { compilerOptions, files: tsconfigs } =
+    readTsConfigWithExtends(tsconfigPath);
+  const staged = outDir !== distDir;
   // These options can write outside tsc's outDir.
-  const stagingDirectory =
-    compilerOptions.outFile || compilerOptions.tsBuildInfoFile
-      ? undefined
-      : parallelBuild?.stagingDirectory;
-  if (
-    parallelBuild &&
-    !stagingDirectory &&
-    !(await parallelBuild.bundleSucceeded)
-  ) {
+  if (staged && (compilerOptions.outFile || compilerOptions.tsBuildInfoFile)) {
     return;
   }
-
+  validateCompilerOverrides(compilerOverrides);
   logger.info('Compiling server code...');
-  const outDir = stagingDirectory ?? distDir;
-  const programFiles = await listRootFiles({
+
+  const rootOptions = {
     tsconfigPath,
     sourceDirs,
     distDir,
     allowJs: Boolean(compilerOptions.allowJs),
-  });
+  };
+  const programFiles = await listRootFiles(rootOptions);
   const jsx = String(compilerOptions.jsx ?? '').toLowerCase();
   const check = await runTypeCheck({
     appDirectory,
@@ -84,12 +86,33 @@ export const compileByTsc: CompileFunc = async (
     emit: true,
     // JSX has to become calls Node can run.
     jsx: !jsx || jsx === 'preserve' ? 'react-jsx' : undefined,
+    listFiles: staged,
   });
-  // Keep artifact rewriting and copying in the post-build phase.
-  if (!check || (parallelBuild && !(await parallelBuild.bundleSucceeded))) {
-    return;
+  if (check) {
+    return {
+      check,
+      compilerOptions,
+      outDir,
+      programFiles,
+      rootOptions,
+      tsconfigs,
+    };
   }
+}
 
+async function publishTypeScript(
+  appDirectory: string,
+  config: IConfig,
+  options: CompileOptions,
+  emitted: NonNullable<Awaited<ReturnType<typeof emitTypeScript>>>,
+) {
+  const {
+    check,
+    compilerOptions,
+    outDir,
+    rootOptions: { tsconfigPath },
+  } = emitted;
+  const { distDir } = options;
   const { paths = {}, absoluteBaseUrl = './' } = getAliasConfig(config.alias, {
     appDirectory,
     tsconfigPath,
@@ -97,7 +120,7 @@ export const compileByTsc: CompileFunc = async (
   const rewrite = createSpecifierRewriter(
     absoluteBaseUrl,
     paths,
-    compileOptions.moduleType,
+    options.moduleType,
   );
   if (rewrite) {
     await Promise.all(
@@ -133,21 +156,100 @@ export const compileByTsc: CompileFunc = async (
     );
   }
 
-  for (const source of sourceDirs) {
-    await copyFiles(source, outDir, appDirectory);
+  if (outDir !== distDir) {
+    await fs.ensureDir(distDir);
+    await fs.copy(outDir, distDir);
+  }
+  for (const source of options.sourceDirs) {
+    await copyFiles(source, distDir, appDirectory);
   }
 
   reportTypeCheck(check, {
     appDirectory,
     tsconfigPath,
     compilerOptions,
-    throwErrorInsteadOfExit: compileOptions.throwErrorInsteadOfExit,
-    throwOnBuildTypeError: Boolean(parallelBuild),
+    throwErrorInsteadOfExit: options.throwErrorInsteadOfExit,
   });
 
-  if (stagingDirectory) {
-    await fs.ensureDir(distDir);
-    await fs.copy(stagingDirectory, distDir);
-  }
   logger.info('Server code compiled');
+}
+
+export const compileByTsc: CompileFunc = async (...args) => {
+  const emitted = await emitTypeScript(args[0], args[2]);
+  if (emitted) {
+    await publishTypeScript(...args, emitted);
+  }
 };
+
+export async function stageTypeScript(
+  appDirectory: string,
+  options: CompileOptions,
+  startedAt: number,
+) {
+  const parent = path.dirname(options.distDir);
+  await fs.ensureDir(parent);
+  // A sibling directory keeps relative source map paths the same.
+  const stagingDirectory = await fs.mkdtemp(
+    path.join(parent, '.modern-server-build-'),
+  );
+  const cleanup = async () => {
+    await fs.remove(stagingDirectory).catch(error => {
+      logger.warn('Failed to remove staged server files:', error);
+    });
+  };
+
+  let ready = false;
+  try {
+    const emitted = await emitTypeScript(
+      appDirectory,
+      options,
+      stagingDirectory,
+    );
+    // The bundler can generate inputs that were missing during the initial check.
+    if (!emitted?.check.ok) {
+      return;
+    }
+    ready = true;
+    const { check, rootOptions, programFiles, tsconfigs } = emitted;
+    return {
+      async publish(config: IConfig, current: CompileOptions) {
+        if (
+          current.tsconfigPath !== options.tsconfigPath ||
+          current.distDir !== options.distDir ||
+          current.moduleType !== options.moduleType ||
+          !(await fs.pathExists(stagingDirectory))
+        ) {
+          return false;
+        }
+        const roots = new Set(
+          await listRootFiles({
+            ...rootOptions,
+            sourceDirs: current.sourceDirs,
+          }),
+        );
+        if (
+          roots.size !== programFiles.length ||
+          !programFiles.every(file => roots.has(file)) ||
+          !(await inputsUnchanged(
+            [
+              path.join(appDirectory, 'package.json'),
+              ...tsconfigs,
+              ...programFiles,
+              ...check.inputs,
+            ],
+            startedAt,
+          ))
+        ) {
+          return false;
+        }
+        await publishTypeScript(appDirectory, config, current, emitted);
+        return true;
+      },
+      cleanup,
+    };
+  } finally {
+    if (!ready) {
+      await cleanup();
+    }
+  }
+}

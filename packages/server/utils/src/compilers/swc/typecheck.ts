@@ -226,6 +226,8 @@ export interface TypeCheckOptions {
   declaration: boolean;
   /** Emit the JavaScript too, so tsc compiles the server code itself. */
   emit?: boolean;
+  /** Include the resolved input files when the result will be reused later. */
+  listFiles?: boolean;
   /** `jsx` forced onto the program, as the in-process compile did. */
   jsx?: string;
 }
@@ -319,6 +321,7 @@ export interface TypeCheckResult {
   output: string;
   /** Absolute paths of the files tsc wrote. */
   emitted: string[];
+  inputs: string[];
 }
 
 const EMITTED_PREFIX = 'TSFILE: ';
@@ -335,23 +338,35 @@ export const runTypeCheck = async (
     return undefined;
   }
   if (options.programFiles.length === 0) {
-    return { ok: true, output: '', emitted: [] };
+    return { ok: true, output: '', emitted: [], inputs: [] };
   }
   const configPath = writeTypeCheckConfig(
     options,
     await compilerVersion(typescript),
   );
   const { error, stdout, stderr } = await runTsc(
-    [typescript.tsc, '-p', configPath, '--pretty', '--listEmittedFiles'],
+    [
+      typescript.tsc,
+      '-p',
+      configPath,
+      '--pretty',
+      '--listEmittedFiles',
+      ...(options.listFiles ? ['--listFiles'] : []),
+    ],
     // tsc can print far more than execFile's 1 MB default on a large project.
     { cwd: options.appDirectory, maxBuffer: 256 * 1024 * 1024 },
   ).finally(() => fs.remove(configPath));
   const emitted: string[] = [];
+  const inputs: string[] = [];
   const output = `${stdout}${stderr}`
     .split('\n')
     .filter(line => {
       if (line.startsWith(EMITTED_PREFIX)) {
         emitted.push(path.resolve(line.slice(EMITTED_PREFIX.length).trim()));
+        return false;
+      }
+      if (options.listFiles && path.isAbsolute(line.trimEnd())) {
+        inputs.push(line.trimEnd());
         return false;
       }
       return true;
@@ -374,6 +389,7 @@ export const runTypeCheck = async (
   return {
     ok: !error,
     emitted,
+    inputs,
     output,
   };
 };
@@ -390,13 +406,11 @@ export const reportTypeCheck = (
     tsconfigPath,
     compilerOptions,
     throwErrorInsteadOfExit,
-    throwOnBuildTypeError,
   }: {
     appDirectory: string;
     tsconfigPath: string;
     compilerOptions: Record<string, any>;
     throwErrorInsteadOfExit?: boolean;
-    throwOnBuildTypeError?: boolean;
   },
 ) => {
   if (check.ok) {
@@ -416,11 +430,9 @@ export const reportTypeCheck = (
       `TypeScript compilation failed. Set "noEmitOnError": true in ${tsconfigFile} to fail the build on type errors.`,
     );
   } else if (noEmitOnError === undefined || noEmitOnError === true) {
-    const message = `TypeScript compilation failed. To report type errors without failing the build, set "noEmitOnError": false in ${tsconfigFile}.`;
-    if (throwOnBuildTypeError) {
-      throw new Error(message);
-    }
-    logger.error(message);
+    logger.error(
+      `TypeScript compilation failed. To report type errors without failing the build, set "noEmitOnError": false in ${tsconfigFile}.`,
+    );
     process.exit(1);
   }
 };

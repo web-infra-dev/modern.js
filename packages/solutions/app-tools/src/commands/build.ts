@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { CLIPluginAPI } from '@modern-js/plugin';
 import { fs, type Alias, logger } from '@modern-js/utils';
 import type { ConfigChain } from '@rsbuild/core';
-import { startParallelServerBuild } from '../plugins/serverBuild';
+import { startServerBuild } from '../plugins/serverBuild';
 import type { AppTools } from '../types';
 import { loadServerPlugins } from '../utils/loadPlugins';
 import { setupTsRuntime } from '../utils/register';
@@ -110,10 +110,7 @@ export const build = async (
   await appContext.builder.onAfterBuild(async () => {
     return copyEnvFiles(appContext.appDirectory, appContext.distDirectory);
   });
-  const disposeServerBuild =
-    !options?.watch && process.env.MODERN_JS_PARALLEL_SERVER_BUILD === '1'
-      ? await startParallelServerBuild(api)
-      : undefined;
+  const disposeServerBuild = options?.watch ? undefined : startServerBuild(api);
   try {
     await appContext.builder.build({ watch: options?.watch });
   } finally {

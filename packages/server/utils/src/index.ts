@@ -1,4 +1,4 @@
-export { compile } from './common';
+export { compile, prepareServerTypeScript } from './common';
 export { createSwcOptions } from './compilers/swc';
 export {
   readCompilerOptions,
