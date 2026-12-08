@@ -63,17 +63,16 @@ jobs:
         if: github.event_name == 'pull_request' && steps.skip-ci.outputs.RESULT != 'true' && steps.api-base.outputs.cache-hit != 'true'
         run: echo '未找到基准提交的公开类型快照，本次跳过兼容性检查。' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Nx Cache
-        id: nx-cache
+      - name: Restore Turbo Cache
+        id: turbo-cache
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
-        uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4
         with:
-          path: .nx/cache
-          key: nx-${{ github.base_ref }}-${{ github.ref_name }}-${{ github.sha }}
+          path: .turbo/cache
+          key: turbo-v1-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            nx-${{ github.base_ref }}-${{ github.ref_name }}-
-            nx-${{ github.base_ref }}-
-            nx-
+            turbo-v1-${{ runner.os }}-${{ github.ref_name }}-
+            turbo-v1-${{ runner.os }}-main-
 
       - name: Install Dependencies
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
@@ -81,7 +80,18 @@ jobs:
 
       - name: Type Check
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
         run: pnpm run prepare
+
+      - name: Save Turbo Cache
+        if: github.event_name == 'push' && steps.skip-ci.outputs.RESULT != 'true' && steps.turbo-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4
+        with:
+          path: .turbo/cache
+          key: turbo-v1-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
 
       - name: Check public package exports with Node.js
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}

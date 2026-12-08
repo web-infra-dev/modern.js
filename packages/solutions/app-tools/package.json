@@ -87,31 +87,6 @@
     "modern-app": "./bin/modern.js",
     "modern-bundle-docs": "./bin/modern-bundle-docs.js"
   },
-  "nx": {
-    "targets": {
-      "build": {
-        "dependsOn": [
-          "^build",
-          {
-            "projects": [
-              "@modern-js/main-doc"
-            ],
-            "target": "build"
-          }
-        ],
-        "inputs": [
-          "build",
-          "^build",
-          "{workspaceRoot}/packages/document/doc_build/**/*.md",
-          "{workspaceRoot}/packages/document/doc_build/llms.txt"
-        ],
-        "outputs": [
-          "{projectRoot}/dist",
-          "{projectRoot}/docs"
-        ]
-      }
-    }
-  },
   "scripts": {
     "prepublishOnly": "only-allow-pnpm",
     "dev": "rs lib --watch",

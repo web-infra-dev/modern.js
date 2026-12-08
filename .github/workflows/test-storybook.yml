@@ -22,17 +22,24 @@ jobs:
           node-version: '22'
           cache: pnpm
 
-      - name: Nx cache
-        uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
+      - name: Restore Turbo Cache
+        id: turbo-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4
         with:
-          path: .nx/cache
-          key: nx-${{ github.ref_name }}-${{ github.sha }}
+          path: .turbo/cache
+          key: turbo-v1-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            nx-${{ github.ref_name }}-
-            nx-
+            turbo-v1-${{ runner.os }}-${{ github.ref_name }}-
+            turbo-v1-${{ runner.os }}-main-
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --ignore-scripts --frozen-lockfile
+
+      - name: Build required packages
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+        run: pnpm exec turbo run build --filter="@integration-test/storybook^..." --filter="tests^..." --concurrency=4
 
       - name: Test Modern.js Storybook integration
         env:

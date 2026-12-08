@@ -1,0 +1,68 @@
+{
+  "$schema": "./node_modules/turbo/schema.json",
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!tests/**",
+        "!test/**",
+        "!**/__tests__/**",
+        "!**/*.test.*",
+        "!**/*.spec.*",
+        "!README.md",
+        "!CHANGELOG.md"
+      ],
+      "outputs": ["dist/**"]
+    },
+    "@modern-js/runtime#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!tests/**",
+        "!static/**",
+        "!README.md",
+        "!CHANGELOG.md"
+      ],
+      "outputs": ["dist/**", "static/**"]
+    },
+    "@modern-js/sandpack-react#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!tests/**",
+        "!src/templates/common.ts",
+        "!src/templates/mwa.ts",
+        "!README.md",
+        "!CHANGELOG.md",
+        "$TURBO_ROOT$/packages/toolkit/create/template/**"
+      ],
+      "outputs": ["dist/**", "src/templates/common.ts", "src/templates/mwa.ts"]
+    },
+    "@modern-js/main-doc#build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "!README.md", "!CHANGELOG.md"],
+      "outputs": ["doc_build/**"]
+    },
+    "@modern-js/app-tools#build": {
+      "dependsOn": ["^build", "@modern-js/main-doc#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!tests/**",
+        "!README.md",
+        "!CHANGELOG.md",
+        {
+          "mode": "dependencyOutputs",
+          "globs": ["doc_build/**/*.md", "doc_build/llms.txt"],
+          "from": ["@modern-js/main-doc#build"]
+        }
+      ],
+      "outputs": ["dist/**", "docs/**"]
+    },
+    "@modern-js/create#build": {
+      "dependsOn": ["@modern-js/i18n-utils#build", "@modern-js/rslib#build"],
+      "inputs": ["$TURBO_DEFAULT$", "!tests/**", "!README.md", "!CHANGELOG.md"],
+      "outputs": ["dist/**"]
+    }
+  }
+}

@@ -29,7 +29,7 @@ jobs:
           fetch-depth: 1
 
       - name: Install Pnpm
-        run: npm i -g --force corepack && corepack enable
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
 
       - name: Check skip CI
         run: echo "RESULT=$(node ./scripts/skipCI.js)" >> "$GITHUB_OUTPUT"
@@ -44,12 +44,26 @@ jobs:
           node-version: '22'
           cache: 'pnpm'
 
+      - name: Turbo Cache
+        id: turbo-cache
+        if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4
+        with:
+          path: .turbo/cache
+          key: turbo-v1-${{ runner.os }}-ut-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            turbo-v1-${{ runner.os }}-ut-${{ github.ref_name }}-
+            turbo-v1-${{ runner.os }}-ut-
+
       - name: Install Dependencies
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
         run: pnpm install --ignore-scripts --frozen-lockfile
 
       - name: Build Required Pkg
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
         run: pnpm run build:required
 
       - name: Test
