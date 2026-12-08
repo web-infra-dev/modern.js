@@ -17,7 +17,7 @@
       {
         "kind": "doc",
         "title": "Service App",
-        "url": "/guides/advanced-features/module-federation/service-app"
+        "url": "/guides/advanced-features/module-federation/service-app/basic"
       },
       {
         "kind": "resource",
@@ -105,7 +105,7 @@
       {
         "kind": "doc",
         "title": "Service App",
-        "url": "/guides/advanced-features/module-federation/service-app"
+        "url": "/guides/advanced-features/module-federation/service-app/basic"
       }
     ]
   },
@@ -115,7 +115,7 @@
       {
         "kind": "doc",
         "title": "Service App",
-        "url": "/guides/advanced-features/module-federation/service-app"
+        "url": "/guides/advanced-features/module-federation/service-app/basic"
       }
     ]
   },
@@ -138,6 +138,33 @@
         "kind": "resource",
         "title": "Deployment SDK Client Integration",
         "url": "https://module-federation.io/guide/deployment/deployment-sdk.html"
+      }
+    ]
+  },
+  "RSC Service App": {
+    "summary": "A remote Service App that exports React Server Components directly, multiplexing first-screen HTML and Flight frames over one stream and using pure Flight refreshes on client prop updates.",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "RSC Service App",
+        "url": "/guides/advanced-features/module-federation/service-app/rsc"
+      },
+      {
+        "kind": "resource",
+        "title": "Low-Level RSC Service App Protocol",
+        "url": "https://module-federation.io/guide/bridge/react/framework-adapter/rsc-service-app.html"
+      }
+    ]
+  },
+  "Flight Stream": {
+    "summary": "The serialized streaming wire format emitted by React Server Components so browsers can hydrate or update component trees statefully without executing server code.",
+    "aliases": ["Flight stream"],
+    "matchAliases": ["Flight stream"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "RSC Service App",
+        "url": "/guides/advanced-features/module-federation/service-app/rsc"
       }
     ]
   }

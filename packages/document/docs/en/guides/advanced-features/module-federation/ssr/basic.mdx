@@ -106,9 +106,9 @@ Key runtime differences and behaviors compared with CSR:
 
 - **React version baseline**: Application SSR is verified against **React / React DOM 19.3.1**, with matching server and browser versions on the producer. Unpatched React 18.3.1 suffers from an upstream Node streaming multi-byte UTF-8 NUL byte bug ([React #26228](https://github.com/facebook/react/pull/26228) / [React #31134](https://github.com/facebook/react/issues/31134)) and is outside the initial SSR support baseline (CSR is unaffected).
 - **Hash Router**: HTTP requests omit URL fragments (`#...`), so Hash Router apps cannot match routes on the server; configure `noSSR: true` for them.
-- **RSC**: React Server Components applications are not covered by Bridge SSR.
+- **RSC applications**: React Server Components do not use in-process Bridge SSR — use [RSC Service App](/guides/advanced-features/module-federation/service-app/rsc) instead.
 
 ## Next Steps
 
 - [Cache Updates](/guides/advanced-features/module-federation/ssr/cache-update): Refresh remote SSR modules in production without restarting the Node server.
-- [Service App](/guides/advanced-features/module-federation/service-app): Move remote SSR execution into the producer's own HTTP service.
+- [Service App](/guides/advanced-features/module-federation/service-app/basic): Move remote SSR execution into the producer's own HTTP service.

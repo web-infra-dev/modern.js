@@ -55,7 +55,7 @@ If `output.assetPrefix` includes a path prefix such as `https://cdn.example.com/
 
 :::tip Build Identity & Service Apps
 
-- When using [Service Apps](/guides/advanced-features/module-federation/service-app) or [SSR Cache Updates](/guides/advanced-features/module-federation/ssr/cache-update), set a unique `MF_BUILD_VERSION` (such as a commit SHA) per production build and retain content-hashed assets from earlier releases while in-flight HTML may still reference them.
+- When using [Service Apps](/guides/advanced-features/module-federation/service-app/basic) or [SSR Cache Updates](/guides/advanced-features/module-federation/ssr/cache-update), set a unique `MF_BUILD_VERSION` (such as a commit SHA) per production build and retain content-hashed assets from earlier releases while in-flight HTML may still reference them.
 - When deploying routed remote apps with server Data Loaders across origins, configure CORS on the producer server or gateway.
 
 :::

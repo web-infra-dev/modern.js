@@ -9,7 +9,12 @@
     "label": "服务端渲染",
     "collapsed": false
   },
-  "service-app",
+  {
+    "type": "dir",
+    "name": "service-app",
+    "label": "Service App",
+    "collapsed": false
+  },
   "discovery",
   "i18n",
   "deploy",

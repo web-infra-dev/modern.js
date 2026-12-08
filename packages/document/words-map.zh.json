@@ -15,7 +15,7 @@
       {
         "kind": "doc",
         "title": "Service App",
-        "url": "/guides/advanced-features/module-federation/service-app"
+        "url": "/guides/advanced-features/module-federation/service-app/basic"
       },
       {
         "kind": "resource",
@@ -104,7 +104,7 @@
       {
         "kind": "doc",
         "title": "Service App",
-        "url": "/guides/advanced-features/module-federation/service-app"
+        "url": "/guides/advanced-features/module-federation/service-app/basic"
       }
     ]
   },
@@ -114,7 +114,7 @@
       {
         "kind": "doc",
         "title": "Service App",
-        "url": "/guides/advanced-features/module-federation/service-app"
+        "url": "/guides/advanced-features/module-federation/service-app/basic"
       }
     ]
   },
@@ -138,6 +138,32 @@
         "kind": "resource",
         "title": "Deployment SDK 客户端集成",
         "url": "https://module-federation.io/zh/guide/deployment/deployment-sdk.html"
+      }
+    ]
+  },
+  "RSC Service App": {
+    "summary": "将 React Server Components 直接导出为远程 Service App 的模式，首屏单连接复用 HTML 与 Flight 流，客户端 Props 更新时跳过 HTML SSR 直接返回纯 Flight 帧。",
+    "references": [
+      {
+        "kind": "doc",
+        "title": "RSC Service App",
+        "url": "/guides/advanced-features/module-federation/service-app/rsc"
+      },
+      {
+        "kind": "resource",
+        "title": "底层 RSC Service App 协议",
+        "url": "https://module-federation.io/zh/guide/bridge/react/framework-adapter/rsc-service-app.html"
+      }
+    ]
+  },
+  "Flight 流": {
+    "summary": "React Server Components 序列化输出的结构化流式协议载荷，客户端无需重新执行服务端代码即可水合或保留状态增量更新。",
+    "aliases": ["Flight Stream"],
+    "references": [
+      {
+        "kind": "doc",
+        "title": "RSC Service App",
+        "url": "/guides/advanced-features/module-federation/service-app/rsc"
       }
     ]
   }
