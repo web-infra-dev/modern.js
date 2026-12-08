@@ -1,7 +1,12 @@
 import { matchRoutes, type RouteObject } from '@modern-js/runtime-utils/router';
 import { addBasename, normalizeBasename } from '../location';
 import { DiscoveryError } from './errors';
-import type { ApplicationRef, RemoteRoute } from './types';
+import type {
+  ApplicationRef,
+  DiscoveredRoute,
+  RemoteRoute,
+  RouteSkeleton,
+} from './types';
 
 export function normalizeRoutePattern(route: string): string {
   const trimmed = route.trim();
@@ -31,6 +36,29 @@ export function isUrlLike(value: string): boolean {
   );
 }
 
+export function isResolvedRemoteRoute(
+  route: DiscoveredRoute | undefined,
+): route is RemoteRoute {
+  return Boolean(
+    route &&
+    typeof (route as RemoteRoute).moduleName === 'string' &&
+    (route as RemoteRoute).moduleName.trim().length > 0 &&
+    typeof (route as RemoteRoute).expose === 'string' &&
+    (route as RemoteRoute).expose.trim().length > 0 &&
+    typeof (route as RemoteRoute).versionOrUrl === 'string' &&
+    (route as RemoteRoute).versionOrUrl.trim().length > 0,
+  );
+}
+
+export function toRouteSkeleton(route: DiscoveredRoute): RouteSkeleton {
+  return {
+    route: route.route,
+    ...(route.title !== undefined ? { title: route.title } : {}),
+    ...(route.meta ? { meta: { ...route.meta } } : {}),
+    ...(route.props ? { props: { ...route.props } } : {}),
+  };
+}
+
 export function deriveMountId(
   parentMountId: string | undefined,
   matchedBasename: string,
@@ -48,31 +76,102 @@ export function validateRemoteRoutes(
   consumer: ApplicationRef | null,
   mountId: string,
   target?: string,
-): RemoteRoute[] {
+): DiscoveredRoute[] {
   if (!Array.isArray(rawRoutes)) {
     throw new DiscoveryError(
       'Application discovery load() must return a routes array.',
       { code: 'INVALID_RESULT', consumer, mountId, target },
     );
   }
-  const validated: RemoteRoute[] = [];
+  const validated: DiscoveredRoute[] = [];
   const moduleVersions = new Map<string, string>();
   const seenRoutes = new Set<string>();
 
   for (const item of rawRoutes) {
     if (!item || typeof item !== 'object') {
-      throw new DiscoveryError(
-        'Each discovered RemoteRoute must be an object.',
-        { code: 'INVALID_ROUTE', consumer, mountId, target },
-      );
+      throw new DiscoveryError('Each discovered route must be an object.', {
+        code: 'INVALID_ROUTE',
+        consumer,
+        mountId,
+        target,
+      });
     }
     const candidate = item as Record<string, unknown>;
     if (typeof candidate.route !== 'string' || !candidate.route.trim()) {
       throw new DiscoveryError(
-        'Discovered RemoteRoute requires a non-empty route string.',
+        'Discovered route requires a non-empty route string.',
         { code: 'INVALID_ROUTE', consumer, mountId, target },
       );
     }
+    if (candidate.title !== undefined && typeof candidate.title !== 'string') {
+      throw new DiscoveryError(
+        `Discovered route "${candidate.route}" title must be a string.`,
+        { code: 'INVALID_ROUTE', consumer, mountId, target },
+      );
+    }
+    if (
+      candidate.meta !== undefined &&
+      (candidate.meta === null ||
+        typeof candidate.meta !== 'object' ||
+        Array.isArray(candidate.meta))
+    ) {
+      throw new DiscoveryError(
+        `Discovered route "${candidate.route}" meta must be a plain object.`,
+        { code: 'INVALID_ROUTE', consumer, mountId, target },
+      );
+    }
+    if (
+      candidate.props !== undefined &&
+      (candidate.props === null ||
+        typeof candidate.props !== 'object' ||
+        Array.isArray(candidate.props))
+    ) {
+      throw new DiscoveryError(
+        `Discovered route "${candidate.route}" props must be a plain object.`,
+        { code: 'INVALID_ROUTE', consumer, mountId, target },
+      );
+    }
+
+    const normalizedPattern = normalizeRoutePattern(candidate.route);
+    if (seenRoutes.has(normalizedPattern)) {
+      throw new DiscoveryError(
+        `Duplicate discovered route pattern "${candidate.route}" in mount "${mountId}".`,
+        { code: 'INVALID_ROUTE', consumer, mountId, target },
+      );
+    }
+    seenRoutes.add(normalizedPattern);
+
+    const hasAnyAddressingField =
+      candidate.moduleName !== undefined ||
+      candidate.expose !== undefined ||
+      candidate.versionOrUrl !== undefined;
+
+    if (!hasAnyAddressingField) {
+      if (
+        candidate.discoverChildren !== undefined &&
+        typeof candidate.discoverChildren !== 'boolean'
+      ) {
+        throw new DiscoveryError(
+          `Discovered route "${candidate.route}" discoverChildren must be a boolean.`,
+          { code: 'INVALID_ROUTE', consumer, mountId, target },
+        );
+      }
+      validated.push({
+        route: candidate.route.trim(),
+        ...(candidate.title !== undefined ? { title: candidate.title } : {}),
+        ...(candidate.meta
+          ? { meta: { ...(candidate.meta as Record<string, unknown>) } }
+          : {}),
+        ...(candidate.props
+          ? { props: { ...(candidate.props as Record<string, unknown>) } }
+          : {}),
+        ...(candidate.discoverChildren !== undefined
+          ? { discoverChildren: candidate.discoverChildren }
+          : {}),
+      });
+      continue;
+    }
+
     if (
       typeof candidate.moduleName !== 'string' ||
       !candidate.moduleName.trim()
@@ -104,18 +203,6 @@ export function validateRemoteRoutes(
       );
     }
     if (
-      candidate.props !== undefined &&
-      (candidate.props === null ||
-        typeof candidate.props !== 'object' ||
-        Array.isArray(candidate.props))
-    ) {
-      throw new DiscoveryError(
-        `Discovered route "${candidate.route}" props must be a plain object.`,
-        { code: 'INVALID_ROUTE', consumer, mountId, target },
-      );
-    }
-
-    if (
       candidate.render !== undefined &&
       candidate.render !== 'bridge' &&
       candidate.render !== 'component'
@@ -125,15 +212,6 @@ export function validateRemoteRoutes(
         { code: 'INVALID_ROUTE', consumer, mountId, target },
       );
     }
-
-    const normalizedPattern = normalizeRoutePattern(candidate.route);
-    if (seenRoutes.has(normalizedPattern)) {
-      throw new DiscoveryError(
-        `Duplicate discovered route pattern "${candidate.route}" in mount "${mountId}".`,
-        { code: 'INVALID_ROUTE', consumer, mountId, target },
-      );
-    }
-    seenRoutes.add(normalizedPattern);
 
     const moduleName = candidate.moduleName.trim();
     const versionOrUrl = candidate.versionOrUrl.trim();
@@ -152,6 +230,10 @@ export function validateRemoteRoutes(
       expose: normalizeExposePath(candidate.expose),
       versionOrUrl,
       discoverChildren: candidate.discoverChildren,
+      ...(candidate.title !== undefined ? { title: candidate.title } : {}),
+      ...(candidate.meta
+        ? { meta: { ...(candidate.meta as Record<string, unknown>) } }
+        : {}),
       ...(candidate.props
         ? { props: { ...(candidate.props as Record<string, unknown>) } }
         : {}),
@@ -165,7 +247,7 @@ export function validateRemoteRoutes(
 }
 
 export interface DynamicRouteMatch {
-  route: RemoteRoute;
+  route: DiscoveredRoute;
   matchedBasename: string;
 }
 
@@ -174,7 +256,7 @@ export interface DynamicRouteMatch {
  * route matching semantics (never prefix `startsWith`).
  */
 export function matchDynamicRoute(
-  routes: readonly RemoteRoute[],
+  routes: readonly DiscoveredRoute[],
   pathname: string,
   basename: string,
 ): DynamicRouteMatch | undefined {

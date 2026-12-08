@@ -2,12 +2,18 @@ import React from 'react';
 import { getInstance } from '@module-federation/enhanced/runtime';
 import type { RouteObject } from '@modern-js/runtime-utils/router';
 import { createModernReactRemote, useRemoteBasename } from '../remote.node';
-import { composeRemoteId, deriveMountId, normalizeRoutePattern } from './match';
+import {
+  composeRemoteId,
+  deriveMountId,
+  isResolvedRemoteRoute,
+  normalizeRoutePattern,
+} from './match';
 import { isClientOnlyRemoteSnapshot, tagDynamicRoute } from './routes.shared';
 import {
   INTERNAL_CONSUMER_KEY,
   INTERNAL_MOUNT_ID_KEY,
   INTERNAL_STORE_KEY,
+  type DiscoveredRoute,
   type RemoteRoute,
 } from './types';
 import type { DiscoveryStore } from './store';
@@ -60,18 +66,20 @@ function createDynamicRouteComponent(
   };
 }
 
+function SkeletonPlaceholderRoute() {
+  return <div data-modern-mf-discovery-loading="" />;
+}
+
 export function createServerDynamicRoutesBuilder(store?: DiscoveryStore) {
   return (
-    routes: readonly RemoteRoute[],
+    routes: readonly DiscoveredRoute[],
     parentMountId: string,
   ): RouteObject[] =>
     routes.map(route => {
       const normalizedPath = normalizeRoutePattern(route.route) || '/';
-      const Component = createDynamicRouteComponent(
-        route,
-        parentMountId,
-        store,
-      );
+      const Component = isResolvedRemoteRoute(route)
+        ? createDynamicRouteComponent(route, parentMountId, store)
+        : SkeletonPlaceholderRoute;
       return tagDynamicRoute({
         id: `mf_app_${parentMountId}_${normalizedPath}`,
         path: normalizedPath,

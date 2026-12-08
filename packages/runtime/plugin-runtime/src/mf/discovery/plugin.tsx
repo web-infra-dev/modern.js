@@ -12,14 +12,20 @@ import { createDiscoveryStore, type DiscoveryStore } from './store';
 import {
   DISCOVERY_DATA_SCRIPT_ID,
   type DiscoveryResolverModule,
+  type DiscoverySnapshotOptions,
+  type DiscoveryStrategy,
   type SerializedDiscoveryState,
 } from './types';
 
 export interface DiscoveryRuntimePluginConfig {
   resolver?: DiscoveryResolverModule;
   autoRoutes?: boolean;
+  strategy?: DiscoveryStrategy;
+  snapshot?: DiscoverySnapshotOptions;
+  idleTimeoutMs?: number;
   maxDepth?: number;
   timeoutMs?: number;
+  fallback?: React.ReactNode | false;
 }
 
 export interface DiscoveryRuntimePlugin {
@@ -44,98 +50,6 @@ function readHydratedDiscoveryState(): SerializedDiscoveryState | undefined {
     }
   }
   return undefined;
-}
-
-function attachRouterIntegration(
-  api: any,
-  store: DiscoveryStore,
-  mountId: string,
-  autoRoutes: boolean,
-) {
-  const buildDynamicRoutes = createBrowserDynamicRoutesBuilder(store);
-  let baseRoutes: RouteObject[] | undefined;
-  let activeRouter: DataRouter | undefined;
-
-  const computeMergedRoutes = (routes: RouteObject[]): RouteObject[] => {
-    const dynamicRoutes = autoRoutes
-      ? buildDynamicRoutes(store.getRoutesForMount(mountId), mountId)
-      : [];
-    const merged = mergeDynamicRoutes(routes, dynamicRoutes);
-    return injectDiscoveryIntoLoaders(merged, store.service);
-  };
-
-  const syncRouterRoutes = () => {
-    if (!activeRouter || !baseRoutes) return;
-    const nextRoutes = computeMergedRoutes(baseRoutes);
-    const internalRouter = activeRouter as DataRouter & {
-      _internalSetRoutes?: (routes: RouteObject[]) => void;
-    };
-    if (typeof internalRouter._internalSetRoutes === 'function') {
-      internalRouter._internalSetRoutes(nextRoutes);
-    }
-    const context = api.getRuntimeContext();
-    if (context.application) {
-      context.application.routes = nextRoutes;
-    }
-  };
-
-  api.modifyRoutes((routes: RouteObject[]) => {
-    baseRoutes = routes;
-    return computeMergedRoutes(routes);
-  });
-
-  const unsubscribe = store.subscribe(touchedMounts => {
-    if (touchedMounts.includes(mountId)) {
-      syncRouterRoutes();
-    }
-  });
-  api.onDispose(unsubscribe);
-
-  api.onBeforeRender((context: any) => {
-    const scope = context.application;
-    if (!scope) return;
-
-    const prevOnRouterCreated = scope.onRouterCreated;
-    scope.onRouterCreated = (router: DataRouter) => {
-      activeRouter = router;
-      prevOnRouterCreated?.(router);
-    };
-
-    const prevPatch = scope.patchRoutesOnNavigation;
-    scope.patchRoutesOnNavigation = async (args: {
-      path: string;
-      signal: AbortSignal;
-      matches: unknown[];
-      patch: (routeId: string | null, children: RouteObject[]) => void;
-    }) => {
-      if (prevPatch) {
-        await prevPatch(args);
-      }
-      const search =
-        typeof window !== 'undefined' ? window.location.search : '';
-      await store.discover({
-        pathname: args.path,
-        search,
-        signal: args.signal,
-      });
-      syncRouterRoutes();
-    };
-  });
-
-  api.wrapRoot((App: React.ComponentType<any> | undefined) => {
-    return function DiscoveryContextProvider(props: Record<string, unknown>) {
-      const content = App ? (
-        <App {...props} />
-      ) : (
-        (props.children as React.ReactNode)
-      );
-      return (
-        <DiscoveryReactContext.Provider value={store.service}>
-          {content}
-        </DiscoveryReactContext.Provider>
-      );
-    };
-  });
 }
 
 /** Root browser runtime plugin registered when `moduleFederation.discovery` is enabled. */
@@ -168,6 +82,9 @@ export const mfDiscoveryPlugin = (
       store = createDiscoveryStore({
         resolver: config.resolver,
         autoRoutes: config.autoRoutes ?? true,
+        strategy: config.strategy,
+        snapshot: config.snapshot,
+        idleTimeoutMs: config.idleTimeoutMs,
         isBrowser: true,
         rootBasename: context.application?.basename || '/',
         maxDepth: config.maxDepth,
@@ -202,7 +119,9 @@ export const mfDiscoveryPlugin = (
 
     const computeMergedRoutes = (routes: RouteObject[]): RouteObject[] => {
       if (!store) return routes;
-      buildDynamicRoutes ||= createBrowserDynamicRoutesBuilder(store);
+      buildDynamicRoutes ||= createBrowserDynamicRoutesBuilder(store, {
+        fallback: config.fallback,
+      });
       const dynamicRoutes = autoRoutes
         ? buildDynamicRoutes(
             store.getRoutesForMount(boundMountId),
@@ -258,6 +177,12 @@ export const mfDiscoveryPlugin = (
         }) => {
           if (prevPatch) {
             await prevPatch(args);
+          }
+          if (
+            autoRoutes &&
+            activeStore.hasRouteForPathname(args.path, boundMountId)
+          ) {
+            return;
           }
           const search =
             typeof window !== 'undefined' ? window.location.search : '';
@@ -329,10 +254,98 @@ export function createChildDiscoveryPlugin(
     setup: (api: any) => {
       const store = explicitStore ?? getActiveDiscoveryStore();
       if (!store) return;
+
+      const buildDynamicRoutes = createBrowserDynamicRoutesBuilder(store);
+      let baseRoutes: RouteObject[] | undefined;
+      let activeRouter: DataRouter | undefined;
+
+      const computeMergedRoutes = (routes: RouteObject[]): RouteObject[] => {
+        const dynamicRoutes = buildDynamicRoutes(
+          store.getRoutesForMount(mountId),
+          mountId,
+        );
+        const merged = mergeDynamicRoutes(routes, dynamicRoutes);
+        return injectDiscoveryIntoLoaders(merged, store.service);
+      };
+
+      const syncRouterRoutes = () => {
+        if (!activeRouter || !baseRoutes) return;
+        const nextRoutes = computeMergedRoutes(baseRoutes);
+        const internalRouter = activeRouter as DataRouter & {
+          _internalSetRoutes?: (routes: RouteObject[]) => void;
+        };
+        if (typeof internalRouter._internalSetRoutes === 'function') {
+          internalRouter._internalSetRoutes(nextRoutes);
+        }
+        const context = api.getRuntimeContext();
+        if (context.application) {
+          context.application.routes = nextRoutes;
+        }
+      };
+
+      api.modifyRoutes((routes: RouteObject[]) => {
+        baseRoutes = routes;
+        return computeMergedRoutes(routes);
+      });
+
+      const unsubscribe = store.subscribe(touchedMounts => {
+        if (touchedMounts.includes(mountId)) {
+          syncRouterRoutes();
+        }
+      });
+      api.onDispose(unsubscribe);
+
       api.onBeforeRender((context: any) => {
         context.discovery = store.service;
+        const scope = context.application;
+        if (!scope) return;
+
+        const prevOnRouterCreated = scope.onRouterCreated;
+        scope.onRouterCreated = (router: DataRouter) => {
+          activeRouter = router;
+          prevOnRouterCreated?.(router);
+        };
+
+        const prevPatch = scope.patchRoutesOnNavigation;
+        scope.patchRoutesOnNavigation = async (args: {
+          path: string;
+          signal: AbortSignal;
+          matches: unknown[];
+          patch: (routeId: string | null, children: RouteObject[]) => void;
+        }) => {
+          if (prevPatch) {
+            await prevPatch(args);
+          }
+          if (store.hasRouteForPathname(args.path, mountId)) {
+            return;
+          }
+          const search =
+            typeof window !== 'undefined' ? window.location.search : '';
+          await store.discover({
+            pathname: args.path,
+            search,
+            signal: args.signal,
+          });
+          syncRouterRoutes();
+        };
       });
-      attachRouterIntegration(api, store, mountId, true);
+
+      api.wrapRoot((App: React.ComponentType<any> | undefined) => {
+        return function DiscoveryContextProvider(
+          props: Record<string, unknown>,
+        ) {
+          const content = App ? (
+            <App {...props} />
+          ) : (
+            (props.children as React.ReactNode)
+          );
+          return (
+            <DiscoveryReactContext.Provider value={store.service}>
+              {content}
+            </DiscoveryReactContext.Provider>
+          );
+        };
+      });
     },
   };
 }
