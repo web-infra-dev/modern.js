@@ -9,7 +9,12 @@
     "label": "Server-Side Rendering",
     "collapsed": false
   },
-  "service-app",
+  {
+    "type": "dir",
+    "name": "service-app",
+    "label": "Service App",
+    "collapsed": false
+  },
   "discovery",
   "i18n",
   "deploy",

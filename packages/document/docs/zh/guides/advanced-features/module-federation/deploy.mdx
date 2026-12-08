@@ -55,7 +55,7 @@ export default defineConfig({
 
 :::tip 生产构建标识与 Service App
 
-- 若开启了 [Service App](/guides/advanced-features/module-federation/service-app) 或 [SSR 缓存更新](/guides/advanced-features/module-federation/ssr/cache-update)，构建生产双端产物时请设置唯一环境变量 `MF_BUILD_VERSION`（如 Commit SHA），并保证过渡期内旧版本的带哈希静态资源仍可访问。
+- 若开启了 [Service App](/guides/advanced-features/module-federation/service-app/basic) 或 [SSR 缓存更新](/guides/advanced-features/module-federation/ssr/cache-update)，构建生产双端产物时请设置唯一环境变量 `MF_BUILD_VERSION`（如 Commit SHA），并保证过渡期内旧版本的带哈希静态资源仍可访问。
 - 跨域部署远程应用且使用服务端 Data Loader 时，请在生产者服务端或网关配置 CORS。
 
 :::
