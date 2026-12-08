@@ -1,6 +1,6 @@
 {
   "name": "ssr-base-json-test",
-  "version": "2.66.11",
+  "version": "0.0.0-canary-20261208103045",
   "private": true,
   "scripts": {
     "dev": "modern dev"

@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "pure-esm-project",
-  "version": "2.66.11",
+  "version": "0.0.0-canary-20261208103045",
   "type": "module",
   "scripts": {
     "dev": "modern dev",
