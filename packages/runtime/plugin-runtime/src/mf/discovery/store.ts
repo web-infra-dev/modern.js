@@ -95,6 +95,7 @@ interface MountState {
   matchedByTarget: Map<string, DiscoveredRoute | undefined>;
   sid?: string;
   hasCompletion: boolean;
+  explicitNoCompletion?: boolean;
   completionStatus: CompletionStatus;
   completionPriority?: DiscoveryPriority;
   cancelIdleHandle?: () => void;
@@ -298,6 +299,7 @@ export interface DiscoveryStore {
   getResolvedRouteSync(
     mountId: string,
     routePattern: string,
+    pathname?: string,
   ): RemoteRoute | undefined;
   ensureRouteModuleActivated(
     route: RemoteRoute,
@@ -894,10 +896,19 @@ export function createDiscoveryStore(
     if (mount.hasCompletion) {
       return true;
     }
+    let hasUnreadyRoute = false;
     for (const route of mount.routesByPattern.values()) {
       if (!isRouteReadyInMemory(route)) {
-        return true;
+        hasUnreadyRoute = true;
+        break;
       }
+    }
+    if (hasUnreadyRoute) {
+      return true;
+    }
+    // Respect explicit `hasCompletion: false` when all routes in this mount are already resolved.
+    if (mount.explicitNoCompletion) {
+      return false;
     }
     if (
       typeof resolver?.loadCompletion === 'function' &&
@@ -1493,6 +1504,7 @@ export function createDiscoveryStore(
             matchedByTarget: new Map(),
             sid: layer.sid,
             hasCompletion: Boolean(layer.hasCompletion),
+            explicitNoCompletion: layer.hasCompletion === false,
             completionStatus: 'idle',
           };
           mounts.set(layer.mountId, mount);
@@ -1503,8 +1515,12 @@ export function createDiscoveryStore(
           if (mount.sid === undefined && layer.sid !== undefined) {
             mount.sid = layer.sid;
           }
-          if (layer.hasCompletion) {
+          if (layer.hasCompletion === true) {
             mount.hasCompletion = true;
+            mount.explicitNoCompletion = false;
+          } else if (layer.hasCompletion === false) {
+            mount.hasCompletion = false;
+            mount.explicitNoCompletion = true;
           }
         }
 
@@ -1748,17 +1764,49 @@ export function createDiscoveryStore(
     matchedBasename: string,
     target: { pathname: string; search: string; key: string },
     signal?: AbortSignal,
+    depth = 1,
+    visited = new Set<string>(),
   ): Promise<void> => {
-    if (!resolved.discoverChildren || !loadFn) return;
+    if (!resolved.discoverChildren || !loadFn || depth >= maxDepth) return;
     const childMountId = deriveMountId(
       parentMount.mountId,
       matchedBasename,
       resolved.moduleName,
       resolved.expose,
     );
+    if (visited.has(childMountId)) return;
+    visited.add(childMountId);
+
     const existingChild = mounts.get(childMountId);
     if (existingChild && existingChild.routesByTarget.has(target.key)) {
-      return;
+      const existingMatch = matchDynamicRoute(
+        getEffectiveMountRoutes(existingChild),
+        target.pathname,
+        existingChild.basename,
+      );
+      if (
+        existingMatch &&
+        isResolvedRemoteRoute(existingMatch.route) &&
+        isRouteReadyInMemory(existingMatch.route)
+      ) {
+        activateRouteModules([existingMatch.route], undefined, {
+          consumer: existingChild.consumer,
+          mountId: childMountId,
+          target: target.key,
+        });
+        if (existingMatch.route.discoverChildren) {
+          await discoverNestedChildrenIfNeeded(
+            existingChild,
+            existingMatch.route,
+            existingMatch.matchedBasename,
+            target,
+            signal,
+            depth + 1,
+            visited,
+          );
+        }
+        return;
+      }
     }
 
     const controller = new AbortController();
@@ -1820,9 +1868,13 @@ export function createDiscoveryStore(
           matchedByTarget: new Map(),
           sid: rawChild.sid,
           hasCompletion: Boolean(rawChild.hasCompletion),
+          explicitNoCompletion: rawChild.hasCompletion === false,
           completionStatus: 'idle',
         };
         mounts.set(childMountId, childMount);
+      } else if (rawChild.hasCompletion === false) {
+        childMount.hasCompletion = false;
+        childMount.explicitNoCompletion = true;
       }
       childMount.routesByTarget.set(target.key, childRoutes);
       childMount.matchedByTarget.set(target.key, childMatch?.route);
@@ -1841,6 +1893,22 @@ export function createDiscoveryStore(
       notifyListeners([childMountId]);
       if (isBrowser && strategy === 'matched-then-idle') {
         scheduleIdleCompletion(childMountId);
+      }
+
+      if (
+        childMatch &&
+        isResolvedRemoteRoute(childMatch.route) &&
+        childMatch.route.discoverChildren
+      ) {
+        await discoverNestedChildrenIfNeeded(
+          childMount,
+          childMatch.route,
+          childMatch.matchedBasename,
+          target,
+          signal,
+          depth + 1,
+          visited,
+        );
       }
     } catch (error) {
       lifecycle.onDiscard?.(transactionId, error);
@@ -2131,15 +2199,83 @@ export function createDiscoveryStore(
     return resolved;
   };
 
+  const isChildChainReadyForPathname = (
+    parentMount: MountState,
+    route: RemoteRoute,
+    pathname: string,
+  ): boolean => {
+    let currentMount = parentMount;
+    let currentRoute: RemoteRoute = route;
+    const visited = new Set<string>();
+
+    while (currentRoute.discoverChildren) {
+      const matched = matchDynamicRoute(
+        [currentRoute],
+        pathname,
+        currentMount.basename,
+      );
+      if (!matched) {
+        return false;
+      }
+      const childMountId = deriveMountId(
+        currentMount.mountId,
+        matched.matchedBasename,
+        currentRoute.moduleName,
+        currentRoute.expose,
+      );
+      if (visited.has(childMountId)) return true;
+      visited.add(childMountId);
+
+      const childMount = mounts.get(childMountId);
+      if (!childMount) {
+        return false;
+      }
+
+      const childRoutes = getEffectiveMountRoutes(childMount);
+      const childMatch = matchDynamicRoute(
+        childRoutes,
+        pathname,
+        childMount.basename,
+      );
+      if (!childMatch) {
+        const hasTarget = [...childMount.routesByTarget.keys()].some(
+          k => k === pathname || k.startsWith(`${pathname}?`),
+        );
+        if (!hasTarget && childMount.completionStatus !== 'completed') {
+          return false;
+        }
+        return true;
+      }
+      if (!isRouteReadyInMemory(childMatch.route)) {
+        return false;
+      }
+      currentMount = childMount;
+      currentRoute = childMatch.route;
+    }
+
+    return true;
+  };
+
   const getResolvedRouteSync = (
     mountId: string,
     routePattern: string,
+    pathname?: string,
   ): RemoteRoute | undefined => {
     const mount = mounts.get(mountId);
     if (!mount) return undefined;
     const normalized = normalizeRoutePattern(routePattern);
     const route = mount.routesByPattern.get(normalized);
-    return route && isRouteReadyInMemory(route) ? route : undefined;
+    if (!route || !isRouteReadyInMemory(route)) {
+      return undefined;
+    }
+    if (
+      pathname !== undefined &&
+      route.discoverChildren &&
+      !isChildChainReadyForPathname(mount, route, pathname)
+    ) {
+      return undefined;
+    }
+    return route;
   };
 
   const ensureRouteModuleActivated = (
@@ -2207,6 +2343,9 @@ export function createDiscoveryStore(
         matchedRoutesForPayload.push(matchedResolved);
       }
 
+      const allRoutesReady =
+        allRoutes.length > 0 && allRoutes.every(r => isRouteReadyInMemory(r));
+
       if (strategy === 'eager') {
         return {
           mountId: mount.mountId,
@@ -2218,6 +2357,28 @@ export function createDiscoveryStore(
           routes: allRoutes,
           ...(matchedResolved ? { matchedRoute: matchedResolved } : {}),
           ...(mount.sid !== undefined ? { sid: mount.sid } : {}),
+        };
+      }
+
+      // Respect explicit `hasCompletion: false` when all routes are already resolved,
+      // avoiding unnecessary client `phase: 'completion'` requests for SSR-only resolvers.
+      if (mount.explicitNoCompletion && allRoutesReady) {
+        for (const route of allRoutes) {
+          if (isResolvedRemoteRoute(route)) {
+            matchedRoutesForPayload.push(route);
+          }
+        }
+        return {
+          mountId: mount.mountId,
+          ...(mount.parentMountId
+            ? { parentMountId: mount.parentMountId }
+            : {}),
+          consumer: mount.consumer,
+          basename: mount.basename,
+          routes: allRoutes,
+          ...(matchedResolved ? { matchedRoute: matchedResolved } : {}),
+          ...(mount.sid !== undefined ? { sid: mount.sid } : {}),
+          hasCompletion: false,
         };
       }
 
@@ -2252,9 +2413,13 @@ export function createDiscoveryStore(
     let serializedModuleInfo: GlobalModuleInfo | undefined;
     if (hasIndexedModuleInfo) {
       if (strategy === 'eager') {
-        serializedModuleInfo = explicitSnapshotOptions
-          ? projectAllModuleInfo(indexedModuleInfo, snapshotOptions)
-          : { ...indexedModuleInfo };
+        const projected = projectAllModuleInfo(
+          indexedModuleInfo,
+          snapshotOptions,
+        );
+        if (Object.keys(projected).length > 0) {
+          serializedModuleInfo = projected;
+        }
       } else {
         const scoped = selectScopedModuleInfo(
           indexedModuleInfo,
@@ -2330,6 +2495,7 @@ export function createDiscoveryStore(
         matchedByTarget: new Map([[targetKey, layer.matchedRoute]]),
         sid: layer.sid,
         hasCompletion: Boolean(layer.hasCompletion),
+        explicitNoCompletion: layer.hasCompletion === false,
         completionStatus: 'idle',
       });
       touched.push(layer.mountId);

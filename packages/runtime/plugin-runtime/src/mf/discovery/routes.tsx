@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { getInstance } from '@module-federation/enhanced/runtime';
 import { useLocation, type RouteObject } from '@modern-js/runtime-utils/router';
 import { createModernReactRemote, useRemoteBasename } from '../remote';
@@ -17,6 +17,8 @@ import {
   type RemoteRoute,
 } from './types';
 import type { DiscoveryStore } from './store';
+
+const MAX_RESOURCE_CACHE_SIZE = 64;
 
 interface RouteResolutionResource {
   status: 'pending' | 'fulfilled' | 'rejected';
@@ -100,16 +102,36 @@ function SuspendedRouteLoader({
   getRemoteComponent: (route: RemoteRoute) => React.ComponentType;
   resourceCache: Map<string, RouteResolutionResource>;
 }) {
-  const readySync = store.getResolvedRouteSync(parentMountId, normalizedPath);
+  const resourceKey = `${parentMountId}::${normalizedPath}::${pathname}`;
+
+  // Reclaim completed Suspense resource entries after React commits so
+  // parameterized dynamic URLs never accumulate unboundedly in memory.
+  useEffect(() => {
+    const entry = resourceCache.get(resourceKey);
+    if (entry && entry.status === 'fulfilled') {
+      resourceCache.delete(resourceKey);
+    }
+  }, [resourceCache, resourceKey]);
+
+  const readySync = store.getResolvedRouteSync(
+    parentMountId,
+    normalizedPath,
+    pathname,
+  );
   if (readySync) {
     store.ensureRouteModuleActivated(readySync, parentMountId, pathname);
     const Component = getRemoteComponent(readySync);
     return <Component />;
   }
 
-  const resourceKey = `${parentMountId}::${normalizedPath}::${pathname}`;
   let resource = resourceCache.get(resourceKey);
   if (!resource) {
+    if (resourceCache.size >= MAX_RESOURCE_CACHE_SIZE) {
+      const oldestKey = resourceCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        resourceCache.delete(oldestKey);
+      }
+    }
     const promise = store.ensureRouteResolved(pathname, {
       mountId: parentMountId,
       routePattern: normalizedPath,
@@ -155,6 +177,19 @@ export function createBrowserDynamicRoutesBuilder(
   const remoteComponentCache = new Map<string, React.ComponentType>();
   const resourceCache = new Map<string, RouteResolutionResource>();
 
+  // Invalidate cached Suspense resources whenever a mount is updated or reloaded.
+  store?.subscribe(touchedMounts => {
+    if (!resourceCache.size) return;
+    for (const key of [...resourceCache.keys()]) {
+      for (const mountId of touchedMounts) {
+        if (key.startsWith(`${mountId}::`)) {
+          resourceCache.delete(key);
+          break;
+        }
+      }
+    }
+  });
+
   const getRemoteComponent = (
     route: RemoteRoute,
     parentMountId: string,
@@ -181,9 +216,15 @@ export function createBrowserDynamicRoutesBuilder(
         const fallbackRoute = route;
         ShellComponent = function DynamicApplicationRouteShell() {
           const location = useLocation();
-          const readySync =
-            store?.getResolvedRouteSync(parentMountId, normalizedPath) ??
-            (isResolvedRemoteRoute(fallbackRoute) ? fallbackRoute : undefined);
+          const readySync = store
+            ? store.getResolvedRouteSync(
+                parentMountId,
+                normalizedPath,
+                location.pathname,
+              )
+            : isResolvedRemoteRoute(fallbackRoute)
+              ? fallbackRoute
+              : undefined;
 
           if (readySync) {
             store?.ensureRouteModuleActivated(

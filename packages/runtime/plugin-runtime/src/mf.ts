@@ -75,6 +75,5 @@ export type {
   DiscoveryService,
   SerializedDiscoveryState,
   DiscoveryDiagnostic,
-  IdleScheduleHandle,
   DiscoveryStoreOptions,
 } from './mf/discovery/types';

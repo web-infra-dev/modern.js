@@ -1216,4 +1216,108 @@ describe('MF applications discovery store', () => {
       'shop',
     ]);
   });
+
+  it('slims moduleInfo by default in eager dehydrate and respects explicit hasCompletion: false for SSR-only resolvers', async () => {
+    // 1. eager strategy slims moduleInfo by default (sync-only, strips async/shared/default remoteEntryType)
+    const eagerInstance = createMockMFInstance();
+    const eagerServerStore = createDiscoveryStore({
+      isBrowser: false,
+      strategy: 'eager',
+      getInstance: () => eagerInstance as any,
+      resolver: {
+        default: async () => ({
+          routes: [
+            {
+              route: 'shop/*',
+              moduleName: 'shop',
+              expose: './App',
+              versionOrUrl: '1.0.0',
+              discoverChildren: false,
+            },
+          ],
+          moduleInfo: {
+            'shop:1.0.0': {
+              version: '1.0.0',
+              globalName: 'shop',
+              remoteEntry: 'remoteEntry.js',
+              remoteEntryType: 'global',
+              publicPath: 'https://cdn.example.com/shop/',
+              remoteTypes: 'types.d.ts',
+              shared: [],
+              modules: [
+                {
+                  moduleName: 'App',
+                  modulePath: './App',
+                  assets: {
+                    js: { sync: ['shop.sync.js'], async: ['shop.async.js'] },
+                    css: { sync: ['shop.sync.css'], async: [] },
+                  },
+                },
+              ],
+            },
+          },
+        }),
+      },
+    });
+    await eagerServerStore.discover({ pathname: '/shop' });
+    const eagerDehydrated = eagerServerStore.dehydrate()!;
+    const eagerShop = eagerDehydrated.moduleInfo?.['shop:1.0.0'] as any;
+    expect(eagerShop.remoteEntryType).toBeUndefined();
+    expect(eagerShop.remoteTypes).toBeUndefined();
+    expect(eagerShop.shared).toBeUndefined();
+    expect(eagerShop.modules[0].assets.js.async).toBeUndefined();
+    expect(eagerShop.modules[0].assets.js.sync).toEqual(['shop.sync.js']);
+
+    // 2. Explicit hasCompletion: false with fully resolved routes skips client completion even under matched-then-idle
+    const ssrOnlyInstance = createMockMFInstance();
+    const ssrStore = createDiscoveryStore({
+      isBrowser: false,
+      strategy: 'matched-then-idle',
+      getInstance: () => ssrOnlyInstance as any,
+      resolver: {
+        default: async () => ({
+          hasCompletion: false,
+          routes: [
+            {
+              route: 'shop/*',
+              moduleName: 'shop',
+              expose: './App',
+              versionOrUrl: 'https://cdn.example.com/shop/remoteEntry.js',
+              discoverChildren: false,
+            },
+            {
+              route: 'orders/*',
+              moduleName: 'orders',
+              expose: './App',
+              versionOrUrl: 'https://cdn.example.com/orders/remoteEntry.js',
+              discoverChildren: false,
+            },
+          ],
+        }),
+      },
+    });
+    await ssrStore.discover({ pathname: '/shop' });
+    const ssrState = ssrStore.dehydrate()!;
+    expect(ssrState.contexts[0].hasCompletion).toBe(false);
+    expect(ssrState.contexts[0].routes).toHaveLength(2);
+    expect((ssrState.contexts[0].routes[1] as RemoteRoute).moduleName).toBe(
+      'orders',
+    );
+
+    const browserIdleSpy = rs.fn(() => 1);
+    const browserLoadSpy = rs.fn(async () => ({ routes: [] }));
+    const browserStore = createDiscoveryStore({
+      isBrowser: true,
+      strategy: 'matched-then-idle',
+      scheduleIdle: browserIdleSpy,
+      getInstance: () => createMockMFInstance() as any,
+      resolver: {
+        default: browserLoadSpy,
+        loadCompletion: browserLoadSpy,
+      },
+    });
+    browserStore.hydrate(ssrState);
+    expect(browserIdleSpy).not.toHaveBeenCalled();
+    expect(browserLoadSpy).not.toHaveBeenCalled();
+  });
 });
