@@ -4,12 +4,12 @@ Modern.js 通过 `@modern-js/tsconfig` 提供共享的 TypeScript 预设。一�
 
 ## 预设
 
-| 预设                         | 用途                                                                                                                                                                                                                                 |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `@modern-js/tsconfig/base`   | 主配置。`module: ESNext`、`moduleResolution: bundler`、`jsx: react-jsx`、`target: ES2022`、`strict`。供编辑器、Rspack 别名解析与类型检查使用。                                                                                       |
-| `@modern-js/tsconfig/server` | 参考预设，内容是四个服务端产物覆盖项：`module: NodeNext`、`moduleResolution: NodeNext`、`noEmit: false`、`declaration: false`。供支持 `extends` 数组的工具（tsc >= 5.0）使用；推荐的 `tsconfig.server.json` 直接写入同样的四个字段。 |
-| `@modern-js/tsconfig/legacy` | 旧版 `base`（`module: commonjs`、`moduleResolution: node`、`target: ES2015`）。仅用于回退；这些选项在 TypeScript 6 中已被标记为废弃。                                                                                                |
-| `@modern-js/tsconfig/react`  | `base` 的别名，已废弃，请直接使用 `base`。                                                                                                                                                                                           |
+| 预设                         | 用途                                                                                                                                                                                                                                                                        |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@modern-js/tsconfig/base`   | 主配置。`module: ESNext`、`moduleResolution: bundler`、`jsx: react-jsx`、`target: ES2022`、`strict`。供编辑器、Rspack 别名解析与类型检查使用。                                                                                                                              |
+| `@modern-js/tsconfig/server` | 参考预设，内容是四个服务端产物覆盖项：`module: NodeNext`、`moduleResolution: NodeNext`、`noEmit: false`、`declaration: false`。供支持 `extends` 数组的工具（tsc >= 5.0）使用；推荐的 `tsconfig.server.json` 直接写入同样的四个字段。                                        |
+| `@modern-js/tsconfig/legacy` | 与 Modern.js 3.13 及更早版本的 `base` 相同（`module: commonjs`、`moduleResolution: node`、`target: ES2015`）。升级后出现新的类型错误时改用它，见[升级后出现新的类型错误](#升级后出现新的类型错误)。TypeScript 6 需要配合 `ignoreDeprecations: "6.0"`，TypeScript 7 不支持。 |
+| `@modern-js/tsconfig/react`  | `base` 的别名，已废弃，请直接使用 `base`。                                                                                                                                                                                                                                  |
 
 ## 两份文件的布局
 
@@ -60,9 +60,43 @@ Modern.js 通过 `@modern-js/tsconfig` 提供共享的 TypeScript 预设。一�
 
 框架按「`server.tsconfigPath` → `tsconfig.server.json` → `tsconfig.json`」的顺序解析服务端配置。按约定使用 `tsconfig.server.json` 时，启动会打印一行日志说明实际使用的文件。回退到 `tsconfig.json` 时，产物照样跟随 `package.json#type`（CommonJS 项目仍是 `require`），不会打印提示；只有它的 `module` 是 ES Module 取值、而项目又不是 `type: module` 时，服务端代码改用 `module: CommonJS` 编译，与旧版 base 预设一致。`type: module` 项目不会被改写。完整规则见 [server.tsconfigPath](/configure/app/server/tsconfig-path)。
 
+## 升级后出现新的类型错误
+
+Modern.js 3.14 起，`@modern-js/tsconfig/base` 从 `module: commonjs` + `moduleResolution: node` 改为 `module: ESNext` + `moduleResolution: bundler`。`tsconfig.json` 继承 `base`、自己没有写这两个字段的项目，升级后可能出现下面这些新的类型错误。`modern build` 默认会做类型检查，这些错误会让构建失败。
+
+| 错误码         | 报错信息                                                                                                                                   | 原因                                                                                             |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| TS7016         | `Could not find a declaration file for module '<包名>'`                                                                                    | 依赖包 `package.json` 的 `exports` 没有声明类型文件。`bundler` 按 `exports` 解析导入，找不到类型 |
+| TS2307         | `Cannot find module '<包名>/<内部路径>' or its corresponding type declarations`                                                            | 导入了依赖包 `exports` 之外的内部路径，例如 `@reduxjs/toolkit/dist/index`                        |
+| TS1202、TS1203 | `Import assignment cannot be used when targeting ECMAScript modules`、`Export assignment cannot be used when targeting ECMAScript modules` | 使用了 `import x = require()` 或 `export =`，`module: ESNext` 不支持这两种写法                   |
+
+### 修复方法
+
+把 `tsconfig.json` 的 `extends` 改为 `@modern-js/tsconfig/legacy`，其他字段保持不变。`legacy` 与 Modern.js 3.13 及更早版本的 `base` 完全相同，改完后类型检查结果与升级前一致。
+
+```json title="tsconfig.json"
+{
+  "extends": "@modern-js/tsconfig/legacy"
+}
+```
+
+改完后执行 `npx tsc --noEmit -p tsconfig.json`，确认上表中的报错消失，再执行 `modern build` 确认构建成功。
+
+`legacy` 使用 `moduleResolution: node`，它和 TypeScript 版本的关系如下：
+
+- TypeScript 5：正常使用。
+- TypeScript 6：报 TS5107（选项已废弃）。在 `compilerOptions` 中加 `"ignoreDeprecations": "6.0"` 后可以继续使用。
+- TypeScript 7：报 TS5108（选项已移除），无法使用 `legacy`。
+
+项目要升级到 TypeScript 7 时，把 `extends` 改回 `@modern-js/tsconfig/base`，再逐个修复上表中的报错：
+
+- TS7016：在 `compilerOptions.paths` 中把包名映射到它的 `.d.ts` 文件，例如 `"<包名>": ["./node_modules/<包名>/dist/index.d.ts"]`，或者在项目的 `.d.ts` 文件中写 `declare module '<包名>';`。
+- TS2307：改为从依赖包 `exports` 中声明的入口导入，例如把 `@reduxjs/toolkit/dist/index` 改为 `@reduxjs/toolkit`。
+- TS1202、TS1203：把 `import x = require('<模块>')` 改为 `import x from '<模块>'`，把 `export =` 改为 `export default`。
+
 ## 迁移存量项目
 
-旧版创建模板会在 `tsconfig.json` 中写入 `"baseUrl": "./"`。TypeScript 6 对 `baseUrl` 报 TS5101（已废弃），TypeScript 7 报 TS5102（已移除）。只升级 Modern.js、TypeScript 仍是 5.x 时不受影响；框架的构建也会继续识别 `baseUrl`。
+旧版创建模板会在 `tsconfig.json` 中写入 `"baseUrl": "./"`。TypeScript 6 对 `baseUrl` 报 TS5101（已废弃），TypeScript 7 报 TS5102（已移除）。只升级 Modern.js、TypeScript 仍是 5.x 时，`baseUrl` 不会报错，框架的构建也会继续识别 `baseUrl`。
 
 升级依赖不会改动项目文件。需要迁移时，执行 Skill `modernjs-migrate-tsconfig`：
 
