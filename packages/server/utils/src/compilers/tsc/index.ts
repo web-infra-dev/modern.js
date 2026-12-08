@@ -13,6 +13,7 @@ import {
   rewriteSpecifiersWithShifts,
 } from '../swc/specifiers';
 import {
+  findProjectTypeScript,
   reportTypeCheck,
   runTypeCheck,
   validateCompilerOverrides,
@@ -77,7 +78,8 @@ async function emitTypeScript(
     appDirectory,
     tsconfigPath,
     sourceDirs,
-    distDir: outDir,
+    distDir,
+    outDir,
     programFiles,
     compilerOverrides,
     declaration: Boolean(
@@ -181,11 +183,55 @@ export const compileByTsc: CompileFunc = async (...args) => {
   }
 };
 
-export async function stageTypeScript(
+function packageTargetUsesDist(
+  value: unknown,
+  appDirectory: string,
+  distDir: string,
+): boolean {
+  if (typeof value === 'string') {
+    if (!value.startsWith('./')) {
+      return false;
+    }
+    const target = path.resolve(appDirectory, value);
+    const relative = path.relative(distDir, target);
+    const wildcard = target.indexOf('*');
+    return (
+      (relative !== '..' &&
+        !relative.startsWith(`..${path.sep}`) &&
+        !path.isAbsolute(relative)) ||
+      (wildcard !== -1 && distDir.startsWith(target.slice(0, wildcard)))
+    );
+  }
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    Object.values(value).some(target =>
+      packageTargetUsesDist(target, appDirectory, distDir),
+    )
+  );
+}
+
+/** @internal Emit to a temporary directory for publication after bundling. */
+export async function stageServerTypeScript(
   appDirectory: string,
   options: CompileOptions,
-  startedAt: number,
 ) {
+  const startedAt = Date.now();
+  if (!findProjectTypeScript(appDirectory, options.tsconfigPath)) {
+    return;
+  }
+  const manifestPath = path.join(appDirectory, 'package.json');
+  const manifest = await fs.readJSON(manifestPath);
+  // TypeScript uses outDir to map these package targets back to source files.
+  if (
+    packageTargetUsesDist(
+      [manifest.imports, manifest.exports],
+      appDirectory,
+      options.distDir,
+    )
+  ) {
+    return;
+  }
   const parent = path.dirname(options.distDir);
   await fs.ensureDir(parent);
   // A sibling directory keeps relative source map paths the same.
@@ -231,12 +277,7 @@ export async function stageTypeScript(
           roots.size !== programFiles.length ||
           !programFiles.every(file => roots.has(file)) ||
           !(await inputsUnchanged(
-            [
-              path.join(appDirectory, 'package.json'),
-              ...tsconfigs,
-              ...programFiles,
-              ...check.inputs,
-            ],
+            [manifestPath, ...tsconfigs, ...programFiles, ...check.inputs],
             startedAt,
           ))
         ) {

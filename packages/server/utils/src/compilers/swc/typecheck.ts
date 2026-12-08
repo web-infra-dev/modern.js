@@ -219,6 +219,7 @@ export interface TypeCheckOptions {
   tsconfigPath: string;
   sourceDirs: string[];
   distDir: string;
+  outDir?: string;
   /** The files the compile emits; tsc follows their imports itself. */
   programFiles: string[];
   compilerOverrides?: CompilerOverrides;
@@ -246,6 +247,7 @@ export const writeTypeCheckConfig = (
     appDirectory,
     tsconfigPath,
     distDir,
+    outDir = distDir,
     programFiles,
     compilerOverrides,
     declaration,
@@ -253,6 +255,11 @@ export const writeTypeCheckConfig = (
     jsx,
   } = options;
   const { files: configFiles } = readTsConfigWithExtends(tsconfigPath);
+  // Preserve tsc's implicit exclusion of dist when emitting to a temporary directory.
+  const exclude =
+    outDir !== distDir && !findNearest(configFiles, 'exclude')
+      ? [toPosix(distDir), toPosix(outDir)]
+      : undefined;
 
   const include: string[] = [];
   const nearestInclude = findNearest(configFiles, 'include');
@@ -295,16 +302,15 @@ export const writeTypeCheckConfig = (
       noEmit: !emit && !declaration,
       emitDeclarationOnly: !emit && declaration,
       declaration,
-      ...(emit || declaration
-        ? { rootDir: appDirectory, outDir: distDir }
-        : {}),
-      ...(declaration ? { declarationDir: distDir } : {}),
+      ...(emit || declaration ? { rootDir: appDirectory, outDir } : {}),
+      ...(declaration ? { declarationDir: outDir } : {}),
       ...(jsx ? { jsx } : {}),
       incremental: false,
       composite: false,
     },
     include,
     files,
+    ...(exclude ? { exclude } : {}),
     ...(references.length ? { references } : {}),
   };
 

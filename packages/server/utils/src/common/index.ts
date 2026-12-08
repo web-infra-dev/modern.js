@@ -58,21 +58,18 @@ const validateAbsolutePaths = (
   );
 };
 
-const validateCompilePaths = (compileOptions: CompileOptions) => {
+export const compile: CompileFunc = async (
+  appDirectory,
+  modernConfig,
+  compileOptions,
+) => {
   const { sourceDirs, distDir } = compileOptions;
   validateAbsolutePaths(
     sourceDirs,
     dir => `source dir ${dir} is not an absolute path.`,
   );
   validateAbsolutePath(distDir, `dist dir ${distDir} is not an absolute path.`);
-};
 
-export const compile: CompileFunc = async (
-  appDirectory,
-  modernConfig,
-  compileOptions,
-) => {
-  validateCompilePaths(compileOptions);
   // The project's tsc compiles the server code; swc only stands in, without
   // a type check, when the project has no typescript installed.
   const { findProjectTypeScript } = await import('../compilers/swc/typecheck');
@@ -83,19 +80,4 @@ export const compile: CompileFunc = async (
     const { compileBySwc } = await import('../compilers/swc');
     await compileBySwc(appDirectory, modernConfig, compileOptions);
   }
-};
-
-/** @internal Start TypeScript emit and let the caller publish its output later. */
-export const prepareServerTypeScript = async (
-  appDirectory: string,
-  compileOptions: CompileOptions,
-) => {
-  const startedAt = Date.now();
-  validateCompilePaths(compileOptions);
-  const { findProjectTypeScript } = await import('../compilers/swc/typecheck');
-  if (!findProjectTypeScript(appDirectory, compileOptions.tsconfigPath)) {
-    return;
-  }
-  const { stageTypeScript } = await import('../compilers/tsc');
-  return stageTypeScript(appDirectory, compileOptions, startedAt);
 };
