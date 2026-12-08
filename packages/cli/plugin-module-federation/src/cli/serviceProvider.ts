@@ -21,11 +21,8 @@ export function configureServiceProvider(
       throw Error('Service provider requires the Module Federation manifest.');
     return;
   }
-  const manifest = (
-    typeof config.manifest === 'object' ? config.manifest : {}
-  ) as moduleFederationPlugin.PluginManifestOptions & {
-    collectBridgeMetadata?: boolean;
-  };
+  const manifest: moduleFederationPlugin.PluginManifestOptions =
+    typeof config.manifest === 'object' ? config.manifest : {};
   const additionalData = manifest.additionalData;
   config.manifest = {
     ...manifest,
@@ -61,5 +58,5 @@ export function configureServiceProvider(
       );
       return (await additionalData?.({ ...args, stats })) || stats;
     },
-  } as moduleFederationPlugin.PluginManifestOptions;
+  };
 }

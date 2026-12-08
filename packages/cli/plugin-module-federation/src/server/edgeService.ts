@@ -339,7 +339,7 @@ export function createStaticBridgeServiceProvider(
       const handler = createBridgeServiceHandler({
         buildVersion,
         cache: edgeCache,
-        ...(options.cors !== undefined ? ({ cors: options.cors } as any) : {}),
+        cors: options.cors,
         authorize: options.authorize,
         onError: options.onError || console.error,
         async render(info) {

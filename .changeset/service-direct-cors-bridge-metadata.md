@@ -1,5 +1,6 @@
 ---
 '@modern-js/plugin-module-federation': minor
+'@modern-js/runtime': patch
 ---
 
 feat(mf): deduplicate Node/Edge Service runtime logic, enable `manifest.collectBridgeMetadata` by default for producers, and support opt-in pure-CSR `direct` mode with `serviceProvider.cors`

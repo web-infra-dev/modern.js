@@ -265,7 +265,7 @@ export function createBridgeServiceMiddleware(
   const handler = createBridgeServiceHandler({
     ...producer,
     cache: options.cache,
-    ...(options.cors !== undefined ? ({ cors: options.cors } as any) : {}),
+    cors: options.cors,
     authorize: options.authorize,
     onError: options.onError || console.error,
   });
