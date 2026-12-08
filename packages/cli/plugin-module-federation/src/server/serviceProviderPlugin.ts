@@ -14,6 +14,7 @@ interface Options {
   manifestFileName: string;
   basePaths: string[];
   cache?: BridgeServiceCacheOptions;
+  cors?: boolean | string | string[];
 }
 
 /** Only serializable deployment policy enters generated server bootstrap code. */
@@ -87,6 +88,7 @@ export default (options: Options): ServerPlugin => ({
                   ownerId: (api.getServerContext() as any).ssrUpdateOwnerId,
                   manifest: { url: manifestUrl, data: manifest },
                   cache: options.cache,
+                  cors: options.cors,
                 }),
               );
           }
@@ -117,7 +119,11 @@ export default (options: Options): ServerPlugin => ({
         prepare,
       });
       const handler: MiddlewareHandler = async (context, next) => {
-        if (context.req.raw.method !== 'POST') return next();
+        if (
+          context.req.raw.method !== 'POST' &&
+          !(options.cors && context.req.raw.method === 'OPTIONS')
+        )
+          return next();
         // The server is already listening and dev compilation has completed.
         // No startup-time fetch to the producer's own public origin is needed.
         if (!managed() || modified === undefined) await prepare();

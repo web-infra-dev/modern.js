@@ -791,4 +791,140 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
       }
     }
   });
+
+  it('handles Edge Service CORS preflight, allowlist POST, and authorize 401 CORS headers end-to-end', async () => {
+    const manifest: any = {
+      id: 'edge_cors_remote',
+      name: 'edge_cors_remote',
+      metaData: {
+        name: 'edge_cors_remote',
+        type: 'app',
+        buildInfo: {
+          buildVersion: 'cors-build-1',
+          buildName: 'edge_cors_remote',
+        },
+        remoteEntry: {
+          name: 'remoteEntry.js',
+          path: '',
+          type: 'global',
+        },
+        publicPath: 'https://cors.edge.example/',
+        serviceBaseUrl: 'https://cors.edge.example/_modern/mf/service/',
+        ssrRemoteEntry: {
+          name: 'remoteEntry.js',
+          path: 'bundles',
+          type: 'commonjs-module',
+        },
+        types: { path: '', name: '', zip: '', api: '' },
+        globalName: 'edge_cors_remote',
+        pluginVersion: '2.9.5',
+      },
+      shared: [],
+      remotes: [],
+      exposes: [
+        {
+          id: 'edge_cors_remote:App',
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: 'App',
+          assets: {
+            js: { sync: [], async: [] },
+            css: { sync: [], async: [] },
+          },
+        },
+      ],
+    };
+
+    const provider = createStaticBridgeServiceProvider({
+      manifest,
+      cors: ['https://static-csr.example'],
+      authorize(request) {
+        if (request.headers.get('authorization') !== 'Bearer valid') {
+          return new Response('Unauthorized', { status: 401 });
+        }
+      },
+      providers: {
+        './App': () => ({
+          render: () => {},
+          destroy: () => {},
+          renderStream: async () => ({
+            stream: new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('<p>CORS OK</p>'));
+                controller.close();
+              },
+            }),
+            snapshot: Promise.resolve({ ok: true }),
+            abort() {},
+          }),
+        }),
+      },
+    });
+
+    const preflight = await provider.handle(
+      new Request('https://cors.edge.example/_modern/mf/service/App', {
+        method: 'OPTIONS',
+        headers: { origin: 'https://static-csr.example' },
+      }),
+    );
+    expect(preflight?.status).toBe(204);
+    expect(preflight?.headers.get('access-control-allow-origin')).toBe(
+      'https://static-csr.example',
+    );
+    expect(preflight?.headers.get('vary')).toBe('Origin');
+
+    const deniedOrigin = await provider.handle(
+      new Request('https://cors.edge.example/_modern/mf/service/App', {
+        method: 'OPTIONS',
+        headers: { origin: 'https://evil.example' },
+      }),
+    );
+    expect(deniedOrigin?.status).toBe(403);
+
+    const postBody = JSON.stringify({
+      protocol,
+      buildVersion: 'cors-build-1',
+      request: {
+        instanceId: 'cors-inst',
+        identifierPrefix: 'cors-p-',
+        moduleName: 'edge_cors_remote/App',
+        url: 'https://static-csr.example/',
+        props: {},
+      },
+    });
+
+    const unauth = await provider.handle(
+      new Request('https://cors.edge.example/_modern/mf/service/App', {
+        method: 'POST',
+        headers: {
+          origin: 'https://static-csr.example',
+          'content-type': 'application/json',
+        },
+        body: postBody,
+      }),
+    );
+    expect(unauth?.status).toBe(401);
+    expect(unauth?.headers.get('access-control-allow-origin')).toBe(
+      'https://static-csr.example',
+    );
+    expect(unauth?.headers.get('vary')).toBe('Origin');
+
+    const allowed = await provider.handle(
+      new Request('https://cors.edge.example/_modern/mf/service/App', {
+        method: 'POST',
+        headers: {
+          origin: 'https://static-csr.example',
+          authorization: 'Bearer valid',
+          'content-type': 'application/json',
+        },
+        body: postBody,
+      }),
+    );
+    expect(allowed?.status).toBe(200);
+    expect(allowed?.headers.get('access-control-allow-origin')).toBe(
+      'https://static-csr.example',
+    );
+    expect(await allowed!.text()).toContain('CORS OK');
+  });
 });

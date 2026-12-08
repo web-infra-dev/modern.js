@@ -75,6 +75,7 @@ export function writeEdgeServiceProviderEntry(options: {
   basePaths: string[];
   manifestFileName?: string;
   cache?: BridgeServiceCacheOptions;
+  cors?: boolean | string | string[];
 }): string | undefined {
   const exposeEntries = normalizeExposesEntries(options.exposes);
   if (!exposeEntries.length) return undefined;
@@ -113,6 +114,7 @@ ${providerLines.join('\n')}
 };
 const basePaths = ${JSON.stringify(options.basePaths)};
 const cache = ${options.cache ? JSON.stringify(options.cache) : 'undefined'};
+const cors = ${options.cors !== undefined ? JSON.stringify(options.cors) : 'undefined'};
 
 export const serviceProvider = createStaticBridgeServiceProvider({
   manifest,
@@ -120,6 +122,7 @@ export const serviceProvider = createStaticBridgeServiceProvider({
   providers,
   basePaths,
   cache,
+  cors,
 });
 
 export const handleServiceRequest = serviceProvider.handle;

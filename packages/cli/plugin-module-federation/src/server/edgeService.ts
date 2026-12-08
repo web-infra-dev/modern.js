@@ -14,6 +14,7 @@ import {
   createBridgeServiceHandler,
   fetchBridgeService,
   type BridgeServiceCacheOptions,
+  type BridgeServiceClient,
   type BridgeServicePolicy,
   type BridgeServiceRequestContext,
   type BridgeServices,
@@ -64,16 +65,70 @@ export interface StaticBridgeServiceProviderOptions {
   basePaths?: string[];
   /** Completed-render transcript cache (Edge defaults: 4 MiB / 64 entries / 512 KiB). */
   cache?: BridgeServiceCacheOptions;
+  /** Optional CORS policy (`true`, single origin, or origin allowlist) for pure static CSR hosts using `direct: true`. */
+  cors?: boolean | string | string[];
   /** Optional MF runtime instance (or getter) for collecting nested downstream dependency snapshots. */
   runtime?: ModuleFederation | (() => ModuleFederation | undefined);
   onError?: (error: Error) => void;
   authorize?: (request: Request) => void | Response | Promise<void | Response>;
 }
 
-function resolveServiceAssetPrefix(prefix: string, origin: string): string {
+export function resolveServiceAssetPrefix(
+  prefix: string,
+  origin: string,
+): string {
   // Keep explicit deployment URLs unchanged, including CDN and signed URLs.
   if (/^[a-z][a-z\d+.-]*:/i.test(prefix)) return prefix;
   return new URL(prefix, origin).href;
+}
+
+export function attachProducerRscAssetPrefix<T extends object>(
+  info: T,
+  snapshot: ModuleInfo | undefined,
+): T {
+  return snapshot &&
+    'publicPath' in snapshot &&
+    typeof snapshot.publicPath === 'string'
+    ? Object.assign(
+        { ...info },
+        {
+          [Symbol.for('modern-js.mf.rsc.asset-prefix')]: snapshot.publicPath,
+        },
+      )
+    : info;
+}
+
+export async function composeProducerServiceRenderResult(options: {
+  result: Awaited<
+    ReturnType<NonNullable<BridgeProviderInstance['renderStream']>>
+  >;
+  info: Parameters<NonNullable<BridgeProviderInstance['renderStream']>>[0];
+  client: () => BridgeServiceClient;
+  stylesheets: string[];
+  normalize: typeof normalizeBridgeSSR;
+}) {
+  const { result, info, client, stylesheets, normalize } = options;
+  const initialClient = client();
+  let previous = JSON.stringify(initialClient);
+  const normalized = await normalize(result, info);
+  return {
+    ...normalized,
+    client: initialClient,
+    messages: normalized.messages.pipeThrough(
+      new TransformStream({
+        transform(message, controller) {
+          const current = client();
+          const serialized = JSON.stringify(current);
+          if (serialized !== previous) {
+            previous = serialized;
+            controller.enqueue({ type: 'client', client: current });
+          }
+          controller.enqueue(message);
+        },
+      }),
+    ),
+    stylesheets: [...new Set([...(result.stylesheets || []), ...stylesheets])],
+  };
 }
 
 function resolveProviderLoader(
@@ -284,6 +339,7 @@ export function createStaticBridgeServiceProvider(
       const handler = createBridgeServiceHandler({
         buildVersion,
         cache: edgeCache,
+        cors: options.cors,
         authorize: options.authorize,
         onError: options.onError || console.error,
         async render(info) {
@@ -296,46 +352,20 @@ export function createStaticBridgeServiceProvider(
               `Service expose '${route.expose}' has no server renderStream provider.`,
             );
           }
-          const renderInfo =
-            'publicPath' in snapshot && typeof snapshot.publicPath === 'string'
-              ? Object.assign(
-                  { ...info },
-                  {
-                    [Symbol.for('modern-js.mf.rsc.asset-prefix')]:
-                      snapshot.publicPath,
-                  },
-                )
-              : info;
+          const renderInfo = attachProducerRscAssetPrefix(info, snapshot);
           const result = await provider.renderStream(renderInfo);
-          const client = () => ({
-            name: manifest.name,
-            expose: route.expose === '.' ? './' : route.expose,
-            snapshot: structuredClone(snapshot),
-            dependencies: collectDependencies(),
+          return composeProducerServiceRenderResult({
+            result,
+            info,
+            client: () => ({
+              name: manifest.name,
+              expose: route.expose === '.' ? './' : route.expose,
+              snapshot: structuredClone(snapshot),
+              dependencies: collectDependencies(),
+            }),
+            stylesheets,
+            normalize: normalizeBridgeSSR,
           });
-          const initialClient = client();
-          let previous = JSON.stringify(initialClient);
-          const normalized = await normalizeBridgeSSR(result, info);
-          return {
-            ...normalized,
-            client: initialClient,
-            messages: normalized.messages.pipeThrough(
-              new TransformStream({
-                transform(message, controller) {
-                  const current = client();
-                  const serialized = JSON.stringify(current);
-                  if (serialized !== previous) {
-                    previous = serialized;
-                    controller.enqueue({ type: 'client', client: current });
-                  }
-                  controller.enqueue(message);
-                },
-              }),
-            ),
-            stylesheets: [
-              ...new Set([...(result.stylesheets || []), ...stylesheets]),
-            ],
-          };
         },
       });
       handlers.set(route.path, handler);
@@ -346,7 +376,11 @@ export function createStaticBridgeServiceProvider(
     request: Request,
     context?: BridgeServiceRequestContext,
   ): Promise<Response | undefined> => {
-    if (request.method !== 'POST') return undefined;
+    if (
+      request.method !== 'POST' &&
+      !(options.cors && request.method === 'OPTIONS')
+    )
+      return undefined;
     const pathname = new URL(request.url).pathname;
     const handler = handlers.get(pathname);
     if (!handler) return undefined;
@@ -414,6 +448,169 @@ function getDynamicServiceRemotes(): ServiceRemote[] {
   return result;
 }
 
+export function mergeEffectiveServiceRemotes(
+  staticRemotes: ServiceRemote[] | undefined,
+  allowDynamicRemotes?: boolean,
+): ServiceRemote[] {
+  const base = staticRemotes || [];
+  if (!allowDynamicRemotes) return base;
+  const dynamicRemotes = getDynamicServiceRemotes();
+  if (!dynamicRemotes.length) return base;
+  const merged = new Map<string, ServiceRemote>();
+  for (const remote of base) merged.set(remote.name, remote);
+  for (const remote of dynamicRemotes) {
+    if (!merged.has(remote.name)) merged.set(remote.name, remote);
+  }
+  return [...merged.values()];
+}
+
+export function parseServiceIngressOrigin(origin?: string): URL | undefined {
+  if (!origin) return undefined;
+  const publicOrigin = new URL(origin);
+  if (
+    !['http:', 'https:'].includes(publicOrigin.protocol) ||
+    publicOrigin.origin !== origin
+  ) {
+    throw new Error('Service ingress origin must be an HTTP or HTTPS origin.');
+  }
+  return publicOrigin;
+}
+
+export interface ResolvedServiceDeployment {
+  url: string;
+  buildVersion: string;
+  expose: string;
+}
+
+export function extractResolvedServiceDeployment(
+  id: string,
+  match: { expose: string; remoteSnapshot?: ModuleInfo },
+): ResolvedServiceDeployment {
+  const snapshot = match.remoteSnapshot;
+  if (!snapshot || !('modules' in snapshot)) {
+    throw new Error(`Service '${id}' has no module Snapshot.`);
+  }
+  const metadata = snapshot.modules.find(
+    item =>
+      item.modulePath === match.expose ||
+      item.moduleName === match.expose.replace(/^\.\//, ''),
+  );
+  if (
+    !metadata ||
+    !('servicePath' in metadata) ||
+    metadata.render !== 'bridge'
+  ) {
+    throw new Error(`Module '${id}' is not a Service Bridge application.`);
+  }
+  if (!snapshot.buildVersion) {
+    throw new Error(`Service '${id}' has no build identity.`);
+  }
+  return {
+    url: getServiceUrl(snapshot.serviceBaseUrl, metadata.servicePath!),
+    buildVersion: snapshot.buildVersion,
+    expose: match.expose,
+  };
+}
+
+export async function dispatchBridgeServiceIngressRequest(options: {
+  request: Request;
+  work?: BridgeServiceRequestContext['work'];
+  next: () => Promise<void>;
+  publicOrigin?: URL;
+  effectiveRemotes: () => ServiceRemote[];
+  servicesOrGetter: BridgeServices | (() => BridgeServices);
+  resolveDeployment: (id: string) => Promise<ResolvedServiceDeployment>;
+  createHandler: typeof createBridgeServiceHandler;
+  fetchService: typeof fetchBridgeService;
+}): Promise<Response | undefined> {
+  const {
+    request,
+    work,
+    next,
+    publicOrigin,
+    effectiveRemotes,
+    servicesOrGetter,
+    resolveDeployment,
+    createHandler,
+    fetchService,
+  } = options;
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith(SERVICE_INGRESS_PREFIX)) {
+    await next();
+    return undefined;
+  }
+  let id: string;
+  try {
+    id = decodeURIComponent(url.pathname.slice(SERVICE_INGRESS_PREFIX.length));
+    if (serviceIngressPath(id) !== url.pathname) {
+      throw new Error('Invalid module encoding');
+    }
+  } catch {
+    return new Response('Invalid Service module', { status: 400 });
+  }
+  const expectedOrigin = publicOrigin?.origin || url.origin;
+  if (
+    request.headers.get('origin') !== expectedOrigin ||
+    request.headers.get('sec-fetch-site') === 'cross-site'
+  ) {
+    return new Response('Invalid Service request origin', { status: 403 });
+  }
+  const remote = effectiveRemotes().find(
+    item =>
+      id === item.name ||
+      id.startsWith(`${item.name}/`) ||
+      (item.alias && (id === item.alias || id.startsWith(`${item.alias}/`))),
+  );
+  if (!remote) {
+    return new Response('Unconfigured Service remote', { status: 400 });
+  }
+  const services =
+    typeof servicesOrGetter === 'function'
+      ? servicesOrGetter()
+      : servicesOrGetter;
+  const policy = resolveBridgeServicePolicy(services, id, remote);
+  let deployment: ResolvedServiceDeployment;
+  const proxy = createHandler({
+    forwardHttpErrors: true,
+    async buildVersion() {
+      deployment = await resolveDeployment(id);
+      return deployment.buildVersion;
+    },
+    validate(info) {
+      if (
+        info.moduleName !== id ||
+        new URL(info.url).origin !== expectedOrigin
+      ) {
+        return new Response('Invalid Service module or page URL', {
+          status: 400,
+        });
+      }
+    },
+    async render(info) {
+      const headers: Record<string, string> = {};
+      for (const name of policy.forwardHeaders || []) {
+        const value = request.headers.get(name);
+        if (value !== null) headers[name.toLowerCase()] = value;
+      }
+      const requestInfo = { ...info, headers };
+      const customFetch =
+        (await policy.resolveFetch?.({
+          id,
+          remoteName: remote.name,
+          expose: deployment.expose,
+          url: deployment.url,
+          request: requestInfo,
+        })) ?? policy.fetch;
+      return fetchService(requestInfo, {
+        ...policy,
+        ...deployment,
+        ...(customFetch ? { fetch: customFetch } : {}),
+      });
+    },
+  });
+  return proxy(request, { work });
+}
+
 export interface EdgeBridgeServiceIngressOptions {
   origin?: string;
   name?: string;
@@ -434,28 +631,10 @@ export function createEdgeBridgeServiceIngressMiddleware(
   servicesOrGetter: BridgeServices | (() => BridgeServices),
   options: EdgeBridgeServiceIngressOptions = {},
 ) {
-  const publicOrigin = options.origin ? new URL(options.origin) : undefined;
+  const publicOrigin = parseServiceIngressOrigin(options.origin);
   const consumerId = `edge-service:${createId()}`;
-  if (
-    publicOrigin &&
-    (!['http:', 'https:'].includes(publicOrigin.protocol) ||
-      publicOrigin.origin !== options.origin)
-  ) {
-    throw new Error('Service ingress origin must be an HTTP or HTTPS origin.');
-  }
-
-  const effectiveRemotes = (): ServiceRemote[] => {
-    const staticRemotes = options.remotes || [];
-    if (!options.allowDynamicRemotes) return staticRemotes;
-    const dynamicRemotes = getDynamicServiceRemotes();
-    if (!dynamicRemotes.length) return staticRemotes;
-    const merged = new Map<string, ServiceRemote>();
-    for (const remote of staticRemotes) merged.set(remote.name, remote);
-    for (const remote of dynamicRemotes) {
-      if (!merged.has(remote.name)) merged.set(remote.name, remote);
-    }
-    return [...merged.values()];
-  };
+  const effectiveRemotes = () =>
+    mergeEffectiveServiceRemotes(options.remotes, options.allowDynamicRemotes);
 
   let runtime: ModuleFederation | undefined;
   const getRuntime = async () => {
@@ -490,30 +669,7 @@ export function createEdgeBridgeServiceIngressMiddleware(
     const instance = await getRuntime();
     const { remoteMatchInfo: match } =
       await instance.remoteHandler.getRemoteModuleAndOptions({ id });
-    const snapshot = match.remoteSnapshot;
-    if (!snapshot || !('modules' in snapshot)) {
-      throw new Error(`Service '${id}' has no module Snapshot.`);
-    }
-    const metadata = snapshot.modules.find(
-      item =>
-        item.modulePath === match.expose ||
-        item.moduleName === match.expose.replace(/^\.\//, ''),
-    );
-    if (
-      !metadata ||
-      !('servicePath' in metadata) ||
-      metadata.render !== 'bridge'
-    ) {
-      throw new Error(`Module '${id}' is not a Service Bridge application.`);
-    }
-    if (!snapshot.buildVersion) {
-      throw new Error(`Service '${id}' has no build identity.`);
-    }
-    return {
-      url: getServiceUrl(snapshot.serviceBaseUrl, metadata.servicePath!),
-      buildVersion: snapshot.buildVersion,
-      expose: match.expose,
-    };
+    return extractResolvedServiceDeployment(id, match);
   };
 
   const middleware = async (
@@ -522,86 +678,18 @@ export function createEdgeBridgeServiceIngressMiddleware(
       get(name: 'ssrWork'): BridgeServiceRequestContext['work'];
     },
     next: () => Promise<void>,
-  ) => {
-    const request = context.req.raw;
-    const url = new URL(request.url);
-    if (!url.pathname.startsWith(SERVICE_INGRESS_PREFIX)) {
-      await next();
-      return;
-    }
-    let id: string;
-    try {
-      id = decodeURIComponent(
-        url.pathname.slice(SERVICE_INGRESS_PREFIX.length),
-      );
-      if (serviceIngressPath(id) !== url.pathname) {
-        throw new Error('Invalid module encoding');
-      }
-    } catch {
-      return new Response('Invalid Service module', { status: 400 });
-    }
-    const expectedOrigin = publicOrigin?.origin || url.origin;
-    if (
-      request.headers.get('origin') !== expectedOrigin ||
-      request.headers.get('sec-fetch-site') === 'cross-site'
-    ) {
-      return new Response('Invalid Service request origin', { status: 403 });
-    }
-    const remote = effectiveRemotes().find(
-      item =>
-        id === item.name ||
-        id.startsWith(`${item.name}/`) ||
-        (item.alias && (id === item.alias || id.startsWith(`${item.alias}/`))),
-    );
-    if (!remote) {
-      return new Response('Unconfigured Service remote', { status: 400 });
-    }
-    const services =
-      typeof servicesOrGetter === 'function'
-        ? servicesOrGetter()
-        : servicesOrGetter;
-    const policy = resolveBridgeServicePolicy(services, id, remote);
-    let deployment: Awaited<ReturnType<typeof resolveDeployment>>;
-    const proxy = createBridgeServiceHandler({
-      forwardHttpErrors: true,
-      async buildVersion() {
-        deployment = await resolveDeployment(id);
-        return deployment.buildVersion;
-      },
-      validate(info) {
-        if (
-          info.moduleName !== id ||
-          new URL(info.url).origin !== expectedOrigin
-        ) {
-          return new Response('Invalid Service module or page URL', {
-            status: 400,
-          });
-        }
-      },
-      async render(info) {
-        const headers: Record<string, string> = {};
-        for (const name of policy.forwardHeaders || []) {
-          const value = request.headers.get(name);
-          if (value !== null) headers[name.toLowerCase()] = value;
-        }
-        const requestInfo = { ...info, headers };
-        const customFetch =
-          (await policy.resolveFetch?.({
-            id,
-            remoteName: remote.name,
-            expose: deployment.expose,
-            url: deployment.url,
-            request: requestInfo,
-          })) ?? policy.fetch;
-        return fetchBridgeService(requestInfo, {
-          ...policy,
-          ...deployment,
-          ...(customFetch ? { fetch: customFetch } : {}),
-        });
-      },
+  ) =>
+    dispatchBridgeServiceIngressRequest({
+      request: context.req.raw,
+      work: context.get('ssrWork'),
+      next,
+      publicOrigin,
+      effectiveRemotes,
+      servicesOrGetter,
+      resolveDeployment,
+      createHandler: createBridgeServiceHandler,
+      fetchService: fetchBridgeService,
     });
-    return proxy(request, { work: context.get('ssrWork') });
-  };
 
   return Object.assign(middleware, {
     async dispose() {

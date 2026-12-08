@@ -56,6 +56,8 @@ export default defineConfig({
       cache: {
         maxAgeMs: 60_000,
       },
+      // Optional: enable CORS only when pure static serverless CSR hosts opt into `direct: true` (origin allowlist recommended)
+      // cors: ['https://static-csr-host.example.com'],
     },
   },
   plugins: [appTools()],
@@ -63,6 +65,7 @@ export default defineConfig({
 ```
 
 - **Default endpoint URL**: `origin` + `server.baseUrl` + `_modern/mf/service/<expose>` (for example `https://weather.example.com/weather/_modern/mf/service/App`), independent of a CDN `output.assetPrefix`.
+- **Bridge metadata analysis switch (`manifest.collectBridgeMetadata`)**: Disabled by default (`false`) in Module Federation Core, and **enabled by default (`true`)** in Modern.js producers (`exposes`) so `createBridgeComponent` / `isService: true` exports are annotated automatically. Very large projects exposing only plain utilities can opt out via `manifest: { collectBridgeMetadata: false }`; standalone Rspack/Webpack producers outside Modern.js should set `manifest: { collectBridgeMetadata: true }` when publishing Bridge or Service Apps.
 - **Authentication**: `serviceProvider` is static configuration and does not accept function closures. Run authentication in `server/modern.server.ts` with `order: 'pre'` middleware or an upstream gateway so auth executes before the Service handler and cache lookup (cache hits bypass page loaders).
 - **Independent releases & asset retention**: Set a unique `MF_BUILD_VERSION` (such as commit SHA) when building dual outputs and deploy the manifest, client assets, Node bundle, and server together. Service responses stream matching client descriptors so updating a stable endpoint **does not require rebuilding or notifying hosts**; retain previously hashed client chunks on CDN during rollouts for already-served HTML.
 
@@ -97,7 +100,8 @@ export default defineConfig({
 });
 ```
 
-- **Zero-boilerplate CSR Host**: Setting `server.ssr: false` automatically exposes a same-origin ingress at `/_modern/mf/service/<encodedModuleId>`, validating origin and proxying upstream requests server-side without exposing `serviceHeaders` to the browser. Static-hosted frontends can mount the exported `createBridgeServiceIngressMiddleware` on their same-origin gateway.
+- **Zero-boilerplate CSR Host (same-origin server ingress recommended by default)**: Setting `server.ssr: false` while running the Modern.js web server or an Edge gateway automatically exposes a same-origin ingress at `/_modern/mf/service/<encodedModuleId>`, validating origin and proxying upstream requests server-side without CORS preflights or exposing `serviceHeaders` and private upstream URLs to browsers.
+- **Pure static serverless CSR Host (opt-in `direct: true` mode)**: When a CSR host is deployed to pure static storage (CDN / OSS / S3 with no backend server, BFF, or Worker) and the producer endpoint is publicly reachable, users can opt into direct browser requests by configuring `cors: ['https://csr-host.example.com']` (or `cors: true`) on the producer's `serviceProvider` and setting `services: { '*': { direct: true } }` (or per module ID) on the consumer. Browsers then POST directly to the producer URL from the resolved Snapshot (without sending host cookies; server-only `serviceHeaders` are not available in direct mode). Whenever a host server or gateway exists, prefer the default same-origin forwarding mode.
 - **Custom host `runtimePlugins`**: Host runtime plugins participate automatically in snapshot resolution at the same-origin ingress without enabling page SSR.
 - **Share strategy requirement**: Service Apps require `shareStrategy: 'loaded-first'` (Modern.js default). Configuring `'version-first'` fails loudly at startup.
 
@@ -137,7 +141,8 @@ export default function Page() {
 ## Caching & Boundaries
 
 - **Serializable props**: Business props crossing HTTP must be JSON-serializable — no callbacks, closures, or DOM references.
-- **Response caching (off by default)**: Enable `serviceProvider.cache` with `maxAgeMs` (Node defaults: 128 entries, 32 MiB total, `min(1 MiB, maxBytes)` per entry; Edge isolate defaults: 64 entries, 4 MiB total, `min(512 KiB, maxBytes)` per entry; tunable via `maxEntries`, `maxBytes`, `maxEntryBytes`). Caches are per endpoint and store only successful renders; cache keys include module, URL, `basename`, `memoryRoute`, props, forwarded headers, and nonce. HTTP responses always send `Cache-Control: no-store`.
+- **Response caching (off by default & why)**: Enable `serviceProvider.cache` explicitly with `maxAgeMs` (Node defaults: 128 entries, 32 MiB total, `min(1 MiB, maxBytes)` per entry; Edge isolate defaults: 64 entries, 4 MiB total, `min(512 KiB, maxBytes)` per entry; tunable via `maxEntries`, `maxBytes`, `maxEntryBytes`). Caches are per endpoint and store only successful renders; cache keys include the exact serialized request (module, URL, `basename`, `memoryRoute`, props, forwarded headers, and CSP `nonce`). HTTP responses always send `Cache-Control: no-store`.
+  - **Why it is not enabled by default**: (1) real-time inventory/pricing or personalized state not captured in request inputs would serve stale snapshots during `maxAgeMs`; (2) per-request random CSP `nonce` values make every cache key unique (0% hit rate) while occupying LRU memory; (3) cache hits skip `render` and loaders completely (authentication must run in pre-middleware or `authorize`). Enable it selectively for read-heavy public views that tolerate short-lived eventual consistency.
 - **Timeouts & size limits**: Default HTTP timeout is 30s (covering the entire stream); failed requests never auto-retry and never silently fall back to local host Node execution. Defaults: 3 MiB request/message body, 2 MiB HTML frame, 4 MiB queued frames.
 - **Response isolation & fallback**: Nested Service redirects, status codes, and headers do not replace the host response. Explicit `csr=1` recovery and `noSSR: true` bypass Service requests and render directly in the browser. React version boundaries follow [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic#boundaries).
 
