@@ -5,7 +5,7 @@ import {
   logger,
   readTsConfigWithExtends,
 } from '@modern-js/utils';
-import type { CompileFunc, CompileOptions, IConfig } from '../../common';
+import type { CompileFunc } from '../../common';
 import { copyFiles } from '../swc';
 import { listRootFiles } from '../swc/files';
 import {
@@ -13,7 +13,6 @@ import {
   rewriteSpecifiersWithShifts,
 } from '../swc/specifiers';
 import {
-  findProjectTypeScript,
   reportTypeCheck,
   runTypeCheck,
   validateCompilerOverrides,
@@ -22,19 +21,6 @@ import { shiftInlineSourceMap, shiftSourceMapFile } from './sourcemap';
 
 const JS_OUTPUT = /\.[cm]?js$/;
 const DECLARATION_OUTPUT = /\.d\.[cm]?ts$/;
-
-const inputsUnchanged = async (files: string[], since: number) =>
-  (
-    await Promise.all(
-      [...new Set(files)].map(async file => {
-        try {
-          return (await fs.stat(file)).ctimeMs < since;
-        } catch {
-          return false;
-        }
-      }),
-    )
-  ).every(Boolean);
 
 /**
  * Compile `api/`, `server/` and `shared/` with the project's own `tsc`
@@ -46,40 +32,32 @@ const inputsUnchanged = async (files: string[], since: number) =>
  * them rewritten to relative specifiers afterwards, together with the `.js`
  * extensions native ESM output needs.
  */
-async function emitTypeScript(
-  appDirectory: string,
-  compileOptions: CompileOptions,
-  outDir = compileOptions.distDir,
-) {
+export const compileByTsc: CompileFunc = async (
+  appDirectory,
+  config,
+  compileOptions,
+) => {
   const { sourceDirs, distDir, tsconfigPath, compilerOverrides } =
     compileOptions;
   if (!tsconfigPath) {
     return;
   }
-  const { compilerOptions, files: tsconfigs } =
-    readTsConfigWithExtends(tsconfigPath);
-  const staged = outDir !== distDir;
-  // These options can write outside tsc's outDir.
-  if (staged && (compilerOptions.outFile || compilerOptions.tsBuildInfoFile)) {
-    return;
-  }
   validateCompilerOverrides(compilerOverrides);
   logger.info('Compiling server code...');
 
-  const rootOptions = {
+  const { compilerOptions } = readTsConfigWithExtends(tsconfigPath);
+  const programFiles = await listRootFiles({
     tsconfigPath,
     sourceDirs,
     distDir,
     allowJs: Boolean(compilerOptions.allowJs),
-  };
-  const programFiles = await listRootFiles(rootOptions);
+  });
   const jsx = String(compilerOptions.jsx ?? '').toLowerCase();
   const check = await runTypeCheck({
     appDirectory,
     tsconfigPath,
     sourceDirs,
     distDir,
-    outDir,
     programFiles,
     compilerOverrides,
     declaration: Boolean(
@@ -88,33 +66,11 @@ async function emitTypeScript(
     emit: true,
     // JSX has to become calls Node can run.
     jsx: !jsx || jsx === 'preserve' ? 'react-jsx' : undefined,
-    listFiles: staged,
   });
-  if (check) {
-    return {
-      check,
-      compilerOptions,
-      outDir,
-      programFiles,
-      rootOptions,
-      tsconfigs,
-    };
+  if (!check) {
+    return;
   }
-}
 
-async function publishTypeScript(
-  appDirectory: string,
-  config: IConfig,
-  options: CompileOptions,
-  emitted: NonNullable<Awaited<ReturnType<typeof emitTypeScript>>>,
-) {
-  const {
-    check,
-    compilerOptions,
-    outDir,
-    rootOptions: { tsconfigPath },
-  } = emitted;
-  const { distDir } = options;
   const { paths = {}, absoluteBaseUrl = './' } = getAliasConfig(config.alias, {
     appDirectory,
     tsconfigPath,
@@ -122,7 +78,7 @@ async function publishTypeScript(
   const rewrite = createSpecifierRewriter(
     absoluteBaseUrl,
     paths,
-    options.moduleType,
+    compileOptions.moduleType,
   );
   if (rewrite) {
     await Promise.all(
@@ -131,7 +87,10 @@ async function publishTypeScript(
         .map(async file => {
           // The output mirrors the source tree, so specifiers are resolved
           // from where the source file lives.
-          const importer = path.join(appDirectory, path.relative(outDir, file));
+          const importer = path.join(
+            appDirectory,
+            path.relative(distDir, file),
+          );
           const source = await fs.readFile(file, 'utf8');
           const { code, shifts } = rewriteSpecifiersWithShifts(
             source,
@@ -158,11 +117,7 @@ async function publishTypeScript(
     );
   }
 
-  if (outDir !== distDir) {
-    await fs.ensureDir(distDir);
-    await fs.copy(outDir, distDir);
-  }
-  for (const source of options.sourceDirs) {
+  for (const source of sourceDirs) {
     await copyFiles(source, distDir, appDirectory);
   }
 
@@ -170,127 +125,8 @@ async function publishTypeScript(
     appDirectory,
     tsconfigPath,
     compilerOptions,
-    throwErrorInsteadOfExit: options.throwErrorInsteadOfExit,
+    throwErrorInsteadOfExit: compileOptions.throwErrorInsteadOfExit,
   });
 
   logger.info('Server code compiled');
-}
-
-export const compileByTsc: CompileFunc = async (...args) => {
-  const emitted = await emitTypeScript(args[0], args[2]);
-  if (emitted) {
-    await publishTypeScript(...args, emitted);
-  }
 };
-
-function packageTargetUsesDist(
-  value: unknown,
-  appDirectory: string,
-  distDir: string,
-): boolean {
-  if (typeof value === 'string') {
-    if (!value.startsWith('./')) {
-      return false;
-    }
-    const target = path.resolve(appDirectory, value);
-    const relative = path.relative(distDir, target);
-    const wildcard = target.indexOf('*');
-    return (
-      (relative !== '..' &&
-        !relative.startsWith(`..${path.sep}`) &&
-        !path.isAbsolute(relative)) ||
-      (wildcard !== -1 && distDir.startsWith(target.slice(0, wildcard)))
-    );
-  }
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    Object.values(value).some(target =>
-      packageTargetUsesDist(target, appDirectory, distDir),
-    )
-  );
-}
-
-/** @internal Emit to a temporary directory for publication after bundling. */
-export async function stageServerTypeScript(
-  appDirectory: string,
-  options: CompileOptions,
-) {
-  const startedAt = Date.now();
-  if (!findProjectTypeScript(appDirectory, options.tsconfigPath)) {
-    return;
-  }
-  const manifestPath = path.join(appDirectory, 'package.json');
-  const manifest = await fs.readJSON(manifestPath);
-  // TypeScript uses outDir to map these package targets back to source files.
-  if (
-    packageTargetUsesDist(
-      [manifest.imports, manifest.exports],
-      appDirectory,
-      options.distDir,
-    )
-  ) {
-    return;
-  }
-  const parent = path.dirname(options.distDir);
-  await fs.ensureDir(parent);
-  // A sibling directory keeps relative source map paths the same.
-  const stagingDirectory = await fs.mkdtemp(
-    path.join(parent, '.modern-server-build-'),
-  );
-  const cleanup = async () => {
-    await fs.remove(stagingDirectory).catch(error => {
-      logger.warn('Failed to remove staged server files:', error);
-    });
-  };
-
-  let ready = false;
-  try {
-    const emitted = await emitTypeScript(
-      appDirectory,
-      options,
-      stagingDirectory,
-    );
-    // The bundler can generate inputs that were missing during the initial check.
-    if (!emitted?.check.ok) {
-      return;
-    }
-    ready = true;
-    const { check, rootOptions, programFiles, tsconfigs } = emitted;
-    return {
-      async publish(config: IConfig, current: CompileOptions) {
-        if (
-          current.tsconfigPath !== options.tsconfigPath ||
-          current.distDir !== options.distDir ||
-          current.moduleType !== options.moduleType ||
-          !(await fs.pathExists(stagingDirectory))
-        ) {
-          return false;
-        }
-        const roots = new Set(
-          await listRootFiles({
-            ...rootOptions,
-            sourceDirs: current.sourceDirs,
-          }),
-        );
-        if (
-          roots.size !== programFiles.length ||
-          !programFiles.every(file => roots.has(file)) ||
-          !(await inputsUnchanged(
-            [manifestPath, ...tsconfigs, ...programFiles, ...check.inputs],
-            startedAt,
-          ))
-        ) {
-          return false;
-        }
-        await publishTypeScript(appDirectory, config, current, emitted);
-        return true;
-      },
-      cleanup,
-    };
-  } finally {
-    if (!ready) {
-      await cleanup();
-    }
-  }
-}

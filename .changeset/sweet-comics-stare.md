@@ -1,8 +1,7 @@
 ---
-'@modern-js/app-tools': patch
 '@modern-js/server-utils': patch
 ---
 
-perf: compile custom server TypeScript alongside production bundling by default
+perf(server-utils): run the project TypeScript compiler asynchronously
 
-perf: 生产打包时默认并行编译自定义服务端 TypeScript 代码
+perf(server-utils): 异步运行项目的 TypeScript 编译器

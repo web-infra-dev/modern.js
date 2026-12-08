@@ -1,10 +1,7 @@
-import {
-  type ExecFileException,
-  type ExecFileOptions,
-  execFile,
-} from 'node:child_process';
+import { type ExecFileException, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import path from 'node:path';
+import path from 'path';
+import { promisify } from 'node:util';
 import {
   fs,
   logger,
@@ -125,32 +122,18 @@ export const findProjectTypeScript = (
     : undefined;
 };
 
-const runTsc = (
-  args: string[],
-  options?: Pick<ExecFileOptions, 'cwd' | 'maxBuffer'>,
-) =>
-  new Promise<{
-    error: ExecFileException | null;
-    stdout: string;
-    stderr: string;
-  }>(resolve => {
-    execFile(
-      process.execPath,
-      args,
-      { ...options, encoding: 'utf8' },
-      (error, stdout, stderr) => {
-        resolve({ error, stdout, stderr });
-      },
-    );
-  });
+const execFileAsync = promisify(execFile);
 
 /**
  * The TypeScript version the command runs. A fork's package version is its
  * own (ttypescript 1.x runs the installed TypeScript), so ask the command.
  */
 const compilerVersion = async ({ tsc, version }: TypeScriptPackage) => {
-  const { stdout } = await runTsc([tsc, '--version']);
-  return /Version (\d+\.\S+)/.exec(stdout)?.[1] ?? version ?? '';
+  const { stdout } = await execFileAsync(process.execPath, [
+    tsc,
+    '--version',
+  ]).catch(({ stdout }: { stdout?: string }) => ({ stdout }));
+  return /Version (\d+\.\S+)/.exec(stdout ?? '')?.[1] ?? version ?? '';
 };
 
 // `include` / `files` are inherited from the nearest config that declares
@@ -219,7 +202,6 @@ export interface TypeCheckOptions {
   tsconfigPath: string;
   sourceDirs: string[];
   distDir: string;
-  outDir?: string;
   /** The files the compile emits; tsc follows their imports itself. */
   programFiles: string[];
   compilerOverrides?: CompilerOverrides;
@@ -227,8 +209,6 @@ export interface TypeCheckOptions {
   declaration: boolean;
   /** Emit the JavaScript too, so tsc compiles the server code itself. */
   emit?: boolean;
-  /** Include the resolved input files when the result will be reused later. */
-  listFiles?: boolean;
   /** `jsx` forced onto the program, as the in-process compile did. */
   jsx?: string;
 }
@@ -247,7 +227,6 @@ export const writeTypeCheckConfig = (
     appDirectory,
     tsconfigPath,
     distDir,
-    outDir = distDir,
     programFiles,
     compilerOverrides,
     declaration,
@@ -255,11 +234,6 @@ export const writeTypeCheckConfig = (
     jsx,
   } = options;
   const { files: configFiles } = readTsConfigWithExtends(tsconfigPath);
-  // Preserve tsc's implicit exclusion of dist when emitting to a temporary directory.
-  const exclude =
-    outDir !== distDir && !findNearest(configFiles, 'exclude')
-      ? [toPosix(distDir), toPosix(outDir)]
-      : undefined;
 
   const include: string[] = [];
   const nearestInclude = findNearest(configFiles, 'include');
@@ -302,15 +276,16 @@ export const writeTypeCheckConfig = (
       noEmit: !emit && !declaration,
       emitDeclarationOnly: !emit && declaration,
       declaration,
-      ...(emit || declaration ? { rootDir: appDirectory, outDir } : {}),
-      ...(declaration ? { declarationDir: outDir } : {}),
+      ...(emit || declaration
+        ? { rootDir: appDirectory, outDir: distDir }
+        : {}),
+      ...(declaration ? { declarationDir: distDir } : {}),
       ...(jsx ? { jsx } : {}),
       incremental: false,
       composite: false,
     },
     include,
     files,
-    ...(exclude ? { exclude } : {}),
     ...(references.length ? { references } : {}),
   };
 
@@ -327,7 +302,6 @@ export interface TypeCheckResult {
   output: string;
   /** Absolute paths of the files tsc wrote. */
   emitted: string[];
-  inputs: string[];
 }
 
 const EMITTED_PREFIX = 'TSFILE: ';
@@ -344,35 +318,38 @@ export const runTypeCheck = async (
     return undefined;
   }
   if (options.programFiles.length === 0) {
-    return { ok: true, output: '', emitted: [], inputs: [] };
+    return { ok: true, output: '', emitted: [] };
   }
   const configPath = writeTypeCheckConfig(
     options,
     await compilerVersion(typescript),
   );
-  const { error, stdout, stderr } = await runTsc(
-    [
-      typescript.tsc,
-      '-p',
-      configPath,
-      '--pretty',
-      '--listEmittedFiles',
-      ...(options.listFiles ? ['--listFiles'] : []),
-    ],
-    // tsc can print far more than execFile's 1 MB default on a large project.
-    { cwd: options.appDirectory, maxBuffer: 256 * 1024 * 1024 },
-  ).finally(() => fs.remove(configPath));
+  const { stdout, stderr, error } = await execFileAsync(
+    process.execPath,
+    [typescript.tsc, '-p', configPath, '--pretty', '--listEmittedFiles'],
+    // tsc can print far more than execFile's 1MB default on a large project;
+    // past the limit the child is killed and the diagnostics are lost.
+    {
+      cwd: options.appDirectory,
+      encoding: 'utf8',
+      maxBuffer: 256 * 1024 * 1024,
+    },
+  )
+    .then(
+      output => ({ ...output, error: undefined }),
+      (error: ExecFileException & { stdout?: string; stderr?: string }) => ({
+        stdout: error.stdout,
+        stderr: error.stderr,
+        error,
+      }),
+    )
+    .finally(() => fs.remove(configPath));
   const emitted: string[] = [];
-  const inputs: string[] = [];
-  const output = `${stdout}${stderr}`
+  const output = `${stdout ?? ''}${stderr ?? ''}`
     .split('\n')
     .filter(line => {
       if (line.startsWith(EMITTED_PREFIX)) {
         emitted.push(path.resolve(line.slice(EMITTED_PREFIX.length).trim()));
-        return false;
-      }
-      if (options.listFiles && path.isAbsolute(line.trimEnd())) {
-        inputs.push(line.trimEnd());
         return false;
       }
       return true;
@@ -395,7 +372,6 @@ export const runTypeCheck = async (
   return {
     ok: !error,
     emitted,
-    inputs,
     output,
   };
 };
