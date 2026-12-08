@@ -56,6 +56,8 @@ export default defineConfig({
       cache: {
         maxAgeMs: 60_000,
       },
+      // 可选：仅当允许无后端的纯静态 CSR 宿主通过 direct: true 跨域直连时开启（推荐使用 Origin 白名单数组）
+      // cors: ['https://static-csr-host.example.com'],
     },
   },
   plugins: [appTools()],
@@ -63,6 +65,7 @@ export default defineConfig({
 ```
 
 - **默认地址合成规则**：`origin` + `server.baseUrl` + `_modern/mf/service/<expose>`（上例中 `./App` 对应 `https://weather.example.com/weather/_modern/mf/service/App`），与指向 CDN 的 `output.assetPrefix` 相互独立。
+- **Bridge 元信息扫描开关（`manifest.collectBridgeMetadata`）**：Module Federation Core 默认关闭该 AST 分析（`false`），而 Modern.js 为包含 `exposes` 的生产者**默认开启（`true`）**以自动识别 `createBridgeComponent` / `isService: true` 并写入 Manifest。若超大型项目仅暴露普通工具模块、无需自动标记 Bridge/Service 协议，可在 MF 配置中显式设置 `manifest: { collectBridgeMetadata: false }` 关闭；非 Modern.js 原生 Rspack/Webpack 生产者若需使用 Service App 则需显式设为 `true`。
 - **鉴权方式**：`serviceProvider` 为静态配置，不接收函数闭包。如需业务鉴权，请在 `server/modern.server.ts` 中添加 `order: 'pre'` 中间件或在前置网关中校验，确保鉴权先于内置 Service 端点与缓存查找执行（缓存命中时会跳过页面 Loader）。
 - **独立发布与版本留存**：构建双端产物时通过环境变量 `MF_BUILD_VERSION` 指定唯一构建标识（如 Commit SHA），并将 Manifest、客户端资源、Node 产物与服务一起发布。Service 响应会随流携带本次渲染匹配的客户端描述，稳定端点切换部署后**无需通知宿主重建或同步发版**；请确保 CDN/静态服务在过渡期继续保留仍被旧 HTML 引用的带哈希客户端入口与 chunk。
 
@@ -97,7 +100,8 @@ export default defineConfig({
 });
 ```
 
-- **CSR Host 开箱即用**：只需将 `server.ssr` 改为 `false`，Modern.js 会自动提供同源入口 `/_modern/mf/service/<编码后的模块 ID>`，校验来源并由服务端代为请求上游 Service，浏览器不直连生产者也不接触 `serviceHeaders`。纯静态托管页面可在同源网关中使用导出的 `createBridgeServiceIngressMiddleware` 自行挂载。
+- **CSR Host 开箱即用（默认推荐走服务端同源转发）**：将 `server.ssr` 设为 `false` 并以 Modern.js Web 服务或边缘网关运行时，框架会自动提供同源入口 `/_modern/mf/service/<编码后的模块 ID>`，校验来源并由服务端代为请求上游 Service，浏览器不直连生产者、免跨域预检，且绝不暴露内网拓扑与 `serviceHeaders` 机密凭证。
+- **纯静态无后端 CSR Host（可选 `direct: true` 直连模式）**：若消费者是完全没有后端服务/BFF/Worker 的纯 CDN/OSS 静态托管页面，且生产者服务公网可达，用户可按需选择浏览器直连模式——在生产者 `serviceProvider` 中开启 `cors: ['https://csr-host.example.com']`（或 `cors: true` 处理 `OPTIONS` 预检），并在消费者 `moduleFederation.services` 中显式配置 `'*': { direct: true }`（或按模块名配置）。开启后浏览器将直接请求 Snapshot 中的生产者端点（不携带宿主域名 Cookie，也无法使用服务端私有的 `serviceHeaders`）；只要具备服务端或网关能力，仍优先推荐默认的同源转发模式。
 - **Host 自定义 `runtimePlugins`**：宿主配置的运行时插件也会自动参与同源入口的 Snapshot 选择，CSR Host 同样无需额外开启页面 SSR。
 - **共享策略要求**：Service App 要求使用 `shareStrategy: 'loaded-first'`（Modern.js 已默认启用）。显式配置 `version-first` 会在启动时明确报错。
 
@@ -137,7 +141,8 @@ export default function Page() {
 ## 缓存与使用边界
 
 - **Props 可序列化**：跨越 HTTP 的业务 Props 必须可 JSON 序列化，不能传递函数回调、闭包或 DOM 引用。
-- **结果缓存（默认关闭）**：开启 `serviceProvider.cache` 时需提供 `maxAgeMs`（Node 默认最多 128 条、总计 32 MiB、单条上限 `min(1 MiB, maxBytes)`；Edge Isolate 默认最多 64 条、总计 4 MiB、单条上限 `min(512 KiB, maxBytes)`，可通过 `maxEntries`、`maxBytes`、`maxEntryBytes` 调整）。每个 Service 端点独立缓存，仅缓存成功完成的渲染；缓存键包含模块、URL、`basename`、`memoryRoute`、Props、转发请求头与 nonce，HTTP 响应始终返回 `Cache-Control: no-store`。
+- **结果缓存（默认关闭及原因）**：开启 `serviceProvider.cache` 时需显式提供 `maxAgeMs`（Node 默认最多 128 条、总计 32 MiB、单条上限 `min(1 MiB, maxBytes)`；Edge Isolate 默认最多 64 条、总计 4 MiB、单条上限 `min(512 KiB, maxBytes)`，可通过 `maxEntries`、`maxBytes`、`maxEntryBytes` 调整）。每个 Service 端点独立缓存，仅缓存成功完成的渲染；缓存键包含完整请求原文（模块、URL、`basename`、`memoryRoute`、Props、转发请求头与 CSP `nonce`），HTTP 响应始终返回 `Cache-Control: no-store`。
+  - **为什么不默认开启**：① 实时库存/价格或未纳入请求键的个性化数据在 `maxAgeMs` 窗口内会返回旧快照；② 若宿主每次请求生成随机 CSP `nonce`，缓存键每次均不同（命中率 0%）反而白占 LRU 内存；③ 缓存命中会直接跳过 `render` 与业务 Loader（鉴权必须放在前置中间件或 `authorize` 中）。建议仅在读多写少、可容忍短时最终一致的公共视图组件上显式开启。
 - **超时与体积限制**：默认 HTTP 超时 30 秒（覆盖至完整流读取结束），请求失败不会自动重放，也不会静默回退到宿主本地 Node 渲染；单条请求体/消息默认上限 3 MiB、单帧 HTML 2 MiB、待消费队列 4 MiB。
 - **响应隔离与降级**：嵌入式 Service 应用的状态码、重定向和响应头不会自动接管宿主响应；显式 `csr=1` 恢复或 `noSSR: true` 会绕过 Service 请求，直接在浏览器渲染。React 版本基线同 [服务端渲染](/guides/advanced-features/module-federation/ssr/basic#使用边界)。
 

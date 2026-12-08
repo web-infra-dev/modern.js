@@ -254,7 +254,7 @@
     "@modern-js/runtime-utils": "workspace:*",
     "@modern-js/types": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@7f19a86",
+    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@bb1dcbe",
     "@swc/core": "1.16.22",
     "@swc/helpers": "^0.5.17",
     "@swc/plugin-loadable-components": "^12.0.0",
@@ -276,7 +276,7 @@
   "devDependencies": {
     "@modern-js/app-tools": "workspace:*",
     "@modern-js/rslib": "workspace:*",
-    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@7f19a86",
+    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@bb1dcbe",
     "@remix-run/web-fetch": "^4.1.3",
     "@rsbuild/core": "2.3.4",
     "@scripts/rstest-config": "workspace:*",

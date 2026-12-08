@@ -977,4 +977,134 @@ describe('Edge / webworker Service mode configuration', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('enables manifest.collectBridgeMetadata by default for Modern producers, honors explicit false, and forwards pure-CSR direct & CORS options', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-direct-cors-'));
+    try {
+      const producerState: any = {
+        originPluginOptions: {
+          config: {
+            name: 'cors_producer',
+            exposes: { './App': './src/ServiceApp.tsx' },
+          },
+          serviceProvider: {
+            origin: 'https://producer.example.com',
+            cors: ['https://static-csr.example.com'],
+          },
+        },
+        userConfig: { ssr: true },
+      };
+      const serverPlugins: Array<(input: { plugins: unknown[] }) => any> = [];
+      const chainCallbacks: Array<(chain: any) => void> = [];
+      await moduleFederationConfigPlugin(producerState).setup!({
+        getConfig: () => ({ server: { ssr: { mode: 'stream' } } }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, '.modern-js'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: (cb: (chain: any) => void) =>
+          chainCallbacks.push(cb),
+        _internalServerPlugins: (cb: any) => serverPlugins.push(cb),
+      } as any);
+
+      expect(producerState.csrConfig.manifest.collectBridgeMetadata).toBe(true);
+      expect(producerState.ssrConfig.manifest.collectBridgeMetadata).toBe(true);
+      const installedProviderPlugin = serverPlugins[0]({ plugins: [] })
+        .plugins[0];
+      expect(installedProviderPlugin.options.cors).toEqual([
+        'https://static-csr.example.com',
+      ]);
+
+      // Verify Edge Worker entry also receives cors policy
+      const outputValues = new Map<string, unknown>();
+      chainCallbacks[0]({
+        get: (key: string) => (key === 'target' ? 'web-worker' : undefined),
+        target: rs.fn(),
+        externals: rs.fn(),
+        watchOptions: rs.fn(),
+        ignoreWarnings: rs.fn(),
+        optimization: {
+          delete: rs.fn(),
+          splitChunks: { entries: () => undefined },
+          usedExports: rs.fn(),
+        },
+        output: {
+          get: (key: string) => outputValues.get(key),
+          set: (key: string, value: unknown) => outputValues.set(key, value),
+          chunkLoadingGlobal: rs.fn(),
+          uniqueName: rs.fn(),
+        },
+      });
+      expect(
+        fs.readFileSync(producerState.edgeServiceEntryPath, 'utf8'),
+      ).toContain('const cors = ["https://static-csr.example.com"];');
+
+      // Explicit `collectBridgeMetadata: false` must be respected for large non-Bridge projects
+      const disabledMetaState: any = {
+        originPluginOptions: {
+          config: {
+            name: 'large_non_bridge_producer',
+            exposes: { './Util': './src/util.ts' },
+            manifest: { collectBridgeMetadata: false },
+          },
+        },
+        userConfig: {},
+      };
+      await moduleFederationConfigPlugin(disabledMetaState).setup!({
+        getConfig: () => ({}),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+      expect(disabledMetaState.csrConfig.manifest.collectBridgeMetadata).toBe(
+        false,
+      );
+
+      // Pure static CSR consumer forwards `direct: true` without leaking server credentials
+      const csrConsumerState: any = {
+        originPluginOptions: {
+          config: {
+            name: 'static_csr_host',
+            remotes: {
+              products:
+                'products@https://producer.example.com/mf-manifest.json',
+            },
+          },
+          services: {
+            '*': {
+              direct: true,
+              timeoutMs: 12000,
+              serviceHeaders: { authorization: 'never-in-browser' },
+            },
+          },
+        },
+        userConfig: {},
+      };
+      await moduleFederationConfigPlugin(csrConsumerState).setup!({
+        getConfig: () => ({ server: { ssr: false } }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+      const serializedBrowserPlugins = JSON.stringify(
+        csrConsumerState.csrConfig.runtimePlugins,
+      );
+      expect(serializedBrowserPlugins).toContain('"direct":true');
+      expect(serializedBrowserPlugins).toContain('"timeoutMs":12000');
+      expect(serializedBrowserPlugins).not.toContain('never-in-browser');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

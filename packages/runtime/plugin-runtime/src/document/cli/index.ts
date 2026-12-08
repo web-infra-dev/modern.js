@@ -83,6 +83,30 @@ type Compilation = Rspack.Compilation;
 const debug = createDebugger('document');
 
 const entryName2DocCode = new Map<string, string>();
+let tempEntrySequence = 0;
+
+export async function writeDocumentEntryAtomically(
+  filePath: string,
+  content: string,
+): Promise<void> {
+  await fs.ensureDir(path.dirname(filePath));
+  try {
+    const existing = await fs.readFile(filePath, 'utf-8');
+    if (existing === content) {
+      return;
+    }
+  } catch {
+    // Entry file does not exist yet; proceed with atomic write.
+  }
+  const tmpPath = `${filePath}.${process.pid}.${++tempEntrySequence}.tmp`;
+  try {
+    await fs.writeFile(tmpPath, content, 'utf-8');
+    await fs.rename(tmpPath, filePath);
+  } catch (error) {
+    await fs.remove(tmpPath).catch(() => {});
+    throw error;
+  }
+}
 
 const CONSTANTS = {
   GLOBAL_DOC_RENDERERS: '__MODERN_DOC_RENDERERS__',
@@ -406,7 +430,13 @@ const processChildCompilation = async (
                     : asset?.buffer?.().toString?.() || '';
 
               if (!code) {
-                const errorMsg = `Document child compiler produced empty output for entry "${entryName}". Please check your Document component for syntax errors.`;
+                const compilationErrors = (childCompilation.errors || [])
+                  .map(e => (e instanceof Error ? e.message : String(e)))
+                  .filter(Boolean);
+                const detail = compilationErrors.length
+                  ? ` Child compilation errors:\n${compilationErrors.join('\n')}`
+                  : '';
+                const errorMsg = `Document child compiler produced empty output for entry "${entryName}". Please check your Document component for syntax errors.${detail}`;
                 logger.error(errorMsg);
                 reject(new Error(errorMsg));
                 return;
@@ -437,11 +467,8 @@ const processChildCompilation = async (
     };
 
     try {
-      fs.ensureFile(tempEntry)
-        .then(() => {
-          const entryCode = generateEntryCode(docPath, entryName);
-          return fs.writeFile(tempEntry, entryCode);
-        })
+      const entryCode = generateEntryCode(docPath, entryName);
+      writeDocumentEntryAtomically(tempEntry, entryCode)
         .then(finalize)
         .catch((e: unknown) => {
           const err = e as Error;
@@ -520,7 +547,16 @@ export const documentPlugin = (): CliPlugin<AppTools> => ({
     api.config(() => {
       return {
         tools: {
-          bundlerChain: (chain: RspackChain) => {
+          bundlerChain: (
+            chain: RspackChain,
+            {
+              isServer,
+              isWebWorker,
+            }: { isServer?: boolean; isWebWorker?: boolean } = {},
+          ) => {
+            if (isServer || isWebWorker) {
+              return;
+            }
             chain
               .plugin('modernjs-document-child-compiler')
               .use(ModernJsDocumentChildCompilerPlugin, []);

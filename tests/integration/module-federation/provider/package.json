@@ -12,8 +12,8 @@
     "@modern-js/plugin-i18n": "workspace:*",
     "i18next": "25.10.10",
     "react-i18next": "15.7.4",
-    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@7f19a86",
-    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@7f19a86",
+    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@bb1dcbe",
+    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@bb1dcbe",
     "echarts": "6.0.0"
   },
   "devDependencies": {
