@@ -261,6 +261,84 @@ describe('MF applications discovery store', () => {
         .map(r => r.route)
         .sort(),
     ).toEqual(['offers/*', 'orders/*']);
+
+    // 3. In-flight Stage 2 completion started BEFORE `cache: 'reload'` (even without SID)
+    //    is aborted/fenced and cannot overwrite the reloaded skeleton when it resolves late.
+    const idle = createControllableIdle();
+    const staleCompletion = createDeferred<{ routes: DiscoveredRoute[] }>();
+    const freshCompletion = createDeferred<{ routes: DiscoveredRoute[] }>();
+    let completionCall = 0;
+    let reloaded = false;
+
+    const raceStore = createDiscoveryStore({
+      isBrowser: true,
+      strategy: 'matched-then-idle',
+      scheduleIdle: idle.scheduleIdle,
+      cancelIdle: idle.cancelIdle,
+      getInstance: () => createMockMFInstance() as any,
+      resolver: {
+        default: async ctx => {
+          if (ctx.phase === 'completion') {
+            completionCall += 1;
+            return completionCall === 1
+              ? staleCompletion.promise
+              : freshCompletion.promise;
+          }
+          return {
+            routes: [
+              makeRoute('shop/*', 'shop'),
+              {
+                route: 'offers/*',
+                title: reloaded ? 'updated-after-reload' : 'initial',
+              },
+            ],
+          };
+        },
+      },
+    });
+
+    await raceStore.discover({ pathname: '/shop/home' });
+    idle.flush(); // Completion #1 is now in-flight!
+    expect(completionCall).toBe(1);
+
+    reloaded = true;
+    await raceStore.discover({ pathname: '/shop/home', cache: 'reload' });
+
+    // Late resolution of pre-reload completion #1 (returning oldShop /v1.js without SID) MUST be ignored!
+    staleCompletion.resolve({
+      routes: [
+        makeRoute('shop/*', 'shop'),
+        makeRoute('offers/*', 'oldShop', {
+          versionOrUrl: 'https://cdn.example.com/oldShop/v1.js',
+        }),
+      ],
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    const afterStale = raceStore
+      .getRoutesForMount('root')
+      .find(r => r.route === 'offers/*');
+    expect(afterStale).toEqual({
+      route: 'offers/*',
+      title: 'updated-after-reload',
+    });
+    expect('moduleName' in (afterStale || {})).toBe(false);
+
+    // Post-reload idle completion #2 remains scheduled and upgrades to newShop /v2.js cleanly.
+    expect(idle.queued).toBeDefined();
+    idle.flush();
+    freshCompletion.resolve({
+      routes: [
+        makeRoute('shop/*', 'shop'),
+        makeRoute('offers/*', 'newShop', {
+          versionOrUrl: 'https://cdn.example.com/newShop/v2.js',
+        }),
+      ],
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(raceStore.getResolvedRouteSync('root', 'offers/*')?.moduleName).toBe(
+      'newShop',
+    );
   });
 
   it.each<{

@@ -407,6 +407,7 @@ export function createDiscoveryStore(
       invalidResultMessage,
     } = params;
 
+    const expectedGeneration = mount.generation;
     const ctx: DiscoveryContext = {
       consumer: mount.consumer,
       pathname,
@@ -422,7 +423,7 @@ export function createDiscoveryStore(
     };
 
     const rawResult = await Promise.resolve(fn(ctx));
-    if (disposed || signal.aborted) {
+    if (disposed || signal.aborted || mount.generation !== expectedGeneration) {
       throw (
         signal.reason ??
         new DiscoveryError(abortMessage, {
@@ -491,6 +492,7 @@ export function createDiscoveryStore(
     const startedAt = Date.now();
     const transactionId = `tx_${++txCounter}_${startedAt}`;
     const controller = new AbortController();
+    const expectedGeneration = mount.generation;
     mount.completionStatus = 'in-flight';
     mount.completionController = controller;
 
@@ -529,12 +531,21 @@ export function createDiscoveryStore(
         });
       } catch (error) {
         safeDiscard(transactionId, error);
-        mount.completionController = undefined;
-        mount.completionPromise = undefined;
-        if (mount.completionStatus === 'in-flight') {
-          mount.completionStatus = 'failed';
+        const isCurrent =
+          mount.completionController === controller &&
+          mount.generation === expectedGeneration;
+        if (isCurrent) {
+          mount.completionController = undefined;
+          mount.completionPromise = undefined;
+          if (mount.completionStatus === 'in-flight') {
+            mount.completionStatus = 'failed';
+          }
         }
-        if (isSnapshotExpiredError(error)) {
+        if (
+          isCurrent &&
+          !controller.signal.aborted &&
+          isSnapshotExpiredError(error)
+        ) {
           await handleSnapshotExpired(error, {
             pathname: lastTarget?.pathname ?? mount.basename,
             search: lastTarget?.search ?? '',
@@ -558,7 +569,8 @@ export function createDiscoveryStore(
           durationMs: Date.now() - startedAt,
           phase: 'completion',
           priority,
-          outcome: controller.signal.aborted ? 'aborted' : 'error',
+          outcome:
+            controller.signal.aborted || !isCurrent ? 'aborted' : 'error',
           reason: error instanceof Error ? error.message : String(error),
         });
         throw error;
@@ -931,6 +943,13 @@ export function createDiscoveryStore(
       // Commit staged layers atomically.
       const touchedMounts: string[] = [];
       for (const layer of stagedLayers) {
+        if (cacheMode === 'reload') {
+          for (const key of [...inFlightRouteResolutions.keys()]) {
+            if (key.startsWith(`${layer.mountId}::`)) {
+              inFlightRouteResolutions.delete(key);
+            }
+          }
+        }
         upsertMountLayer(mounts, layer, target.key, cacheMode);
         touchedMounts.push(layer.mountId);
         indexModuleInfo(layer.moduleInfo);

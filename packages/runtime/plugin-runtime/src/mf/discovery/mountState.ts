@@ -26,6 +26,8 @@ export interface MountState {
   basename: string;
   routesByPattern: Map<string, DiscoveredRoute>;
   targets: Map<string, TargetRecord>;
+  /** Monotonic generation incremented on explicit `cache: 'reload'` to fence stale in-flight phase writes. */
+  generation: number;
   sid?: string;
   /**
    * Tri-state completion hint:
@@ -116,6 +118,7 @@ export function createMountState(layer: StagedLayer): MountState {
     basename: layer.basename,
     routesByPattern: new Map(),
     targets: new Map(),
+    generation: 0,
     sid: layer.sid,
     hasCompletion: layer.hasCompletion,
     completionStatus: 'idle',
@@ -194,14 +197,19 @@ export function upsertMountLayer(
       rebuilt.set(pattern, route);
     }
     mount.routesByPattern = rebuilt;
-    if (
-      mount.completionStatus === 'completed' &&
-      (layer.hasCompletion === true ||
-        [...rebuilt.values()].some(r => !isResolvedRemoteRoute(r)))
-    ) {
-      mount.completionStatus = 'idle';
-      mount.completionPromise = undefined;
-    }
+    mount.generation += 1;
+    mount.cancelIdleHandle?.();
+    mount.cancelIdleHandle = undefined;
+    mount.completionController?.abort(
+      new Error('Background completion superseded by discovery reload.'),
+    );
+    mount.completionController = undefined;
+    mount.completionPromise = undefined;
+    mount.completionStatus =
+      layer.hasCompletion === false &&
+      [...rebuilt.values()].every(r => isResolvedRemoteRoute(r))
+        ? 'completed'
+        : 'idle';
   } else {
     mergeRoutesIntoMount(mount, layer.routes);
   }
