@@ -37,15 +37,33 @@ export const compileByTsc: CompileFunc = async (
   config,
   compileOptions,
 ) => {
-  const { sourceDirs, distDir, tsconfigPath, compilerOverrides } =
-    compileOptions;
+  const {
+    sourceDirs,
+    distDir,
+    tsconfigPath,
+    compilerOverrides,
+    parallelBuild,
+  } = compileOptions;
   if (!tsconfigPath) {
     return;
   }
   validateCompilerOverrides(compilerOverrides);
-  logger.info('Compiling server code...');
-
   const { compilerOptions } = readTsConfigWithExtends(tsconfigPath);
+  // These options can write outside tsc's outDir.
+  const stagingDirectory =
+    compilerOptions.outFile || compilerOptions.tsBuildInfoFile
+      ? undefined
+      : parallelBuild?.stagingDirectory;
+  if (
+    parallelBuild &&
+    !stagingDirectory &&
+    !(await parallelBuild.bundleSucceeded)
+  ) {
+    return;
+  }
+
+  logger.info('Compiling server code...');
+  const outDir = stagingDirectory ?? distDir;
   const programFiles = await listRootFiles({
     tsconfigPath,
     sourceDirs,
@@ -53,11 +71,11 @@ export const compileByTsc: CompileFunc = async (
     allowJs: Boolean(compilerOptions.allowJs),
   });
   const jsx = String(compilerOptions.jsx ?? '').toLowerCase();
-  const check = runTypeCheck({
+  const check = await runTypeCheck({
     appDirectory,
     tsconfigPath,
     sourceDirs,
-    distDir,
+    distDir: outDir,
     programFiles,
     compilerOverrides,
     declaration: Boolean(
@@ -67,7 +85,8 @@ export const compileByTsc: CompileFunc = async (
     // JSX has to become calls Node can run.
     jsx: !jsx || jsx === 'preserve' ? 'react-jsx' : undefined,
   });
-  if (!check) {
+  // Keep artifact rewriting and copying in the post-build phase.
+  if (!check || (parallelBuild && !(await parallelBuild.bundleSucceeded))) {
     return;
   }
 
@@ -87,10 +106,7 @@ export const compileByTsc: CompileFunc = async (
         .map(async file => {
           // The output mirrors the source tree, so specifiers are resolved
           // from where the source file lives.
-          const importer = path.join(
-            appDirectory,
-            path.relative(distDir, file),
-          );
+          const importer = path.join(appDirectory, path.relative(outDir, file));
           const source = await fs.readFile(file, 'utf8');
           const { code, shifts } = rewriteSpecifiersWithShifts(
             source,
@@ -118,7 +134,7 @@ export const compileByTsc: CompileFunc = async (
   }
 
   for (const source of sourceDirs) {
-    await copyFiles(source, distDir, appDirectory);
+    await copyFiles(source, outDir, appDirectory);
   }
 
   reportTypeCheck(check, {
@@ -126,7 +142,12 @@ export const compileByTsc: CompileFunc = async (
     tsconfigPath,
     compilerOptions,
     throwErrorInsteadOfExit: compileOptions.throwErrorInsteadOfExit,
+    throwOnBuildTypeError: Boolean(parallelBuild),
   });
 
+  if (stagingDirectory) {
+    await fs.ensureDir(distDir);
+    await fs.copy(stagingDirectory, distDir);
+  }
   logger.info('Server code compiled');
 };

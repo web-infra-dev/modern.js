@@ -1,5 +1,10 @@
-import { spawnSync } from 'child_process';
-import path from 'path';
+import {
+  type ExecFileException,
+  type ExecFileOptions,
+  execFile,
+} from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import {
   fs,
   logger,
@@ -120,15 +125,32 @@ export const findProjectTypeScript = (
     : undefined;
 };
 
+const runTsc = (
+  args: string[],
+  options?: Pick<ExecFileOptions, 'cwd' | 'maxBuffer'>,
+) =>
+  new Promise<{
+    error: ExecFileException | null;
+    stdout: string;
+    stderr: string;
+  }>(resolve => {
+    execFile(
+      process.execPath,
+      args,
+      { ...options, encoding: 'utf8' },
+      (error, stdout, stderr) => {
+        resolve({ error, stdout, stderr });
+      },
+    );
+  });
+
 /**
  * The TypeScript version the command runs. A fork's package version is its
  * own (ttypescript 1.x runs the installed TypeScript), so ask the command.
  */
-const compilerVersion = ({ tsc, version }: TypeScriptPackage) => {
-  const result = spawnSync(process.execPath, [tsc, '--version'], {
-    encoding: 'utf8',
-  });
-  return /Version (\d+\.\S+)/.exec(result.stdout ?? '')?.[1] ?? version ?? '';
+const compilerVersion = async ({ tsc, version }: TypeScriptPackage) => {
+  const { stdout } = await runTsc([tsc, '--version']);
+  return /Version (\d+\.\S+)/.exec(stdout)?.[1] ?? version ?? '';
 };
 
 // `include` / `files` are inherited from the nearest config that declares
@@ -286,7 +308,7 @@ export const writeTypeCheckConfig = (
 
   const configPath = path.join(
     appDirectory,
-    `node_modules/.cache/modern-js/tsconfig.server-${emit ? 'build' : 'check'}.json`,
+    `node_modules/.cache/modern-js/tsconfig.server-${randomUUID()}.json`,
   );
   fs.outputJSONSync(configPath, config, { spaces: 2 });
   return configPath;
@@ -302,9 +324,9 @@ export interface TypeCheckResult {
 const EMITTED_PREFIX = 'TSFILE: ';
 
 /** Run the project's tsc on the server code; undefined when not installed. */
-export const runTypeCheck = (
+export const runTypeCheck = async (
   options: TypeCheckOptions,
-): TypeCheckResult | undefined => {
+): Promise<TypeCheckResult | undefined> => {
   const typescript = findProjectTypeScript(
     options.appDirectory,
     options.tsconfigPath,
@@ -315,20 +337,17 @@ export const runTypeCheck = (
   if (options.programFiles.length === 0) {
     return { ok: true, output: '', emitted: [] };
   }
-  const configPath = writeTypeCheckConfig(options, compilerVersion(typescript));
-  const result = spawnSync(
-    process.execPath,
-    [typescript.tsc, '-p', configPath, '--pretty', '--listEmittedFiles'],
-    // tsc can print far more than spawnSync's 1MB default on a large project;
-    // past the limit the child is killed and the diagnostics are lost.
-    {
-      cwd: options.appDirectory,
-      encoding: 'utf8',
-      maxBuffer: 256 * 1024 * 1024,
-    },
+  const configPath = writeTypeCheckConfig(
+    options,
+    await compilerVersion(typescript),
   );
+  const { error, stdout, stderr } = await runTsc(
+    [typescript.tsc, '-p', configPath, '--pretty', '--listEmittedFiles'],
+    // tsc can print far more than execFile's 1 MB default on a large project.
+    { cwd: options.appDirectory, maxBuffer: 256 * 1024 * 1024 },
+  ).finally(() => fs.remove(configPath));
   const emitted: string[] = [];
-  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
+  const output = `${stdout}${stderr}`
     .split('\n')
     .filter(line => {
       if (line.startsWith(EMITTED_PREFIX)) {
@@ -342,19 +361,18 @@ export const runTypeCheck = (
   // A compiler that cannot run (incompatible fork, killed process) reports
   // no diagnostics; that is a broken toolchain, not type errors to report.
   if (
-    result.status !== 0 &&
+    error &&
     // `--pretty` colours the diagnostics.
     !/error TS\d+/.test(output.replace(/\x1b\[[0-9;]*m/g, ''))
   ) {
     throw new Error(
       `${typescript.tsc} failed without reporting type errors:\n${
-        [output, result.error?.message].filter(Boolean).join('\n') ||
-        `exited with ${result.signal ?? result.status}`
+        output || error.message
       }`,
     );
   }
   return {
-    ok: result.status === 0,
+    ok: !error,
     emitted,
     output,
   };
@@ -372,11 +390,13 @@ export const reportTypeCheck = (
     tsconfigPath,
     compilerOptions,
     throwErrorInsteadOfExit,
+    throwOnBuildTypeError,
   }: {
     appDirectory: string;
     tsconfigPath: string;
     compilerOptions: Record<string, any>;
     throwErrorInsteadOfExit?: boolean;
+    throwOnBuildTypeError?: boolean;
   },
 ) => {
   if (check.ok) {
@@ -396,9 +416,11 @@ export const reportTypeCheck = (
       `TypeScript compilation failed. Set "noEmitOnError": true in ${tsconfigFile} to fail the build on type errors.`,
     );
   } else if (noEmitOnError === undefined || noEmitOnError === true) {
-    logger.error(
-      `TypeScript compilation failed. To report type errors without failing the build, set "noEmitOnError": false in ${tsconfigFile}.`,
-    );
+    const message = `TypeScript compilation failed. To report type errors without failing the build, set "noEmitOnError": false in ${tsconfigFile}.`;
+    if (throwOnBuildTypeError) {
+      throw new Error(message);
+    }
+    logger.error(message);
     process.exit(1);
   }
 };

@@ -33,6 +33,11 @@ export interface CompileOptions {
    */
   compilerOverrides?: CompilerOverrides;
   throwErrorInsteadOfExit?: boolean;
+  /** @internal Stage TypeScript output until the bundler succeeds. */
+  parallelBuild?: {
+    stagingDirectory: string;
+    bundleSucceeded: Promise<boolean>;
+  };
 }
 
 export type CompileFunc = (
@@ -77,6 +82,10 @@ export const compile: CompileFunc = async (
     const { compileByTsc } = await import('../compilers/tsc');
     await compileByTsc(appDirectory, modernConfig, compileOptions);
   } else {
+    const { parallelBuild } = compileOptions;
+    if (parallelBuild && !(await parallelBuild.bundleSucceeded)) {
+      return;
+    }
     const { compileBySwc } = await import('../compilers/swc');
     await compileBySwc(appDirectory, modernConfig, compileOptions);
   }

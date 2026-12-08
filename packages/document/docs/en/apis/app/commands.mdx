@@ -80,6 +80,8 @@ Options:
   -w --watch            turn on watch mode, watch for changes and rebuild
 ```
 
+Set `MODERN_JS_PARALLEL_SERVER_BUILD=1` to run TypeScript compilation for custom server code alongside bundling in a production build. Use this option when the server TypeScript inputs are available before bundling starts. Modern.js rewrites and publishes the server output in the post-build phase. The option applies to single builds that include web entries.
+
 ## modern new
 
 The `modern new` command is used to enable features in an existing project.

@@ -260,7 +260,7 @@ export const compileBySwc: CompileFunc = async (
   );
 
   const declaration = Boolean(compilerOptions.declaration);
-  const check = runTypeCheck({
+  const check = await runTypeCheck({
     appDirectory,
     tsconfigPath,
     sourceDirs,
