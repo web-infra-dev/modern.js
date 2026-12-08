@@ -1,0 +1,14 @@
+```json title="tsconfig.server.json"
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noEmit": false,
+    "declaration": false
+  },
+  "include": ["api", "server", "shared"]
+}
+```
+
+The framework uses this file to compile `api/`, `server/` and `shared/` (with the project's own `tsc` command) and to run server source at dev time. The four `compilerOptions` override only their own keys; everything else, including `paths`, is inherited from `tsconfig.json`. They are the same fields as `@modern-js/tsconfig/server`, inlined so tools still on ts-node 10 (which does not support `extends` arrays) can read the file.

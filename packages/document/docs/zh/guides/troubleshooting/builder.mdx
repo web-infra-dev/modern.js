@@ -137,34 +137,11 @@ export default {
 
 ### 升级 Modern.js 后出现 TS7016、TS2307 或 TS1202 类型错误？ {#upgrade-type-errors}
 
-升级到 Modern.js 3.14 及以上版本后，`modern build` 或 `tsc` 出现之前没有的类型错误：
+升级到 Modern.js 3.14 及以上版本后，`modern build` 或 `tsc` 出现之前没有的类型错误，例如：
 
-| 报错                                                                                                                                                           | 原因                                                                      |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `TS7016: Could not find a declaration file for module '<包名>'`                                                                                                | 依赖包 `package.json` 的 `exports` 没有声明类型文件                       |
-| `TS2307: Cannot find module '<包名>/<内部路径>' or its corresponding type declarations`                                                                        | 导入了依赖包 `exports` 之外的内部路径，例如 `@reduxjs/toolkit/dist/index` |
-| `TS1202: Import assignment cannot be used when targeting ECMAScript modules`<br />`TS1203: Export assignment cannot be used when targeting ECMAScript modules` | 使用了 `import x = require()` 或 `export =`                               |
+- `TS7016: Could not find a declaration file for module '<包名>'`
+- `TS2307: Cannot find module '<包名>/<内部路径>' or its corresponding type declarations`
+- `TS1202: Import assignment cannot be used when targeting ECMAScript modules`
+- `TS1203: Export assignment cannot be used when targeting ECMAScript modules`
 
-3.14 起 `@modern-js/tsconfig/base` 从 `module: commonjs` + `moduleResolution: node` 改为 `module: ESNext` + `moduleResolution: bundler`。`bundler` 按依赖包的 `exports` 解析导入，`module: ESNext` 不支持 CommonJS 专属语法。`tsconfig.json` 继承 `base`、自己没有写这两个字段的项目会受影响。`modern build` 默认会做类型检查，所以构建也会失败。
-
-**修复方法**：把 `tsconfig.json` 的 `extends` 改为 `@modern-js/tsconfig/legacy`，其他字段保持不变。`legacy` 与 3.13 及更早版本的 `base` 完全相同。
-
-```json title="tsconfig.json"
-{
-  "extends": "@modern-js/tsconfig/legacy"
-}
-```
-
-改完后执行 `npx tsc --noEmit -p tsconfig.json`，确认上表中的报错消失，再执行 `modern build` 确认构建成功。
-
-`legacy` 使用 `moduleResolution: node`，与 TypeScript 版本的关系如下：
-
-- TypeScript 5：正常使用。
-- TypeScript 6：报 TS5107（选项已废弃）。在 `compilerOptions` 中加 `"ignoreDeprecations": "6.0"` 后可以继续使用。
-- TypeScript 7：报 TS5108（选项已移除），无法使用 `legacy`。
-
-项目使用 TypeScript 7 时，保留 `base`，逐个修复报错：
-
-- TS7016：在 `compilerOptions.paths` 中把包名映射到它的 `.d.ts` 文件，例如 `"<包名>": ["./node_modules/<包名>/dist/index.d.ts"]`，或者在项目的 `.d.ts` 文件中写 `declare module '<包名>';`。
-- TS2307：改为从依赖包 `exports` 中声明的入口导入，例如把 `@reduxjs/toolkit/dist/index` 改为 `@reduxjs/toolkit`。
-- TS1202、TS1203：把 `import x = require('<模块>')` 改为 `import x from '<模块>'`，把 `export =` 改为 `export default`。
+原因是 3.14 起 `@modern-js/tsconfig/base` 改为 `moduleResolution: bundler` 和 `module: ESNext`。短期可以把 `tsconfig.json` 的 `extends` 改为 `@modern-js/tsconfig/legacy` 回到升级前的配置，长期应迁移到新的 `base`。新旧配置的差异和两种方案的具体步骤见 [TypeScript 配置 - 从 3.13 及更早版本升级](/guides/basic-features/typescript#upgrade)。
