@@ -1,6 +1,6 @@
 ---
 name: modernjs-migrate-tsconfig
-description: 把 Modern.js 3 应用的 tsconfig 迁到 bundler 基线：把 baseUrl 等价改写成 paths、补 BFF 的 @api/* 别名、为 CommonJS 项目生成 tsconfig.server.json。在「升级 TypeScript 6/7 后 tsconfig 报 TS5101/TS5102（baseUrl 废弃/移除）、升级到 bundler 模式的 @modern-js/tsconfig 基线、BFF 服务端编译提示缺少 tsconfig.server.json」时使用。升级 Modern.js 3.14+ 后出现 TS7016 / TS2307 / TS1202 / TS1203 新类型错误时也使用：先按「升级后出现新的类型错误」把 extends 改为 @modern-js/tsconfig/legacy。
+description: 把 Modern.js 3 应用的 tsconfig 迁到 bundler 基线：把 baseUrl 等价改写成 paths、补 BFF 的 @api/* 别名、为 CommonJS 项目生成 tsconfig.server.json。在「升级 TypeScript 6/7 后 tsconfig 报 TS5101/TS5102（baseUrl 废弃/移除）、升级到 bundler 模式的 @modern-js/tsconfig 基线、BFF 服务端编译提示缺少 tsconfig.server.json」时使用。升级 Modern.js 3.14+ 后出现 TS7016 / TS2307 / TS1202 / TS1203 新类型错误时也使用。
 ---
 
 # Migrate Modern.js tsconfig
@@ -9,17 +9,7 @@ description: 把 Modern.js 3 应用的 tsconfig 迁到 bundler 基线：把 base
 
 ## 升级后出现新的类型错误
 
-Modern.js 3.14 起 `@modern-js/tsconfig/base` 改为 `module: ESNext` + `moduleResolution: bundler`。项目 `tsconfig.json` 继承 `base`、没写这两个字段时，升级后可能出现以下报错，`modern build` 因类型检查失败：
-
-| 报错                                                                                    | 原因                                       |
-| --------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `TS7016: Could not find a declaration file for module '<包名>'`                         | 依赖包 `exports` 没有声明类型文件          |
-| `TS2307: Cannot find module '<包名>/<内部路径>' or its corresponding type declarations` | 导入了依赖包 `exports` 之外的内部路径      |
-| `TS1202` / `TS1203`                                                                     | 使用了 `import x = require()` / `export =` |
-
-处理方式：把 `tsconfig.json` 的 `extends` 改为 `@modern-js/tsconfig/legacy`（与 3.13 及更早版本的 `base` 相同），其他字段不动，然后执行 `npx tsc --noEmit -p tsconfig.json` 确认报错消失。不需要运行下面的迁移脚本。
-
-`legacy` 在 TypeScript 6 下要在 `compilerOptions` 加 `"ignoreDeprecations": "6.0"`，TypeScript 7 下不能使用。项目使用 TypeScript 7 时保留 `base`，按文档 `guides/basic-features/typescript`「升级后出现新的类型错误」逐项修复。
+升级到 3.14 及以上版本后出现 TS7016 / TS2307 / TS1202 / TS1203 时，不运行本 skill 的脚本，按文档 `guides/troubleshooting/builder`「升级 Modern.js 后出现 TS7016、TS2307 或 TS1202 类型错误？」处理：把 `extends` 改为 `@modern-js/tsconfig/legacy`。
 
 ## 前置检查
 

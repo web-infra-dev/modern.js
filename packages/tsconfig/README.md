@@ -16,28 +16,14 @@ Shared TypeScript presets for Modern.js projects.
 | -------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `base`   | `@modern-js/tsconfig/base`   | Main project config: `module: ESNext`, `moduleResolution: bundler`, `jsx: react-jsx`, `target: ES2022`, `strict`. Used by the editor, Rspack and type-checking.                                                                                                                |
 | `server` | `@modern-js/tsconfig/server` | Reference preset with the four server-side emit overrides: `module: NodeNext`, `moduleResolution: NodeNext`, `noEmit: false`, `declaration: false`. For tools that support `extends` arrays (tsc >= 5.0); the recommended `tsconfig.server.json` inlines the same four fields. |
-| `legacy` | `@modern-js/tsconfig/legacy` | Identical to `base` in 3.13 and earlier (`module: commonjs`, `moduleResolution: node`, `target: ES2015`). Use it when new type errors appear after upgrading (see below). Needs `ignoreDeprecations: "6.0"` on TypeScript 6 and does not work on TypeScript 7.                 |
+| `legacy` | `@modern-js/tsconfig/legacy` | Identical to `base` in 3.13 and earlier (`module: commonjs`, `moduleResolution: node`, `target: ES2015`). Use it when new type errors appear after upgrading (see below).                                                                                                      |
 | `react`  | `@modern-js/tsconfig/react`  | Deprecated alias of `base`. Use `base` instead.                                                                                                                                                                                                                                |
 
 Keep `@modern-js/tsconfig` and `@modern-js/app-tools` on the same version: the framework needs to know how to compile `api/`, `server/` and `shared/` from a bundler-mode `tsconfig.json`.
 
 ## New type errors after upgrading
 
-Since 3.14, `base` uses `module: ESNext` + `moduleResolution: bundler` instead of `module: commonjs` + `moduleResolution: node`. A project whose `tsconfig.json` extends `base` without setting these two fields may get new type errors after upgrading, and `modern build` fails because it type-checks by default:
-
-- `TS7016: Could not find a declaration file for module '<package>'`: the dependency's `exports` declares no type file.
-- `TS2307: Cannot find module '<package>/<internal path>' or its corresponding type declarations`: the import points at a path outside the dependency's `exports`.
-- `TS1202` / `TS1203`: the file uses `import x = require()` or `export =`.
-
-Fix: change `extends` in `tsconfig.json` to `@modern-js/tsconfig/legacy` and keep the other fields. Then `npx tsc --noEmit -p tsconfig.json` gives the same result as before the upgrade.
-
-```json
-{
-  "extends": "@modern-js/tsconfig/legacy"
-}
-```
-
-`legacy` needs `"ignoreDeprecations": "6.0"` on TypeScript 6 (TS5107) and does not work on TypeScript 7 (TS5108). To use TypeScript 7, keep `base` and fix each error, as described in https://modernjs.dev/guides/basic-features/typescript#new-type-errors-after-upgrading.
+If `TS7016`, `TS2307`, `TS1202` or `TS1203` appear after upgrading to 3.14 or later, change `extends` in `tsconfig.json` to `@modern-js/tsconfig/legacy`. Causes, TypeScript 6 / 7 limits and per-error fixes: https://modernjs.dev/en/guides/troubleshooting/builder#upgrade-type-errors
 
 ## Two-file layout
 

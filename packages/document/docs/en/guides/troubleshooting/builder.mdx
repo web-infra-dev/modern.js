@@ -115,16 +115,19 @@ In any case, it is recommended to use `import type` to import types, this will h
 
 ---
 
-### TS7016, TS2307 or TS1202 type errors after upgrading Modern.js?
+### TS7016, TS2307 or TS1202 type errors after upgrading Modern.js? {#upgrade-type-errors}
 
-After upgrading to Modern.js 3.14 or later, `modern build` or `tsc` reports errors that did not appear before, such as:
+After upgrading to Modern.js 3.14 or later, `modern build` or `tsc` reports type errors that did not appear before:
 
-- `TS7016: Could not find a declaration file for module '<package>'`
-- `TS2307: Cannot find module '<package>/<internal path>' or its corresponding type declarations`
-- `TS1202: Import assignment cannot be used when targeting ECMAScript modules`
-- `TS1203: Export assignment cannot be used when targeting ECMAScript modules`
+| Error                                                                                                                                                          | Cause                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `TS7016: Could not find a declaration file for module '<package>'`                                                                                             | The `exports` field in the dependency's `package.json` declares no type file                          |
+| `TS2307: Cannot find module '<package>/<internal path>' or its corresponding type declarations`                                                                | The import points at a path outside the dependency's `exports`, such as `@reduxjs/toolkit/dist/index` |
+| `TS1202: Import assignment cannot be used when targeting ECMAScript modules`<br />`TS1203: Export assignment cannot be used when targeting ECMAScript modules` | The file uses `import x = require()` or `export =`                                                    |
 
-Since 3.14, `@modern-js/tsconfig/base` uses `moduleResolution: bundler`. Change `extends` in `tsconfig.json` to `@modern-js/tsconfig/legacy` to get the same type-check result as before the upgrade:
+Since 3.14, `@modern-js/tsconfig/base` uses `module: ESNext` + `moduleResolution: bundler` instead of `module: commonjs` + `moduleResolution: node`. `bundler` resolves imports through each dependency's `exports`, and `module: ESNext` rejects CommonJS-only syntax. Projects whose `tsconfig.json` extends `base` without setting these two fields are affected. `modern build` type-checks by default, so the build fails too.
+
+**Fix**: change `extends` in `tsconfig.json` to `@modern-js/tsconfig/legacy` and keep the other fields. `legacy` is identical to `base` in 3.13 and earlier.
 
 ```json title="tsconfig.json"
 {
@@ -132,4 +135,16 @@ Since 3.14, `@modern-js/tsconfig/base` uses `moduleResolution: bundler`. Change 
 }
 ```
 
-For the cause of each error, the limits of `legacy` on TypeScript 6 and 7, and how to fix each error without `legacy`, see [TypeScript - New type errors after upgrading](/guides/basic-features/typescript#new-type-errors-after-upgrading).
+Then run `npx tsc --noEmit -p tsconfig.json` to confirm the errors above are gone, and run `modern build` to confirm the build succeeds.
+
+`legacy` uses `moduleResolution: node`, which depends on the TypeScript version:
+
+- TypeScript 5: works.
+- TypeScript 6: reports TS5107 (option deprecated). Add `"ignoreDeprecations": "6.0"` to `compilerOptions` to keep using it.
+- TypeScript 7: reports TS5108 (option removed). `legacy` cannot be used.
+
+On TypeScript 7, keep `base` and fix each error:
+
+- TS7016: map the package name to its `.d.ts` file in `compilerOptions.paths`, such as `"<package>": ["./node_modules/<package>/dist/index.d.ts"]`, or add `declare module '<package>';` to a `.d.ts` file in the project.
+- TS2307: import from an entry declared in the dependency's `exports`, for example `@reduxjs/toolkit` instead of `@reduxjs/toolkit/dist/index`.
+- TS1202, TS1203: change `import x = require('<module>')` to `import x from '<module>'`, and `export =` to `export default`.
