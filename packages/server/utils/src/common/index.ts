@@ -1,5 +1,6 @@
 import * as path from 'path';
 import type { SourceNormalizedConfig } from '@modern-js/server-core';
+import type { TsconfigUpgradeHint } from '@modern-js/utils';
 
 export interface Pattern {
   from: string;
@@ -33,6 +34,8 @@ export interface CompileOptions {
    */
   compilerOverrides?: CompilerOverrides;
   throwErrorInsteadOfExit?: boolean;
+  /** Rewords the tsconfig base change hint (set by upper frameworks). */
+  tsconfigUpgradeHint?: TsconfigUpgradeHint;
 }
 
 export type CompileFunc = (

@@ -1,6 +1,8 @@
 import { spawnSync } from 'child_process';
 import path from 'path';
 import {
+  type TsconfigUpgradeHint,
+  explainUpgradeTypeErrors,
   fs,
   logger,
   readTsConfigByFile,
@@ -297,6 +299,8 @@ export interface TypeCheckResult {
   output: string;
   /** Absolute paths of the files tsc wrote. */
   emitted: string[];
+  /** The tsconfig tsc ran with. */
+  configPath?: string;
 }
 
 const EMITTED_PREFIX = 'TSFILE: ';
@@ -357,6 +361,7 @@ export const runTypeCheck = (
     ok: result.status === 0,
     emitted,
     output,
+    configPath,
   };
 };
 
@@ -372,17 +377,37 @@ export const reportTypeCheck = (
     tsconfigPath,
     compilerOptions,
     throwErrorInsteadOfExit,
+    tsconfigUpgradeHint,
   }: {
     appDirectory: string;
     tsconfigPath: string;
     compilerOptions: Record<string, any>;
     throwErrorInsteadOfExit?: boolean;
+    tsconfigUpgradeHint?: TsconfigUpgradeHint;
   },
 ) => {
   if (check.ok) {
     return;
   }
   logger.error(check.output);
+  // `file(1,2): error TS2307: ...`, or `file:1:2 - error TS2307: ...` with --pretty.
+  const issues = [
+    ...check.output
+      .replace(/\x1b\[[0-9;]*m/g, '')
+      .matchAll(/^(.+?)(?:\(\d+,\d+\):|:\d+:\d+ -) error (TS\d+): (.*)$/gm),
+  ].map(([, file, code, message]) => ({
+    file: path.resolve(appDirectory, file),
+    code,
+    message,
+  }));
+  const hint = explainUpgradeTypeErrors({
+    ...tsconfigUpgradeHint,
+    issues,
+    tsconfigPath: check.configPath ?? tsconfigPath,
+  });
+  if (hint) {
+    logger.warn(hint);
+  }
   const { noEmitOnError } = compilerOptions;
   const tsconfigFile = path.relative(appDirectory, tsconfigPath);
   if (throwErrorInsteadOfExit) {

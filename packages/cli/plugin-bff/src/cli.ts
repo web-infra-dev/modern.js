@@ -32,6 +32,7 @@ export const bffPlugin = (): CliPlugin<AppTools> => ({
         apiDirectory,
         sharedDirectory,
         moduleType,
+        tsconfigUpgradeHint,
       } = api.getAppContext();
       const modernConfig = api.getNormalizedConfig();
 
@@ -75,6 +76,7 @@ export const bffPlugin = (): CliPlugin<AppTools> => ({
             compilerOverrides: tsconfigInfo.compilerOverrides,
             moduleType,
             throwErrorInsteadOfExit: true,
+            tsconfigUpgradeHint,
           },
         );
       }
