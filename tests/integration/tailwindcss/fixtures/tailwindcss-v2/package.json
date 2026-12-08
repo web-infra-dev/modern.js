@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "integration-tailwindcss-v2",
-  "version": "2.66.11",
+  "version": "0.0.0-canary-20261208090613",
   "scripts": {
     "dev": "modern dev",
     "build": "modern build",
