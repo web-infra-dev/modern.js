@@ -113,9 +113,20 @@ const exportHasTypes = (pkgDir: string, entry: any): boolean => {
       isFile(file.replace(/\.([cm]?)jsx?$/, '.d.$1ts'))
     );
   }
-  return Object.entries<any>(entry ?? {}).some(
-    ([key, value]) => key.startsWith('types') || exportHasTypes(pkgDir, value),
-  );
+  if (Array.isArray(entry)) {
+    return entry.some(item => exportHasTypes(pkgDir, item));
+  }
+  // Like TypeScript, take the first key that `bundler` matches; branches for
+  // other conditions (e.g. `require`) are never read.
+  for (const [key, value] of Object.entries<any>(entry ?? {})) {
+    if (key === 'types' || key.startsWith('types@')) {
+      return true;
+    }
+    if (key === 'import' || key === 'default') {
+      return exportHasTypes(pkgDir, value);
+    }
+  }
+  return false;
 };
 
 /** Whether `moduleResolution: node` (node10) finds declarations. */

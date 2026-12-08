@@ -74,6 +74,23 @@ beforeEach(() => {
     'i.d.ts',
   ]);
   pkg('no-exports', { types: './index.d.ts' }, ['index.d.ts']);
+  // Only the `require` branch has a sibling .d.ts; `bundler` reads `import`.
+  pkg(
+    'split-conditions',
+    {
+      exports: { '.': { import: './esm/index.js', require: './index.js' } },
+      types: './index.d.ts',
+    },
+    ['esm/index.js', 'index.js', 'index.d.ts'],
+  );
+  pkg(
+    'split-typed',
+    {
+      exports: { '.': { import: './esm/index.js', require: './index.js' } },
+      types: './index.d.ts',
+    },
+    ['esm/index.js', 'esm/index.d.ts', 'index.js', 'index.d.ts'],
+  );
   pkg('untyped', { exports: './index.js' }, ['index.js']);
   // Deep imports.
   pkg('deep', { exports: { '.': './index.js' } }, [
@@ -98,9 +115,11 @@ describe('explainUpgradeTypeErrors', () => {
   test('TS7016 for exports that hide types node10 resolution finds', () => {
     expect(explain([noTypes('hidden-types')])).toBe(MESSAGE);
     expect(explain([noTypes('@scope/hidden-main')])).toBe(MESSAGE);
+    expect(explain([noTypes('split-conditions')])).toBe(MESSAGE);
   });
 
   test('TS7016 with other causes', () => {
+    expect(explain([noTypes('split-typed')])).toBeUndefined();
     expect(explain([noTypes('typed-exports')])).toBeUndefined();
     expect(explain([noTypes('sibling-types')])).toBeUndefined();
     expect(explain([noTypes('no-exports')])).toBeUndefined();
