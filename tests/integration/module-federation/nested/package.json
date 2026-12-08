@@ -9,8 +9,8 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "@modern-js/runtime": "workspace:*",
-    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@bb1dcbe",
-    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@bb1dcbe"
+    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@988dcdc",
+    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@988dcdc"
   },
   "devDependencies": {
     "@modern-js/app-tools": "workspace:*",

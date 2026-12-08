@@ -16,11 +16,16 @@ import { createDiscoveryStore, type DiscoveryStore } from './store';
 import {
   DISCOVERY_DATA_SCRIPT_ID,
   type DiscoveryResolverModule,
+  type DiscoverySnapshotOptions,
+  type DiscoveryStrategy,
 } from './types';
 
 export interface DiscoveryRuntimePluginConfig {
   resolver?: DiscoveryResolverModule;
   autoRoutes?: boolean;
+  strategy?: DiscoveryStrategy;
+  snapshot?: DiscoverySnapshotOptions;
+  idleTimeoutMs?: number;
   maxDepth?: number;
   timeoutMs?: number;
 }
@@ -79,6 +84,9 @@ export const mfDiscoveryPlugin = (
       store = createDiscoveryStore({
         resolver: config.resolver,
         autoRoutes,
+        strategy: config.strategy,
+        snapshot: config.snapshot,
+        idleTimeoutMs: config.idleTimeoutMs,
         isBrowser: false,
         rootBasename:
           context.application?.basename || context.ssrContext?.baseUrl || '/',

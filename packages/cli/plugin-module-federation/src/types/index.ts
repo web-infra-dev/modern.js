@@ -15,11 +15,28 @@ export type ModernBridgeServices = Record<string, ModernBridgeServicePolicy>;
 import type { ServiceProviderOptions } from '../serviceProvider';
 import type { SSRApplicationOptions } from '@modern-js/server-core/node';
 
+export type DiscoveryStrategy = 'matched-then-idle' | 'on-demand' | 'eager';
+
+export type DiscoverySnapshotAssetsMode = 'sync' | 'all' | 'none';
+
+export interface DiscoverySnapshotOptions {
+  /** Which expose assets to retain in projected snapshots. @default 'sync' */
+  assetsMode?: DiscoverySnapshotAssetsMode;
+  /** Whether to retain non-empty shared preload entries. @default false */
+  includeShared?: boolean;
+}
+
 export interface DiscoveryOptions {
   /** Path to the runtime discovery resolver module (e.g. './src/discovery.ts'). */
   resolver?: string;
   /** Automatically install discovered routes into the current consumer Router. @default true */
   autoRoutes?: boolean;
+  /** Progressive discovery strategy. @default 'matched-then-idle' */
+  strategy?: DiscoveryStrategy;
+  /** Snapshot slimming/projection options for SSR dehydration and client indexing. */
+  snapshot?: DiscoverySnapshotOptions;
+  /** Timeout in milliseconds passed to requestIdleCallback for Stage 2 background completion. @default 2000 */
+  idleTimeoutMs?: number;
   /** Maximum discovery recursion depth. @default 8 */
   maxDepth?: number;
   /** Timeout in milliseconds for a discovery run. @default 15000 */

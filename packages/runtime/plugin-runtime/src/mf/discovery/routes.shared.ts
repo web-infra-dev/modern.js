@@ -5,6 +5,7 @@ import type {
 } from '@modern-js/runtime-utils/router';
 import {
   DYNAMIC_ROUTE_SYMBOL,
+  type DiscoveredRoute,
   type DiscoveryService,
   type RemoteRoute,
 } from './types';
@@ -215,7 +216,7 @@ export function isClientOnlyRemoteSnapshot(route: RemoteRoute): boolean {
 }
 
 export type DynamicRouteBuilder = (
-  routes: readonly RemoteRoute[],
+  routes: readonly DiscoveredRoute[],
   parentMountId: string,
   parentBasename: string,
 ) => RouteObject[];
