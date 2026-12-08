@@ -3,20 +3,20 @@ import TsconfigMigrateSkill from '@site-docs/components/tsconfig-migrate-skill';
 
 # TypeScript 配置
 
-Modern.js 通过 `@modern-js/tsconfig` 提供共享的 TypeScript 预设。一个项目通常只需要两份文件：主配置 `tsconfig.json`，以及只在有服务端代码时才需要的 `tsconfig.server.json`。
+Modern.js 通过 `@modern-js/tsconfig` 提供 TypeScript 预设。项目使用 `tsconfig.json` 作为主配置；包含 BFF 或自定义 Server 时，还需要添加服务端配置 `tsconfig.server.json`。
 
 ## 预设
 
-| 预设                         | 用途                                                                                                                                                                       |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@modern-js/tsconfig/base`   | 主配置。`module: ESNext`、`moduleResolution: bundler`、`jsx: react-jsx`、`target: ES2022`、`strict`。供编辑器、Rspack 别名解析与类型检查使用。                             |
-| `@modern-js/tsconfig/server` | 参考预设，内容是服务端产物的覆盖项，字段见下文的 `tsconfig.server.json`。供支持 `extends` 数组的工具（tsc >= 5.0）使用；推荐的 `tsconfig.server.json` 直接写入同样的字段。 |
-| `@modern-js/tsconfig/legacy` | 与 3.13 及更早版本的 `base` 相同（`module: commonjs`、`moduleResolution: node`、`target: ES2015`）。只用于升级后的短期回退，见[从 3.13 及更早版本升级](#upgrade)。         |
-| `@modern-js/tsconfig/react`  | `base` 的别名，已废弃，请直接使用 `base`。                                                                                                                                 |
+| 预设                         | 说明                                                                                                                                          |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@modern-js/tsconfig/base`   | 默认预设，使用 bundler 模式：`module: ESNext`、`moduleResolution: bundler`、`target: ES2022`、`jsx: react-jsx`，并开启 `strict`。             |
+| `@modern-js/tsconfig/server` | 服务端覆盖项，内容与下文 `tsconfig.server.json` 中的 `compilerOptions` 相同，供支持 `extends` 数组的工具（tsc >= 5.0）使用。                  |
+| `@modern-js/tsconfig/legacy` | 3.13 及更早版本的 `base`（`module: commonjs`、`moduleResolution: node`、`target: ES2015`），仅用于升级后临时回退，见[升级到 3.14](#upgrade)。 |
+| `@modern-js/tsconfig/react`  | 已废弃，是 `base` 的别名。                                                                                                                    |
 
-## 两份文件的布局
+## 配置 tsconfig.json
 
-`tsconfig.json` 是唯一的主配置，所有路径别名（`paths`）都写在这里：
+`tsconfig.json` 继承 `base`，路径别名（`paths`）统一写在这个文件中：
 
 ```json title="tsconfig.json"
 {
@@ -36,55 +36,58 @@ Modern.js 通过 `@modern-js/tsconfig` 提供共享的 TypeScript 预设。一�
 }
 ```
 
-`isolatedModules`、`moduleDetection: force` 与 `noEmitOnError` 写在项目文件里而不是 `base` 里，所以升级 `@modern-js/tsconfig` 不会给存量项目新增这些检查。开启 `noEmitOnError: true` 后，`api/` 中的类型错误会让 `modern build` 失败；不开启时，BFF 的类型错误只报告、不中断构建。新项目由模板带上；存量项目准备好处理它们的报错后，再加到自己的 `tsconfig.json`。
+:::tip
+`isolatedModules`、`moduleDetection` 和 `noEmitOnError` 由项目自行配置，不包含在 `base` 中，因此升级 `@modern-js/tsconfig` 不会给存量项目新增这些检查。开启 `noEmitOnError` 后，`api/` 中的类型错误会导致 `modern build` 失败。
+:::
 
-项目有 BFF（`api/`）或自定义 Server（`server/`）时，在 `paths` 中追加 `"@api/*": ["./api/lambda/*"]`，并把 `api`、`server` 加入 `include`，然后添加：
+## 配置 tsconfig.server.json {#server-tsconfig}
+
+项目包含 BFF（`api/`）或自定义 Server（`server/`）时：
+
+1. 在 `tsconfig.json` 的 `paths` 中添加 `"@api/*": ["./api/lambda/*"]`，并在 `include` 中添加 `api` 和 `server`。
+2. 添加 `tsconfig.server.json`：
 
 <TsconfigServerJson />
 
-## 为什么需要两份文件
+打包器需要 `module: ESNext`，而服务端代码需要按 Node.js 的规则解析模块（`NodeNext`），因此服务端单独覆盖模块相关的选项。产物格式由 `package.json` 的 `type` 字段决定，不受这两个选项影响。
 
-打包器希望看到 `module: ESNext`，而服务端代码的类型检查应按 Node 的规则解析模块（`NodeNext`）。同一份 `module` 取值无法同时满足两边，因此服务端单独覆盖模块选项。产物格式由框架按 `package.json#type` 决定，与这两个字段无关。
+### 查找顺序
 
-## 没有 `tsconfig.server.json` 会怎样
+Modern.js 按以下顺序确定服务端使用的 tsconfig：
 
-框架按「`server.tsconfigPath` → `tsconfig.server.json` → `tsconfig.json`」的顺序解析服务端配置。`tsconfig.server.json` 只有在继承 `./tsconfig.json`、且 `module` 为 `NodeNext` 或 `Node16` 时才按约定使用，此时启动会打印一行日志说明实际使用的文件。回退到 `tsconfig.json` 时，产物照样跟随 `package.json#type`（CommonJS 项目仍是 `require`），不会打印提示；只有它的 `module` 是 ES Module 取值、而项目又不是 `type: module` 时，服务端代码改用 `module: CommonJS` 编译，与旧版 base 预设一致。`type: module` 项目不会被改写。完整规则见 [server.tsconfigPath](/configure/app/server/tsconfig-path)。
+1. [server.tsconfigPath](/configure/app/server/tsconfig-path) 指定的文件。
+2. `tsconfig.server.json`。它需要继承 `./tsconfig.json`，且 `module` 为 `NodeNext` 或 `Node16`，否则会被忽略并打印警告。
+3. `tsconfig.json`。如果它的 `module` 是 ES Module 类取值，且项目没有设置 `type: module`，服务端代码会按 `module: CommonJS` 编译。
 
-## 从 3.13 及更早版本升级 {#upgrade}
+## 升级到 3.14 {#upgrade}
 
-### 新旧 base 的差异
+3.14 起，`@modern-js/tsconfig/base` 改为 bundler 模式，原来的 `base` 保留为 `@modern-js/tsconfig/legacy`。`tsconfig.json` 继承 `base` 且没有设置 `module`、`moduleResolution` 的项目，升级后会使用新的配置。
 
-3.14 起 `@modern-js/tsconfig/base` 改为 bundler 模式。3.13 及更早版本的 `base` 保留为 `@modern-js/tsconfig/legacy`：
+### 配置变更
 
-| 字段                      | 3.13 及更早的 `base`（现 `legacy`） | 3.14 起的 `base`                |
-| ------------------------- | ----------------------------------- | ------------------------------- |
-| `module`                  | `commonjs`                          | `ESNext`                        |
-| `moduleResolution`        | `node`                              | `bundler`                       |
-| `target`                  | `ES2015`                            | `ES2022`                        |
-| `lib`                     | `DOM`、`ESNext`                     | `DOM`、`DOM.Iterable`、`ESNext` |
-| `jsx`                     | `preserve`                          | `react-jsx`                     |
-| `useDefineForClassFields` | 未设置                              | `false`                         |
+| 选项                      | 3.13 及更早版本 | 3.14                            |
+| ------------------------- | --------------- | ------------------------------- |
+| `module`                  | `commonjs`      | `ESNext`                        |
+| `moduleResolution`        | `node`          | `bundler`                       |
+| `target`                  | `ES2015`        | `ES2022`                        |
+| `lib`                     | `DOM`、`ESNext` | `DOM`、`DOM.Iterable`、`ESNext` |
+| `jsx`                     | `preserve`      | `react-jsx`                     |
+| `useDefineForClassFields` | 未设置          | `false`                         |
 
-`tsconfig.json` 继承 `base`、自己没有写 `module` 和 `moduleResolution` 的项目，升级后会使用新的值。
+### 常见类型错误 {#type-errors}
 
-### 升级后可能出现的问题
+`moduleResolution: bundler` 按依赖 `package.json` 的 `exports` 字段解析模块，`module: ESNext` 不支持 CommonJS 专属语法，因此升级后类型检查可能出现新的错误。`modern build` 默认会进行类型检查，这些错误会导致构建失败。
 
-`bundler` 按依赖包 `package.json` 的 `exports` 字段解析导入，`module: ESNext` 不支持 CommonJS 专属语法，因此升级后类型检查可能出现之前没有的错误。`modern build` 默认会做类型检查，这些错误会让构建失败：
+| 错误     | 原因                                                                    | 修改方式                                                                                                        |
+| -------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `TS7016` | 依赖的 `exports` 没有声明类型文件                                       | 在 `paths` 中将包名映射到包内的 `.d.ts`；包内没有类型文件时，在项目的 `.d.ts` 中添加 `declare module '<包名>';` |
+| `TS2307` | 导入的子路径不在依赖的 `exports` 中，例如 `@reduxjs/toolkit/dist/index` | 改为从 `exports` 声明的入口导入，例如 `@reduxjs/toolkit`                                                        |
+| `TS1202` | 使用了 `import x = require()`                                           | 改为 `import x from`                                                                                            |
+| `TS1203` | 使用了 `export =`                                                       | 改为 `export default`，并同步修改通过 `require()` 引用该文件的代码（取值变为 `.default`）                       |
 
-| 报错                                                                                    | 原因                                                                      |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `TS7016: Could not find a declaration file for module '<包名>'`                         | 依赖包的 `exports` 没有声明类型文件                                       |
-| `TS2307: Cannot find module '<包名>/<内部路径>' or its corresponding type declarations` | 导入了依赖包 `exports` 之外的内部路径，例如 `@reduxjs/toolkit/dist/index` |
-| `TS1202: Import assignment cannot be used when targeting ECMAScript modules`            | 使用了 `import x = require()`                                             |
-| `TS1203: Export assignment cannot be used when targeting ECMAScript modules`            | 使用了 `export =`                                                         |
+### 回退到 legacy
 
-另外，旧版创建模板会在 `tsconfig.json` 中写入 `"baseUrl": "./"`。项目把 TypeScript 升级到 6 时，`baseUrl` 报 TS5101（已废弃），升级到 7 时报 TS5102（已移除）。TypeScript 仍是 5.x 时 `baseUrl` 不会报错，框架的构建也会继续识别它。
-
-出现上面的问题时，有两种解决方案。
-
-### 方案一：回退到 legacy（短期）
-
-把 `tsconfig.json` 的 `extends` 改为 `@modern-js/tsconfig/legacy`，其他字段保持不变。改完后执行 `npx tsc --noEmit -p tsconfig.json`，类型检查结果与升级前一致。
+暂时无法修改代码时，可以将 `extends` 改为 `@modern-js/tsconfig/legacy`，类型检查结果与升级前一致：
 
 ```json title="tsconfig.json"
 {
@@ -92,75 +95,71 @@ Modern.js 通过 `@modern-js/tsconfig` 提供共享的 TypeScript 预设。一�
 }
 ```
 
-`legacy` 使用 `moduleResolution: node`，只适合短期回退：
+:::warning
+`legacy` 使用的 `moduleResolution: node` 在 TypeScript 6 中已废弃，需要在 `compilerOptions` 中添加 `"ignoreDeprecations": "6.0"`；TypeScript 7 已移除该选项，无法使用 `legacy`。建议尽快迁移到新的配置。
+:::
 
-- TypeScript 5：正常使用。
-- TypeScript 6：报 TS5107（选项已废弃），需要在 `compilerOptions` 中加 `"ignoreDeprecations": "6.0"`。
-- TypeScript 7：报 TS5108（选项已移除），无法使用 `legacy`。
-
-### 方案二：迁移到新配置（长期）
-
-把项目的配置和代码改为适配新的 `base`。升级依赖不会改动项目文件，可以使用迁移 Skill 自动完成，也可以按下面的步骤手动修改。
+### 迁移到新配置
 
 <TsconfigMigrateSkill />
 
-**手动迁移步骤：**
+也可以按以下步骤手动迁移。已回退到 `legacy` 的项目，先将 `extends` 改回 `@modern-js/tsconfig/base`。
 
-1. `extends` 是 `@modern-js/tsconfig/legacy` 的项目，先改回 `@modern-js/tsconfig/base`。
-2. 按下表修改 tsconfig（迁移 Skill 的脚本也按同样的规则改写）：
+#### 1. 移除 baseUrl
 
-| 项目现状                                                                                                       | 修改                                                                                                                                         |
-| -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| 有 `baseUrl`                                                                                                   | `paths` 每一项加上原 `baseUrl` 前缀，改成相对 `tsconfig.json` 所在目录；源码中有靠 `baseUrl` 解析的裸导入时补 `"*"` 映射；然后删除 `baseUrl` |
-| 有 `api/lambda`，`paths` 缺少 `@api/*`                                                                         | 补充 `"@api/*": ["./api/lambda/*"]`                                                                                                          |
-| 项目不是 `type: module`，有 `api/` 或 `server/`，没有 `tsconfig.server.json`，也没有配置 `server.tsconfigPath` | 写入上文的 `tsconfig.server.json`                                                                                                            |
-| 写入了 `tsconfig.server.json`，且 `api/`、`server/`、`shared/` 中有不带扩展名的相对 `import()`                 | 逐处列入人工清单：NodeNext 下 `import()` 保留为原生 ESM 导入，需要补上 `.js` 后缀，否则 tsc 报 TS2835、运行时找不到模块                      |
-| `tsconfig.json` 含注释或尾逗号                                                                                 | 不改写该文件，把上述改写列入人工清单                                                                                                         |
-| `baseUrl` 写在 `extends` 的父配置中                                                                            | 不改写父配置，列入人工清单                                                                                                                   |
+将 `paths` 中的路径改为相对 `tsconfig.json` 所在目录，然后删除 `baseUrl`。如果源码中有依赖 `baseUrl` 解析的导入，例如 `import { log } from 'utils/log'`，需要添加 `"*"` 映射：
 
-改写与 `baseUrl` 等价。以 `baseUrl: "./src"`、源码中有 `import { log } from 'utils/log'`（解析到 `src/utils/log.ts`）为例：
+**改动前**：
 
-```json title="迁移前"
+```json title="tsconfig.json"
 {
   "compilerOptions": {
     "baseUrl": "./src",
     "paths": {
-      "@/*": ["*"],
-      "@shared/*": ["../shared/*"]
+      "@/*": ["*"]
     }
   }
 }
 ```
 
-```json title="迁移后"
+**改动后**：
+
+```json title="tsconfig.json"
 {
   "compilerOptions": {
     "paths": {
       "@/*": ["./src/*"],
-      "@shared/*": ["./shared/*"],
       "*": ["./src/*"]
     }
   }
 }
 ```
 
-源码中没有这类裸导入时不需要补 `"*"`。
+源码中没有这类导入时，不需要添加 `"*"`。
 
-3. 执行 `npx tsc --noEmit -p tsconfig.json`，按下表修复新 `base` 下的类型错误，不要改回 `legacy`：
+:::tip
+TypeScript 6 将 `baseUrl` 标记为废弃（TS5101），TypeScript 7 已将其移除（TS5102）。
+:::
 
-| 报错   | 修改                                                                                                                                                                              |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TS7016 | 依赖包内有 `.d.ts` 时，在 `compilerOptions.paths` 中加 `"<包名>": ["./node_modules/<包名>/<类型文件路径>"]`；没有类型文件时，在项目的 `.d.ts` 文件中写 `declare module '<包名>';` |
-| TS2307 | 查看该包 `package.json` 的 `exports`，改为从声明的入口导入，例如把 `@reduxjs/toolkit/dist/index` 改为 `@reduxjs/toolkit`                                                          |
-| TS1202 | 把 `import x = require('<模块>')` 改为 `import x from '<模块>'`（`base` 已开启 `esModuleInterop`）                                                                                |
-| TS1203 | 把 `export =` 改为 `export default`。有 CommonJS 代码通过 `require()` 使用这个文件时，调用方拿到的值会变成 `{ default: ... }`，需要一起修改                                       |
+#### 2. 添加 tsconfig.server.json
 
-4. 再次执行 `npx tsc --noEmit -p tsconfig.json` 确认没有错误，然后执行 `modern build` 确认构建成功。
+项目包含 `api/` 或 `server/` 时，参考[配置 tsconfig.server.json](#server-tsconfig) 添加。
+
+:::warning
+在 `NodeNext` 下，服务端代码中相对路径的 `import()` 需要写明 `.js` 后缀，否则类型检查会报 TS2835，运行时也无法找到模块。
+:::
+
+#### 3. 修复类型错误
+
+执行 `npx tsc --noEmit -p tsconfig.json`，参考[常见类型错误](#type-errors)逐项修改。
+
+#### 4. 验证构建
+
+执行 `modern build`，确认构建成功。
 
 ## 注意事项
 
-- 不要在 `tsconfig.server.json` 中声明 `paths`：TypeScript 对 `paths` 是整体替换，而不是逐键合并。
-- 不再需要 `baseUrl`。`paths` 中的相对路径以声明它的文件所在目录为基准。
-- 项目在 TypeScript 6 下保留 `baseUrl` 时，服务端类型检查会忽略 TS5101 等废弃提示，不会因此构建失败；其他类型错误照常报错。
-- 服务端编译不依赖 TypeScript 的 JS API，项目使用 TypeScript 7 时 BFF 与自定义 Server 同样可用；不再需要安装 ts-node。
-- `@modern-js/tsconfig` 与 `@modern-js/app-tools` 保持同一版本：框架需要支持从 bundler 模式的 `tsconfig.json` 编译 `api/`、`server/` 和 `shared/`。
+- 不要在 `tsconfig.server.json` 中声明 `paths`，TypeScript 会整体替换 `paths`，而不是逐项合并。
+- 服务端编译不依赖 TypeScript 的 JS API，因此 BFF 和自定义 Server 支持 TypeScript 7，也不再需要安装 ts-node。
+- 项目在 TypeScript 6 下保留 `baseUrl` 时，服务端类型检查会忽略 TS5101 等废弃提示。
+- `@modern-js/tsconfig` 需要与 `@modern-js/app-tools` 保持相同版本。

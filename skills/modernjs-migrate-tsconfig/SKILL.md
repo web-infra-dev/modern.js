@@ -5,7 +5,7 @@ description: 把 Modern.js 3 应用的 tsconfig 迁到 bundler 基线：把 base
 
 # Migrate Modern.js tsconfig
 
-本 skill 只改 `projectDir` 下的 `tsconfig.json`，必要时新增 `tsconfig.server.json`，不动源码。规则以文档 `guides/basic-features/typescript`「迁移存量项目」为准。
+脚本只改 `projectDir` 下的 `tsconfig.json`，必要时新增 `tsconfig.server.json`；之后按「修复新 base 下的类型错误」修改源码。规则以文档 `guides/basic-features/typescript`「升级到 3.14」为准。
 
 ## 前置检查
 

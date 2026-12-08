@@ -21,9 +21,9 @@ Shared TypeScript presets for Modern.js projects.
 
 Keep `@modern-js/tsconfig` and `@modern-js/app-tools` on the same version: the framework needs to know how to compile `api/`, `server/` and `shared/` from a bundler-mode `tsconfig.json`.
 
-## Upgrading from 3.13 or earlier
+## Upgrading to 3.14
 
-Since 3.14, `base` uses `module: ESNext` + `moduleResolution: bundler`; the previous `base` is kept as `legacy`. After upgrading, type checking may report new `TS7016`, `TS2307`, `TS1202` or `TS1203` errors. Short term: change `extends` in `tsconfig.json` to `@modern-js/tsconfig/legacy` (needs `"ignoreDeprecations": "6.0"` on TypeScript 6, not available on TypeScript 7). Long term: migrate to the new `base` with the `modernjs-migrate-tsconfig` Skill or the manual steps in https://modernjs.dev/en/guides/basic-features/typescript#upgrade
+Since 3.14, `base` uses `module: ESNext` and `moduleResolution: bundler`, and the previous `base` is kept as `legacy`. Type checking may report new `TS7016`, `TS2307`, `TS1202` or `TS1203` errors after upgrading. To roll back temporarily, change `extends` in `tsconfig.json` to `@modern-js/tsconfig/legacy` (TypeScript 6 needs `"ignoreDeprecations": "6.0"`; TypeScript 7 is not supported). To migrate, use the `modernjs-migrate-tsconfig` Skill or follow https://modernjs.dev/en/guides/basic-features/typescript#upgrade
 
 ## Two-file layout
 

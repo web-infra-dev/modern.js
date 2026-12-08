@@ -1,11 +1,7 @@
-**使用迁移 Skill：** 安装 Skill `modernjs-migrate-tsconfig` 后，在项目目录中让 Agent 执行「把 tsconfig 迁移到新的 base」。Skill 会先用脚本改写 tsconfig，再修复新 `base` 下的类型错误，最后执行类型检查和构建验证。
+推荐使用 Skill `modernjs-migrate-tsconfig` 完成迁移。安装后，在项目目录中让 Agent「将 tsconfig 迁移到新的 base」，Skill 会改写 tsconfig、修复类型错误，并执行类型检查和构建验证：
 
 ```bash
-# 安装 Skill（--agent 可选 claude-code / codex / cursor 等）
 npx skills add web-infra-dev/modern.js --skill modernjs-migrate-tsconfig
-
-# 也可以只执行其中改写 tsconfig 的脚本；<skillDir> 为上一步安装的 Skill 目录
-node <skillDir>/scripts/migrate-tsconfig.mjs <projectDir>
 ```
 
-脚本的结果写入 `<projectDir>/.agents/runs/modernjs-migrate-tsconfig/report.json`：`changed` 是已自动改写的内容，`manual` 是需要人工处理的内容。脚本可以重复执行。
+无法自动处理的内容会列在 `.agents/runs/modernjs-migrate-tsconfig/report.json` 的 `manual` 字段中。
