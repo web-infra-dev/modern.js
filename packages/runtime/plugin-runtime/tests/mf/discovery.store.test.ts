@@ -205,17 +205,28 @@ describe('MF applications discovery store', () => {
     expect(calls).toHaveLength(2);
   });
 
-  it('prunes revoked routes on reload without deleting other cached targets', async () => {
+  it('prunes revoked routes and withdraws demoted route addressing on reload without deleting other cached targets', async () => {
     const instance = createMockMFInstance();
     let shopEnabled = true;
+    let offersDemotedToSkeleton = false;
 
     const store = createDiscoveryStore({
       isBrowser: true,
+      strategy: 'on-demand',
       getInstance: () => instance as any,
       resolver: {
         default: async ctx => {
           if (ctx.pathname.startsWith('/shop')) {
-            return { routes: shopEnabled ? [makeRoute('shop/*', 'shop')] : [] };
+            return {
+              routes: [
+                ...(shopEnabled ? [makeRoute('shop/*', 'shop')] : []),
+                offersDemotedToSkeleton
+                  ? { route: 'offers/*', title: 'updated' }
+                  : makeRoute('offers/*', 'oldShop', {
+                      versionOrUrl: 'https://cdn.example.com/oldShop/v1.js',
+                    }),
+              ],
+            };
           }
           if (ctx.pathname.startsWith('/orders')) {
             return { routes: [makeRoute('orders/*', 'orders')] };
@@ -227,18 +238,29 @@ describe('MF applications discovery store', () => {
 
     await store.discover({ pathname: '/shop/home' });
     await store.discover({ pathname: '/orders/list' });
-    expect(
-      store
-        .getRoutesForMount('root')
-        .map(r => (r as RemoteRoute).moduleName)
-        .sort(),
-    ).toEqual(['orders', 'shop']);
+    expect(store.getResolvedRouteSync('root', 'offers/*')?.moduleName).toBe(
+      'oldShop',
+    );
 
+    // 1. Pattern kept, addressing withdrawn to skeleton -> must NOT inherit oldShop /v1.js!
+    offersDemotedToSkeleton = true;
+    await store.discover({ pathname: '/shop/home', cache: 'reload' });
+    const offersAfterReload = store
+      .getRoutesForMount('root')
+      .find(r => r.route === 'offers/*');
+    expect(offersAfterReload).toEqual({ route: 'offers/*', title: 'updated' });
+    expect('moduleName' in (offersAfterReload || {})).toBe(false);
+    expect(store.getResolvedRouteSync('root', 'offers/*')).toBeUndefined();
+
+    // 2. Entire matched pattern revoked -> pruned while other cached target (`orders/*`) remains intact.
     shopEnabled = false;
     await store.discover({ pathname: '/shop/home', cache: 'reload' });
     expect(
-      store.getRoutesForMount('root').map(r => (r as RemoteRoute).moduleName),
-    ).toEqual(['orders']);
+      store
+        .getRoutesForMount('root')
+        .map(r => r.route)
+        .sort(),
+    ).toEqual(['offers/*', 'orders/*']);
   });
 
   it.each<{

@@ -173,21 +173,35 @@ export function upsertMountLayer(
   });
 
   if (cacheMode === 'reload') {
-    const previousByPattern = mount.routesByPattern;
+    const reloadedByPattern = new Map<string, DiscoveredRoute>();
+    for (const route of layer.routes) {
+      reloadedByPattern.set(normalizeRoutePattern(route.route), route);
+    }
     const rebuilt = new Map<string, DiscoveredRoute>();
-    for (const record of mount.targets.values()) {
+    for (const [cachedKey, record] of mount.targets.entries()) {
+      if (cachedKey === targetKey) continue;
       for (const route of record.routes) {
         const pattern = normalizeRoutePattern(route.route);
-        if (pattern === revokedPattern) continue;
-        const seed =
-          rebuilt.get(pattern) ??
-          (pattern !== revokedPattern
-            ? previousByPattern.get(pattern)
-            : undefined);
-        rebuilt.set(pattern, mergeDiscoveredRoute(seed, route));
+        if (pattern === revokedPattern || reloadedByPattern.has(pattern)) {
+          continue;
+        }
+        rebuilt.set(pattern, mergeDiscoveredRoute(rebuilt.get(pattern), route));
       }
     }
+    // Authoritatively apply freshly reloaded routes (including patterns whose
+    // addressing was withdrawn back to a skeleton) without inheriting stale addressing.
+    for (const [pattern, route] of reloadedByPattern.entries()) {
+      rebuilt.set(pattern, route);
+    }
     mount.routesByPattern = rebuilt;
+    if (
+      mount.completionStatus === 'completed' &&
+      (layer.hasCompletion === true ||
+        [...rebuilt.values()].some(r => !isResolvedRemoteRoute(r)))
+    ) {
+      mount.completionStatus = 'idle';
+      mount.completionPromise = undefined;
+    }
   } else {
     mergeRoutesIntoMount(mount, layer.routes);
   }
