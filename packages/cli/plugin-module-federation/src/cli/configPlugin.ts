@@ -696,6 +696,15 @@ export const moduleFederationConfigPlugin = (
           path: pluginPath,
           config: {
             autoRoutes: discovery.autoRoutes,
+            ...(discovery.strategy !== undefined
+              ? { strategy: discovery.strategy }
+              : {}),
+            ...(discovery.snapshot !== undefined
+              ? { snapshot: discovery.snapshot }
+              : {}),
+            ...(discovery.idleTimeoutMs !== undefined
+              ? { idleTimeoutMs: discovery.idleTimeoutMs }
+              : {}),
             ...(discovery.maxDepth !== undefined
               ? { maxDepth: discovery.maxDepth }
               : {}),

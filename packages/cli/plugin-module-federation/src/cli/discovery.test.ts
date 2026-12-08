@@ -220,4 +220,81 @@ describe('moduleFederation.discovery public CLI setup', () => {
       /Discovery resolver module not found/,
     );
   });
+
+  it('forwards progressive strategy, snapshot projection, and idleTimeoutMs options to runtime discovery plugin config', async () => {
+    const dir = createTempApp();
+    writeFileSync(
+      path.join(dir, 'discovery.ts'),
+      'export default async function load() { return { routes: [] }; }\n',
+    );
+
+    const runtimePlugins: any[] = [];
+    const configPlugin = moduleFederationConfigPlugin({
+      originPluginOptions: {
+        name: 'portal',
+        config: { name: 'portal' },
+        discovery: {
+          resolver: './discovery',
+          strategy: 'on-demand',
+          snapshot: {
+            assetsMode: 'none',
+            includeShared: true,
+          },
+          idleTimeoutMs: 3500,
+        },
+      },
+      userConfig: {
+        name: 'portal',
+        config: { name: 'portal' },
+        discovery: {
+          resolver: './discovery',
+          strategy: 'on-demand',
+          snapshot: {
+            assetsMode: 'none',
+            includeShared: true,
+          },
+          idleTimeoutMs: 3500,
+        },
+      },
+      distOutputDir: '',
+      assetFileNames: {},
+      assetResources: {},
+    });
+
+    const api = {
+      getConfig: () => ({}),
+      getAppContext: () => ({
+        appDirectory: dir,
+        distDirectory: path.join(dir, 'dist'),
+        internalDirectory: path.join(dir, '.modern-js'),
+        metaName: 'modern-js',
+      }),
+      addWatchFiles: rs.fn(),
+      _internalRuntimePlugins: (fn: (arg: any) => any) => {
+        const res = fn({ entrypoint: { entryName: 'index' }, plugins: [] });
+        runtimePlugins.push(...res.plugins);
+      },
+      _internalServerPlugins: rs.fn(),
+      modifyBundlerChain: rs.fn(),
+      config: rs.fn(),
+      onAfterBuild: rs.fn(),
+      onDevCompileDone: rs.fn(),
+      isPluginExists: () => false,
+    } as any;
+
+    await configPlugin.setup!(api);
+
+    const discoveryPlugin = runtimePlugins.find(
+      item => item.name === 'mfDiscovery',
+    );
+    expect(discoveryPlugin?.config).toEqual({
+      autoRoutes: true,
+      strategy: 'on-demand',
+      snapshot: {
+        assetsMode: 'none',
+        includeShared: true,
+      },
+      idleTimeoutMs: 3500,
+    });
+  });
 });

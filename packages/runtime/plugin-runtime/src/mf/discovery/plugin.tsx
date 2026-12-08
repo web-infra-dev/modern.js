@@ -12,14 +12,26 @@ import { createDiscoveryStore, type DiscoveryStore } from './store';
 import {
   DISCOVERY_DATA_SCRIPT_ID,
   type DiscoveryResolverModule,
+  type DiscoverySnapshotOptions,
+  type DiscoveryStrategy,
+  type IdleScheduleHandle,
   type SerializedDiscoveryState,
 } from './types';
 
 export interface DiscoveryRuntimePluginConfig {
   resolver?: DiscoveryResolverModule;
   autoRoutes?: boolean;
+  strategy?: DiscoveryStrategy;
+  snapshot?: DiscoverySnapshotOptions;
+  idleTimeoutMs?: number;
   maxDepth?: number;
   timeoutMs?: number;
+  fallback?: React.ReactNode | false;
+  scheduleIdle?: (
+    callback: () => void,
+    timeoutMs: number,
+  ) => IdleScheduleHandle;
+  cancelIdle?: (handle: IdleScheduleHandle) => void;
 }
 
 export interface DiscoveryRuntimePlugin {
@@ -111,6 +123,9 @@ function attachRouterIntegration(
       if (prevPatch) {
         await prevPatch(args);
       }
+      if (autoRoutes && store.hasRouteForPathname(args.path, mountId)) {
+        return;
+      }
       const search =
         typeof window !== 'undefined' ? window.location.search : '';
       await store.discover({
@@ -168,10 +183,15 @@ export const mfDiscoveryPlugin = (
       store = createDiscoveryStore({
         resolver: config.resolver,
         autoRoutes: config.autoRoutes ?? true,
+        strategy: config.strategy,
+        snapshot: config.snapshot,
+        idleTimeoutMs: config.idleTimeoutMs,
         isBrowser: true,
         rootBasename: context.application?.basename || '/',
         maxDepth: config.maxDepth,
         timeoutMs: config.timeoutMs,
+        scheduleIdle: config.scheduleIdle,
+        cancelIdle: config.cancelIdle,
         getLocation: () =>
           typeof window !== 'undefined'
             ? {
@@ -202,7 +222,9 @@ export const mfDiscoveryPlugin = (
 
     const computeMergedRoutes = (routes: RouteObject[]): RouteObject[] => {
       if (!store) return routes;
-      buildDynamicRoutes ||= createBrowserDynamicRoutesBuilder(store);
+      buildDynamicRoutes ||= createBrowserDynamicRoutesBuilder(store, {
+        fallback: config.fallback,
+      });
       const dynamicRoutes = autoRoutes
         ? buildDynamicRoutes(
             store.getRoutesForMount(boundMountId),
@@ -258,6 +280,12 @@ export const mfDiscoveryPlugin = (
         }) => {
           if (prevPatch) {
             await prevPatch(args);
+          }
+          if (
+            autoRoutes &&
+            activeStore.hasRouteForPathname(args.path, boundMountId)
+          ) {
+            return;
           }
           const search =
             typeof window !== 'undefined' ? window.location.search : '';

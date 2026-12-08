@@ -525,4 +525,171 @@ describe('MF applications browser integration', () => {
     expect(receivedProps.some(p => p.bizLabel === 'china')).toBe(true);
     expect(receivedProps.some(p => p.bizLabel === 'usa')).toBe(true);
   });
+
+  it('navigates immediately to a skeleton route with Suspense loading state and fast-lane resolution', async () => {
+    window.history.replaceState(null, '', '/shop/home');
+    setupMockFederationHost({
+      'shop/App': {
+        default: () => <div data-testid="shop">Shop-Home</div>,
+      },
+      'orders/App': {
+        default: () => <div data-testid="orders">Orders-Loaded</div>,
+      },
+    });
+
+    const serialized: SerializedApplicationsState = {
+      version: 1,
+      target: { pathname: '/shop/home', search: '' },
+      contexts: [
+        {
+          mountId: 'root',
+          consumer: null,
+          basename: '/',
+          sid: 'sid-ui-1',
+          hasCompletion: true,
+          routes: [
+            {
+              route: 'shop/*',
+              moduleName: 'shop',
+              expose: './App',
+              versionOrUrl: 'https://cdn.example.com/shop/remoteEntry.js',
+              discoverChildren: false,
+              title: 'Shop',
+            },
+            {
+              route: 'orders/*',
+              title: 'Orders',
+              meta: { icon: 'box' },
+            },
+          ],
+        },
+      ],
+    };
+    const script = document.createElement('script');
+    script.id = DISCOVERY_DATA_SCRIPT_ID;
+    script.type = 'application/json';
+    script.textContent = JSON.stringify(serialized);
+    document.head.append(script);
+
+    let queuedIdle: (() => void) | undefined;
+    let resolveRouteFastLane!: (value: any) => void;
+    let resolveCompletion!: (value: any) => void;
+    const phases: Array<{ phase: string; priority?: string }> = [];
+
+    let nav!: ReturnType<typeof useNavigate>;
+    function RootLayout() {
+      nav = useNavigate();
+      return (
+        <div>
+          <nav data-testid="active-path">{window.location.pathname}</nav>
+          <Outlet />
+        </div>
+      );
+    }
+
+    setGlobalContext({
+      entryName: 'index',
+      basename: '/',
+      routes: [
+        {
+          id: 'root_layout',
+          type: 'nested',
+          isRoot: true,
+          path: '/',
+          component: RootLayout,
+        },
+      ],
+    });
+    registerRuntimeDefinition((context, instancePlugins) =>
+      createRuntime(
+        [
+          mfDiscoveryPlugin({
+            fallback: <div data-testid="route-loading">Loading-Route...</div>,
+            scheduleIdle: cb => {
+              queuedIdle = cb;
+              return 1;
+            },
+            cancelIdle: () => {
+              queuedIdle = undefined;
+            },
+            resolver: {
+              loadCompletion: async ctx => {
+                phases.push({ phase: ctx.phase, priority: ctx.priority });
+                return new Promise(resolve => {
+                  resolveCompletion = resolve;
+                });
+              },
+              loadRoute: async ctx => {
+                phases.push({ phase: ctx.phase, priority: ctx.priority });
+                return new Promise(resolve => {
+                  resolveRouteFastLane = resolve;
+                });
+              },
+            },
+          }),
+          routerPlugin({}),
+        ],
+        undefined,
+        context,
+        instancePlugins,
+      ),
+    );
+
+    const ModernRoot = createModernRoot();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = await browserRender(<ModernRoot />, container);
+    cleanups.push(() => {
+      root.unmount();
+      container.remove();
+    });
+
+    await expect.poll(() => container.textContent).toContain('Shop-Home');
+    // Start low-priority background completion (in-flight).
+    expect(queuedIdle).toBeDefined();
+    queuedIdle!();
+    expect(phases).toEqual([{ phase: 'completion', priority: 'low' }]);
+
+    // Click /orders/42 while completion is in-flight -> URL updates IMMEDIATELY and Suspense fallback renders!
+    await nav('/orders/42');
+    expect(window.location.pathname).toBe('/orders/42');
+    await expect
+      .poll(() => container.textContent)
+      .toContain('Loading-Route...');
+    expect(phases).toEqual([
+      { phase: 'completion', priority: 'low' },
+      { phase: 'route', priority: 'high' },
+    ]);
+
+    // Fast-lane single-route resolves first -> Orders-Loaded renders immediately!
+    resolveRouteFastLane({
+      sid: 'sid-ui-1',
+      routes: [
+        {
+          route: 'orders/*',
+          moduleName: 'orders',
+          expose: './App',
+          versionOrUrl: 'https://cdn.example.com/orders/remoteEntry.js',
+          discoverChildren: false,
+        },
+      ],
+    });
+    await expect.poll(() => container.textContent).toContain('Orders-Loaded');
+
+    // Background completion settles silently afterward without breaking mounted view.
+    resolveCompletion({
+      sid: 'sid-ui-1',
+      routes: [
+        {
+          route: 'orders/*',
+          moduleName: 'orders',
+          expose: './App',
+          versionOrUrl: 'https://cdn.example.com/orders/remoteEntry.js',
+          discoverChildren: false,
+        },
+      ],
+    });
+    await tick(30);
+    expect(container.textContent).toContain('Orders-Loaded');
+  });
 });

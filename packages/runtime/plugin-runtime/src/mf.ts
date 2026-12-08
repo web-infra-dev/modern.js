@@ -51,7 +51,14 @@ export {
 } from './mf/discovery/plugin';
 export type {
   GlobalModuleInfo,
+  DiscoveryStrategy,
+  DiscoveryPhase,
+  DiscoveryPriority,
+  DiscoverySnapshotAssetsMode,
+  DiscoverySnapshotOptions,
+  RouteSkeleton,
   RemoteRoute,
+  DiscoveredRoute,
   ApplicationRef,
   DiscoveryContext,
   DiscoveryLoadResult,
@@ -61,10 +68,13 @@ export type {
   DiscoveryLifecycle,
   DiscoveryResolverModule,
   DiscoverOptions,
+  EnsureRouteOptions,
+  PrefetchOptions,
   DiscoveredContext,
   DiscoverResult,
   DiscoveryService,
   SerializedDiscoveryState,
   DiscoveryDiagnostic,
+  IdleScheduleHandle,
   DiscoveryStoreOptions,
 } from './mf/discovery/types';

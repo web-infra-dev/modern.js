@@ -1,16 +1,38 @@
 import React from 'react';
 import { getInstance } from '@module-federation/enhanced/runtime';
-import type { RouteObject } from '@modern-js/runtime-utils/router';
+import { useLocation, type RouteObject } from '@modern-js/runtime-utils/router';
 import { createModernReactRemote, useRemoteBasename } from '../remote';
-import { composeRemoteId, deriveMountId, normalizeRoutePattern } from './match';
+import {
+  composeRemoteId,
+  deriveMountId,
+  isResolvedRemoteRoute,
+  normalizeRoutePattern,
+} from './match';
 import { isClientOnlyRemoteSnapshot, tagDynamicRoute } from './routes.shared';
 import {
   INTERNAL_CONSUMER_KEY,
   INTERNAL_MOUNT_ID_KEY,
   INTERNAL_STORE_KEY,
+  type DiscoveredRoute,
   type RemoteRoute,
 } from './types';
 import type { DiscoveryStore } from './store';
+
+interface RouteResolutionResource {
+  status: 'pending' | 'fulfilled' | 'rejected';
+  promise: Promise<RemoteRoute | undefined>;
+  value?: RemoteRoute;
+  error?: unknown;
+}
+
+export interface BrowserDynamicRoutesOptions {
+  /**
+   * Custom fallback element for the lazy placeholder route shell `<Suspense>`.
+   * Pass `false` to omit the built-in `<Suspense>` boundary and let an outer
+   * layout `<Suspense>` handle pending transitions.
+   */
+  fallback?: React.ReactNode | false;
+}
 
 function createDynamicRouteComponent(
   route: RemoteRoute,
@@ -61,25 +83,160 @@ function createDynamicRouteComponent(
   };
 }
 
-export function createBrowserDynamicRoutesBuilder(store?: DiscoveryStore) {
-  const componentCache = new Map<string, React.ComponentType>();
+function SuspendedRouteLoader({
+  store,
+  parentMountId,
+  normalizedPath,
+  pathname,
+  search,
+  getRemoteComponent,
+  resourceCache,
+}: {
+  store: DiscoveryStore;
+  parentMountId: string;
+  normalizedPath: string;
+  pathname: string;
+  search: string;
+  getRemoteComponent: (route: RemoteRoute) => React.ComponentType;
+  resourceCache: Map<string, RouteResolutionResource>;
+}) {
+  const readySync = store.getResolvedRouteSync(parentMountId, normalizedPath);
+  if (readySync) {
+    store.ensureRouteModuleActivated(readySync, parentMountId, pathname);
+    const Component = getRemoteComponent(readySync);
+    return <Component />;
+  }
+
+  const resourceKey = `${parentMountId}::${normalizedPath}::${pathname}`;
+  let resource = resourceCache.get(resourceKey);
+  if (!resource) {
+    const promise = store.ensureRouteResolved(pathname, {
+      mountId: parentMountId,
+      routePattern: normalizedPath,
+      search,
+    });
+    resource = {
+      status: 'pending',
+      promise,
+    };
+    const activeResource = resource;
+    promise.then(
+      value => {
+        activeResource.status = 'fulfilled';
+        activeResource.value = value;
+      },
+      error => {
+        activeResource.status = 'rejected';
+        activeResource.error = error;
+      },
+    );
+    resourceCache.set(resourceKey, activeResource);
+  }
+
+  if (resource.status === 'pending') {
+    throw resource.promise;
+  }
+  if (resource.status === 'rejected') {
+    resourceCache.delete(resourceKey);
+    throw resource.error;
+  }
+  if (!resource.value) {
+    return null;
+  }
+  const Component = getRemoteComponent(resource.value);
+  return <Component />;
+}
+
+export function createBrowserDynamicRoutesBuilder(
+  store?: DiscoveryStore,
+  options: BrowserDynamicRoutesOptions = {},
+) {
+  const shellCache = new Map<string, React.ComponentType>();
+  const remoteComponentCache = new Map<string, React.ComponentType>();
+  const resourceCache = new Map<string, RouteResolutionResource>();
+
+  const getRemoteComponent = (
+    route: RemoteRoute,
+    parentMountId: string,
+    normalizedPath: string,
+  ): React.ComponentType => {
+    const key = `${parentMountId}::${normalizedPath}::${route.moduleName}::${route.expose}::${route.versionOrUrl}::${route.render || ''}::${JSON.stringify(route.props || null)}`;
+    let Component = remoteComponentCache.get(key);
+    if (!Component) {
+      Component = createDynamicRouteComponent(route, parentMountId, store);
+      remoteComponentCache.set(key, Component);
+    }
+    return Component;
+  };
 
   return (
-    routes: readonly RemoteRoute[],
+    routes: readonly DiscoveredRoute[],
     parentMountId: string,
   ): RouteObject[] =>
     routes.map(route => {
       const normalizedPath = normalizeRoutePattern(route.route) || '/';
-      const cacheKey = `${parentMountId}::${normalizedPath}::${route.moduleName}::${route.expose}::${route.versionOrUrl}::${route.render || ''}::${JSON.stringify(route.props || null)}`;
-      let Component = componentCache.get(cacheKey);
-      if (!Component) {
-        Component = createDynamicRouteComponent(route, parentMountId, store);
-        componentCache.set(cacheKey, Component);
+      const shellKey = `${parentMountId}::${normalizedPath}`;
+      let ShellComponent = shellCache.get(shellKey);
+      if (!ShellComponent) {
+        const fallbackRoute = route;
+        ShellComponent = function DynamicApplicationRouteShell() {
+          const location = useLocation();
+          const readySync =
+            store?.getResolvedRouteSync(parentMountId, normalizedPath) ??
+            (isResolvedRemoteRoute(fallbackRoute) ? fallbackRoute : undefined);
+
+          if (readySync) {
+            store?.ensureRouteModuleActivated(
+              readySync,
+              parentMountId,
+              location.pathname,
+            );
+            const Component = getRemoteComponent(
+              readySync,
+              parentMountId,
+              normalizedPath,
+            );
+            return <Component />;
+          }
+
+          if (!store) {
+            return null;
+          }
+
+          const loaderElement = (
+            <SuspendedRouteLoader
+              store={store}
+              parentMountId={parentMountId}
+              normalizedPath={normalizedPath}
+              pathname={location.pathname}
+              search={location.search}
+              getRemoteComponent={resolved =>
+                getRemoteComponent(resolved, parentMountId, normalizedPath)
+              }
+              resourceCache={resourceCache}
+            />
+          );
+
+          if (options.fallback === false) {
+            return loaderElement;
+          }
+
+          return (
+            <React.Suspense
+              fallback={
+                options.fallback ?? <div data-modern-mf-discovery-loading="" />
+              }
+            >
+              {loaderElement}
+            </React.Suspense>
+          );
+        };
+        shellCache.set(shellKey, ShellComponent);
       }
       return tagDynamicRoute({
         id: `mf_app_${parentMountId}_${normalizedPath}`,
         path: normalizedPath,
-        Component,
+        Component: ShellComponent,
       });
     });
 }

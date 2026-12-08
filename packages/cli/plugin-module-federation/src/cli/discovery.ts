@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DiscoveryOptions, PluginOptions } from '../types';
+import type {
+  DiscoveryOptions,
+  DiscoverySnapshotOptions,
+  DiscoveryStrategy,
+  PluginOptions,
+} from '../types';
 
 const RESOLVER_EXTENSIONS = ['', '.ts', '.tsx', '.mts', '.js', '.jsx', '.mjs'];
 
@@ -8,6 +13,9 @@ export interface ResolvedDiscoverySetup {
   enabled: boolean;
   resolverPath?: string;
   autoRoutes: boolean;
+  strategy?: DiscoveryStrategy;
+  snapshot?: DiscoverySnapshotOptions;
+  idleTimeoutMs?: number;
   maxDepth?: number;
   timeoutMs?: number;
 }
@@ -42,6 +50,9 @@ export function resolveDiscoveryOptions(
     enabled: true,
     resolverPath,
     autoRoutes: opts.autoRoutes ?? true,
+    strategy: opts.strategy,
+    snapshot: opts.snapshot,
+    idleTimeoutMs: opts.idleTimeoutMs,
     maxDepth: opts.maxDepth,
     timeoutMs: opts.timeoutMs,
   };
