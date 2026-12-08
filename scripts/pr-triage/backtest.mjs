@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { analyze } from './analyze.mjs';
 import { render } from './card.mjs';
 import { git } from './git.mjs';
@@ -63,9 +64,7 @@ console.log(
 );
 console.log('\n低精力清单');
 for (const { pr, title, result: r } of low)
-  console.log(
-    `${r.head.slice(0, 10)} #${pr} ${r.score} ${r.rule.kind} ${title}`,
-  );
+  console.log(`${r.head.slice(0, 10)} #${pr} ${r.score} ${r.rule.id} ${title}`);
 console.log('\n历史回滚原件');
 for (const commit of ['eda048d027', '310e37f558', '74c4a0322d', '4c37f8c199']) {
   const r = analyze({ commit });
@@ -131,3 +130,15 @@ for (const sha of [
   const { pr, result } = results.get(sha);
   console.log(`\n#${pr}\n${render(result)}`);
 }
+
+// Snapshot from the pre-configuration engine, in first-parent order.
+const historical = all.map(({ result: r }) =>
+  JSON.stringify([r.head, r.tier, r.score, r.shouldComment, render(r)]),
+);
+assert.equal(
+  createHash('sha256').update(historical.join('\n')).digest('hex'),
+  fullWindow
+    ? 'defdfb30436b3f1df60a3f107350bc6e39b443c962884a9a7136635fd4969559'
+    : 'aa4df813599cf7d71928c69013ae5a1fdb4586bc26089d45acd9f8d182143bb1',
+  'historical tiers, scores, comment decisions and Markdown cards',
+);

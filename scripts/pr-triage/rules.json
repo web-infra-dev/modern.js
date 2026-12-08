@@ -1,0 +1,370 @@
+{
+  "tiers": {
+    "low-effort": {
+      "label": "review: low-effort",
+      "color": "0e8a16",
+      "description": "Static triage: low-effort review",
+      "icon": "🟢",
+      "base": 5,
+      "cap": 25,
+      "comment": "always"
+    },
+    "standard": {
+      "label": "review: standard",
+      "color": "fbca04",
+      "description": "Static triage: standard review",
+      "icon": "🟡",
+      "base": 30,
+      "cap": 65,
+      "comment": "on-alert"
+    },
+    "deep": {
+      "label": "review: deep",
+      "color": "d93f0b",
+      "description": "Static triage: deep review",
+      "icon": "🔴",
+      "base": 70,
+      "cap": 100,
+      "comment": "on-alert"
+    }
+  },
+  "scoring": {
+    "fileWeight": 1,
+    "fileCap": 10,
+    "linesPerPoint": 25,
+    "linesCap": 10,
+    "alertWeight": 5,
+    "labels": {
+      "base": "基础",
+      "files": "文件数",
+      "lines": "增删行数",
+      "alerts": "警报"
+    }
+  },
+  "paths": {
+    "lockfile": "pnpm-lock.yaml",
+    "integrationAllowlist": "scripts/test-governance/integration-allowlist.json",
+    "prebundleConstant": "scripts/prebundle/src/constant.ts",
+    "controls": [
+      ".github/workflows/**",
+      ".github/renovate.json5",
+      ".release/**",
+      "packages/*/**/compiled/**",
+      "pnpm-workspace.yaml",
+      "nx.json",
+      "{rstack,rstest}.config.*",
+      "tsconfig*.json",
+      ".npmrc",
+      ".changeset/config.json",
+      "biome.json",
+      ".prettierrc",
+      ".prettierignore",
+      "scripts/**"
+    ],
+    "controlExcludes": ["scripts/**/*.md"],
+    "excluded": [
+      "tests/utils/**",
+      "packages/toolkit/create/template*",
+      "packages/toolkit/create/template*/**",
+      "**/skills/**",
+      "**/{AGENTS,CLAUDE}.md"
+    ],
+    "testRoots": ["{tests,examples,benchmark}/**"],
+    "testFiles": [
+      "**/*.{test,spec}.{js,ts,jsx,tsx,cjs,cts,cjsx,ctsx,mjs,mts,mjsx,mtsx}",
+      "**/__tests__/**/*.{js,ts,jsx,tsx,cjs,cts,cjsx,ctsx,mjs,mts,mjsx,mtsx}"
+    ],
+    "packageTestDirs": ["**/{__tests__,tests,fixtures,__snapshots__}/**"],
+    "docsRoot": ["packages/document/docs/**/*.{md,mdx}"],
+    "nonDocMarkdown": ["**/*.md"],
+    "changesetFiles": [".changeset/*.md"],
+    "sourceFiles": ["**/*.{js,ts,jsx,tsx,cjs,cts,cjsx,ctsx,mjs,mts,mjsx,mtsx}"],
+    "packageFiles": ["**/package.json"],
+    "markdownFiles": ["**/*.[mM][dD]", "**/*.[mM][dD][xX]"],
+    "packages": ["packages/**"],
+    "changesets": [".changeset/**"],
+    "publishedDirs": ["packages/**"],
+    "commandRoots": [".github/workflows", "scripts"],
+    "workflows": [".github/workflows/**"],
+    "commandExcludes": ["**/*.md"],
+    "integrationRoot": "tests/integration",
+    "packageSources": ["src/**"],
+    "rootManifest": "package.json"
+  },
+  "packages": {
+    "coreEntries": [
+      "packages/solutions/app-tools",
+      "packages/runtime/plugin-runtime",
+      "packages/server/server",
+      "packages/server/prod-server",
+      "packages/toolkit/create"
+    ],
+    "coreDependencies": [
+      "webpack",
+      "rspress",
+      "react",
+      "react-dom",
+      "rstest",
+      "storybook",
+      "typescript",
+      "terser",
+      "@tailwindcss/node",
+      "@{rsbuild,rspack,rspress,rslib,swc,rstest,rsdoctor,storybook}/*"
+    ],
+    "contractFields": [
+      "exports",
+      "main",
+      "module",
+      "types",
+      "bin",
+      "files",
+      "scripts"
+    ],
+    "depGroups": [
+      "dependencies",
+      "peerDependencies",
+      "optionalDependencies",
+      "devDependencies"
+    ],
+    "renovate": {
+      "author": "^(?:app/)?renovate(?:\\[bot\\])?$",
+      "commit": "renovate"
+    },
+    "runtimeDepGroups": [
+      "dependencies",
+      "peerDependencies",
+      "optionalDependencies"
+    ],
+    "rootVersionGroup": "devDependencies",
+    "implicitGroup": "dependencies"
+  },
+  "detectors": {
+    "assertionCall": "expect",
+    "skipMarkers": ["skip", "todo", "only"],
+    "dangerCalls": ["eval", "Function"],
+    "dangerCommentsRegex": "@ts-(ignore|expect-error)\\b",
+    "dangerNodeTypes": ["TSAnyKeyword"],
+    "fsWritePrefixes": ["write", "rm"],
+    "fsModules": ["fs", "node:fs", "fs/promises", "node:fs/promises"],
+    "childModules": ["child_process", "node:child_process"],
+    "commandRunners": [
+      "exec",
+      "execSync",
+      "execaCommand",
+      "execaCommandSync",
+      "execCommand"
+    ],
+    "mdxFenceKeywords": ["live", "demo", "preview", "render"],
+    "packageCommands": {
+      "pnpm": {
+        "package": ["--filter"],
+        "directory": ["--dir", "-C"]
+      },
+      "yarn": {
+        "package": ["workspace"],
+        "directory": []
+      }
+    },
+    "commandTags": ["$"],
+    "rootVersionRegex": "^(?:workspace:)?[~^<>=\\s]*v?\\d[\\w.\\s+|~^<>=-]*$"
+  },
+  "alerts": {
+    "broken-script": {
+      "enabled": true,
+      "severity": "hard",
+      "title": "删掉的脚本还有地方在调用",
+      "facts": ["{code:location} 还在调用 {code:pkg} 已删除的 {code:key}。"]
+    },
+    "retired-importer": {
+      "enabled": true,
+      "severity": "soft",
+      "title": "测试目录已退场，锁文件里还留着记录",
+      "facts": ["{code:location} 还列着 {code:dir}。"]
+    },
+    "implicit-dependency": {
+      "enabled": true,
+      "severity": "hard",
+      "title": "包清单没改运行依赖，锁文件却换了版本",
+      "facts": [
+        "{code:dir} 的 {code:name}：{code:from} → {code:to}（{code:location}）。"
+      ]
+    },
+    "lock-drift": {
+      "enabled": true,
+      "severity": "hard",
+      "title": "这次更新还改动了其他依赖记录",
+      "facts": [
+        {
+          "when": "packages",
+          "text": "{few:packages} 的锁定记录也变了。"
+        },
+        {
+          "when": "importers",
+          "text": "其他工作区的依赖记录也变了：{few:importers}。"
+        }
+      ]
+    }
+  },
+  "rules": [
+    {
+      "id": "lock-dedupe",
+      "type": "builtin",
+      "enabled": true,
+      "builtin": "lock-dedupe",
+      "params": {},
+      "title": "只删了锁文件里重复的记录",
+      "facts": ["保留一份，删除重复项：{few:blocks}。"]
+    },
+    {
+      "id": "test-area",
+      "type": "builtin",
+      "enabled": true,
+      "builtin": "test-area",
+      "params": {},
+      "title": "只改了测试或独立示例",
+      "facts": [
+        {
+          "when": "retired",
+          "text": "退场目录：{few:retired}。"
+        },
+        "删除 {deleted} 个测试文件，断言行新增 {assertionsAdded}、删除 {assertionsRemoved}。"
+      ],
+      "outcomes": {
+        "clean-retirement": {
+          "title": "清理了退场测试目录的记录"
+        },
+        "test-or-example": {
+          "title": "只改了测试或独立示例"
+        },
+        "test-skip-added": {
+          "title": "新增跳过或独占测试标记"
+        },
+        "test-deleted-or-weakened": {
+          "title": "删除测试文件或断言"
+        }
+      }
+    },
+    {
+      "id": "mdx-prose-only",
+      "type": "builtin",
+      "enabled": true,
+      "builtin": "mdx-prose-only",
+      "params": {},
+      "title": "只改了文档文字或展示用代码",
+      "facts": [],
+      "outcomes": {
+        "docs-executable": {
+          "title": "文档含可执行语法"
+        }
+      }
+    },
+    {
+      "id": "non-exec-markdown",
+      "type": "builtin",
+      "enabled": true,
+      "builtin": "non-exec-markdown",
+      "params": {},
+      "title": "只改了说明文字",
+      "facts": []
+    },
+    {
+      "id": "leaf-package",
+      "type": "builtin",
+      "enabled": true,
+      "builtin": "leaf-package",
+      "params": {
+        "maxSrcFiles": 1,
+        "maxChangedLines": 40,
+        "maxTestFiles": 1,
+        "maxChangesets": 1,
+        "allowedBump": "patch"
+      },
+      "title": "此包未被其他发布包依赖",
+      "facts": [
+        [
+          "{code:location}",
+          {
+            "when": "symbol",
+            "text": " 改了 {code:symbol}"
+          },
+          "。",
+          {
+            "when": "entries",
+            "text": "包入口 {few:entries} 直接指向这个文件"
+          },
+          {
+            "when": "noEntries",
+            "text": "包清单没有直接列出这个源码路径"
+          },
+          {
+            "when": "testAssertions",
+            "text": "，配套测试新增 {testAssertions} 行断言"
+          },
+          "。"
+        ]
+      ],
+      "outcomes": {
+        "leaf-has-dependents": {
+          "title": "其他发布包依赖此包"
+        }
+      }
+    },
+    {
+      "id": "static-alert",
+      "type": "status",
+      "title": "静态警报",
+      "facts": []
+    },
+    {
+      "id": "renovate",
+      "type": "status",
+      "title": "Renovate 更新",
+      "facts": []
+    },
+    {
+      "id": "control-file",
+      "type": "status",
+      "title": "工程控制文件",
+      "facts": []
+    },
+    {
+      "id": "manifest-contract",
+      "type": "status",
+      "title": "包入口或脚本",
+      "facts": []
+    },
+    {
+      "id": "dependency-change",
+      "type": "status",
+      "title": "依赖改动",
+      "facts": []
+    },
+    {
+      "id": "general-change",
+      "type": "status",
+      "title": "常规改动",
+      "facts": []
+    },
+    {
+      "id": "parse-error",
+      "type": "status",
+      "title": "语法无法静态解析",
+      "facts": []
+    }
+  ],
+  "card": {
+    "marker": "<!-- modern-pr-triage -->",
+    "maxFacts": 2,
+    "listLimit": 3,
+    "listOverflow": " 等 {count} 项",
+    "listSeparator": "、",
+    "absent": "无",
+    "facts": [
+      "{fileCount} 个文件，新增 {added} 行、删除 {removed} 行。",
+      {
+        "when": "firstFile",
+        "text": "其中一处：{code:firstFile}。"
+      }
+    ]
+  }
+}

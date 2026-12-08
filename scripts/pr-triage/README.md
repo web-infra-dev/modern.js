@@ -14,6 +14,7 @@ node scripts/pr-triage/cli.mjs --help
 - `--commit <rev>` 比较第一父提交与指定提交，两者都须在本地存在。
 - `--base <rev> [--head <rev>]` 直接比较两个端点，终点默认为 `HEAD`。两种模式互斥，均将重命名作为删除和新增处理。
 - `--author <login>` 指定 PR 作者。登录名 `renovate`、`renovate[bot]` 及带 `app/` 前缀的形式均匹配，忽略大小写。省略时检查目标提交的作者姓名和邮箱是否包含 `renovate`。
+- `--rules <path>` 从指定路径加载完整的 JSON 配置，默认读取脚本目录中的 `rules.json`。
 - 默认输出 JSON。显式指定格式时，`--json` 与 `--markdown` 二选一。后者可预览所有档位的卡片，包括静音结果。
 - 帮助和成功分析的退出码为 0，包括触发警报的情况。参数或分析出错时写入标准错误，退出码为 1。
 
@@ -55,7 +56,7 @@ node scripts/pr-triage/cli.mjs --help
 | `authorSource`、`renovate`       | 作者来源为 `commit` 或 `override`，以及是否识别为 Renovate                                                       |
 | `tier`、`label`、`shouldComment` | 档位、唯一的完整标签，以及接入方是否应发卡                                                                       |
 | `score`、`scoreBreakdown`        | 总分和已计入封顶的基础分、文件数、增删行数、警报加分，明细相加即总分                                             |
-| `rule`、`alerts`                 | 判定理由 `kind` 和该规则的证据，以及含 `code` 和定位信息的警报数组                                               |
+| `rule`、`alerts`                 | 命中规则的英文 `id`、展示用 `title` 和证据，以及含 `code`、`severity` 和证据的警报数组                           |
 | `controls`、`contracts`          | 命中的控制文件路径，以及发生契约变化的清单路径和字段                                                             |
 | `reachablePackages`              | 按目录排序的发布包及其最短依赖链                                                                                 |
 | `added`、`removed`、`files`      | 总增删行数和逐文件记录。每项含 `path`、`status`（A、D 或 M）、`added`、`removed`、`binary`，二进制文件的行数为 0 |
@@ -70,10 +71,56 @@ node scripts/pr-triage/cli.mjs --help
 }
 ```
 
+## 编辑规则
+
+`rules.json` 集中定义档位和标签、计分参数、路径分类、包清单契约、检测参数、警报、分档规则和卡片文案。工作流直接读取同一文件中的标签元数据和评论标记。`analyze(options)` 和 `render(result, options)` 均接受 `rules` 配置对象或 `rulesPath` 路径。渲染序列化的分析结果时须提供分析时使用的配置。
+
+`rules` 数组中的五个内置检测器按配置顺序检查锁去重、测试与退场、MDX 文案、普通 Markdown 和叶包小修。每项的 `enabled` 控制是否启用。`params` 保存检测阈值，子结果继承内置检测器的证据模板和发卡覆盖值，可在子结果中覆盖。状态规则提供未命中低精力规则、解析失败及硬触发条件的文案。
+
+可向数组加入下列声明式规则。每项提供唯一的英文短横线 `id`、`enabled`、`type`、`tier`、`title` 和 `facts`。可用 `alert` 的 `code` 和 `severity` 发出结构化警报，用 `comment` 布尔值覆盖档位的发卡策略。硬警报要求 deep，软警报至少要求 standard。只有最终档位的候选规则和所有已发出的警报可覆盖发卡条件。多个覆盖值同时生效时，任一显式 `true` 即发卡，只有显式 `false` 时静音。
+
+| type     | 条件                                                                                                         | 可用证据                                         |
+| -------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------ |
+| path     | `files`、`exclude` 路径 glob，可限定 `statuses`，用 `match` 选择 any 或 all                                  | files、file、count                               |
+| diff     | 在路径范围内用 `addedRegex`、`removedRegex` 检查新增或删除的行                                               | file、line、location、match、files、count        |
+| manifest | 在路径范围内检查清单顶层 `fields` 或依赖名 `dependencies`，可限定 `publishedOnly`                            | file、files、fields、deps、count                 |
+| stats    | 按 `minFiles`、`maxFiles`、`minLines`、`maxLines`、`minAdded`、`minRemoved`、`minReachablePackages` 检查规模 | PR 级变量                                        |
+| ast      | 在路径范围内检查 JS/TS 改动行上的 `calls`、`imports`、`commentsRegex` 或 Babel `nodeTypes`                   | file、line、location、symbol、side、files、count |
+
+`path` 的 all 要求每个改动文件都通过状态、包含及排除条件。清单规则同时指定字段和依赖时，两者须在同一清单命中。diff 检查两端的改动行。AST 的 `direction` 默认为 `added`，按文件和符号比较两端全文的出现次数，仅从改动行中报告净新增项。`removed` 报告净删除，`both` 保留两端全部命中。`side` 标识证据来自 head 或 base。清单规则必须至少指定 fields 或 dependencies，exports 字段的键序变化也算改动。publishedOnly 要求至少一端是 publishedDirs 内具名、非私有的工作区。
+
+例如，添加以下规则可为工作流改动提供专门的证据和发卡条件。
+
+```json
+{
+  "id": "workflow-review",
+  "enabled": true,
+  "type": "path",
+  "files": [".github/workflows/**"],
+  "match": "any",
+  "tier": "deep",
+  "alert": { "code": "workflow-edit", "severity": "hard" },
+  "comment": true,
+  "title": "工作流有改动",
+  "facts": ["涉及 {few:files}。"]
+}
+```
+
+路径按 Node.js 22 的 `path.posix.matchesGlob` 匹配，使用仓库相对路径。通配符也覆盖以点开头的文件和目录，例如 `.github/`。模板支持 `{var}`、单个代码值 `{code:var}` 和截断列表 `{few:var}`。可在 `facts` 中使用 `{"when":"firstFile","text":"其中一处：{code:firstFile}。"}` 按证据是否存在选择文案。同一条证据需要拼接多个条件片段时，可将多个字符串或条件对象写成一组数组，渲染时按顺序连接。所有规则和警报均可引用 `fileCount`、`added`、`removed`、`totalLines`、`firstFile`、`reachablePackages`（可达发布包数量）。加载配置时会校验键名、类型、枚举、规则 ID 及允许的变量。
+
+命令调用扫描将 `paths.commandRoots` 作为字面路径传给 Git。填写仓库相对目录或文件（例如 `.github/workflows`），不得使用通配符。其余 glob 也不接受花括号选项内的 `**`。选择器列表（例如 `files` 和 `calls`）须非空。自定义警报码全局唯一，内置警报码保留。
+
+卡片先展示胜出规则的标题和证据，再按硬警报、软警报的顺序补充证据，并略过胜出规则自己的重复警报。`static-alert` 使用首个警报的标题，证据同样优先展示硬警报。最后按 `card.maxFacts` 截取，两项卡片数量限制均须大于零。占位符之间须用文字、空格或标点隔开，即使跳过可选片段也须保留分隔。
+
+工作流使用标签名和评论标记识别已有标签与机器人评论。修改现有值时需同步迁移旧标签和评论，以免留下旧标签或重复发卡。工作流创建缺失的标签，对已存在标签返回的 422 会跳过处理。修改现有标签的 `color` 或 `description` 时，还需在 GitHub 单独更新该标签。
+
 ## 文件与验证
 
 | 文件                                      | 职责                                         |
 | ----------------------------------------- | -------------------------------------------- |
+| `rules.json`                              | 规则、阈值、标签和卡片模板                   |
+| `rules.mjs`                               | 配置加载、校验和路径匹配                     |
+| `primitives.mjs`                          | 执行五类声明式规则并收集证据                 |
 | `cli.mjs`、`analyze.mjs`、`card.mjs`      | 解析参数、判定分档与评分、渲染 Markdown 卡片 |
 | `git.mjs`、`graph.mjs`                    | 读取提交树和 diff，遍历工作区反向依赖图      |
 | `manifests.mjs`、`lock.mjs`、`source.mjs` | 检查清单与脚本调用、锁文件、源码与文档       |
@@ -90,6 +137,6 @@ node scripts/pr-triage/backtest.mjs --500
 pnpm check-test-governance
 ```
 
-回测和历史用例需要本地已有对应 Git 对象。回测固定终点为 `96ac6d108f53801fe8a9bb9b6ae3b4496f3b43b2`（#9317），沿第一父链取样。默认窗口从 `c1ca2689a9` 起，剔除 13 条发版，检查 200 条开发 PR。`--500` 从 `29c6b2b559`（#8459）起，剔除 35 条发版，检查 500 条开发 PR。两个窗口都打印三档分布、发卡比例与低精力清单，并校验历史锚点与 4 条回滚原件。数量或断言不符时以非零状态退出。
+回测和历史用例需要本地已有对应 Git 对象。回测固定终点为 `96ac6d108f53801fe8a9bb9b6ae3b4496f3b43b2`（#9317），沿第一父链取样。默认窗口从 `c1ca2689a9` 起，剔除 13 条发版，检查 200 条开发 PR。`--500` 从 `29c6b2b559`（#8459）起，剔除 35 条发版，检查 500 条开发 PR。两个窗口都打印三档分布、发卡比例与低精力清单，并校验历史锚点与 4 条回滚原件。同时逐窗校验历史结果摘要，覆盖每个提交的档位、分数、发卡决定和完整卡片文本。数量或断言不符时以非零状态退出。
 
 实现按本仓库的 pnpm 工作区多行列表和 pnpm 9 锁文件格式解析。脚本调用只识别字面量命令。MDX 按行上下文检查，Babel 解析源码时禁用项目配置，候选源码无法解析时退出低精力档。

@@ -1,6 +1,14 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defaultRules, loadRules, matches } from './rules.mjs';
 import { describe, expect, it } from '@rstest/core';
 import { analyze, lowRule, scoreFor } from './analyze.mjs';
 import { render } from './card.mjs';
+import { matchPrimitive } from './primitives.mjs';
 import { workspacePatterns } from './git.mjs';
 import { packageImpact } from './graph.mjs';
 import {
@@ -379,7 +387,7 @@ describe('单叶包准入和纯测试结构条件', () => {
         {},
         { ...source, [test]: spec.replace('leaf', id), [note]: patch },
       );
-      expect(rule).toMatchObject({ kind: '单叶包小修', testAssertions: 1 });
+      expect(rule).toMatchObject({ id: 'leaf-package', testAssertions: 1 });
       const card = render({
         tier: 'low-effort',
         label: 'review: low-effort',
@@ -416,7 +424,7 @@ describe('单叶包准入和纯测试结构条件', () => {
     const lines = n => Array(n).fill('work()').join('\n');
     const edit = n =>
       classify(manifests, { [src]: lines(20) }, { [src]: lines(n) });
-    expect(edit(20)?.kind).toBe('单叶包小修');
+    expect(edit(20)?.id).toBe('leaf-package');
     expect(edit(21)).toBeUndefined();
     expect(
       classify({ [dir]: { name: 'leaf', private: true } }, {}, source),
@@ -458,8 +466,8 @@ describe('单叶包准入和纯测试结构条件', () => {
         {},
         {},
         { 'tests/a.test.ts': "import {x} from './utils/helper.js'\nexpect(x)" },
-      )?.kind,
-    ).toBe('纯测试或独立示例');
+      )?.id,
+    ).toBe('test-or-example');
   });
   it('删除一个空测试或一行既有断言即进常规档，补更多断言也不能抵消', () => {
     const p = 'tests/a.test.ts';
@@ -485,7 +493,8 @@ describe('单叶包准入和纯测试结构条件', () => {
     };
     const head = { [allowlist]: '[]' };
     expect(classify({}, base, head)).toEqual({
-      kind: '干净退场',
+      id: 'clean-retirement',
+      title: '清理了退场测试目录的记录',
       budget: { deleted: 0, added: 0, removed: 0, skips: [] },
       retired: ['old'],
     });
@@ -538,7 +547,7 @@ describe('真实 Git 对象与输出契约', () => {
       '@modern-js/adapter-rstest',
     ]);
     const i18n = analyze({ commit: 'c2914eadfe' });
-    expect(i18n.rule.kind).toBe('其他发布包依赖此包');
+    expect(i18n.rule.id).toBe('leaf-has-dependents');
     expect(i18n.reachablePackages.map(p => p.path)).toEqual([
       [
         '@modern-js/i18n-utils',
@@ -578,6 +587,497 @@ describe('真实 Git 对象与输出契约', () => {
       expect(r.score).toBe(
         Object.values(r.scoreBreakdown).reduce((a, b) => a + b, 0),
       );
+    }
+  });
+});
+
+describe('declarative triage rules', () => {
+  const custom = (type, selectors = {}) => ({
+    id: 'custom-review',
+    enabled: true,
+    type,
+    tier: 'deep',
+    alert: { code: 'custom-alert', severity: 'hard' },
+    comment: true,
+    title: 'Custom review',
+    facts: ['Changed {fileCount} files'],
+    ...selectors,
+  });
+  const withRule = rule => {
+    const rules = structuredClone(defaultRules);
+    rules.rules.unshift(rule);
+    return rules;
+  };
+
+  it('classifies root and nested exclusions with POSIX globs', () => {
+    for (const path of [
+      'skills/a',
+      'a/skills/b',
+      'AGENTS.md',
+      'a/AGENTS.md',
+      'CLAUDE.md',
+      'a/CLAUDE.md',
+      'packages/toolkit/create/templates-old/a',
+      'packages/toolkit/create/template.md',
+    ])
+      expect(matches(path, defaultRules.paths.excluded)).toBe(true);
+    expect(matches('docs/skills.md', defaultRules.paths.excluded)).toBe(false);
+  });
+
+  it.each([
+    ['unknown key', { extra: true }],
+    ['tier', { tier: 'high' }],
+    ['regex', { type: 'diff', addedRegex: '(' }],
+    ['placeholder', { facts: ['unknown {code:secret}'] }],
+    ['brace globstar', { files: ['{**,other}/b'] }],
+    ['adjacent placeholders', { facts: ['{file}{file}'] }],
+    [
+      'adjacent fragments',
+      {
+        facts: [
+          ['{code:file}', { when: 'firstFile', text: ', ' }, '{few:files}'],
+        ],
+      },
+    ],
+    [
+      'adjacent optional start',
+      { facts: [['{file}', { when: 'firstFile', text: '{file}.' }]] },
+    ],
+    ['direction', { type: 'ast', calls: ['eval'], direction: 'either' }],
+    [
+      'built-in alert code',
+      { alert: { code: 'lock-drift', severity: 'soft' } },
+    ],
+    ['unqualified manifest', { type: 'manifest', publishedOnly: true }],
+    ...Object.entries({
+      files: 'path',
+      statuses: 'path',
+      calls: 'ast',
+      imports: 'ast',
+      nodeTypes: 'ast',
+      dependencies: 'manifest',
+      fields: 'manifest',
+    }).map(([key, type]) => ['empty ' + key, { type, [key]: [] }]),
+  ])('rejects invalid custom rule %s', (_name, change) => {
+    expect(() =>
+      loadRules(withRule(custom('path', { files: ['**'], ...change }))),
+    ).toThrow();
+  });
+
+  it.each([
+    [
+      'path',
+      { files: ['tests/**/*.ts'], statuses: ['M'], match: 'all' },
+      '{few:files}',
+      'modern.config.ts',
+    ],
+    [
+      'diff',
+      { files: ['**/modern.config.ts'], addedRegex: 'mockDir:' },
+      '{code:match}',
+      'mockDir:',
+    ],
+    [
+      'ast',
+      { files: ['**/*.test.ts'], calls: ['launchApp'], direction: 'both' },
+      '{code:symbol}',
+      'launchApp',
+    ],
+    [
+      'manifest',
+      {
+        files: ['packages/**/package.json'],
+        publishedOnly: true,
+        dependencies: ['@modern-js/*'],
+      },
+      '{few:deps}',
+      '@modern-js/polyfill-lib',
+    ],
+    [
+      'stats',
+      { minFiles: 2, maxFiles: 2, minAdded: 7, minRemoved: 13 },
+      '{totalLines} lines',
+      '20 lines',
+    ],
+  ])(
+    'runs a custom %s rule and renders its evidence',
+    (type, selectors, template, evidence) => {
+      const rules = withRule(
+        custom(type, {
+          ...selectors,
+          facts: [{ when: 'fileCount', text: template }],
+        }),
+      );
+      const result = analyze({
+        commit: type === 'manifest' ? '12a4d73320' : '6e904a84a1',
+        rules,
+      });
+      expect(result.tier).toBe('deep');
+      expect(result.shouldComment).toBe(true);
+      expect(result.alerts).toContainEqual(
+        expect.objectContaining({ code: 'custom-alert', severity: 'hard' }),
+      );
+      const card = render(result, { rules });
+      expect(card).toContain('Custom review');
+      expect(card).toContain(evidence);
+    },
+  );
+
+  it('validates literal command roots, positive card limits and unique alert codes', () => {
+    const rules = withRule(custom('stats', { minFiles: 1 }));
+    for (const path of [
+      '.github/workflows/**',
+      '.github/@(workflows|actions)',
+      '/scripts',
+      '../scripts',
+    ]) {
+      rules.paths.commandRoots = [path];
+      expect(() => loadRules(rules)).toThrow(/commandRoots/);
+    }
+    rules.paths.commandRoots = ['.github/workflows', 'scripts'];
+    for (const key of ['maxFacts', 'listLimit']) {
+      rules.card[key] = 0;
+      expect(() => loadRules(rules)).toThrow(key);
+      rules.card[key] = 1;
+    }
+    rules.rules.push({ ...rules.rules[0], id: 'another-review' });
+    expect(() => loadRules(rules)).toThrow(/duplicate alert code/);
+  });
+
+  it('detects the deleted script with the default literal command roots', () => {
+    const { alerts } = analyze({ commit: '132992725b' });
+    expect(alerts).toContainEqual(
+      expect.objectContaining({
+        code: 'broken-script',
+        file: '.github/workflows/diff.yml',
+        line: 46,
+      }),
+    );
+  });
+
+  it('rejects template text that can escape or merge Markdown fences', () => {
+    for (const fact of [
+      '{code:firstFile}\\{code:firstFile}',
+      '{code:firstFile}`{code:firstFile}',
+      ['{code:firstFile}\\', '{code:firstFile}'],
+      [
+        '{code:firstFile}',
+        '\\',
+        { when: 'removed', text: ' optional ' },
+        '{code:firstFile}',
+      ],
+      ['text', { when: 'removed', text: '\\' }, '{few:files}'],
+    ]) {
+      const rule = custom('path', { files: ['**'], facts: [fact] });
+      expect(() => loadRules(withRule(rule))).toThrow();
+    }
+  });
+
+  function codeSpans(markdown) {
+    // Resolve the Markdown lexer used by the documentation site's Mermaid dependency.
+    const docs = createRequire(
+      new URL('../../packages/document/package.json', import.meta.url),
+    );
+    const { Lexer } = createRequire(docs.resolve('mermaid'))('marked');
+    return Lexer.lexInline(markdown)
+      .filter(token => token.type === 'codespan')
+      .map(span => span.text);
+  }
+
+  it('validates list separators and renders separate Markdown code spans', () => {
+    const spec = custom('path', { files: ['**'], facts: ['{few:files}'] });
+    const rules = withRule(spec);
+    for (const separator of ['\\', '`', 'comma`here', 'ends\\']) {
+      rules.card.listSeparator = separator;
+      expect(() => loadRules(rules)).toThrow(/card.listSeparator/);
+    }
+    rules.card.listSeparator = ', ';
+    const card = render(
+      {
+        tier: 'deep',
+        label: 'deep',
+        score: 70,
+        alerts: [],
+        rule: { id: spec.id, vars: { files: ['alpha', 'beta'] } },
+      },
+      { rules },
+    );
+    expect(codeSpans(card.split('\n').at(-1))).toEqual(['alpha', 'beta']);
+  });
+
+  it('keeps fenced values separate when an optional fragment is omitted', () => {
+    const spec = custom('path', {
+      files: ['**'],
+      facts: [
+        [
+          '{code:file}',
+          { when: 'removed', text: ' changed' },
+          ' ',
+          '{code:firstFile}',
+        ],
+      ],
+    });
+    const rules = withRule(spec);
+    const card = render(
+      {
+        tier: 'deep',
+        label: 'deep',
+        score: 70,
+        files: [{ path: 'a`b' }],
+        alerts: [],
+        rule: { id: spec.id, vars: { file: 'x\ny' } },
+      },
+      { rules },
+    );
+    expect(card.split('\n').at(-1)).toBe('- `x y` `` a`b ``');
+    expect(codeSpans(card.split('\n').at(-1))).toEqual(['x y', 'a`b']);
+  });
+
+  it('subtracts AST occurrences per file and records the evidence side', () => {
+    const scan = (before, after, direction) => {
+      const path = 'sample.js';
+      return matchPrimitive(
+        { type: 'ast', calls: ['eval'], direction },
+        {
+          config: defaultRules,
+          files: [{ path }],
+          base: snapshot({}, { [path]: before }),
+          head: snapshot({}, { [path]: after }),
+          rangesFor: () => ({
+            before: before ? [[1, 1]] : [],
+            after: after ? [[1, 1]] : [],
+          }),
+        },
+      );
+    };
+    expect(scan('eval(x)', '')).toBeUndefined();
+    expect(scan('eval(x) // old', 'eval(x) // new')).toBeUndefined();
+    expect(scan('eval(x)', 'eval(x), eval(y)', 'added')).toMatchObject({
+      side: 'head',
+      count: 1,
+      symbol: 'eval',
+    });
+    expect(scan('eval(x)', '', 'removed')).toMatchObject({
+      side: 'base',
+      count: 1,
+    });
+    expect(scan('eval(x)', 'eval(y)', 'removed')).toBeUndefined();
+    expect(scan('eval(x)', 'eval(y)', 'both')).toMatchObject({
+      side: 'head',
+      count: 2,
+    });
+    expect(scan('eval(x)', '', 'both')).toMatchObject({
+      side: 'base',
+      count: 1,
+    });
+  });
+
+  it('requires a whole-file change in symbol count for one-sided AST hunks', () => {
+    const original = 'run(\n  arg\n)';
+    const commented = 'run(\n  // note\n  arg\n)';
+    const path = 'example.js';
+    const scan = (oldText, newText, before, after, direction) =>
+      matchPrimitive(
+        { type: 'ast', nodeTypes: ['CallExpression'], direction },
+        {
+          config: defaultRules,
+          files: [{ path }],
+          base: snapshot({}, { [path]: oldText }),
+          head: snapshot({}, { [path]: newText }),
+          rangesFor: () => ({ before, after }),
+        },
+      );
+    expect(scan(original, commented, [], [[2, 2]], 'added')).toBeUndefined();
+    expect(scan(commented, original, [[2, 2]], [], 'removed')).toBeUndefined();
+    expect(scan(original, commented, [], [[2, 2]], 'both')).toMatchObject({
+      count: 1,
+      line: 2,
+      side: 'head',
+    });
+    for (const call of ['other(arg)', 'run(arg)']) {
+      const mixed = commented + '\n' + call;
+      const lines = [
+        [2, 2],
+        [5, 5],
+      ];
+      expect(scan(original, mixed, [], lines, 'added')).toMatchObject({
+        side: 'head',
+        count: 1,
+        line: 5,
+      });
+      expect(scan(mixed, original, lines, [], 'removed')).toMatchObject({
+        side: 'base',
+        count: 1,
+        line: 5,
+      });
+    }
+    // Both nodes start on changed lines. Only the fingerprint distinguishes the retained call.
+    expect(
+      scan(
+        'run(arg)',
+        'run(other)\nrun(arg) // retained',
+        [[1, 1]],
+        [[1, 2]],
+        'added',
+      ),
+    ).toMatchObject({ count: 1, line: 1 });
+    const added = original + '\nrun(arg)';
+    expect(scan(original, added, [], [[4, 4]], 'added')).toMatchObject({
+      count: 1,
+      line: 4,
+      side: 'head',
+    });
+    expect(scan(added, original, [[4, 4]], [], 'removed')).toMatchObject({
+      count: 1,
+      line: 4,
+      side: 'base',
+    });
+  });
+
+  it('uses ordered exports and the configured publication policy in manifest rules', () => {
+    const scan = (dir, publishedDirs) => {
+      const config = structuredClone(defaultRules);
+      config.paths.publishedDirs = publishedDirs;
+      const tree = exports => snapshot({ [dir]: { name: 'app', exports } }, {});
+      return matchPrimitive(
+        { type: 'manifest', fields: ['exports'], publishedOnly: true },
+        {
+          config,
+          files: [{ path: dir + '/package.json' }],
+          base: tree({ import: 'a', default: 'b' }),
+          head: tree({ default: 'b', import: 'a' }),
+        },
+      );
+    };
+    expect(scan('packages/a', ['packages/**'])).toMatchObject({
+      fields: ['exports'],
+    });
+    expect(scan('tests/integration/a', ['packages/**'])).toBeUndefined();
+    expect(scan('tests/integration/a', ['tests/**'])).toMatchObject({
+      fields: ['exports'],
+    });
+  });
+
+  it('keeps the winning card first and counts only winning-tier rule overrides plus alerts', () => {
+    const deep = custom('stats', {
+      minFiles: 1,
+      comment: false,
+      title: 'Deep winner',
+      facts: ['Winner {fileCount}'],
+    });
+    delete deep.alert;
+    const rules = withRule(deep);
+    const low = { ...deep, id: 'low', tier: 'low-effort', comment: true };
+    rules.rules.push(low);
+    const run = () => analyze({ commit: '6e904a84a1', rules });
+    expect(run()).toMatchObject({ tier: 'deep', shouldComment: false });
+    rules.rules.push({
+      ...low,
+      id: 'secondary',
+      tier: 'standard',
+      alert: { code: 'secondary-alert', severity: 'soft' },
+      facts: ['Supplement'],
+    });
+    expect(run().shouldComment).toBe(true);
+    expect(render(run(), { rules }).split('\n').slice(1)).toEqual([
+      expect.stringContaining('Deep winner'),
+      '- Winner 2',
+      '- Supplement',
+    ]);
+    deep.alert = { code: 'winner-alert', severity: 'hard' };
+    expect(render(run(), { rules })).toContain('- Winner 2\n- Supplement');
+  });
+
+  it('keeps the first static alert title and prioritizes hard alert facts', () => {
+    const rules = structuredClone(defaultRules);
+    const alerts = [
+      { code: 'retired-importer', severity: 'soft', dir: 'old', line: 1 },
+      {
+        code: 'broken-script',
+        severity: 'hard',
+        file: 'call',
+        line: 2,
+        key: 'build',
+        pkg: 'pkg',
+      },
+    ];
+    const lines = render(
+      {
+        tier: 'deep',
+        label: 'deep',
+        score: 70,
+        rule: { id: 'static-alert' },
+        alerts,
+      },
+      { rules },
+    ).split('\n');
+    expect(lines[1]).toContain(rules.alerts['retired-importer'].title);
+    expect(lines[2]).toContain('call:2');
+    expect(lines[3]).toContain('old');
+  });
+
+  it('applies severity and comment settings independently', () => {
+    const commit = '6c379ca9cc';
+    const rules = structuredClone(defaultRules);
+    const alert = rules.alerts['retired-importer'];
+    alert.severity = 'hard';
+    alert.comment = false;
+    expect(analyze({ commit, rules })).toMatchObject({
+      tier: 'deep',
+      shouldComment: false,
+    });
+    alert.enabled = false;
+    expect(analyze({ commit, rules }).alerts).toEqual([]);
+    const policy = structuredClone(defaultRules);
+    policy.tiers['low-effort'].comment = 'never';
+    expect(analyze({ commit: '6e904a84a1', rules: policy })).toMatchObject({
+      tier: 'low-effort',
+      shouldComment: false,
+    });
+  });
+
+  it('uses selectors and honours disabled rules', () => {
+    const rules = withRule(
+      custom('path', {
+        files: ['tests/**'],
+        exclude: ['**/modern.config.ts'],
+        match: 'all',
+      }),
+    );
+    const classify = () => analyze({ commit: '6e904a84a1', rules });
+    expect(classify().tier).toBe('low-effort');
+    rules.rules[0].match = 'any';
+    rules.rules[0].statuses = ['D'];
+    expect(classify().tier).toBe('low-effort');
+    rules.rules[0].statuses = ['M'];
+    expect(classify().tier).toBe('deep');
+    rules.rules[0].enabled = false;
+    expect(classify().tier).toBe('low-effort');
+  });
+
+  it('loads CLI --rules for analysis and Markdown', () => {
+    const rules = withRule(custom('stats', { minFiles: 1 }));
+    rules.card.marker = '<!-- custom -->';
+    const dir = mkdtempSync(join(tmpdir(), 'triage-test-'));
+    try {
+      const file = join(dir, 'rules.json');
+      writeFileSync(file, JSON.stringify(rules));
+      const card = execFileSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL('./cli.mjs', import.meta.url)),
+          '--commit',
+          '6e904a84a1',
+          '--rules',
+          file,
+          '--markdown',
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(card).toContain('<!-- custom -->');
+      expect(card).toContain('Changed 2 files');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
