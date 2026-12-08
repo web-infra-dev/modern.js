@@ -16,6 +16,8 @@ export type McpViewSource =
     ) & {
       /** Serve component or expose views at /mcp-views/<name>. Defaults to false. */
       http?: boolean;
+      /** Absolute HTTP pathname for a component card. Also enables HTTP delivery. */
+      path?: string;
       resource?: UiResourceConfig;
     });
 export interface McpViewsConfig extends UiMetadata {
@@ -36,7 +38,12 @@ export interface UiManifest {
       | { html: string; inline?: boolean }
       | { entry: string; url?: string }
       | { remote: string; expose: string }
-    ) & { ui: UiMetadata; resource?: UiResourceConfig; http?: boolean }
+    ) & {
+      ui: UiMetadata;
+      resource?: UiResourceConfig;
+      http?: boolean;
+      path?: string;
+    }
   >;
 }
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -143,6 +150,37 @@ function validateResourceConfig(
   }
 }
 
+function validateViewPaths(views: Record<string, unknown>) {
+  const paths = new Set<string>();
+  for (const [name, view] of Object.entries(views)) {
+    if (!isRecord(view)) continue;
+    if (view.path !== undefined) {
+      const pathname = view.path;
+      if (
+        typeof pathname !== 'string' ||
+        !pathname.startsWith('/') ||
+        pathname.startsWith('//') ||
+        /[\\?#\s\u0000-\u001f\u007f]/.test(pathname) ||
+        /%(?:2f|5c|00)/i.test(pathname) ||
+        /%(?![0-9a-f]{2})/i.test(pathname) ||
+        new URL(pathname, 'https://app.example').pathname !== pathname ||
+        pathname === '/' ||
+        pathname.endsWith('/')
+      )
+        throw new Error(`Invalid view path: ${String(pathname)}`);
+      if ('entry' in view || 'expose' in view || 'remote' in view)
+        throw new Error('Only component views support path');
+      if (view.http === false)
+        throw new Error('View path cannot be combined with http: false');
+    }
+    if (view.path === undefined && view.http !== true) continue;
+    const pathname = view.path ?? `/mcp-views/${encodeURIComponent(name)}`;
+    if (paths.has(pathname as string))
+      throw new Error(`Duplicate view path: ${pathname}`);
+    paths.add(pathname as string);
+  }
+}
+
 function validateViewHttp(view: Record<string, unknown>) {
   if (view.http === undefined) return;
   if (typeof view.http !== 'boolean')
@@ -159,6 +197,7 @@ export function validateViewsConfig(
   if (!isRecord(value) || !isRecord(value.views))
     throw new Error('mcp-views.json requires a views object');
   validateUiMetadata(value);
+  validateViewPaths(value.views);
   if (value.remote !== undefined) {
     if (typeof value.remote !== 'string')
       throw new Error('remote must be a string');
@@ -189,7 +228,7 @@ export function validateViewsConfig(
         validateViewUrl(view.url);
       }
       const keys = Object.keys(view).filter(
-        key => key !== 'resource' && key !== 'url' && key !== 'http',
+        key => !['resource', 'url', 'http', 'path'].includes(key),
       );
       if (
         typeof view.entry === 'string' &&
@@ -289,6 +328,7 @@ export function validateUiManifest(
     checkSource(remote.entry);
     checkSource(remote.shell);
   }
+  validateViewPaths(value.views);
   for (const [name, view] of Object.entries(value.views)) {
     if (!name.trim() || !isRecord(view)) throw new Error('Invalid UI view');
     if ('tool' in view)

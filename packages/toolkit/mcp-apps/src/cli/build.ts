@@ -146,6 +146,9 @@ export function createUiManifest(
     const resource = typeof source === 'string' ? undefined : source.resource;
     const resourceFields = {
       ...(resource ? { resource: structuredClone(resource) } : {}),
+      ...(typeof source !== 'string' && source.path !== undefined
+        ? { path: source.path, http: true }
+        : {}),
       ...(typeof source !== 'string' && source.http !== undefined
         ? { http: source.http }
         : {}),

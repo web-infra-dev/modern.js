@@ -511,6 +511,35 @@ export const mcpAppsPlugin = (
       return { entrypoints };
     });
 
+    api.modifyServerRoutes(({ routes }) => {
+      if (!definition) return { routes };
+      const next = [...routes];
+      for (const [name, view] of Object.entries(definition.views)) {
+        if (typeof view === 'string' || !view.path) continue;
+        const entryName = viewEntryName(name);
+        if (
+          next.some(
+            route =>
+              route.urlPath === view.path && route.entryName !== entryName,
+          )
+        )
+          throw new Error(
+            `MCP view path conflicts with application route: ${view.path}`,
+          );
+        const existing = next.find(route => route.entryName === entryName);
+        if (existing) existing.urlPath = view.path;
+        else
+          next.push({
+            urlPath: view.path,
+            entryName,
+            entryPath: `mcp-apps/ui/${entryName}.html`,
+            isSPA: true,
+            isSSR: false,
+          });
+      }
+      return { routes: next };
+    });
+
     api.modifyRsbuildConfig(config => {
       const entries =
         config.environments?.client?.source?.entry ?? config.source?.entry;

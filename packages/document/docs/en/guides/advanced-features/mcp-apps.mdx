@@ -488,3 +488,31 @@ When `pnpm dev` starts, the terminal prints a ready-to-copy connector config usi
 Entry connection browser events are notifications for non-React consumers, not state snapshots. The bootstrap emits `mcp-app-teardown` when the host closes the view. Late results and connection callbacks are ignored after teardown. React consumers should use `useEntryMcpApp` to read the retained snapshot and subscribe to changes. Its initial status is `standalone` until the bootstrap starts connecting. Embedding in an iframe triggers a handshake attempt and does not by itself establish that the parent is an MCP host.
 
 For applications also embedded in ordinary iframes, set `mcpAppsPlugin({ entryAutoConnect: false })` to disable the injected handshake. Call `connectEntryMcpApp()` from `@modern-js/mcp-apps/react` only when your application integration explicitly selects MCP mode. Repeated calls reuse the active connection. Top-level and server-side calls do nothing. A failed connection releases the App instance so an explicit call can retry. Host identity is established by the SDK handshake, not by iframe detection.
+
+### Custom component paths
+
+A component view can declare a stable HTTP `path` without knowing the generated
+`mcp-ui-<name>-<hash>` entry name:
+
+```json
+{
+  "views": {
+    "todos": {
+      "component": "./src/components/Todos.tsx",
+      "path": "/people/mcp-apps/app-123/todos",
+      "resource": { "uri": "ui://people/mcp-apps/app-123/todos" }
+    }
+  }
+}
+```
+
+`path` enables HTTP delivery, updates the component entry in `route.json`, and is
+returned by `resolveUiViews().todos.url`. It also works with inline component builds.
+Paths must be unique, canonical root-relative URL pathnames without a query,
+fragment, trailing slash or encoded separator. They cannot conflict with application
+routes or default HTTP view paths. `http: false` conflicts with `path`.
+Only component views accept `path`. Existing application entries use `url`, and
+expose views retain `/mcp-views/<name>`. The internal entry hash is unchanged.
+The resource URI is configured separately and does not follow the HTTP path.
+Omitting `path` preserves existing routing. When a custom path is configured, the
+resource handler no longer serves that card at `/mcp-views/<name>`.

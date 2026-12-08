@@ -523,3 +523,23 @@ mcpAppsPlugin({
 入口连接的浏览器事件供非 React 消费方接收后续通知，不提供历史状态快照。宿主关闭视图时触发 `mcp-app-teardown`，关闭后忽略迟到结果和连接回调。React 消费方应使用 `useEntryMcpApp` 读取已保留的状态并订阅变化。初始状态为 `standalone`，由入口脚本启动连接后才切换为 `connecting`。在 iframe 中嵌入页面会触发握手尝试，不代表已经确认父页面是 MCP 宿主。
 
 应用同时需要普通 iframe 嵌入时，可设置 `mcpAppsPlugin({ entryAutoConnect: false })` 禁用自动注入的握手。在应用接入逻辑明确选择 MCP 模式时，调用 `@modern-js/mcp-apps/react` 导出的 `connectEntryMcpApp()`。重复调用复用当前连接，顶层页面和服务端调用不建立连接。连接失败后释放 App 实例，可再次显式调用重试。宿主身份通过 SDK 握手确认，不能仅凭 iframe 判断。
+
+### 自定义组件页面路径
+
+组件视图可以用 `path` 声明稳定的 HTTP 页面路径，无需知道内部入口名和 hash：
+
+```json
+{
+  "views": {
+    "todos": {
+      "component": "./src/components/Todos.tsx",
+      "path": "/people/mcp-apps/app-123/todos",
+      "resource": { "uri": "ui://people/mcp-apps/app-123/todos" }
+    }
+  }
+}
+```
+
+`path` 自动开启 HTTP 页面访问，将路径写入 `route.json` 的组件入口，并用于 `resolveUiViews().todos.url`。inline 组件构建也支持该配置。路径必须是唯一、规范的根相对 URL 路径，不能含查询参数、片段、尾斜线或编码的路径分隔符，也不能与应用路由和默认 HTTP 视图路径重复。不能同时配置 `http: false`。
+
+只有组件视图支持 `path`。已有应用入口继续使用 `url`，expose 视图保留 `/mcp-views/<name>`。内部入口 hash 不变，`resource.uri` 独立配置，不会跟随 HTTP 路径变化。不填写 `path` 时保留原有路由行为。设置后，资源处理器不再通过 `/mcp-views/<name>` 提供该卡片。

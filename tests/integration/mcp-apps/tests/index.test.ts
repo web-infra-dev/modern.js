@@ -196,6 +196,13 @@ describe('manifest-based MCP Apps', () => {
           "views: './mcp-views.json', inline: 'dev'",
         ),
       );
+      const viewsPath = path.join(isolated.appDir, 'mcp-views.json');
+      const views = JSON.parse(await readFile(viewsPath, 'utf8'));
+      views.views.local = {
+        component: views.views.local,
+        path: '/people/mcp-apps/app-123/todos',
+      };
+      await writeFile(viewsPath, JSON.stringify(views));
       port = await getPort();
       app = await launchApp(isolated.appDir, port);
       const directory = path.join(
@@ -221,6 +228,11 @@ describe('manifest-based MCP Apps', () => {
       // Wait for the atomically written launcher before starting the bridge.
       await expect.poll(() => existsSync(launcher)).toBe(true);
       listTools(launcher);
+      const customPage = await fetch(
+        `http://localhost:${port}/people/mcp-apps/app-123/todos`,
+      );
+      expect(customPage.status).toBe(200);
+      expect(await customPage.text()).toContain('modern-mcp-bootstrap');
       // Wrappers choose a different internal directory. Discovery must follow
       // the launcher rather than fall back to the original Modern.js directory.
       const wrapped = path.join(temporary, 'node_modules/.edenx/mcp-apps');
@@ -270,7 +282,50 @@ describe('manifest-based MCP Apps', () => {
     }
   });
 
-  it('emits configured CSP and a deployed remote in the UI manifest', async () => {
+  it.each(['duplicate views', 'application route'])(
+    'rejects a custom path conflicting with %s during build',
+    async conflict => {
+      const isolated = await createIsolatedTestApp(appDir, {
+        parentDir: path.resolve(appDir, '../..'),
+      });
+      try {
+        const pathname = '/people/mcp-apps/app-123/todos';
+        const viewsPath = path.join(isolated.appDir, 'mcp-views.json');
+        const views = JSON.parse(await readFile(viewsPath, 'utf8'));
+        views.views.local = { component: views.views.local, path: pathname };
+        if (conflict === 'duplicate views') {
+          views.views.localAlt = {
+            component: views.views.localAlt,
+            path: pathname,
+          };
+        } else {
+          const configPath = path.join(isolated.appDir, 'modern.config.ts');
+          await writeFile(
+            configPath,
+            (await readFile(configPath, 'utf8')).replace(
+              'server: {',
+              `server: { routes: { index: { route: '${pathname}' } },`,
+            ),
+          );
+        }
+        await writeFile(viewsPath, JSON.stringify(views));
+        const build = await modernBuild(isolated.appDir, [], {
+          rejectOnCompileError: false,
+          env: { MCP_BUILD_ONLY: '1' },
+        });
+        expect(build.code).not.toBe(0);
+        expect(`${build.stdout}\n${build.stderr}`).toContain(
+          conflict === 'duplicate views'
+            ? 'Duplicate view path'
+            : 'MCP view path conflicts with application route',
+        );
+      } finally {
+        await isolated.cleanup();
+      }
+    },
+  );
+
+  it('emits custom component paths, CSP and a deployed remote in production', async () => {
     const isolated = await createIsolatedTestApp(appDir, {
       parentDir: path.resolve(appDir, '../..'),
     });
@@ -281,6 +336,10 @@ describe('manifest-based MCP Apps', () => {
       const csp = {
         resourceDomains: ['https://images.example'],
         connectDomains: ['https://api.example'],
+      };
+      views.views.local = {
+        component: views.views.local,
+        path: '/people/mcp-apps/app-123/todos',
       };
       await writeFile(viewsPath, JSON.stringify({ ...views, remote, csp }));
       const build = await modernBuild(isolated.appDir, [], {
@@ -294,6 +353,24 @@ describe('manifest-based MCP Apps', () => {
         ),
       );
       expect(manifest.version).toBe(1);
+      expect(manifest.views.local.path).toBe('/people/mcp-apps/app-123/todos');
+      const routeSpec = JSON.parse(
+        await readFile(path.join(isolated.appDir, 'dist/route.json'), 'utf8'),
+      );
+      expect(
+        routeSpec.routes.find((route: { entryName?: string }) =>
+          route.entryName?.startsWith('mcp-ui-local-'),
+        )?.urlPath,
+      ).toBe('/people/mcp-apps/app-123/todos');
+      port = await getPort();
+      app = await modernServe(isolated.appDir, port);
+      const customPage = await fetch(
+        `http://localhost:${port}/people/mcp-apps/app-123/todos`,
+      );
+      expect(customPage.status).toBe(200);
+      expect(await customPage.text()).toContain('modern-mcp-bootstrap');
+      await killApp(app);
+      app = undefined;
       expect(manifest.views.local).toMatchObject({
         html: expect.stringMatching(/^\.\/ui\/.+\.html$/),
         ui: { csp },
