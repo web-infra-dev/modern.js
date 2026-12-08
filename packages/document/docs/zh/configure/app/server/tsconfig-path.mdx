@@ -22,7 +22,7 @@ title: tsconfigPath
 服务端 tsconfig 按以下顺序解析，命中即停止：
 
 1. **显式配置**：`server.tsconfigPath`（相对 `appDirectory` 解析，也支持绝对路径）。
-2. **约定文件**：`<appDirectory>/tsconfig.server.json` 存在时自动使用，无需任何配置。
+2. **约定文件**：`<appDirectory>/tsconfig.server.json` 继承了 `./tsconfig.json`、且 `module` 为 `NodeNext` 或 `Node16` 时自动使用，无需任何配置。不满足这两个条件的同名文件（例如给其他工具使用的配置）会被忽略并打印一条警告，需要使用时请显式配置 `server.tsconfigPath`。
 3. **回退**：`<appDirectory>/tsconfig.json`。
 
 前两种情况下，除了强制输出（见下文）外，文件内容原样使用。

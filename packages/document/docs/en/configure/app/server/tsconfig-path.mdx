@@ -22,7 +22,7 @@ At build time the framework runs the project's own `tsc` command with this tscon
 The server tsconfig is resolved in this order; the first hit wins:
 
 1. **Explicit**: `server.tsconfigPath` (resolved relative to `appDirectory`; absolute paths are supported).
-2. **Convention**: `<appDirectory>/tsconfig.server.json`, used automatically when it exists.
+2. **Convention**: `<appDirectory>/tsconfig.server.json`, used automatically when it extends `./tsconfig.json` and its `module` is `NodeNext` or `Node16`. A file with that name that does not meet both conditions (for example, one used by another tool) is ignored with a warning; set `server.tsconfigPath` to use it anyway.
 3. **Fallback**: `<appDirectory>/tsconfig.json`.
 
 In the first two cases the file is used as is, apart from always emitting (see below).
