@@ -8,6 +8,7 @@ import {
   logger,
   readTsConfigByFile,
   readTsConfigWithExtends,
+  substituteConfigDir,
 } from '@modern-js/utils';
 import type { CompilerOverrides } from '../../common';
 
@@ -140,13 +141,59 @@ export const findNearest = (
   configFiles: string[],
   key: 'include' | 'files' | 'exclude',
 ) => {
+  // `${configDir}` is the directory of the entry config (the last file).
+  const entryDir = path.dirname(configFiles[configFiles.length - 1] ?? '');
   for (const file of [...configFiles].reverse()) {
     const raw = readTsConfigByFile(file);
     if (Array.isArray(raw?.[key])) {
-      return { dir: path.dirname(file), entries: raw[key] as string[] };
+      return {
+        dir: path.dirname(file),
+        entries: substituteConfigDir(raw[key] as string[], entryDir),
+      };
     }
   }
   return undefined;
+};
+
+/**
+ * Compiler options written with `${configDir}`: tsc would resolve them
+ * against the generated config, so it gets them already resolved. Relative
+ * values next to them are made absolute for the same reason.
+ */
+const configDirOptions = (configFiles: string[], tsconfigPath: string) => {
+  const { compilerOptions, baseUrl, pathsBaseDir } =
+    readTsConfigWithExtends(tsconfigPath);
+  const keys = new Set<string>();
+  for (const file of configFiles) {
+    const options = readTsConfigByFile(file)?.compilerOptions ?? {};
+    for (const [key, value] of Object.entries(options)) {
+      if (JSON.stringify(value).includes('${configDir}')) {
+        keys.add(key);
+      }
+    }
+  }
+  const resolved: Record<string, unknown> = {};
+  for (const key of keys) {
+    const value = compilerOptions[key];
+    if (key === 'paths') {
+      // Without `baseUrl`, `paths` targets are relative to the declaring file.
+      resolved.paths = baseUrl
+        ? value
+        : Object.fromEntries(
+            Object.entries(value as Record<string, string[]>).map(
+              ([alias, targets]) => [
+                alias,
+                targets.map(target =>
+                  toPosix(path.resolve(pathsBaseDir!, target)),
+                ),
+              ],
+            ),
+          );
+    } else {
+      resolved[key] = value;
+    }
+  }
+  return resolved;
 };
 
 const isDeclarationEntry = (entry: string) => entry.endsWith('.d.ts');
@@ -234,7 +281,14 @@ export const writeTypeCheckConfig = (
   const { files: configFiles } = readTsConfigWithExtends(tsconfigPath);
 
   const include: string[] = [];
-  const nearestInclude = findNearest(configFiles, 'include');
+  const nearestFiles = findNearest(configFiles, 'files');
+  // Without `include` or `files`, TypeScript includes `**/*` next to the
+  // tsconfig, so the project's ambient `.d.ts` files stay in the program.
+  const nearestInclude =
+    findNearest(configFiles, 'include') ??
+    (nearestFiles
+      ? undefined
+      : { dir: path.dirname(path.resolve(tsconfigPath)), entries: ['**/*'] });
   for (const entry of nearestInclude?.entries ?? []) {
     const pattern = toDeclarationPattern(
       toPosix(path.resolve(nearestInclude!.dir, entry)),
@@ -243,7 +297,6 @@ export const writeTypeCheckConfig = (
       include.push(pattern);
     }
   }
-  const nearestFiles = findNearest(configFiles, 'files');
   const files = [
     ...programFiles.map(toPosix),
     ...(nearestFiles?.entries ?? [])
@@ -267,6 +320,7 @@ export const writeTypeCheckConfig = (
   const config = {
     extends: toPosix(path.resolve(tsconfigPath)),
     compilerOptions: {
+      ...configDirOptions(configFiles, tsconfigPath),
       ...withModuleResolution(compilerOverrides, major),
       // TS5101 and the other TypeScript 6 deprecations only concern the
       // project's own config check; they must not fail the server build.
@@ -312,6 +366,11 @@ export interface TypeCheckResult {
 
 const EMITTED_PREFIX = 'TSFILE: ';
 
+// Errors parsing the tsconfig itself: unknown compiler option (TS5023,
+// TS5025), option missing its value (TS5024), invalid option value (TS6046),
+// `extends` file not found (TS6053) or unreadable (TS5083).
+const TSCONFIG_OPTION_ERRORS = new Set([5023, 5024, 5025, 5083, 6046, 6053]);
+
 /** Run the project's tsc on the server code; undefined when not installed. */
 export const runTypeCheck = (
   options: TypeCheckOptions,
@@ -327,9 +386,21 @@ export const runTypeCheck = (
     return { ok: true, output: '', emitted: [] };
   }
   const configPath = writeTypeCheckConfig(options, compilerVersion(typescript));
+  // The in-process compile ran with the build's heap limit; pass it on when
+  // it was given on the command line rather than through NODE_OPTIONS.
+  const heapArgs = process.execArgv.filter(arg =>
+    arg.startsWith('--max-old-space-size'),
+  );
   const result = spawnSync(
     process.execPath,
-    [typescript.tsc, '-p', configPath, '--pretty', '--listEmittedFiles'],
+    [
+      ...heapArgs,
+      typescript.tsc,
+      '-p',
+      configPath,
+      '--pretty',
+      '--listEmittedFiles',
+    ],
     // tsc can print far more than spawnSync's 1MB default on a large project;
     // past the limit the child is killed and the diagnostics are lost.
     {
@@ -363,6 +434,20 @@ export const runTypeCheck = (
         `exited with ${result.signal ?? result.status}`
       }`,
     );
+  }
+  const codes = [
+    ...output.replace(/\x1b\[[0-9;]*m/g, '').matchAll(/error TS(\d+)/g),
+  ].map(match => Number(match[1]));
+  // Errors in the tsconfig's own options (an option this TypeScript does not
+  // know, a wrong value) were dropped by the in-process compile, which only
+  // reported the program's diagnostics; keep them as warnings.
+  if (
+    result.status !== 0 &&
+    codes.length > 0 &&
+    codes.every(code => TSCONFIG_OPTION_ERRORS.has(code))
+  ) {
+    logger.warn(output);
+    return { ok: true, emitted, output: '' };
   }
   return {
     ok: result.status === 0,

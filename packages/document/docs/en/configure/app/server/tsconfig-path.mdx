@@ -25,18 +25,18 @@ The server tsconfig is resolved in this order; the first hit wins:
 2. **Convention**: `<appDirectory>/tsconfig.server.json`, used automatically when it extends `./tsconfig.json` and its `module` is `NodeNext` or `Node16`. A file with that name that does not meet both conditions (for example, one used by another tool) is ignored with a warning; set `server.tsconfigPath` to use it anyway.
 3. **Fallback**: `<appDirectory>/tsconfig.json`.
 
-In the first two cases the file is used as is, apart from always emitting (see below).
+In all three cases the file is used as is, apart from always emitting and the `module` rule below.
 
-## Fallback override rule
+## `module` override rule
 
 `@modern-js/tsconfig/base` is a bundler-oriented config (`module: ESNext`, `moduleResolution: bundler`). Compiled as is, it would emit ES modules that a CommonJS project cannot `require()`.
 
-So **only when falling back to `tsconfig.json`**, the framework checks:
+The previous base preset set `module: commonjs`. So that projects relying on the preset keep their output after upgrading, the framework checks, whichever file is used:
 
 | Condition                                                                                                                                                                                           | Behavior                                                                                                                                                                                                                                                                    |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The effective `module` (after resolving `extends`) is an ES module value (`es2015` / `es6` / `es2020` / `es2022` / `esnext` / `preserve`, case-insensitive) and `package.json#type` is not `module` | The server code is compiled with `module: CommonJS`, as with the previous base preset: `import()` becomes `require()` and extensionless specifiers keep working. `moduleResolution` is `node10` before TypeScript 6 and `bundler` from TypeScript 6 on. Nothing is reported |
-| `module` is `commonjs` / `node16` / `nodenext` / ...                                                                                                                                                | Not rewritten                                                                                                                                                                                                                                                               |
+| The effective `module` (after resolving `extends`) is an ES module value (`es2015` / `es6` / `es2020` / `es2022` / `esnext` / `preserve`, case-insensitive) that comes from the framework's tsconfig preset, and `package.json#type` is not `module` | The server code is compiled with `module: CommonJS`, as with the previous base preset: `import()` becomes `require()` and extensionless specifiers keep working. `moduleResolution` is `node10` before TypeScript 6 and `bundler` from TypeScript 6 on. Nothing is reported |
+| `module` is `commonjs` / `node16` / `nodenext` / ..., or is set by the project's own tsconfig                                                                                                         | Not rewritten                                                                                                                                                                                                                                                               |
 | `package.json#type` is `module`                                                                                                                                                                     | Not rewritten (the output is ESM; the framework appends `.js` to relative imports)                                                                                                                                                                                          |
 
 `moduleResolution` is rewritten together with `module`, because TypeScript 5 rejects `bundler` with `CommonJS` (TS5095) and TypeScript 7 removes `node10`.

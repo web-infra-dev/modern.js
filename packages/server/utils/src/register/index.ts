@@ -1,9 +1,17 @@
 import Module from 'node:module';
 import path from 'node:path';
-import { fs, getAliasConfig, readTsConfigWithExtends } from '@modern-js/utils';
+import {
+  fs,
+  getAliasConfig,
+  isDepExists,
+  logger,
+  readTsConfigByFile,
+  readTsConfigWithExtends,
+} from '@modern-js/utils';
 import { register as registerPaths } from '@modern-js/utils/tsconfig-paths';
 import { parseSync, transformSync } from '@swc/core';
 import { createSwcOptions } from '../compilers/swc';
+import { findProjectTypeScript } from '../compilers/swc/typecheck';
 
 type CompilerOptions = Record<string, any>;
 
@@ -17,6 +25,13 @@ interface SwcRegisterOptions {
    * `import()` and load the one ES module instance.
    */
   moduleType?: 'module' | 'commonjs';
+  /**
+   * Keep `import()` of packages native, as ts-node did under `module:
+   * node16` / `nodenext` (see {@link usesNativePackageImports}). Holds the
+   * alias keys (tsconfig `paths`, `source.alias`) whose specifiers still go
+   * through `require()`, since only the require hooks know them.
+   */
+  nativePackageImports?: { aliases: string[] };
 }
 
 type ExtensionHandler = (module: NodeJS.Module, filename: string) => void;
@@ -69,6 +84,30 @@ const ESM_ONLY_ERROR_CODES = [
 // Added to the compiled output after swc has run, so the `import()` in it
 // stays native and resolves relative to the user's module.
 const DYNAMIC_IMPORT_HELPER_CODE = `const ${DYNAMIC_IMPORT_HELPER} = viaRequire => specifier => viaRequire(specifier).catch(error => { if (error && ${JSON.stringify(ESM_ONLY_ERROR_CODES)}.includes(error.code)) return import(specifier); throw error; });`;
+
+// ts-node under `module: node16` / `nodenext` kept `import()` native, so a
+// dual package resolved its `import` entry, as in the tsc build. Do the same
+// for package specifiers; relative ones, aliases (only the require hooks
+// resolve them) and TypeScript files still go through `require()`.
+const aliasPattern = (aliases: string[]) =>
+  aliases
+    .map(key => {
+      const [prefix, suffix = ''] = key.replace(/\$$/, '').split('*');
+      const escape = (text: string) =>
+        text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+      return key.includes('*')
+        ? `^${escape(prefix)}.*${escape(suffix)}$`
+        : `^${escape(prefix)}(/|$)`;
+    })
+    .join('|');
+
+const nativePackageImportHelperCode = (aliases: string[]) => {
+  const pattern = aliasPattern(aliases);
+  const isAlias = pattern
+    ? `new RegExp(${JSON.stringify(pattern)}).test(specifier)`
+    : 'false';
+  return `const ${DYNAMIC_IMPORT_HELPER} = viaRequire => specifier => { let file; if (!/^[./]/.test(specifier) && !(${isAlias})) { try { file = require.resolve(specifier); } catch {} } if (file && !/\\.[cm]?tsx?$/.test(file)) return import(specifier); return viaRequire(specifier).catch(error => { if (error && ${JSON.stringify(ESM_ONLY_ERROR_CODES)}.includes(error.code)) return import(specifier); throw error; }); };`;
+};
 
 const collectDynamicImports = (node: any, result: number[]) => {
   if (Array.isArray(node)) {
@@ -150,10 +189,16 @@ const rewriteDynamicImports = (source: string, filename: string) => {
  * without a newline so line numbers in the inline source map stay correct, and
  * after `"use strict"` so the directive still applies.
  */
-const addDynamicImportHelper = (code: string) => {
+const addDynamicImportHelper = (
+  code: string,
+  nativePackages?: { aliases: string[] },
+) => {
   const directive = /^(["'])use strict\1;/.exec(code);
   const index = directive ? directive[0].length : 0;
-  return `${code.slice(0, index)}${DYNAMIC_IMPORT_HELPER_CODE}${code.slice(index)}`;
+  const helper = nativePackages
+    ? nativePackageImportHelperCode(nativePackages.aliases)
+    : DYNAMIC_IMPORT_HELPER_CODE;
+  return `${code.slice(0, index)}${helper}${code.slice(index)}`;
 };
 
 const isIgnored = (filename: string, distDir: string) => {
@@ -221,7 +266,12 @@ export const registerSwc = (options: SwcRegisterOptions) => {
   for (const ext of TS_EXTENSIONS) {
     const originalHandler = extensions[ext];
     extensions[ext] = (module, filename) => {
-      const { distDir, compilerOptions = {}, moduleType } = currentOptions!;
+      const {
+        distDir,
+        compilerOptions = {},
+        moduleType,
+        nativePackageImports,
+      } = currentOptions!;
       if (isIgnored(filename, distDir)) {
         (originalHandler || extensions['.js'])(module, filename);
         return;
@@ -241,11 +291,116 @@ export const registerSwc = (options: SwcRegisterOptions) => {
         sourceMaps: 'inline',
       });
       (module as any)._compile(
-        rewritten ? addDynamicImportHelper(code) : code,
+        rewritten ? addDynamicImportHelper(code, nativePackageImports) : code,
         filename,
       );
     };
   }
+};
+
+// `"ts-node"` options that the swc hooks honour. `transpileOnly: true` is
+// what they do anyway; `compiler` picks the TypeScript of the build.
+const SUPPORTED_TS_NODE_OPTIONS = new Set([
+  'compilerOptions',
+  'require',
+  'compiler',
+]);
+const warnedTsNodeOptions = new Set<string>();
+
+export interface TsNodeOptions {
+  compilerOptions: CompilerOptions;
+  /** Absolute paths (or package names) of the modules to preload. */
+  require: string[];
+}
+
+/**
+ * The tsconfig `"ts-node"` section, merged along the `extends` chain the way
+ * ts-node did (child over parents, `compilerOptions` key by key), with
+ * relative `require` entries resolved against the tsconfig declaring them.
+ * Options the swc hooks cannot honour are reported once instead of being
+ * dropped silently.
+ */
+export const readTsNodeOptions = (tsconfigPath: string): TsNodeOptions => {
+  const merged: TsNodeOptions = { compilerOptions: {}, require: [] };
+  for (const file of readTsConfigWithExtends(tsconfigPath).files) {
+    const section = readTsConfigByFile(file)?.['ts-node'];
+    if (!section || typeof section !== 'object') {
+      continue;
+    }
+    merged.compilerOptions = {
+      ...merged.compilerOptions,
+      ...section.compilerOptions,
+    };
+    if (section.require) {
+      merged.require = ([] as string[])
+        .concat(section.require)
+        .map(request =>
+          request.startsWith('.')
+            ? path.resolve(path.dirname(file), request)
+            : request,
+        );
+    }
+    for (const [key, value] of Object.entries(section)) {
+      const supported =
+        SUPPORTED_TS_NODE_OPTIONS.has(key) ||
+        (key === 'transpileOnly' && value === true);
+      const id = `${file}\0${key}`;
+      if (!supported && !warnedTsNodeOptions.has(id)) {
+        warnedTsNodeOptions.add(id);
+        logger.warn(
+          `"ts-node".${key} in ${file} is ignored: server code is compiled with swc, which only reads "ts-node".compilerOptions and "ts-node".require.`,
+        );
+      }
+    }
+  }
+  return merged;
+};
+
+/**
+ * Whether the app has ts-node installed. Before 3.14 such apps ran their
+ * server code with ts-node in dev, and the others with swc; the swc hooks
+ * follow ts-node's semantics only where ts-node used to run.
+ */
+export const usesTsNode = (appDirectory: string) =>
+  isDepExists(appDirectory, 'ts-node');
+
+/**
+ * `import()` of packages stays native in dev where ts-node used to keep it
+ * native: apps with ts-node installed and `module: node16` / `nodenext`.
+ */
+export const usesNativePackageImports = (
+  appDirectory: string,
+  compilerOptions: CompilerOptions,
+) =>
+  /^(node\d+|nodenext)$/i.test(String(compilerOptions.module ?? '')) &&
+  usesTsNode(appDirectory);
+
+/**
+ * `compilerOptions` for the swc hooks: the tsconfig's, then its `"ts-node"`
+ * ones. In apps that ran on ts-node, `esModuleInterop` is defaulted as the
+ * project's TypeScript does (on from TypeScript 6, and for `node16` /
+ * `nodenext` / `preserve` before); the others keep swc's interop.
+ */
+export const resolveRuntimeCompilerOptions = (
+  appDirectory: string,
+  tsconfigPath: string,
+): CompilerOptions => {
+  const compilerOptions: CompilerOptions = {
+    ...readTsConfigWithExtends(tsconfigPath).compilerOptions,
+    ...readTsNodeOptions(tsconfigPath).compilerOptions,
+  };
+  if (
+    compilerOptions.esModuleInterop === undefined &&
+    usesTsNode(appDirectory)
+  ) {
+    const major = Number(
+      findProjectTypeScript(appDirectory, tsconfigPath)?.version.split('.')[0],
+    );
+    const module = String(compilerOptions.module ?? '').toLowerCase();
+    compilerOptions.esModuleInterop =
+      !(major < 6) || /^(node\d+|nodenext|preserve)$/.test(module);
+  }
+  return compilerOptions;
 };
 
 export interface ServerRuntimeOptions {
@@ -265,8 +420,7 @@ export const registerServerRuntime = ({
   distDirectory,
   tsconfigPath,
 }: ServerRuntimeOptions) => {
-  const { raw, compilerOptions } = readTsConfigWithExtends(tsconfigPath);
-  const tsNodeOptions = raw['ts-node'] ?? {};
+  const { baseUrl } = readTsConfigWithExtends(tsconfigPath);
 
   const { paths = {}, absoluteBaseUrl = './' } = getAliasConfig(
     {},
@@ -281,20 +435,31 @@ export const registerServerRuntime = ({
   for (const [key, value] of Object.entries(paths)) {
     tsconfigPaths[key] = ([] as string[]).concat(value);
   }
-  if (Object.keys(tsconfigPaths).length > 0) {
+  // A `baseUrl` alone also resolves bare specifiers against it, as it did
+  // with tsconfig-paths and as the dev server in the main process does.
+  if (Object.keys(tsconfigPaths).length > 0 || baseUrl) {
     registerPaths({ baseUrl: absoluteBaseUrl, paths: tsconfigPaths });
   }
 
+  const compilerOptions = resolveRuntimeCompilerOptions(
+    appDirectory,
+    tsconfigPath,
+  );
   registerSwc({
     distDir: distDirectory,
-    compilerOptions: { ...compilerOptions, ...tsNodeOptions.compilerOptions },
+    compilerOptions,
+    nativePackageImports: usesNativePackageImports(
+      appDirectory,
+      compilerOptions,
+    )
+      ? { aliases: Object.keys(tsconfigPaths) }
+      : undefined,
   });
 
   const appRequire = Module.createRequire(
     path.join(appDirectory, 'package.json'),
   );
-  const preloads: string[] = [].concat(tsNodeOptions.require ?? []);
-  for (const request of preloads) {
+  for (const request of readTsNodeOptions(tsconfigPath).require) {
     appRequire(request);
   }
 };

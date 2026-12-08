@@ -57,7 +57,9 @@ Modern.js 按以下顺序确定服务端使用的 tsconfig：
 
 1. [server.tsconfigPath](/configure/app/server/tsconfig-path) 指定的文件。
 2. `tsconfig.server.json`。它需要继承 `./tsconfig.json`，且 `module` 为 `NodeNext` 或 `Node16`，否则会被忽略并打印警告。
-3. `tsconfig.json`。如果它的 `module` 是 ES Module 类取值，且项目没有设置 `type: module`，服务端代码会按 `module: CommonJS` 编译。
+3. `tsconfig.json`。
+
+无论用的是哪一份配置，只要实际生效的 `module` 是来自框架 tsconfig 预设的 ES Module 类取值，且项目没有设置 `type: module`，服务端代码就会按 `module: CommonJS` 编译，与旧版 base 预设一致。项目自己设置的 `module` 原样使用。
 
 ## 升级到 3.14 {#upgrade}
 
