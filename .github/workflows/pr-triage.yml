@@ -47,6 +47,7 @@ jobs:
           PR_HEAD_SHA: ${{ github.sha }}
         run: |
           node --input-type=module <<'EOF'
+          import { readFileSync } from 'node:fs';
           import { execFileSync } from 'node:child_process';
 
           const {
@@ -110,23 +111,12 @@ jobs:
             return res.status === 204 ? null : res.json();
           }
 
-          const labels = [
-            {
-              name: 'review: low-effort',
-              color: '0e8a16',
-              description: 'Static triage: low-effort review',
-            },
-            {
-              name: 'review: standard',
-              color: 'fbca04',
-              description: 'Static triage: standard review',
-            },
-            {
-              name: 'review: deep',
-              color: 'd93f0b',
-              description: 'Static triage: deep review',
-            },
-          ];
+          const { tiers, card: { marker } } = JSON.parse(
+            readFileSync('scripts/pr-triage/rules.json', 'utf8'),
+          );
+          const labels = Object.values(tiers).map(({ label: name, color, description }) => ({
+            name, color, description,
+          }));
 
           const targetMeta = labels.find(l => l.name === result.label);
           if (targetMeta) {
@@ -157,7 +147,6 @@ jobs:
             });
           }
 
-          const marker = '<!-- modern-pr-triage -->';
           const comments = await gh('GET', `/issues/${prNumber}/comments?per_page=100`);
           const existing = comments.find(
             c =>
