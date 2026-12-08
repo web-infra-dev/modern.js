@@ -8,13 +8,13 @@
   "dependencies": {
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@6b89d39",
-    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@6b89d39"
+    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@988dcdc",
+    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@988dcdc"
   },
   "devDependencies": {
     "@rslib/core": "0.23.2",
     "@rsbuild/plugin-react": "1.4.5",
-    "@module-federation/rsbuild-plugin": "https://pkg.pr.new/module-federation/core/@module-federation/rsbuild-plugin@6b89d39",
+    "@module-federation/rsbuild-plugin": "https://pkg.pr.new/module-federation/core/@module-federation/rsbuild-plugin@988dcdc",
     "@modern-js/tsconfig": "workspace:*"
   }
 }
