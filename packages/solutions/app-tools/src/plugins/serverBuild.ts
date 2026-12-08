@@ -46,7 +46,7 @@ export default (): CliPlugin<AppTools> => ({
       const tsconfigInfo = resolveServerTsconfigInfo(
         appDirectory,
         modernConfig?.server?.tsconfigPath,
-        { moduleType },
+        { moduleType, metaName },
       );
 
       const sourceDirs = [];

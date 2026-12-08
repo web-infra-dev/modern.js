@@ -1,7 +1,7 @@
 import path from 'path';
 import { fs } from '../compiled';
 import { SERVER_TSCONFIG_FILENAME, TS_CONFIG_FILENAME } from './constants';
-import { readTsConfigWithExtends } from './get';
+import { readTsConfigByFile, readTsConfigWithExtends } from './get';
 import { logger } from './logger';
 
 export type ServerTsconfigSource = 'explicit' | 'convention' | 'fallback';
@@ -22,10 +22,11 @@ export interface ServerTsconfigInfo {
   source: ServerTsconfigSource;
   /**
    * Compiler options the framework has to force on top of the file. Only set
-   * for the `fallback` source, when the effective `module` is an ESM value
-   * while the project is CommonJS (`package.json#type` is not `module`).
-   * The server compile picks the `moduleResolution` that goes with it for the
-   * project's TypeScript version.
+   * when the effective `module` is an ESM value that comes from the
+   * framework's tsconfig preset while the project is CommonJS
+   * (`package.json#type` is not `module`). The server compile picks the
+   * `moduleResolution` that goes with it for the project's TypeScript
+   * version.
    */
   compilerOverrides?: ServerCompilerOverrides;
 }
@@ -33,6 +34,11 @@ export interface ServerTsconfigInfo {
 export interface ResolveServerTsconfigOptions {
   /** `package.json#type` of the project; read from disk when omitted. */
   moduleType?: 'module' | 'commonjs';
+  /**
+   * Meta name of the framework (`modern-js` by default): its tsconfig preset
+   * `@<metaName>/tsconfig` is recognized next to `@modern-js/tsconfig`.
+   */
+  metaName?: string;
 }
 
 const ESM_MODULE_KINDS = new Set([
@@ -55,6 +61,27 @@ const COMMONJS_OVERRIDES: ServerCompilerOverrides = {
  */
 export const isEsmModuleKind = (value: unknown): boolean =>
   typeof value === 'string' && ESM_MODULE_KINDS.has(value.toLowerCase());
+
+/** Whether a tsconfig file belongs to the framework's tsconfig preset. */
+const isFrameworkPreset = (file: string, metaName = 'modern-js') => {
+  const presets = ['@modern-js/tsconfig', `@${metaName}/tsconfig`];
+  let dir = path.dirname(file);
+  while (true) {
+    const pkgPath = path.join(dir, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      try {
+        return presets.includes(fs.readJSONSync(pkgPath).name);
+      } catch {
+        return false;
+      }
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      return false;
+    }
+    dir = parent;
+  }
+};
 
 const readModuleType = (appDirectory: string): 'module' | 'commonjs' => {
   try {
@@ -110,12 +137,12 @@ const logConventionTsconfig = (tsconfigPath: string) => {
  * Precedence: explicit `server.tsconfigPath` → `<appDir>/tsconfig.server.json`
  * → `<appDir>/tsconfig.json`.
  *
- * Only the fallback may be rewritten: a bundler-mode `tsconfig.json`
- * (`module: ESNext`) in a CommonJS project would emit ES modules that Node
- * cannot `require()`, so the framework compiles server code with
- * `module: CommonJS` instead, as the previous base preset did: `import()`
- * becomes `require()` and extensionless specifiers keep working. `type:
- * module` projects keep their ESM output untouched.
+ * The framework's tsconfig preset used to set `module: commonjs` and now
+ * sets the bundler-mode `ESNext`. When the effective `module` of a CommonJS
+ * project comes from that preset, whichever file is used, the server code is
+ * compiled with `module: CommonJS` as before: `import()` becomes `require()`
+ * and extensionless specifiers keep working. A `module` the project sets
+ * itself is used as is, and `type: module` projects are never rewritten.
  */
 export const resolveServerTsconfigInfo = (
   appDirectory: string,
@@ -126,7 +153,7 @@ export const resolveServerTsconfigInfo = (
   if (resolved.source === 'convention') {
     logConventionTsconfig(resolved.path);
   }
-  if (resolved.source !== 'fallback' || !fs.existsSync(resolved.path)) {
+  if (!fs.existsSync(resolved.path)) {
     return resolved;
   }
 
@@ -136,13 +163,23 @@ export const resolveServerTsconfigInfo = (
   }
 
   let module: unknown;
+  let declaringFile: string | undefined;
   try {
-    module = readTsConfigWithExtends(resolved.path).compilerOptions.module;
+    const { files, compilerOptions } = readTsConfigWithExtends(resolved.path);
+    module = compilerOptions.module;
+    // `files` lists parents first, so the last one setting `module` wins.
+    declaringFile = [...files]
+      .reverse()
+      .find(file => readTsConfigByFile(file)?.compilerOptions?.module);
   } catch {
     return resolved;
   }
 
-  if (!isEsmModuleKind(module)) {
+  if (
+    !isEsmModuleKind(module) ||
+    !declaringFile ||
+    !isFrameworkPreset(declaringFile, options.metaName)
+  ) {
     return resolved;
   }
 

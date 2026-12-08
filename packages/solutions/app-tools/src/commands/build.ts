@@ -73,6 +73,7 @@ export const build = async (
     {
       moduleType: appContext.moduleType,
       tsconfigPath: resolvedConfig?.server?.tsconfigPath,
+      metaName: appContext.metaName,
     },
   );
 

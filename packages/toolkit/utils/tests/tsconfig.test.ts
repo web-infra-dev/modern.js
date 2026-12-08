@@ -22,6 +22,8 @@ describe('resolveServerTsconfigInfo', () => {
     expect(info).toEqual({
       path: path.join(appDir, 'custom/tsconfig.custom.json'),
       source: 'explicit',
+      // The file extends the bundler-mode base (ESNext) in a commonjs project.
+      compilerOverrides: { module: 'CommonJS' },
     });
     expect(resolveServerTsconfig(appDir, 'custom/tsconfig.custom.json')).toBe(
       info.path,
@@ -32,13 +34,13 @@ describe('resolveServerTsconfigInfo', () => {
     const appDir = fixture('explicit');
     const absolute = path.join(appDir, 'custom/tsconfig.custom.json');
 
-    expect(resolveServerTsconfigInfo(appDir, absolute)).toEqual({
+    expect(resolveServerTsconfigInfo(appDir, absolute)).toMatchObject({
       path: absolute,
       source: 'explicit',
     });
   });
 
-  it('never rewrites an explicit config even if it emits ESM in a commonjs project', () => {
+  it('rewrites an explicit config whose ESM module comes from the base preset', () => {
     const appDir = fixture('explicit');
     // custom/tsconfig.custom.json extends the bundler-mode base (ESNext).
     const info = resolveServerTsconfigInfo(
@@ -47,6 +49,13 @@ describe('resolveServerTsconfigInfo', () => {
       { moduleType: 'commonjs' },
     );
 
+    expect(info.compilerOverrides).toEqual({ module: 'CommonJS' });
+  });
+
+  it('keeps an ESM module the project sets itself', () => {
+    const info = resolveServerTsconfigInfo(fixture('fallback-own-esm'));
+
+    expect(info.source).toBe('fallback');
     expect(info.compilerOverrides).toBeUndefined();
   });
 

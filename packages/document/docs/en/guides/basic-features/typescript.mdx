@@ -58,7 +58,7 @@ Bundlers expect `module: ESNext`, while the type check of server code should res
 
 ## Without `tsconfig.server.json`
 
-The server config is resolved as `server.tsconfigPath` → `tsconfig.server.json` → `tsconfig.json`. When `tsconfig.server.json` is picked up by convention, a one-line message shows which file is used. When it falls back to `tsconfig.json`, the output still follows `package.json#type` (a CommonJS project still gets `require`) and nothing is reported; only when its `module` is an ES module value and the project is not `type: module` is the server code compiled with `module: CommonJS`, as with the previous base preset. `type: module` projects are never rewritten. See [server.tsconfigPath](/configure/app/server/tsconfig-path) for the full rule.
+The server config is resolved as `server.tsconfigPath` → `tsconfig.server.json` → `tsconfig.json`. When `tsconfig.server.json` is picked up by convention, a one-line message shows which file is used. Whichever file is used, a project relying on the base preset keeps its previous output and nothing is reported: when the effective `module` is an ES module value that comes from the framework's preset and the project is not `type: module`, the server code is compiled with `module: CommonJS`, as with the previous base preset. A `module` the project sets itself is used as is. `type: module` projects are never rewritten. See [server.tsconfigPath](/configure/app/server/tsconfig-path) for the full rule.
 
 ## Migrating an existing project
 
