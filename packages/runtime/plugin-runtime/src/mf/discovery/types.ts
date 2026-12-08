@@ -1,4 +1,14 @@
 import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+import type {
+  DiscoveryPhase,
+  DiscoveryPriority,
+  ProjectModuleInfoOptions,
+  SnapshotAssetsMode,
+} from '@module-federation/sdk';
+import type React from 'react';
+
+export type { DiscoveryPhase, DiscoveryPriority };
+export type DiscoverySnapshotAssetsMode = SnapshotAssetsMode;
 
 export type GlobalModuleInfo = Record<
   string,
@@ -17,23 +27,24 @@ export const INTERNAL_STORE_KEY = '__modern_mf_discovery_store__';
 
 export type DiscoveryStrategy = 'matched-then-idle' | 'on-demand' | 'eager';
 
-export type DiscoveryPhase = 'initial' | 'completion' | 'route' | 'eager';
+export interface DiscoverySnapshotOptions
+  extends Pick<ProjectModuleInfoOptions, 'assetsMode' | 'includeShared'> {}
 
-export type DiscoveryPriority = 'high' | 'low' | 'auto';
+export interface DiscoveryRuntimePluginConfig {
+  resolver?: DiscoveryResolverModule;
+  autoRoutes?: boolean;
+  strategy?: DiscoveryStrategy;
+  snapshot?: DiscoverySnapshotOptions;
+  idleTimeoutMs?: number;
+  maxDepth?: number;
+  timeoutMs?: number;
+  fallback?: React.ReactNode | false;
+}
 
-export type DiscoverySnapshotAssetsMode = 'sync' | 'all' | 'none';
-
-export interface DiscoverySnapshotOptions {
-  /**
-   * Which expose assets to retain in projected snapshots.
-   * @default 'sync'
-   */
-  assetsMode?: DiscoverySnapshotAssetsMode;
-  /**
-   * Whether to retain non-empty `shared` preload entries.
-   * @default false
-   */
-  includeShared?: boolean;
+export interface DiscoveryRuntimePlugin {
+  name: string;
+  post?: string[];
+  setup: (api: any) => void;
 }
 
 /**

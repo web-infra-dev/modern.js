@@ -1,9 +1,9 @@
-import React from 'react';
 import { PassThrough, Readable } from 'node:stream';
-import { renderToPipeableStream, renderToString } from 'react-dom/server';
 import { Outlet, useLoaderData } from '@modern-js/runtime-utils/router';
-import { afterEach, describe, expect, it, rs } from '@rstest/core';
 import { helpers, init } from '@module-federation/enhanced/runtime';
+import { afterEach, describe, expect, it, rs } from '@rstest/core';
+import type React from 'react';
+import { renderToPipeableStream, renderToString } from 'react-dom/server';
 import {
   InternalRuntimeContext,
   RuntimeContext,
@@ -14,7 +14,11 @@ import {
   registerRuntimeDefinition,
 } from '../../src/core/plugin';
 import { createRequestHandler } from '../../src/core/server/server';
-import { mfDiscoveryPlugin, useDiscovery } from '../../src/mf.node';
+import {
+  type DiscoveryRuntimePluginConfig,
+  mfDiscoveryPlugin,
+  useDiscovery,
+} from '../../src/mf.node';
 import routerPlugin from '../../src/router/internal';
 
 const DISCOVERY_DATA_SCRIPT_ID = '__MODERN_DISCOVERY_DATA__';
@@ -33,9 +37,7 @@ function createServerMFHost(modules: Record<string, Record<string, unknown>>) {
         beforeLoadRemote({ id }) {
           const mod = modules[id];
           if (!mod) return;
-          return {
-            factory: () => mod,
-          };
+          return { factory: () => mod };
         },
       },
     ],
@@ -50,6 +52,81 @@ function wrapContext(element: React.ReactElement, runtimeContext: any) {
       </InternalRuntimeContext.Provider>
     </RuntimeContext.Provider>
   );
+}
+
+function createMockSSROptions() {
+  return {
+    resource: {
+      entryName: 'index',
+      route: { entryName: 'index', urlPath: '/', isSSR: true },
+      routeManifest: {},
+      loadableStats: {},
+      htmlTemplate: '<html><head></head><body><!--<?- html ?>--></body></html>',
+    },
+    config: { ssr: { mode: 'string' } },
+    params: {},
+    loaderContext: new Map(),
+    monitors: {
+      error: () => {},
+      warn: () => {},
+      info: () => {},
+      debug: () => {},
+      trace: () => {},
+      push: () => {},
+      timing: () => {},
+      counter: () => {},
+    },
+    onError: () => {},
+    onTiming: () => {},
+  } as any;
+}
+
+async function createDiscoverySSRHandler(options: {
+  routes: any[];
+  pluginConfig: DiscoveryRuntimePluginConfig;
+  renderMode?: 'pipeable' | 'string';
+}) {
+  setGlobalContext({
+    entryName: 'index',
+    basename: '/',
+    routes: options.routes,
+  });
+  registerRuntimeDefinition((context, instancePlugins) =>
+    createRuntime(
+      [mfDiscoveryPlugin(options.pluginConfig), routerPlugin({})],
+      undefined,
+      context,
+      instancePlugins,
+    ),
+  );
+
+  return createRequestHandler(async (_request, Root, renderOpts) => {
+    if (options.renderMode === 'string') {
+      return new Response(
+        renderToString(wrapContext(<Root />, renderOpts.runtimeContext)),
+      );
+    }
+    const body = await new Promise<string>((resolve, reject) => {
+      const out = new PassThrough();
+      const stream = Readable.toWeb(out) as ReadableStream<Uint8Array>;
+      const { pipe } = renderToPipeableStream(
+        wrapContext(<Root />, renderOpts.runtimeContext),
+        {
+          onAllReady() {
+            pipe(out);
+            void new Response(stream).text().then(resolve, reject);
+          },
+          onError: reject,
+        },
+      );
+    });
+    let html = `<html><head></head><body>${body}</body></html>`;
+    for (const mod of renderOpts.runtimeContext.ssrContext?.htmlModifiers ||
+      []) {
+      html = mod(html);
+    }
+    return new Response(html, { headers: { 'content-type': 'text/html' } });
+  });
 }
 
 describe('MF applications SSR integration', () => {
@@ -83,27 +160,23 @@ describe('MF applications SSR integration', () => {
     });
 
     let loaderSawApplications = false;
-
-    function RootLayout() {
-      const data = useLoaderData() as { ready: boolean };
-      return (
-        <div>
-          <span>{`Layout:${String(data.ready)}`}</span>
-          <Outlet />
-        </div>
-      );
-    }
-
-    setGlobalContext({
-      entryName: 'index',
-      basename: '/',
+    const handler = await createDiscoverySSRHandler({
+      pluginConfig: { resolver: { default: load } },
       routes: [
         {
           id: 'root_layout',
           type: 'nested',
           isRoot: true,
           path: '/',
-          component: RootLayout,
+          component: () => {
+            const data = useLoaderData() as { ready: boolean };
+            return (
+              <div>
+                <span>{`Layout:${String(data.ready)}`}</span>
+                <Outlet />
+              </div>
+            );
+          },
           loader: ({ context }: any) => {
             loaderSawApplications =
               typeof context?.discovery?.discover === 'function';
@@ -112,75 +185,12 @@ describe('MF applications SSR integration', () => {
         },
       ],
     });
-    registerRuntimeDefinition((context, instancePlugins) =>
-      createRuntime(
-        [mfDiscoveryPlugin({ resolver: { default: load } }), routerPlugin({})],
-        undefined,
-        context,
-        instancePlugins,
-      ),
-    );
-
-    const handler = await createRequestHandler(
-      async (_request, Root, options) => {
-        const body = await new Promise<string>((resolve, reject) => {
-          const out = new PassThrough();
-          const stream = Readable.toWeb(out) as ReadableStream<Uint8Array>;
-          const { pipe } = renderToPipeableStream(
-            wrapContext(<Root />, options.runtimeContext),
-            {
-              onAllReady() {
-                pipe(out);
-                void new Response(stream).text().then(resolve, reject);
-              },
-              onError: reject,
-            },
-          );
-        });
-        let html = `<html><head></head><body>${body}</body></html>`;
-        for (const mod of options.runtimeContext.ssrContext?.htmlModifiers ||
-          []) {
-          html = mod(html);
-        }
-        return new Response(html, {
-          headers: { 'content-type': 'text/html' },
-        });
-      },
-    );
 
     const request = new Request('http://portal.test/shop/detail', {
-      headers: {
-        'x-tenant': 'acme',
-        cookie: 'session=top-secret',
-      },
+      headers: { 'x-tenant': 'acme', cookie: 'session=top-secret' },
     });
-    const response = await handler(request, {
-      resource: {
-        entryName: 'index',
-        route: { entryName: 'index', urlPath: '/', isSSR: true },
-        routeManifest: {},
-        loadableStats: {},
-        htmlTemplate:
-          '<html><head></head><body><!--<?- html ?>--></body></html>',
-      },
-      config: { ssr: { mode: 'string' } },
-      params: {},
-      loaderContext: new Map(),
-      monitors: {
-        error: () => {},
-        warn: () => {},
-        info: () => {},
-        debug: () => {},
-        trace: () => {},
-        push: () => {},
-        timing: () => {},
-        counter: () => {},
-      },
-      onError: () => {},
-      onTiming: () => {},
-    } as any);
+    const html = await (await handler(request, createMockSSROptions())).text();
 
-    const html = await response.text();
     expect(seenHeaders).toEqual(['acme']);
     expect(loaderSawApplications).toBe(true);
     expect(html).toContain('Layout:true');
@@ -193,9 +203,28 @@ describe('MF applications SSR integration', () => {
   it('isolates concurrent SSR discovery stores across requests', async () => {
     createServerMFHost({});
 
-    setGlobalContext({
-      entryName: 'index',
-      basename: '/',
+    const handler = await createDiscoverySSRHandler({
+      renderMode: 'string',
+      pluginConfig: {
+        resolver: {
+          default: async ctx => {
+            const delay = ctx.pathname === '/alpha' ? 30 : 5;
+            await new Promise(resolve => setTimeout(resolve, delay));
+            const mod = ctx.pathname === '/alpha' ? 'alpha_mod' : 'beta_mod';
+            return {
+              routes: [
+                {
+                  route: `${ctx.pathname.slice(1)}/*`,
+                  moduleName: mod,
+                  expose: './App',
+                  versionOrUrl: `https://cdn.example.com/${mod}/remoteEntry.js`,
+                  discoverChildren: false,
+                },
+              ],
+            };
+          },
+        },
+      },
       routes: [
         {
           id: 'root_layout',
@@ -206,81 +235,22 @@ describe('MF applications SSR integration', () => {
             const apps = useDiscovery();
             const routes = apps.getRoutesForMount('root');
             return (
-              <div>{`Routes:${routes.map(r => r.moduleName).join(',')}`}</div>
+              <div>{`Routes:${routes.map(r => (r as any).moduleName).join(',')}`}</div>
             );
           },
         },
       ],
     });
-    registerRuntimeDefinition((context, instancePlugins) =>
-      createRuntime(
-        [
-          mfDiscoveryPlugin({
-            resolver: {
-              default: async ctx => {
-                const delay = ctx.pathname === '/alpha' ? 30 : 5;
-                await new Promise(resolve => setTimeout(resolve, delay));
-                const mod =
-                  ctx.pathname === '/alpha' ? 'alpha_mod' : 'beta_mod';
-                return {
-                  routes: [
-                    {
-                      route: `${ctx.pathname.slice(1)}/*`,
-                      moduleName: mod,
-                      expose: './App',
-                      versionOrUrl: `https://cdn.example.com/${mod}/remoteEntry.js`,
-                      discoverChildren: false,
-                    },
-                  ],
-                };
-              },
-            },
-          }),
-          routerPlugin({}),
-        ],
-        undefined,
-        context,
-        instancePlugins,
-      ),
-    );
-
-    const handler = await createRequestHandler(
-      async (_request, Root, options) =>
-        new Response(
-          renderToString(wrapContext(<Root />, options.runtimeContext)),
-        ),
-    );
-
-    const opts = {
-      resource: {
-        entryName: 'index',
-        route: { entryName: 'index', urlPath: '/', isSSR: true },
-        routeManifest: {},
-        loadableStats: {},
-        htmlTemplate: '<html><head></head><body></body></html>',
-      },
-      config: { ssr: { mode: 'string' } },
-      params: {},
-      loaderContext: new Map(),
-      monitors: {
-        error: () => {},
-        warn: () => {},
-        info: () => {},
-        debug: () => {},
-        trace: () => {},
-        push: () => {},
-        timing: () => {},
-        counter: () => {},
-      },
-      onError: () => {},
-      onTiming: () => {},
-    } as any;
 
     const [r1, r2] = await Promise.all([
-      handler(new Request('http://portal.test/alpha'), opts).then(r =>
-        r.text(),
-      ),
-      handler(new Request('http://portal.test/beta'), opts).then(r => r.text()),
+      handler(
+        new Request('http://portal.test/alpha'),
+        createMockSSROptions(),
+      ).then(r => r.text()),
+      handler(
+        new Request('http://portal.test/beta'),
+        createMockSSROptions(),
+      ).then(r => r.text()),
     ]);
 
     expect(r1).toContain('Routes:alpha_mod');
@@ -291,9 +261,7 @@ describe('MF applications SSR integration', () => {
 
   it('inlines only matched moduleInfo (sync-only) and lightweight sibling skeletons in SSR HTML under default matched-then-idle strategy', async () => {
     const serverInstance = createServerMFHost({
-      'shop/App': {
-        default: () => <div>SSR-Matched-Shop</div>,
-      },
+      'shop/App': { default: () => <div>SSR-Matched-Shop</div> },
     });
 
     const load = rs.fn(async () => ({
@@ -367,9 +335,8 @@ describe('MF applications SSR integration', () => {
       },
     }));
 
-    setGlobalContext({
-      entryName: 'index',
-      basename: '/',
+    const handler = await createDiscoverySSRHandler({
+      pluginConfig: { resolver: { default: load } },
       routes: [
         {
           id: 'root_layout',
@@ -384,82 +351,22 @@ describe('MF applications SSR integration', () => {
         },
       ],
     });
-    registerRuntimeDefinition((context, instancePlugins) =>
-      createRuntime(
-        [mfDiscoveryPlugin({ resolver: { default: load } }), routerPlugin({})],
-        undefined,
-        context,
-        instancePlugins,
-      ),
-    );
 
-    const handler = await createRequestHandler(
-      async (_request, Root, options) => {
-        const body = await new Promise<string>((resolve, reject) => {
-          const out = new PassThrough();
-          const stream = Readable.toWeb(out) as ReadableStream<Uint8Array>;
-          const { pipe } = renderToPipeableStream(
-            wrapContext(<Root />, options.runtimeContext),
-            {
-              onAllReady() {
-                pipe(out);
-                void new Response(stream).text().then(resolve, reject);
-              },
-              onError: reject,
-            },
-          );
-        });
-        let html = `<html><head></head><body>${body}</body></html>`;
-        for (const mod of options.runtimeContext.ssrContext?.htmlModifiers ||
-          []) {
-          html = mod(html);
-        }
-        return new Response(html, {
-          headers: { 'content-type': 'text/html' },
-        });
-      },
-    );
+    const html = await (
+      await handler(
+        new Request('http://portal.test/shop/home'),
+        createMockSSROptions(),
+      )
+    ).text();
 
-    const response = await handler(
-      new Request('http://portal.test/shop/home'),
-      {
-        resource: {
-          entryName: 'index',
-          route: { entryName: 'index', urlPath: '/', isSSR: true },
-          routeManifest: {},
-          loadableStats: {},
-          htmlTemplate: '<html><head></head><body></body></html>',
-        },
-        config: { ssr: { mode: 'string' } },
-        params: {},
-        loaderContext: new Map(),
-        monitors: {
-          error: () => {},
-          warn: () => {},
-          info: () => {},
-          debug: () => {},
-          trace: () => {},
-          push: () => {},
-          timing: () => {},
-          counter: () => {},
-        },
-        onError: () => {},
-        onTiming: () => {},
-      } as any,
-    );
-
-    const html = await response.text();
     expect(html).toContain('SSR-Matched-Shop');
     expect(html).toContain('ssr-sid-1');
-    // Matched sync assets are inlined; async assets & unmatched sibling moduleInfo are NOT.
     expect(html).toContain('shop.sync.js');
     expect(html).not.toContain('shop.async.js');
     expect(html).not.toContain('orders.sync.js');
     expect(html).not.toContain('orders:2.0.0');
-    // Unmatched sibling skeleton metadata IS preserved.
     expect(html).toContain('"title":"Orders"');
     expect(html).toContain('"icon":"box"');
-    // Only matched `shop` was registered on the server MF instance.
     expect(serverInstance.options.remotes.map(r => r.name)).toEqual(['shop']);
   });
 });

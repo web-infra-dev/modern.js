@@ -1,4 +1,8 @@
-import { matchRoutes, type RouteObject } from '@modern-js/runtime-utils/router';
+import { type RouteObject, matchRoutes } from '@modern-js/runtime-utils/router';
+import {
+  type DeploymentRemoteRoute,
+  toRouteSkeleton as sdkToRouteSkeleton,
+} from '@module-federation/sdk';
 import { addBasename, normalizeBasename } from '../location';
 import { DiscoveryError } from './errors';
 import type {
@@ -41,22 +45,17 @@ export function isResolvedRemoteRoute(
 ): route is RemoteRoute {
   return Boolean(
     route &&
-    typeof (route as RemoteRoute).moduleName === 'string' &&
-    (route as RemoteRoute).moduleName.trim().length > 0 &&
-    typeof (route as RemoteRoute).expose === 'string' &&
-    (route as RemoteRoute).expose.trim().length > 0 &&
-    typeof (route as RemoteRoute).versionOrUrl === 'string' &&
-    (route as RemoteRoute).versionOrUrl.trim().length > 0,
+      typeof (route as RemoteRoute).moduleName === 'string' &&
+      (route as RemoteRoute).moduleName.trim().length > 0 &&
+      typeof (route as RemoteRoute).expose === 'string' &&
+      (route as RemoteRoute).expose.trim().length > 0 &&
+      typeof (route as RemoteRoute).versionOrUrl === 'string' &&
+      (route as RemoteRoute).versionOrUrl.trim().length > 0,
   );
 }
 
 export function toRouteSkeleton(route: DiscoveredRoute): RouteSkeleton {
-  return {
-    route: route.route,
-    ...(route.title !== undefined ? { title: route.title } : {}),
-    ...(route.meta ? { meta: { ...route.meta } } : {}),
-    ...(route.props ? { props: { ...route.props } } : {}),
-  };
+  return sdkToRouteSkeleton(route as DeploymentRemoteRoute);
 }
 
 export function deriveMountId(
