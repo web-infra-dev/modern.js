@@ -171,7 +171,7 @@ export const walk = async (options: {
   let splatAction = '';
   let splatSsgParams = '';
 
-  const items = await fs.readdir(dirname);
+  const items = (await fs.readdir(dirname)).sort();
 
   for (const item of items) {
     const itemPath = path.join(dirname, item);
@@ -267,25 +267,6 @@ export const walk = async (options: {
         isMainEntry,
       );
 
-      if (pageLoaderFile) {
-        pageRoute.loader = pageLoaderFile;
-      }
-      if (pageConfigFile) {
-        pageRoute.config = pageConfigFile;
-      }
-      if (pageData) {
-        pageRoute.data = pageData;
-      }
-      if (pageClientData) {
-        pageRoute.clientData = pageClientData;
-      }
-      if (pageAction) {
-        pageRoute.action = pageAction;
-      }
-      if (pageSsgParams) {
-        pageRoute.ssgParams = pageSsgParams;
-      }
-
       // Should ensure that the `page.tsx` has a higher priority than `__a/layout.tsx`
       route.children?.unshift(pageRoute);
     }
@@ -329,24 +310,6 @@ export const walk = async (options: {
         isMainEntry,
       );
 
-      if (splatLoaderFile) {
-        splatRoute.loader = splatLoaderFile;
-      }
-      if (splatClientData) {
-        splatRoute.clientData = splatClientData;
-      }
-      if (splatData) {
-        splatRoute.data = splatData;
-      }
-      if (splatConfigFile) {
-        splatRoute.config = splatConfigFile;
-      }
-      if (splatAction) {
-        splatRoute.action = splatAction;
-      }
-      if (splatSsgParams) {
-        splatRoute.ssgParams = splatSsgParams;
-      }
       route.children?.push(splatRoute);
     }
 
@@ -356,6 +319,48 @@ export const walk = async (options: {
 
     if (itemWithoutExt === NESTED_ROUTE.ERROR_FILE) {
       route.error = itemPathWithAlias;
+    }
+  }
+
+  if (pageRoute) {
+    if (pageLoaderFile) {
+      pageRoute.loader = pageLoaderFile;
+    }
+    if (pageConfigFile) {
+      pageRoute.config = pageConfigFile;
+    }
+    if (pageData) {
+      pageRoute.data = pageData;
+    }
+    if (pageClientData) {
+      pageRoute.clientData = pageClientData;
+    }
+    if (pageAction) {
+      pageRoute.action = pageAction;
+    }
+    if (pageSsgParams) {
+      pageRoute.ssgParams = pageSsgParams;
+    }
+  }
+
+  if (splatRoute) {
+    if (splatLoaderFile) {
+      splatRoute.loader = splatLoaderFile;
+    }
+    if (splatClientData) {
+      splatRoute.clientData = splatClientData;
+    }
+    if (splatData) {
+      splatRoute.data = splatData;
+    }
+    if (splatConfigFile) {
+      splatRoute.config = splatConfigFile;
+    }
+    if (splatAction) {
+      splatRoute.action = splatAction;
+    }
+    if (splatSsgParams) {
+      splatRoute.ssgParams = splatSsgParams;
     }
   }
 
