@@ -1,8 +1,16 @@
-import { afterEach, describe, expect, it } from '@rstest/core';
+import { afterEach, describe, expect, it, rs } from '@rstest/core';
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import type { Manifest } from '@module-federation/sdk';
+import {
+  closeTestServers,
+  createIngressContext,
+  createServiceManifest,
+  createServiceRequestBody,
+  readNdjsonFrames,
+  SERVICE_PROTOCOL as protocol,
+} from '../../tests/helpers/serviceTestUtils';
 import {
   createBridgeServiceMiddleware,
   createEdgeBridgeServiceIngressMiddleware,
@@ -12,14 +20,7 @@ import { Hono, type ServerEnv } from '@modern-js/server-core';
 import { createSSRRequestCoordinator } from '@modern-js/server-core/node';
 
 const servers: Server[] = [];
-afterEach(async () => {
-  for (const server of servers.splice(0)) {
-    server.closeAllConnections();
-    await new Promise<void>(resolve => server.close(() => resolve()));
-  }
-});
-
-const protocol = 'module-federation/bridge-ssr/producer/v1';
+afterEach(() => closeTestServers(servers));
 
 describe('producer local Snapshot resource addresses', () => {
   it.each([
@@ -492,45 +493,20 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
     }
   });
 
-  it('supports custom manifestFileName, nested downstream client.dependencies, mid-stream client updates, and allowDynamicRemotes on Edge', async () => {
-    const manifest: Manifest = {
-      id: 'edge_parent',
+  it('supports custom manifestFileName, nested downstream client.dependencies, and mid-stream client updates on Edge without redundant frames', async () => {
+    const manifest = createServiceManifest({
       name: 'edge_parent',
-      metaData: {
-        name: 'edge_parent',
-        globalName: 'edge_parent',
-        type: 'app',
-        publicPath: '/assets/',
-        serviceBaseUrl: 'https://parent.edge.example/',
-        buildInfo: { buildVersion: 'parent-v1', buildName: 'edge_parent' },
-        remoteEntry: {
-          name: 'remoteEntry.parent.js',
-          path: '',
-          type: 'global',
-        },
-      },
-      exposes: [
-        {
-          id: 'edge_parent:App',
-          name: 'App',
-          path: './App',
-          render: 'bridge',
-          servicePath: '_modern/mf/service/App',
-          assets: {
-            js: { sync: [], async: [] },
-            css: { sync: [], async: [] },
-          },
-        },
-      ],
-      shared: [],
-      remotes: [],
-    };
+      buildVersion: 'parent-v1',
+      publicPath: '/assets/',
+      serviceBaseUrl: 'https://parent.edge.example/',
+      remoteEntryName: 'remoteEntry.parent.js',
+    });
 
     const snapshotSymbol = Symbol.for('modern-js.mf.ssr.selected-snapshot');
-    const childASnapshot = {
-      version: 'https://child-a.edge.example/mf-manifest.json',
-      buildVersion: 'child-a-v1',
-      remoteEntry: 'remoteEntry.a.js',
+    const makeChildSnap = (id: string, buildVersion: string) => ({
+      version: `https://${id}.edge.example/mf-manifest.json`,
+      buildVersion,
+      remoteEntry: `remoteEntry.${id}.js`,
       remoteEntryType: 'global',
       remoteTypes: '',
       remoteTypesZip: '',
@@ -538,23 +514,11 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
       remotesInfo: {},
       shared: [],
       modules: [],
-      publicPath: 'https://child-a.edge.example/',
-      globalName: 'child_a',
-    };
-    const childBSnapshot = {
-      version: 'https://child-b.edge.example/mf-manifest.json',
-      buildVersion: 'child-b-v2',
-      remoteEntry: 'remoteEntry.b.js',
-      remoteEntryType: 'global',
-      remoteTypes: '',
-      remoteTypesZip: '',
-      remoteTypesAPI: '',
-      remotesInfo: {},
-      shared: [],
-      modules: [],
-      publicPath: 'https://child-b.edge.example/',
-      globalName: 'child_b',
-    };
+      publicPath: `https://${id}.edge.example/`,
+      globalName: id.replace('-', '_'),
+    });
+    const childASnapshot = makeChildSnap('child-a', 'child-a-v1');
+    const childBSnapshot = makeChildSnap('child-b', 'child-b-v2');
 
     const moduleCache = new Map<string, any>([
       [
@@ -637,26 +601,19 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
       new Request('https://parent.edge.example/_modern/mf/service/App', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          protocol,
-          request: {
+        body: JSON.stringify(
+          createServiceRequestBody({
             instanceId: 'nested-1',
             identifierPrefix: 'nested-p-',
             moduleName: 'edge_parent/App',
             url: 'https://host.edge.example/',
-            basename: '/',
-            props: {},
-          },
-        }),
+          }),
+        ),
       }),
     );
     expect(response?.status).toBe(200);
-    const frames = (await response!.text())
-      .trim()
-      .split('\n')
-      .map(line => JSON.parse(line));
+    const frames = await readNdjsonFrames(response!);
 
-    // Custom manifestFileName is reflected in the snapshot version URL.
     expect(frames[0]).toMatchObject({
       type: 'meta',
       client: {
@@ -669,16 +626,52 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
       },
     });
 
-    // Mid-stream newly loaded child_b triggers a { type: 'client', client } frame with both dependencies.
-    const clientUpdate = frames.find(frame => frame.type === 'client');
-    expect(clientUpdate).toBeDefined();
-    expect(clientUpdate.client.dependencies).toEqual([
+    const clientUpdates = frames.filter(frame => frame.type === 'client');
+    expect(clientUpdates).toHaveLength(1);
+    expect(clientUpdates[0].client.dependencies).toEqual([
       { name: 'child_a', snapshot: childASnapshot },
       { name: 'child_b', snapshot: childBSnapshot },
     ]);
     expect(frames.at(-1)).toEqual({ type: 'done' });
+  });
 
-    // Test allowDynamicRemotes on createEdgeBridgeServiceIngressMiddleware.
+  it('coalesces concurrent Edge ingress cold-start initialization and supports allowDynamicRemotes + deployment entry updates', async () => {
+    const manifestV1 = createServiceManifest({
+      name: 'edge_dyn',
+      buildVersion: 'dyn-v1',
+      publicPath: '/assets/',
+      serviceBaseUrl: 'https://dyn.edge.example/',
+    });
+    const manifestV2 = createServiceManifest({
+      name: 'edge_dyn',
+      buildVersion: 'dyn-v2',
+      publicPath: '/assets/',
+      serviceBaseUrl: 'https://dyn-v2.edge.example/',
+    });
+
+    const makeProvider = (label: string, manifest: Manifest) =>
+      createStaticBridgeServiceProvider({
+        manifest,
+        providers: {
+          './App': () => ({
+            render() {},
+            destroy() {},
+            renderStream: async () => ({
+              stream: new ReadableStream({
+                start(c) {
+                  c.enqueue(new TextEncoder().encode(`<p>${label}</p>`));
+                  c.close();
+                },
+              }),
+              snapshot: Promise.resolve({ label }),
+              abort() {},
+            }),
+          }),
+        },
+      });
+    const providerV1 = makeProvider('EdgeV1', manifestV1);
+    const providerV2 = makeProvider('EdgeV2', manifestV2);
+
     const dynamicSymbol = Symbol.for('modern-js.mf.discovery.service-remotes');
     const prevDynamicMap = (globalThis as Record<symbol, unknown>)[
       dynamicSymbol
@@ -688,10 +681,10 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
       { name: string; entry?: string; version?: string }
     >([
       [
-        'edge_parent',
+        'edge_dyn',
         {
-          name: 'edge_parent',
-          entry: 'https://parent.edge.example/custom/manifest.json',
+          name: 'edge_dyn',
+          entry: 'https://dyn.edge.example/v1/mf-manifest.json',
         },
       ],
     ]);
@@ -700,34 +693,45 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
     const serviceBindingFetch = async (
       input: RequestInfo | URL,
       init?: RequestInit,
-    ) => provider.fetch(new Request(input, init));
+    ) => {
+      const req = new Request(input, init);
+      return req.url.startsWith('https://dyn-v2.edge.example/')
+        ? providerV2.fetch(req)
+        : providerV1.fetch(req);
+    };
 
-    const makeIngressContext = () => ({
-      get: () => undefined,
-      req: {
-        raw: new Request(
-          'https://host.edge.example/_modern/mf/service/edge_parent%2FApp',
-          {
-            method: 'POST',
-            headers: {
-              origin: 'https://host.edge.example',
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({
-              protocol,
-              request: {
-                instanceId: 'dyn-1',
-                identifierPrefix: 'dyn-p-',
-                moduleName: 'edge_parent/App',
-                url: 'https://host.edge.example/',
-                basename: '/',
-                props: {},
-              },
-            }),
+    const loadPlugins = rs.fn(async () => {
+      await new Promise(resolve => setTimeout(resolve, 15));
+      return [
+        {
+          name: 'inline-dynamic-manifest',
+          async fetch(url: string) {
+            if (url === 'https://dyn.edge.example/v1/mf-manifest.json') {
+              return new Response(JSON.stringify(manifestV1), {
+                headers: { 'content-type': 'application/json' },
+              });
+            }
+            if (url === 'https://dyn-v2.edge.example/v2/mf-manifest.json') {
+              return new Response(JSON.stringify(manifestV2), {
+                headers: { 'content-type': 'application/json' },
+              });
+            }
+            return undefined as any;
           },
-        ),
-      },
+        },
+      ];
     });
+
+    const makeContext = () =>
+      createIngressContext(
+        'https://host.edge.example/_modern/mf/service/edge_dyn%2FApp',
+        createServiceRequestBody({
+          instanceId: 'dyn-1',
+          identifierPrefix: 'dyn-p-',
+          moduleName: 'edge_dyn/App',
+          url: 'https://host.edge.example/',
+        }),
+      );
 
     const strictIngress = createEdgeBridgeServiceIngressMiddleware(
       {},
@@ -737,7 +741,7 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
       {
         '*': {
           resolveFetch: ({ remoteName }) =>
-            remoteName === 'edge_parent'
+            remoteName === 'edge_dyn'
               ? (serviceBindingFetch as typeof fetch)
               : undefined,
         },
@@ -746,41 +750,34 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
         name: 'edge_host_dynamic',
         remotes: [],
         allowDynamicRemotes: true,
-        plugins: [
-          {
-            name: 'inline-dynamic-manifest',
-            async fetch(url) {
-              if (url === 'https://parent.edge.example/custom/manifest.json') {
-                return new Response(JSON.stringify(manifest), {
-                  headers: { 'content-type': 'application/json' },
-                });
-              }
-              return undefined as any;
-            },
-          },
-        ],
+        plugins: loadPlugins,
       },
     );
 
     try {
-      const rejected = await strictIngress(makeIngressContext(), async () => {
+      const rejected = await strictIngress(makeContext(), async () => {
         throw new Error('strict ingress did not handle');
       });
       expect(rejected?.status).toBe(400);
 
-      const allowed = await dynamicIngress(makeIngressContext(), async () => {
-        throw new Error('dynamic ingress did not handle');
+      // Two concurrent cold-start requests must coalesce options.plugins() to 1 call.
+      const [first, second] = await Promise.all([
+        dynamicIngress(makeContext(), async () => {}),
+        dynamicIngress(makeContext(), async () => {}),
+      ]);
+      expect(first?.status).toBe(200);
+      expect(second?.status).toBe(200);
+      expect(loadPlugins).toHaveBeenCalledTimes(1);
+      expect(await first!.text()).toContain('EdgeV1');
+
+      // Updating the dynamic remote entry URL switches resolution to v2 without recreate.
+      dynamicMap.set('edge_dyn', {
+        name: 'edge_dyn',
+        entry: 'https://dyn-v2.edge.example/v2/mf-manifest.json',
       });
-      expect(allowed?.status).toBe(200);
-      const allowedFrames = (await allowed!.text())
-        .trim()
-        .split('\n')
-        .map(line => JSON.parse(line));
-      expect(
-        allowedFrames.some(
-          frame => frame.type === 'html' && frame.html.includes('Parent'),
-        ),
-      ).toBe(true);
+      const upgraded = await dynamicIngress(makeContext(), async () => {});
+      expect(upgraded?.status).toBe(200);
+      expect(await upgraded!.text()).toContain('EdgeV2');
     } finally {
       await strictIngress.dispose();
       await dynamicIngress.dispose();
@@ -793,34 +790,11 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
   });
 
   it('handles Edge Service CORS preflight, allowlist POST, and authorize 401 CORS headers end-to-end', async () => {
-    const manifest: any = {
-      id: 'edge_cors_remote',
+    const manifest = createServiceManifest({
       name: 'edge_cors_remote',
-      metaData: {
-        name: 'edge_cors_remote',
-        type: 'app',
-        buildInfo: {
-          buildVersion: 'cors-build-1',
-          buildName: 'edge_cors_remote',
-        },
-        remoteEntry: {
-          name: 'remoteEntry.js',
-          path: '',
-          type: 'global',
-        },
-        publicPath: 'https://cors.edge.example/',
-        serviceBaseUrl: 'https://cors.edge.example/_modern/mf/service/',
-        ssrRemoteEntry: {
-          name: 'remoteEntry.js',
-          path: 'bundles',
-          type: 'commonjs-module',
-        },
-        types: { path: '', name: '', zip: '', api: '' },
-        globalName: 'edge_cors_remote',
-        pluginVersion: '2.9.5',
-      },
-      shared: [],
-      remotes: [],
+      buildVersion: 'cors-build-1',
+      publicPath: 'https://cors.edge.example/',
+      serviceBaseUrl: 'https://cors.edge.example/_modern/mf/service/',
       exposes: [
         {
           id: 'edge_cors_remote:App',
@@ -834,7 +808,7 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
           },
         },
       ],
-    };
+    });
 
     const provider = createStaticBridgeServiceProvider({
       manifest,
@@ -862,56 +836,40 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
       },
     });
 
-    const preflight = await provider.handle(
-      new Request('https://cors.edge.example/_modern/mf/service/App', {
-        method: 'OPTIONS',
-        headers: { origin: 'https://static-csr.example' },
-      }),
-    );
-    expect(preflight?.status).toBe(204);
-    expect(preflight?.headers.get('access-control-allow-origin')).toBe(
-      'https://static-csr.example',
-    );
-    expect(preflight?.headers.get('vary')).toBe('Origin');
-
-    const deniedOrigin = await provider.handle(
-      new Request('https://cors.edge.example/_modern/mf/service/App', {
-        method: 'OPTIONS',
-        headers: { origin: 'https://evil.example' },
-      }),
-    );
-    expect(deniedOrigin?.status).toBe(403);
-
-    const postBody = JSON.stringify({
-      protocol,
-      buildVersion: 'cors-build-1',
-      request: {
+    const postBody = JSON.stringify(
+      createServiceRequestBody({
         instanceId: 'cors-inst',
         identifierPrefix: 'cors-p-',
         moduleName: 'edge_cors_remote/App',
         url: 'https://static-csr.example/',
-        props: {},
-      },
-    });
+      }),
+    );
 
-    const unauth = await provider.handle(
-      new Request('https://cors.edge.example/_modern/mf/service/App', {
+    const cases = [
+      {
+        method: 'OPTIONS',
+        headers: { origin: 'https://static-csr.example' },
+        status: 204,
+        acao: 'https://static-csr.example',
+        vary: 'Origin',
+      },
+      {
+        method: 'OPTIONS',
+        headers: { origin: 'https://evil.example' },
+        status: 403,
+      },
+      {
         method: 'POST',
         headers: {
           origin: 'https://static-csr.example',
           'content-type': 'application/json',
         },
         body: postBody,
-      }),
-    );
-    expect(unauth?.status).toBe(401);
-    expect(unauth?.headers.get('access-control-allow-origin')).toBe(
-      'https://static-csr.example',
-    );
-    expect(unauth?.headers.get('vary')).toBe('Origin');
-
-    const allowed = await provider.handle(
-      new Request('https://cors.edge.example/_modern/mf/service/App', {
+        status: 401,
+        acao: 'https://static-csr.example',
+        vary: 'Origin',
+      },
+      {
         method: 'POST',
         headers: {
           origin: 'https://static-csr.example',
@@ -919,12 +877,29 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
           'content-type': 'application/json',
         },
         body: postBody,
-      }),
-    );
-    expect(allowed?.status).toBe(200);
-    expect(allowed?.headers.get('access-control-allow-origin')).toBe(
-      'https://static-csr.example',
-    );
-    expect(await allowed!.text()).toContain('CORS OK');
+        status: 200,
+        acao: 'https://static-csr.example',
+        contains: 'CORS OK',
+      },
+    ];
+    for (const c of cases) {
+      const res = await provider.handle(
+        new Request('https://cors.edge.example/_modern/mf/service/App', {
+          method: c.method,
+          headers: c.headers,
+          ...(c.body ? { body: c.body } : {}),
+        }),
+      );
+      expect(res?.status).toBe(c.status);
+      if (c.acao) {
+        expect(res?.headers.get('access-control-allow-origin')).toBe(c.acao);
+      }
+      if (c.vary) {
+        expect(res?.headers.get('vary')).toBe(c.vary);
+      }
+      if (c.contains) {
+        expect(await res!.text()).toContain(c.contains);
+      }
+    }
   });
 });

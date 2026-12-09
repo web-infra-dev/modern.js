@@ -1,7 +1,6 @@
 import {
   collectSSRRuntimeGraph,
   isSSRRuntimeReferenced,
-  getSSRRemoteSnapshot,
 } from './ssrRuntimeGraph';
 import { randomUUID } from 'node:crypto';
 import nodeRuntimePlugin from '@module-federation/node/runtimePlugin';
@@ -11,10 +10,7 @@ import {
   ModuleFederation,
   helpers,
 } from '@module-federation/enhanced/runtime';
-import {
-  generateSnapshotFromManifest,
-  getResourceUrl,
-} from '@module-federation/sdk';
+import { generateSnapshotFromManifest } from '@module-federation/sdk';
 import {
   createBridgeServiceHandler,
   fetchBridgeService,
@@ -35,13 +31,17 @@ import {
 import { debugMFSSR, isMFSSRDebugEnabled } from './ssrLogger';
 import {
   attachProducerRscAssetPrefix,
+  captureRuntimeDependencies,
   composeProducerServiceRenderResult,
   dispatchBridgeServiceIngressRequest,
+  extractExposeStylesheets,
   extractResolvedServiceDeployment,
+  findExposeMetadata,
   mergeEffectiveServiceRemotes,
   parseServiceIngressOrigin,
   resolveServiceAssetPrefix,
-} from './edgeService';
+  syncDynamicServiceRemotes,
+} from './serviceShared';
 
 export interface BridgeServiceMiddlewareOptions {
   ownerId?: string;
@@ -142,14 +142,7 @@ function deployment(
         await runtime.remoteHandler.getRemoteModuleAndOptions({ id: module })
       ).remoteMatchInfo;
       const snapshot = match.remoteSnapshot;
-      const metadata =
-        snapshot && 'modules' in snapshot
-          ? snapshot.modules.find(
-              item =>
-                item.modulePath === match.expose ||
-                item.moduleName === match.expose.replace(/^\.\//, ''),
-            )
-          : undefined;
+      const metadata = findExposeMetadata(snapshot, match.expose);
       if (
         !metadata?.servicePath ||
         !snapshot ||
@@ -212,43 +205,17 @@ function deployment(
       const snapshot = match.remoteSnapshot;
       const renderInfo = attachProducerRscAssetPrefix(info, snapshot);
       const result = await provider.renderStream(renderInfo);
-      const metadata =
-        snapshot && 'modules' in snapshot
-          ? snapshot.modules.find(
-              item =>
-                item.modulePath === match.expose ||
-                item.moduleName === match.expose.replace(/^\.\//, ''),
-            )
-          : undefined;
-      const stylesheets =
-        snapshot && metadata
-          ? metadata.assets.css.sync.map(asset =>
-              getResourceUrl(snapshot, asset),
-            )
-          : [];
-      const dependencies = () =>
-        [...collectSSRRuntimeGraph([runtime!])].flatMap(consumer =>
-          [...consumer.moduleCache.values()].flatMap(loaded => {
-            const info = loaded.remoteInfo;
-            if (info.name === match.remote.name) return [];
-            const selected = getSSRRemoteSnapshot(consumer, info.name);
-            return selected &&
-              'remoteEntry' in selected &&
-              'modules' in selected &&
-              'buildVersion' in selected
-              ? [{ name: info.name, snapshot: structuredClone(selected) }]
-              : [];
-          }),
-        );
+      const stylesheets = extractExposeStylesheets(snapshot, match.expose);
       return composeProducerServiceRenderResult({
         result,
         info,
-        client: () => ({
+        rootClient: {
           name: match.remote.name,
           expose: match.expose,
-          snapshot: structuredClone(snapshot!),
-          dependencies: dependencies(),
-        }),
+          snapshot: snapshot!,
+        },
+        captureDependencies: () =>
+          captureRuntimeDependencies([runtime!], match.remote.name),
         stylesheets,
         normalize: normalizeBridgeSSR,
       });
@@ -390,15 +357,7 @@ export function createBridgeServiceIngressMiddleware(
           closing: false,
         };
       } else if (options.allowDynamicRemotes) {
-        const currentNames = new Set(
-          scope.runtime.options.remotes.map(item => item.name),
-        );
-        const missing = effectiveRemotes().filter(
-          item => !currentNames.has(item.name),
-        );
-        if (missing.length) {
-          scope.runtime.registerRemotes(missing);
-        }
+        syncDynamicServiceRemotes(scope.runtime, effectiveRemotes());
       }
       const current = scope;
       let finish!: () => void;

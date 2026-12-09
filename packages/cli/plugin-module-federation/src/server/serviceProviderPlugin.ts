@@ -8,6 +8,7 @@ import type { Manifest } from '@module-federation/sdk';
 import type { BridgeServiceCacheOptions } from '@module-federation/bridge-react/service-node';
 import { serviceProviderRoutes } from '../serviceProvider';
 import type { createBridgeServiceMiddleware } from './service';
+import { resolveProducerManifestUrl } from './serviceShared';
 import { debugMFSSR } from './ssrLogger';
 
 interface Options {
@@ -67,19 +68,10 @@ export default (options: Options): ServerPlugin => ({
             const { createBridgeServiceMiddleware } = await import('./service');
             // The scoped runtime receives a snapshot of the local artifact.
             // Its manifest URL only supplies the base for `publicPath: auto`.
-            const origin = new URL(manifest.metaData.serviceBaseUrl!).origin;
-            const publicPath =
-              'publicPath' in manifest.metaData &&
-              manifest.metaData.publicPath &&
-              manifest.metaData.publicPath !== 'auto'
-                ? manifest.metaData.publicPath
-                : '/';
-            const assetBase = new URL(
-              publicPath.endsWith('/') ? publicPath : `${publicPath}/`,
-              `${origin}/`,
+            const { manifestUrl } = resolveProducerManifestUrl(
+              manifest,
+              options.manifestFileName,
             );
-            const manifestUrl = new URL(options.manifestFileName, assetBase)
-              .href;
             for (const route of routes)
               nextHandlers.set(
                 route.path,

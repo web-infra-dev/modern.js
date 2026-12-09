@@ -426,68 +426,72 @@ describe('Service same-origin ingress', () => {
   });
 
   it.each([
-    { origin: 'https://attacker.test' },
-    { 'sec-fetch-site': 'cross-site' },
+    {
+      label: 'cross-origin Origin header',
+      status: 403,
+      headers: { origin: 'https://attacker.test' },
+    },
+    {
+      label: 'cross-site Sec-Fetch-Site header',
+      status: 403,
+      headers: { 'sec-fetch-site': 'cross-site' },
+    },
+    {
+      label: 'mismatched body moduleName',
+      status: 400,
+      body: requestBody('other/App'),
+    },
+    {
+      label: 'cross-origin body page URL',
+      status: 400,
+      body: requestBody('weather/App', 'https://other.test/service'),
+    },
+    {
+      label: 'unconfigured remote path',
+      status: 400,
+      url: 'https://host.test/_modern/mf/service/other%2FApp',
+    },
+    {
+      label: 'non-canonical lowercase percent encoding',
+      status: 400,
+      url: 'https://host.test/_modern/mf/service/weather%2fApp',
+    },
+    {
+      label: 'malformed percent encoding',
+      status: 400,
+      url: 'https://host.test/_modern/mf/service/%ZZ',
+    },
   ])(
-    'rejects cross-origin calls before resolving or rendering the remote: %s',
-    async headers => {
-      const upstream = await producer();
-      const ingress = createBridgeServiceIngressMiddleware(
-        {},
-        { name: upstream.name, remotes: [upstream.remote] },
-      );
-      const response = await ingress(
-        incoming(requestBody(), headers),
-        async () => {},
-      );
-      expect(response?.status).toBe(403);
-      expect(upstream.counts).toEqual({
-        manifest: 0,
-        forbiddenManifest: 0,
-        nodeEntry: 0,
-        service: 0,
+    'rejects invalid ingress request before any network fetch ($label -> HTTP $status)',
+    async ({ status, headers, body, url }) => {
+      const remoteFetch = rs.fn(async () => {
+        throw new Error('Must not fetch upstream');
       });
-    },
-  );
-
-  it.each([
-    requestBody('other/App'),
-    requestBody('weather/App', 'https://other.test/service'),
-  ])(
-    'rejects a module or page outside the selected request before fetching metadata',
-    async body => {
-      const upstream = await producer();
       const ingress = createBridgeServiceIngressMiddleware(
-        {},
-        { name: upstream.name, remotes: [upstream.remote] },
+        { '*': { fetch: remoteFetch as unknown as typeof fetch } },
+        {
+          name: 'reject_host',
+          remotes: [
+            {
+              name: 'weather_remote',
+              alias: 'weather',
+              entry: 'https://unreachable.test/mf-manifest.json',
+            },
+          ],
+        },
       );
-      const response = await ingress(incoming(body), async () => {});
-      expect(response?.status).toBe(400);
-      expect(upstream.counts.manifest).toBe(0);
-      expect(upstream.render).not.toHaveBeenCalled();
+      try {
+        const response = await ingress(
+          incoming(body ?? requestBody(), headers ?? {}, url),
+          async () => {},
+        );
+        expect(response?.status).toBe(status);
+        expect(remoteFetch).not.toHaveBeenCalled();
+      } finally {
+        await ingress.dispose();
+      }
     },
   );
-
-  it('rejects an unconfigured remote and malformed module encoding', async () => {
-    const upstream = await producer();
-    const ingress = createBridgeServiceIngressMiddleware(
-      {},
-      { name: upstream.name, remotes: [upstream.remote] },
-    );
-    for (const path of ['other%2FApp', 'weather%2fApp', '%ZZ']) {
-      const response = await ingress(
-        incoming(
-          requestBody(),
-          {},
-          `https://host.test/_modern/mf/service/${path}`,
-        ),
-        async () => {},
-      );
-      expect(response?.status).toBe(400);
-    }
-    expect(upstream.counts.manifest).toBe(0);
-    expect(upstream.render).not.toHaveBeenCalled();
-  });
 });
 
 it('diagnoses missing Service deployment before Node entry while an ordinary expose reaches the entry probe', async () => {
