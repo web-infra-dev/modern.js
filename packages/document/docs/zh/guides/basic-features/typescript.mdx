@@ -78,12 +78,44 @@ Modern.js 按以下顺序确定服务端使用的 tsconfig：
 
 `moduleResolution: bundler` 按依赖 `package.json` 的 `exports` 字段解析模块，`module: ESNext` 不支持 CommonJS 专属语法，因此升级后类型检查可能出现新的错误。`modern build` 默认会进行类型检查，这些错误会导致构建失败。
 
-| 错误     | 原因                                                                    | 修改方式                                                                                                        |
-| -------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `TS7016` | 依赖的 `exports` 没有声明类型文件                                       | 在 `paths` 中将包名映射到包内的 `.d.ts`；包内没有类型文件时，在项目的 `.d.ts` 中添加 `declare module '<包名>';` |
-| `TS2307` | 导入的子路径不在依赖的 `exports` 中，例如 `@reduxjs/toolkit/dist/index` | 改为从 `exports` 声明的入口导入，例如 `@reduxjs/toolkit`                                                        |
-| `TS1202` | 使用了 `import x = require()`                                           | 改为 `import x from`                                                                                            |
-| `TS1203` | 使用了 `export =`                                                       | 改为 `export default`，并同步修改通过 `require()` 引用该文件的代码（取值变为 `.default`）                       |
+| 错误     | 原因                                                                    | 修改方式                                                                                  |
+| -------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `TS7016` | 依赖的 `exports` 没有声明类型文件                                       | 见[处理 TS7016](#ts7016)                                                                  |
+| `TS2307` | 导入的子路径不在依赖的 `exports` 中，例如 `@reduxjs/toolkit/dist/index` | 改为从 `exports` 声明的入口导入，例如 `@reduxjs/toolkit`                                  |
+| `TS1202` | 使用了 `import x = require()`                                           | 改为 `import * as x from`；如果随后报 TS2497，改为 `import x from`                        |
+| `TS1203` | 使用了 `export =`                                                       | 改为 `export default`，并同步修改通过 `require()` 引用该文件的代码（取值变为 `.default`） |
+
+#### 处理 TS7016 {#ts7016}
+
+优先将依赖升级到在 `exports` 中声明了类型的版本。无法升级时，在项目的声明文件中声明该模块：
+
+```ts title="types/shims.d.ts"
+declare module 'some-lib';
+```
+
+这样该模块的类型为 `any`。如果需要保留类型，可以在 `paths` 中为包内的类型文件添加一个别名，再从别名导出：
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "paths": {
+      "some-lib/__types__": ["./node_modules/some-lib/dist/index.d.ts"]
+    }
+  }
+}
+```
+
+```ts title="types/shims.d.ts"
+declare module 'some-lib' {
+  export * from 'some-lib/__types__';
+}
+```
+
+声明文件所在的目录需要同时加入 `tsconfig.json` 和 `tsconfig.server.json` 的 `include`。
+
+:::warning
+不要在 `paths` 中将包名直接映射到 `.d.ts` 文件。构建和服务端编译也会使用 `paths`，代码会被解析到类型文件，导致构建失败或运行时报错。
+:::
 
 ### 回退到 legacy
 

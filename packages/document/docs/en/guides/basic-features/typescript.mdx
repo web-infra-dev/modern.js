@@ -78,12 +78,44 @@ Since 3.14, `@modern-js/tsconfig/base` uses bundler mode, and the previous `base
 
 `moduleResolution: bundler` resolves modules through the `exports` field of each dependency's `package.json`, and `module: ESNext` does not allow CommonJS-only syntax, so type checking may report new errors after upgrading. `modern build` type-checks by default, so these errors fail the build.
 
-| Error    | Cause                                                                                         | Fix                                                                                                                                             |
-| -------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TS7016` | The dependency's `exports` does not declare types                                             | Map the package name to its `.d.ts` in `paths`; if the package has no types, add `declare module '<package>';` to a `.d.ts` file in the project |
-| `TS2307` | The imported subpath is not in the dependency's `exports`, e.g. `@reduxjs/toolkit/dist/index` | Import from an entry declared in `exports`, e.g. `@reduxjs/toolkit`                                                                             |
-| `TS1202` | Uses `import x = require()`                                                                   | Change it to `import x from`                                                                                                                    |
-| `TS1203` | Uses `export =`                                                                               | Change it to `export default`, and update code that loads the file with `require()` (the value moves to `.default`)                             |
+| Error    | Cause                                                                                         | Fix                                                                                                                 |
+| -------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `TS7016` | The dependency's `exports` does not declare types                                             | See [Handling TS7016](#ts7016)                                                                                      |
+| `TS2307` | The imported subpath is not in the dependency's `exports`, e.g. `@reduxjs/toolkit/dist/index` | Import from an entry declared in `exports`, e.g. `@reduxjs/toolkit`                                                 |
+| `TS1202` | Uses `import x = require()`                                                                   | Change it to `import * as x from`; if TS2497 is then reported, change it to `import x from`                         |
+| `TS1203` | Uses `export =`                                                                               | Change it to `export default`, and update code that loads the file with `require()` (the value moves to `.default`) |
+
+#### Handling TS7016 {#ts7016}
+
+Upgrade the dependency to a version that declares types in `exports` if possible. Otherwise, declare the module in a declaration file of the project:
+
+```ts title="types/shims.d.ts"
+declare module 'some-lib';
+```
+
+The module is then typed as `any`. To keep its types, add an alias for the package's type file in `paths` and export from the alias:
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "paths": {
+      "some-lib/__types__": ["./node_modules/some-lib/dist/index.d.ts"]
+    }
+  }
+}
+```
+
+```ts title="types/shims.d.ts"
+declare module 'some-lib' {
+  export * from 'some-lib/__types__';
+}
+```
+
+Add the directory of the declaration file to `include` in both `tsconfig.json` and `tsconfig.server.json`.
+
+:::warning
+Do not map the package name directly to a `.d.ts` file in `paths`. The build and the server compile also use `paths`, so the code would resolve to the type file, and the build fails or the app throws at runtime.
+:::
 
 ### Rolling back to legacy
 
