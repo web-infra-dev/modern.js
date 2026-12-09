@@ -1,24 +1,13 @@
+import { type RouteObject, useLocation } from '@modern-js/runtime-utils/router';
 import React, { useEffect } from 'react';
-import { getInstance } from '@module-federation/enhanced/runtime';
-import { useLocation, type RouteObject } from '@modern-js/runtime-utils/router';
 import { createModernReactRemote, useRemoteBasename } from '../remote';
-import {
-  composeRemoteId,
-  deriveMountId,
-  isResolvedRemoteRoute,
-  normalizeRoutePattern,
-} from './match';
-import { isClientOnlyRemoteSnapshot, tagDynamicRoute } from './routes.shared';
-import {
-  INTERNAL_CONSUMER_KEY,
-  INTERNAL_MOUNT_ID_KEY,
-  INTERNAL_STORE_KEY,
-  type DiscoveredRoute,
-  type RemoteRoute,
-} from './types';
+import { isResolvedRemoteRoute, normalizeRoutePattern } from './match';
+import { createDynamicRouteComponent, tagDynamicRoute } from './routes.shared';
 import type { DiscoveryStore } from './store';
+import type { DiscoveredRoute, RemoteRoute } from './types';
 
 const MAX_RESOURCE_CACHE_SIZE = 64;
+const browserRouteAdapter = { createModernReactRemote, useRemoteBasename };
 
 interface RouteResolutionResource {
   status: 'pending' | 'fulfilled' | 'rejected';
@@ -34,55 +23,6 @@ export interface BrowserDynamicRoutesOptions {
    * layout `<Suspense>` handle pending transitions.
    */
   fallback?: React.ReactNode | false;
-}
-
-function createDynamicRouteComponent(
-  route: RemoteRoute,
-  parentMountId: string,
-  store?: DiscoveryStore,
-): React.ComponentType {
-  const requestId = composeRemoteId(route.moduleName, route.expose);
-  const resolvedInstance = store?.getFederationInstance?.() ?? undefined;
-  const noSSR = isClientOnlyRemoteSnapshot(route);
-  const Remote = createModernReactRemote({
-    ...(resolvedInstance ? { instance: resolvedInstance } : {}),
-    // Forward optional render hint so legacy Bridge producers lacking
-    // manifest `exposes[i].render` metadata are still mounted via Bridge.
-    ...(route.render ? { render: route.render } : {}),
-    // Match server-side noSSR placeholder for pure CSR producers to avoid
-    // hydration mismatches on initial SSR documents.
-    ...(noSSR ? { noSSR: true } : {}),
-    remote: () => {
-      const instance = store?.getFederationInstance?.() ?? getInstance();
-      if (!instance) {
-        throw new Error(
-          `[Modern.js Module Federation] An initialized MF runtime instance is required to load "${requestId}".`,
-        );
-      }
-      return instance.loadRemote(requestId);
-    },
-  });
-
-  return function DynamicApplicationRoute() {
-    const matchedBasename = useRemoteBasename();
-    const mountId = deriveMountId(
-      parentMountId,
-      matchedBasename,
-      route.moduleName,
-      route.expose,
-    );
-    const mergedProps: Record<string, unknown> = {
-      ...(route.props || {}),
-      [INTERNAL_MOUNT_ID_KEY]: mountId,
-      [INTERNAL_CONSUMER_KEY]: {
-        moduleName: route.moduleName,
-        expose: route.expose,
-        versionOrUrl: route.versionOrUrl,
-      },
-      ...(store ? { [INTERNAL_STORE_KEY]: store } : {}),
-    };
-    return <Remote {...mergedProps} />;
-  };
 }
 
 function SuspendedRouteLoader({
@@ -198,7 +138,12 @@ export function createBrowserDynamicRoutesBuilder(
     const key = `${parentMountId}::${normalizedPath}::${route.moduleName}::${route.expose}::${route.versionOrUrl}::${route.render || ''}::${JSON.stringify(route.props || null)}`;
     let Component = remoteComponentCache.get(key);
     if (!Component) {
-      Component = createDynamicRouteComponent(route, parentMountId, store);
+      Component = createDynamicRouteComponent(
+        browserRouteAdapter,
+        route,
+        parentMountId,
+        store,
+      );
       remoteComponentCache.set(key, Component);
     }
     return Component;

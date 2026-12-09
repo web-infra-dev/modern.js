@@ -4,13 +4,13 @@ import {
   type ApplicationSnapshot,
   createApplication,
 } from '../application';
+import { createChildDiscoveryPlugin } from './discovery/plugin';
 import {
   applicationDefinition,
   applicationProps,
   applicationURL,
   extractMountMetadata,
 } from './shared';
-import { createChildDiscoveryPlugin } from './discovery/plugin';
 import type {
   BridgeHydrateInfo,
   BridgeRenderInfo,
@@ -119,7 +119,12 @@ function initialize(
           ? {
               mountId: effectiveMountId,
               consumer: meta.consumer ?? snapshot?.consumer,
-              plugins: [createChildDiscoveryPlugin(effectiveMountId)],
+              plugins: [
+                createChildDiscoveryPlugin(
+                  effectiveMountId,
+                  meta.discoveryStore,
+                ),
+              ],
             }
           : {}),
       });

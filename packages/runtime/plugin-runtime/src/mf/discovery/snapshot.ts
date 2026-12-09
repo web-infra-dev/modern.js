@@ -1,7 +1,8 @@
 import {
+  type SlimGlobalModuleInfo,
   projectGlobalModuleInfo,
   projectModuleInfoEntry,
-  type SlimGlobalModuleInfo,
+  findModuleInfoKey as sdkFindModuleInfoKey,
 } from '@module-federation/sdk';
 import type {
   DiscoverySnapshotOptions,
@@ -14,44 +15,17 @@ export function findModuleInfoKey(
   moduleName: string,
   version?: string,
 ): string | undefined {
-  if (!moduleInfo || typeof moduleInfo !== 'object') return undefined;
-  if (version) {
-    const exact = `${moduleName}:${version}`;
-    if (moduleInfo[exact]) return exact;
-    for (const key of Object.keys(moduleInfo)) {
-      if (key.endsWith(`:${moduleName}:${version}`)) return key;
-    }
-  }
-  const direct = moduleInfo[moduleName];
-  if (direct && typeof direct === 'object') {
-    if (
-      version &&
-      'version' in direct &&
-      direct.version &&
-      direct.version !== version
-    ) {
-      return undefined;
-    }
-    return moduleName;
-  }
-  return undefined;
+  return sdkFindModuleInfoKey(
+    moduleInfo as SlimGlobalModuleInfo | undefined,
+    moduleName,
+    version,
+  );
 }
 
-/**
- * Extract only the `moduleInfo` entries required by the specified routes
- * (plus their transitive `remotesInfo` dependency closure and matching
- * consumer `remotesInfo` entries), delegating entry projection to
- * `@module-federation/sdk`.
- */
-export function selectScopedModuleInfo(
-  moduleInfo: GlobalModuleInfo | undefined,
+function collectRouteRootKeys(
+  moduleInfo: GlobalModuleInfo,
   routes: readonly RemoteRoute[],
-  snapshotOptions?: DiscoverySnapshotOptions,
-): GlobalModuleInfo {
-  if (!moduleInfo || typeof moduleInfo !== 'object' || routes.length === 0) {
-    return {};
-  }
-
+): string[] {
   const rootKeys: string[] = [];
   for (const route of routes) {
     const key = findModuleInfoKey(
@@ -63,34 +37,22 @@ export function selectScopedModuleInfo(
       rootKeys.push(key);
     }
   }
-  if (rootKeys.length === 0) {
-    return {};
-  }
+  return rootKeys;
+}
 
-  const scoped = (
-    snapshotOptions
-      ? projectGlobalModuleInfo(moduleInfo as SlimGlobalModuleInfo, {
-          ...snapshotOptions,
-          keys: rootKeys,
-          includeTransitiveRemotes: true,
-        })
-      : projectGlobalModuleInfo(moduleInfo as SlimGlobalModuleInfo, {
-          keys: rootKeys,
-          includeTransitiveRemotes: true,
-          assetsMode: 'all',
-          includeShared: true,
-          omitDefaultRemoteEntryType: false,
-          preferStaticPublicPath: false,
-        })
-  ) as GlobalModuleInfo;
-
-  // Derive the retained module names (direct + transitive) to scope consumer-only root entries.
+function appendConsumerOnlyEntries(
+  moduleInfo: GlobalModuleInfo,
+  scoped: GlobalModuleInfo,
+  routes: readonly RemoteRoute[],
+  snapshotOptions?: DiscoverySnapshotOptions,
+): GlobalModuleInfo {
   const selectedModuleNames = new Set<string>(routes.map(r => r.moduleName));
   for (const [key, entry] of Object.entries(scoped)) {
     const baseName = key.includes(':') ? key.slice(0, key.indexOf(':')) : key;
     selectedModuleNames.add(baseName);
     const remotesInfo = entry?.remotesInfo as
-      Record<string, { matchedVersion?: string }> | undefined;
+      | Record<string, { matchedVersion?: string }>
+      | undefined;
     if (remotesInfo && typeof remotesInfo === 'object') {
       for (const depName of Object.keys(remotesInfo)) {
         selectedModuleNames.add(depName);
@@ -103,7 +65,8 @@ export function selectScopedModuleInfo(
     if (key in scoped || !entry || typeof entry !== 'object') continue;
     if ('remoteEntry' in entry && entry.remoteEntry) continue;
     const remotesInfo = entry.remotesInfo as
-      Record<string, { matchedVersion: string }> | undefined;
+      | Record<string, { matchedVersion: string }>
+      | undefined;
     if (!remotesInfo || typeof remotesInfo !== 'object') continue;
     const filteredRemotes: Record<string, { matchedVersion: string }> = {};
     for (const [depName, depMeta] of Object.entries(remotesInfo)) {
@@ -123,6 +86,80 @@ export function selectScopedModuleInfo(
   }
 
   return scoped;
+}
+
+/**
+ * Pure key + transitive `remotesInfo` closure slice WITHOUT field projection.
+ * Used during runtime route activation so retained entries keep all fields intact.
+ */
+export function selectModuleInfoSlice(
+  moduleInfo: GlobalModuleInfo | undefined,
+  routes: readonly RemoteRoute[],
+): GlobalModuleInfo {
+  if (!moduleInfo || typeof moduleInfo !== 'object' || routes.length === 0) {
+    return {};
+  }
+  const rootKeys = collectRouteRootKeys(moduleInfo, routes);
+  if (rootKeys.length === 0) {
+    return {};
+  }
+
+  const scoped: GlobalModuleInfo = {};
+  const queue = [...rootKeys];
+  while (queue.length > 0) {
+    const key = queue.shift()!;
+    if (key in scoped) continue;
+    const entry = moduleInfo[key];
+    if (!entry) continue;
+    scoped[key] = entry;
+    const remotesInfo = entry.remotesInfo as
+      | Record<string, { matchedVersion?: string }>
+      | undefined;
+    if (remotesInfo && typeof remotesInfo === 'object') {
+      for (const [depName, depMeta] of Object.entries(remotesInfo)) {
+        const depKey = findModuleInfoKey(
+          moduleInfo,
+          depName,
+          depMeta?.matchedVersion,
+        );
+        if (depKey && !(depKey in scoped)) {
+          queue.push(depKey);
+        }
+      }
+    }
+  }
+
+  return appendConsumerOnlyEntries(moduleInfo, scoped, routes);
+}
+
+/**
+ * Extract and slim-project only the `moduleInfo` entries required by the
+ * specified routes (plus their transitive `remotesInfo` closure and matching
+ * consumer `remotesInfo` entries), delegating entry projection to `@module-federation/sdk`.
+ */
+export function selectScopedModuleInfo(
+  moduleInfo: GlobalModuleInfo | undefined,
+  routes: readonly RemoteRoute[],
+  snapshotOptions?: DiscoverySnapshotOptions,
+): GlobalModuleInfo {
+  if (!snapshotOptions) {
+    return selectModuleInfoSlice(moduleInfo, routes);
+  }
+  if (!moduleInfo || typeof moduleInfo !== 'object' || routes.length === 0) {
+    return {};
+  }
+  const rootKeys = collectRouteRootKeys(moduleInfo, routes);
+  if (rootKeys.length === 0) {
+    return {};
+  }
+
+  const scoped = projectGlobalModuleInfo(moduleInfo as SlimGlobalModuleInfo, {
+    ...snapshotOptions,
+    keys: rootKeys,
+    includeTransitiveRemotes: true,
+  }) as GlobalModuleInfo;
+
+  return appendConsumerOnlyEntries(moduleInfo, scoped, routes, snapshotOptions);
 }
 
 export function projectAllModuleInfo(

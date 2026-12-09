@@ -74,10 +74,10 @@
     "@modern-js/server": "workspace:*",
     "@modern-js/server-core": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@988dcdc",
-    "@module-federation/node": "https://pkg.pr.new/module-federation/core/@module-federation/node@988dcdc",
-    "@module-federation/rsbuild-plugin": "https://pkg.pr.new/module-federation/core/@module-federation/rsbuild-plugin@988dcdc",
-    "@module-federation/sdk": "https://pkg.pr.new/module-federation/core/@module-federation/sdk@988dcdc",
+    "@module-federation/bridge-react": "0.0.0-feat-enhanced-runtime-unification-20261209033612",
+    "@module-federation/node": "0.0.0-feat-enhanced-runtime-unification-20261209033612",
+    "@module-federation/rsbuild-plugin": "0.0.0-feat-enhanced-runtime-unification-20261209033612",
+    "@module-federation/sdk": "0.0.0-feat-enhanced-runtime-unification-20261209033612",
     "@rsbuild/core": "2.3.4",
     "@swc/core": "1.16.22",
     "@swc/helpers": "^0.5.17",
@@ -86,8 +86,8 @@
   "devDependencies": {
     "@modern-js/rslib": "workspace:*",
     "@modern-js/server-runtime": "workspace:*",
-    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@988dcdc",
-    "@module-federation/runtime-tools": "https://pkg.pr.new/module-federation/core/@module-federation/runtime-tools@988dcdc",
+    "@module-federation/enhanced": "0.0.0-feat-enhanced-runtime-unification-20261209033612",
+    "@module-federation/runtime-tools": "0.0.0-feat-enhanced-runtime-unification-20261209033612",
     "@rspack/core": "2.2.9",
     "@scripts/rstest-config": "workspace:*",
     "@types/node": "^20",
@@ -96,7 +96,7 @@
     "typescript": "^5"
   },
   "peerDependencies": {
-    "@module-federation/enhanced": ">=2.9.5",
+    "@module-federation/enhanced": "0.0.0-feat-enhanced-runtime-unification-20261209033612",
     "react": ">=18.3.1",
     "react-dom": ">=18.3.1",
     "react-server-dom-rspack": "0.1.0"

@@ -1,6 +1,10 @@
-import type { moduleFederationPlugin } from '@module-federation/sdk';
-import type { StatsAssetResource } from '@module-federation/rsbuild-plugin/utils';
 import type { BridgeServicePolicy } from '@module-federation/bridge-react/service-node';
+import type { StatsAssetResource } from '@module-federation/rsbuild-plugin/utils';
+import type {
+  ProjectModuleInfoOptions,
+  SnapshotAssetsMode,
+  moduleFederationPlugin,
+} from '@module-federation/sdk';
 
 export type ModernBridgeServicePolicy = BridgeServicePolicy & {
   /**
@@ -12,19 +16,15 @@ export type ModernBridgeServicePolicy = BridgeServicePolicy & {
 };
 
 export type ModernBridgeServices = Record<string, ModernBridgeServicePolicy>;
-import type { ServiceProviderOptions } from '../serviceProvider';
 import type { SSRApplicationOptions } from '@modern-js/server-core/node';
+import type { ServiceProviderOptions } from '../serviceProvider';
 
 export type DiscoveryStrategy = 'matched-then-idle' | 'on-demand' | 'eager';
 
-export type DiscoverySnapshotAssetsMode = 'sync' | 'all' | 'none';
+export type DiscoverySnapshotAssetsMode = SnapshotAssetsMode;
 
-export interface DiscoverySnapshotOptions {
-  /** Which expose assets to retain in projected snapshots. @default 'sync' */
-  assetsMode?: DiscoverySnapshotAssetsMode;
-  /** Whether to retain non-empty shared preload entries. @default false */
-  includeShared?: boolean;
-}
+export interface DiscoverySnapshotOptions
+  extends Pick<ProjectModuleInfoOptions, 'assetsMode' | 'includeShared'> {}
 
 export interface DiscoveryOptions {
   /** Path to the runtime discovery resolver module (e.g. './src/discovery.ts'). */

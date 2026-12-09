@@ -1,6 +1,6 @@
-import React from 'react';
-import type { RouteObject } from '@modern-js/runtime-utils/router';
 import { serializeJson } from '@modern-js/runtime-utils/node';
+import type { RouteObject } from '@modern-js/runtime-utils/router';
+import type React from 'react';
 import { DiscoveryReactContext } from './context';
 import {
   getActiveDiscoveryStore,
@@ -12,29 +12,14 @@ import {
   injectDiscoveryIntoLoaders,
   mergeDynamicRoutes,
 } from './routes.shared';
-import { createDiscoveryStore, type DiscoveryStore } from './store';
+import { type DiscoveryStore, createDiscoveryStore } from './store';
 import {
   DISCOVERY_DATA_SCRIPT_ID,
-  type DiscoveryResolverModule,
-  type DiscoverySnapshotOptions,
-  type DiscoveryStrategy,
+  type DiscoveryRuntimePlugin,
+  type DiscoveryRuntimePluginConfig,
 } from './types';
 
-export interface DiscoveryRuntimePluginConfig {
-  resolver?: DiscoveryResolverModule;
-  autoRoutes?: boolean;
-  strategy?: DiscoveryStrategy;
-  snapshot?: DiscoverySnapshotOptions;
-  idleTimeoutMs?: number;
-  maxDepth?: number;
-  timeoutMs?: number;
-}
-
-export interface DiscoveryRuntimePlugin {
-  name: string;
-  post?: string[];
-  setup: (api: any) => void;
-}
+export type { DiscoveryRuntimePlugin, DiscoveryRuntimePluginConfig };
 
 function buildDiscoveryScriptTag(
   store: DiscoveryStore,
@@ -46,6 +31,57 @@ function buildDiscoveryScriptTag(
   return `<script id="${DISCOVERY_DATA_SCRIPT_ID}" type="application/json"${nonceAttr}>${serializeJson(serialized)}</script>`;
 }
 
+function attachServerDiscoveryBindings(
+  api: any,
+  options: {
+    getStore: () => DiscoveryStore | undefined;
+    getMountId: () => string;
+    autoRoutes: boolean;
+  },
+) {
+  let buildDynamicRoutes:
+    | ReturnType<typeof createServerDynamicRoutesBuilder>
+    | undefined;
+
+  api.modifyRoutes((routes: RouteObject[]) => {
+    const activeStore = options.getStore();
+    if (!activeStore) return routes;
+    buildDynamicRoutes ||= createServerDynamicRoutesBuilder(activeStore);
+    const mountId = options.getMountId();
+    const dynamicRoutes = options.autoRoutes
+      ? buildDynamicRoutes(activeStore.getRoutesForMount(mountId), mountId)
+      : [];
+    const merged = mergeDynamicRoutes(routes, dynamicRoutes);
+    return injectDiscoveryIntoLoaders(merged, activeStore.service);
+  });
+
+  api.wrapRoot((App: React.ComponentType<any> | undefined) => {
+    return function DiscoveryServerWrapper(props: Record<string, unknown>) {
+      const content = App ? (
+        <App {...props} />
+      ) : (
+        (props.children as React.ReactNode)
+      );
+      const activeStore = options.getStore();
+      if (!activeStore) return content as React.ReactElement;
+      return (
+        <DiscoveryReactContext.Provider value={activeStore.service}>
+          {content}
+        </DiscoveryReactContext.Provider>
+      );
+    };
+  });
+
+  return {
+    attachContext(activeStore: DiscoveryStore, context: any) {
+      context.discovery = activeStore.service;
+      if (context.ssrContext?.loaderContext instanceof Map) {
+        context.ssrContext.loaderContext.set('discovery', activeStore.service);
+      }
+    },
+  };
+}
+
 /** Node SSR runtime plugin registered when `moduleFederation.discovery` is enabled. */
 export const mfDiscoveryPlugin = (
   config: DiscoveryRuntimePluginConfig = {},
@@ -54,8 +90,6 @@ export const mfDiscoveryPlugin = (
   post: ['@modern-js/plugin-router'],
   setup: api => {
     const autoRoutes = config.autoRoutes ?? true;
-    let buildDynamicRoutes:
-      ReturnType<typeof createServerDynamicRoutesBuilder> | undefined;
     let store: DiscoveryStore | undefined;
     let ownsStore = false;
     let boundMountId = 'root';
@@ -74,7 +108,8 @@ export const mfDiscoveryPlugin = (
         return undefined;
       }
       const rawRequest = context.ssrContext?.request?.raw as
-        Request | undefined;
+        | Request
+        | undefined;
       const urlString =
         rawRequest?.url ||
         context.application?.initialUrl ||
@@ -103,14 +138,17 @@ export const mfDiscoveryPlugin = (
       return store;
     };
 
+    const bindings = attachServerDiscoveryBindings(api, {
+      getStore: () => store,
+      getMountId: () => boundMountId,
+      autoRoutes,
+    });
+
     api.onBeforeRender(async (context: any) => {
       const activeStore = ensureStore(context);
       if (!activeStore) return;
       boundMountId = context.application?.mountId || 'root';
-      context.discovery = activeStore.service;
-      if (context.ssrContext?.loaderContext instanceof Map) {
-        context.ssrContext.loaderContext.set('discovery', activeStore.service);
-      }
+      bindings.attachContext(activeStore, context);
 
       if (ownsStore) {
         await runWithDiscoveryStore(activeStore, () =>
@@ -148,35 +186,6 @@ export const mfDiscoveryPlugin = (
       };
     });
 
-    api.modifyRoutes((routes: RouteObject[]) => {
-      if (!store) return routes;
-      buildDynamicRoutes ||= createServerDynamicRoutesBuilder(store);
-      const dynamicRoutes = autoRoutes
-        ? buildDynamicRoutes(
-            store.getRoutesForMount(boundMountId),
-            boundMountId,
-          )
-        : [];
-      const merged = mergeDynamicRoutes(routes, dynamicRoutes);
-      return injectDiscoveryIntoLoaders(merged, store.service);
-    });
-
-    api.wrapRoot((App: React.ComponentType<any> | undefined) => {
-      return function DiscoveryRootWrapper(props: Record<string, unknown>) {
-        const content = App ? (
-          <App {...props} />
-        ) : (
-          (props.children as React.ReactNode)
-        );
-        if (!store) return content as React.ReactElement;
-        return (
-          <DiscoveryReactContext.Provider value={store.service}>
-            {content}
-          </DiscoveryReactContext.Provider>
-        );
-      };
-    });
-
     api.onDispose(() => {
       if (ownsStore && store) {
         store.dispose();
@@ -200,37 +209,15 @@ export function createChildDiscoveryPlugin(
     setup: (api: any) => {
       const store = explicitStore ?? getActiveDiscoveryStore();
       if (!store) return;
-      const buildDynamicRoutes = createServerDynamicRoutesBuilder(store);
+
+      const bindings = attachServerDiscoveryBindings(api, {
+        getStore: () => store,
+        getMountId: () => mountId,
+        autoRoutes: true,
+      });
 
       api.onBeforeRender((context: any) => {
-        context.discovery = store.service;
-        if (context.ssrContext?.loaderContext instanceof Map) {
-          context.ssrContext.loaderContext.set('discovery', store.service);
-        }
-      });
-
-      api.modifyRoutes((routes: RouteObject[]) => {
-        const dynamicRoutes = buildDynamicRoutes(
-          store.getRoutesForMount(mountId),
-          mountId,
-        );
-        const merged = mergeDynamicRoutes(routes, dynamicRoutes);
-        return injectDiscoveryIntoLoaders(merged, store.service);
-      });
-
-      api.wrapRoot((App: React.ComponentType<any> | undefined) => {
-        return function ChildDiscoveryWrapper(props: Record<string, unknown>) {
-          const content = App ? (
-            <App {...props} />
-          ) : (
-            (props.children as React.ReactNode)
-          );
-          return (
-            <DiscoveryReactContext.Provider value={store.service}>
-              {content}
-            </DiscoveryReactContext.Provider>
-          );
-        };
+        bindings.attachContext(store, context);
       });
     },
   };

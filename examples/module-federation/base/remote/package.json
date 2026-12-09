@@ -16,8 +16,8 @@
     "@modern-js/runtime": "latest",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@988dcdc",
-    "@module-federation/bridge-react": "https://pkg.pr.new/module-federation/core/@module-federation/bridge-react@988dcdc"
+    "@module-federation/enhanced": "0.0.0-feat-enhanced-runtime-unification-20261209033612",
+    "@module-federation/bridge-react": "0.0.0-feat-enhanced-runtime-unification-20261209033612"
   },
   "devDependencies": {
     "@modern-js/app-tools": "latest",
