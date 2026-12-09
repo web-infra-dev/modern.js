@@ -10,7 +10,8 @@ const REQUEST_CONTEXT_STORE_KEY = Symbol.for(
 function getStorage(): AsyncLocalStorage<DiscoveryStore> {
   const globalObj = globalThis as Record<symbol, unknown>;
   let storage = globalObj[SSR_STORE_ALS_SYMBOL] as
-    AsyncLocalStorage<DiscoveryStore> | undefined;
+    | AsyncLocalStorage<DiscoveryStore>
+    | undefined;
   if (!storage) {
     storage = new AsyncLocalStorage<DiscoveryStore>();
     globalObj[SSR_STORE_ALS_SYMBOL] = storage;
@@ -21,7 +22,8 @@ function getStorage(): AsyncLocalStorage<DiscoveryStore> {
 function getModernRequestContext(): Record<symbol, unknown> | undefined {
   try {
     return modernRequestStorage.useContext() as unknown as
-      Record<symbol, unknown> | undefined;
+      | Record<symbol, unknown>
+      | undefined;
   } catch {
     return undefined;
   }

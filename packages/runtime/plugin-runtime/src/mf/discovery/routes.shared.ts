@@ -1,12 +1,21 @@
-import { helpers } from '@module-federation/enhanced/runtime';
 import type {
   LoaderFunctionArgs,
   RouteObject,
 } from '@modern-js/runtime-utils/router';
+import type { CreateReactRemote } from '@module-federation/bridge-react/base';
+import { getInstance, helpers } from '@module-federation/enhanced/runtime';
+import React from 'react';
+import { composeRemoteId, deriveMountId } from './match';
+import { findModuleInfoKey } from './snapshot';
+import type { DiscoveryStore } from './store';
 import {
   DYNAMIC_ROUTE_SYMBOL,
   type DiscoveredRoute,
   type DiscoveryService,
+  type GlobalModuleInfo,
+  INTERNAL_CONSUMER_KEY,
+  INTERNAL_MOUNT_ID_KEY,
+  INTERNAL_STORE_KEY,
   type RemoteRoute,
 } from './types';
 
@@ -178,14 +187,16 @@ export function tagDynamicRoute(route: RouteObject): RouteObject {
  */
 export function isClientOnlyRemoteSnapshot(route: RemoteRoute): boolean {
   try {
-    const globalSnapshot = helpers.global.getGlobalSnapshot() as Record<
-      string,
-      Record<string, unknown> | undefined
-    >;
+    const globalSnapshot = helpers.global.getGlobalSnapshot() as
+      | GlobalModuleInfo
+      | undefined;
     if (!globalSnapshot || typeof globalSnapshot !== 'object') return false;
-    const entry =
-      globalSnapshot[`${route.moduleName}:${route.versionOrUrl}`] ??
-      globalSnapshot[route.moduleName];
+    const key = findModuleInfoKey(
+      globalSnapshot,
+      route.moduleName,
+      route.versionOrUrl,
+    );
+    const entry = key ? globalSnapshot[key] : undefined;
     if (!entry || typeof entry !== 'object') return false;
 
     const hasBrowserEntry =
@@ -213,6 +224,65 @@ export function isClientOnlyRemoteSnapshot(route: RemoteRoute): boolean {
   } catch {
     return false;
   }
+}
+
+export interface DynamicRouteAdapter {
+  createModernReactRemote: CreateReactRemote;
+  useRemoteBasename: () => string;
+}
+
+/**
+ * Shared Browser/Node route component wrapper preserving identical `noSSR`
+ * detection, lazy MF instance lookup, and internal mount metadata override order.
+ */
+export function createDynamicRouteComponent(
+  adapter: DynamicRouteAdapter,
+  route: RemoteRoute,
+  parentMountId: string,
+  store?: DiscoveryStore,
+): React.ComponentType {
+  const requestId = composeRemoteId(route.moduleName, route.expose);
+  const resolvedInstance = store?.getFederationInstance?.() ?? undefined;
+  const noSSR = isClientOnlyRemoteSnapshot(route);
+  const Remote = adapter.createModernReactRemote({
+    ...(resolvedInstance ? { instance: resolvedInstance } : {}),
+    // Forward optional render hint so legacy Bridge producers lacking
+    // manifest `exposes[i].render` metadata are still mounted via Bridge.
+    ...(route.render ? { render: route.render } : {}),
+    // Match server-side noSSR placeholder for pure CSR producers to avoid
+    // hydration mismatches on initial SSR documents.
+    ...(noSSR ? { noSSR: true } : {}),
+    remote: () => {
+      const instance = store?.getFederationInstance?.() ?? getInstance();
+      if (!instance) {
+        throw new Error(
+          `[Modern.js Module Federation] An initialized MF runtime instance is required to load "${requestId}".`,
+        );
+      }
+      return instance.loadRemote(requestId);
+    },
+  });
+
+  return function DynamicApplicationRoute() {
+    const matchedBasename = adapter.useRemoteBasename();
+    const mountId = deriveMountId(
+      parentMountId,
+      matchedBasename,
+      route.moduleName,
+      route.expose,
+    );
+    const mergedProps: Record<string, unknown> = {
+      ...(route.props || {}),
+      [INTERNAL_MOUNT_ID_KEY]: mountId,
+      [INTERNAL_CONSUMER_KEY]: {
+        moduleName: route.moduleName,
+        expose: route.expose,
+        versionOrUrl: route.versionOrUrl,
+      },
+      ...(store ? { [INTERNAL_STORE_KEY]: store } : {}),
+    };
+    return React.createElement(Remote, mergedProps);
+  };
 }
 
 export type DynamicRouteBuilder = (

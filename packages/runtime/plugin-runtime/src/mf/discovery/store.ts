@@ -1,37 +1,47 @@
 import {
-  getInstance,
-  helpers,
   type ModuleFederation,
+  getInstance,
 } from '@module-federation/enhanced/runtime';
 import { normalizeBasename } from '../location';
 import {
-  createSnapshotExpiredError,
-  DiscoveryError,
-  isSnapshotExpiredError,
-  type SnapshotExpiredError,
-} from './errors';
+  type DynamicServiceRemoteRecord,
+  createModuleActivator,
+  getDynamicServiceRemotes,
+  isRouteReadyInMemory,
+} from './activation';
+import { DiscoveryError, isSnapshotExpiredError } from './errors';
+import {
+  assertSidMatches,
+  createSnapshotExpirationHandler,
+} from './expiration';
 import {
   deriveMountId,
   isResolvedRemoteRoute,
-  isUrlLike,
   matchDynamicRoute,
   normalizeRoutePattern,
-  toRouteSkeleton,
   validateRemoteRoutes,
 } from './match';
 import {
-  findModuleInfoKey,
-  projectAllModuleInfo,
-  selectScopedModuleInfo,
-} from './snapshot';
+  type MountState,
+  type StagedLayer,
+  buildDiscoveredContext,
+  getEffectiveMountRoutes,
+  mergeRoutesIntoMount,
+  upsertMountLayer,
+} from './mountState';
+import {
+  dehydrateDiscoveryState,
+  hydrateDiscoveryState,
+} from './serialization';
 import type {
   ApplicationRef,
-  DiscoveredContext,
-  DiscoveredRoute,
   DiscoverOptions,
   DiscoverResult,
+  DiscoveredContext,
+  DiscoveredRoute,
   DiscoveryContext,
   DiscoveryLifecycle,
+  DiscoveryLoadFn,
   DiscoveryPhase,
   DiscoveryPriority,
   DiscoveryResolverModule,
@@ -47,78 +57,18 @@ import type {
   SerializedDiscoveryState,
 } from './types';
 
+export { getDynamicServiceRemotes, type DynamicServiceRemoteRecord };
+
 const DEFAULT_MAX_DEPTH = 8;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 2_000;
 const DEFAULT_MAX_RELOADS = 2;
 const DEFAULT_RELOAD_WINDOW_MS = 15_000;
-const RELOAD_STORAGE_PREFIX = '__modern_mf_app_reload__:';
-
-const DYNAMIC_SERVICE_REMOTES_SYMBOL = Symbol.for(
-  'modern-js.mf.discovery.service-remotes',
-);
-
-export interface DynamicServiceRemoteRecord {
-  name: string;
-  entry?: string;
-  version?: string;
-}
-
-export function getDynamicServiceRemotes(): DynamicServiceRemoteRecord[] {
-  const map = (globalThis as Record<symbol, unknown>)[
-    DYNAMIC_SERVICE_REMOTES_SYMBOL
-  ] as Map<string, DynamicServiceRemoteRecord> | undefined;
-  return map ? [...map.values()] : [];
-}
-
-function recordDynamicServiceRemote(record: DynamicServiceRemoteRecord): void {
-  const globalObj = globalThis as Record<symbol, unknown>;
-  let map = globalObj[DYNAMIC_SERVICE_REMOTES_SYMBOL] as
-    Map<string, DynamicServiceRemoteRecord> | undefined;
-  if (!map) {
-    map = new Map();
-    globalObj[DYNAMIC_SERVICE_REMOTES_SYMBOL] = map;
-  }
-  map.set(record.name, record);
-}
-
-type CompletionStatus =
-  'idle' | 'scheduled' | 'in-flight' | 'completed' | 'failed';
-
-interface MountState {
-  mountId: string;
-  parentMountId?: string;
-  consumer: ApplicationRef | null;
-  basename: string;
-  routesByPattern: Map<string, DiscoveredRoute>;
-  routesByTarget: Map<string, DiscoveredRoute[]>;
-  matchedByTarget: Map<string, DiscoveredRoute | undefined>;
-  sid?: string;
-  hasCompletion: boolean;
-  explicitNoCompletion?: boolean;
-  completionStatus: CompletionStatus;
-  completionPriority?: DiscoveryPriority;
-  cancelIdleHandle?: () => void;
-  completionController?: AbortController;
-  completionPromise?: Promise<void>;
-}
 
 interface InFlightTask {
   controller: AbortController;
   callers: number;
   promise: Promise<DiscoverResult>;
-}
-
-interface StagedLayer {
-  mountId: string;
-  parentMountId?: string;
-  consumer: ApplicationRef | null;
-  basename: string;
-  routes: DiscoveredRoute[];
-  matchedRoute?: DiscoveredRoute;
-  moduleInfo?: GlobalModuleInfo;
-  sid?: string;
-  hasCompletion?: boolean;
 }
 
 function normalizeTarget(
@@ -142,11 +92,7 @@ function normalizeTarget(
   if (search && !search.startsWith('?')) {
     search = `?${search}`;
   }
-  return {
-    pathname,
-    search,
-    key: `${pathname}${search}`,
-  };
+  return { pathname, search, key: `${pathname}${search}` };
 }
 
 function consumerKey(consumer: ApplicationRef | null): string {
@@ -173,81 +119,6 @@ function resolveLoadFn(resolver?: DiscoveryResolverModule) {
     : typeof resolver.load === 'function'
       ? resolver.load
       : undefined;
-}
-
-function mergeDiscoveredRoute(
-  existing: DiscoveredRoute | undefined,
-  incoming: DiscoveredRoute,
-): DiscoveredRoute {
-  if (!existing) return incoming;
-  const existingResolved = isResolvedRemoteRoute(existing);
-  const incomingResolved = isResolvedRemoteRoute(incoming);
-  if (existingResolved && !incomingResolved) {
-    // Preserve resolved addressing while merging any newly supplied display metadata.
-    return {
-      ...existing,
-      ...(incoming.title !== undefined && existing.title === undefined
-        ? { title: incoming.title }
-        : {}),
-      ...(incoming.meta && !existing.meta
-        ? { meta: { ...incoming.meta } }
-        : {}),
-    };
-  }
-  if (incomingResolved) {
-    return {
-      ...incoming,
-      ...(incoming.title === undefined && existing.title !== undefined
-        ? { title: existing.title }
-        : {}),
-      ...(!incoming.meta && existing.meta
-        ? { meta: { ...existing.meta } }
-        : {}),
-      ...(!incoming.props && existing.props
-        ? { props: { ...existing.props } }
-        : {}),
-    };
-  }
-  return {
-    ...existing,
-    ...incoming,
-  };
-}
-
-function getEffectiveMountRoutes(mount: MountState): DiscoveredRoute[] {
-  return [...mount.routesByPattern.values()];
-}
-
-function rebuildRoutesByPattern(mount: MountState): void {
-  const next = new Map<string, DiscoveredRoute>();
-  for (const list of mount.routesByTarget.values()) {
-    for (const route of list) {
-      const pattern = normalizeRoutePattern(route.route);
-      next.set(pattern, mergeDiscoveredRoute(next.get(pattern), route));
-    }
-  }
-  mount.routesByPattern = next;
-}
-
-function hasVersionInModuleInfo(
-  moduleInfo: GlobalModuleInfo | undefined,
-  moduleName: string,
-  version: string,
-): boolean {
-  if (findModuleInfoKey(moduleInfo, moduleName, version)) {
-    return true;
-  }
-  try {
-    return Boolean(
-      findModuleInfoKey(
-        helpers.global.getGlobalSnapshot() as GlobalModuleInfo,
-        moduleName,
-        version,
-      ),
-    );
-  } catch {
-    return false;
-  }
 }
 
 function defaultScheduleIdle(
@@ -356,7 +227,6 @@ export function createDiscoveryStore(
   const mounts = new Map<string, MountState>();
   const indexedModuleInfo: GlobalModuleInfo = {};
   let hasIndexedModuleInfo = false;
-  const registeredModules = new Map<string, string>();
   let lastTarget: { pathname: string; search: string } | undefined;
   const inFlight = new Map<string, InFlightTask>();
   const inFlightRouteResolutions = new Map<
@@ -368,6 +238,37 @@ export function createDiscoveryStore(
   let txCounter = 0;
   let disposed = false;
 
+  const indexModuleInfo = (moduleInfo?: GlobalModuleInfo) => {
+    if (moduleInfo && typeof moduleInfo === 'object') {
+      Object.assign(indexedModuleInfo, moduleInfo);
+      hasIndexedModuleInfo = true;
+    }
+  };
+
+  const activator = createModuleActivator({
+    strategy,
+    indexedModuleInfo,
+    resolveInstance,
+  });
+
+  const handleSnapshotExpired = createSnapshotExpirationHandler({
+    isBrowser,
+    maxReloads,
+    reloadWindowMs,
+    reloadPage,
+    resolver,
+    mounts,
+    onDiagnostic,
+  });
+
+  const safeDiscard = (transactionId: string, error: unknown) => {
+    try {
+      lifecycle.onDiscard?.(transactionId, error);
+    } catch (discardError) {
+      console.error(discardError);
+    }
+  };
+
   const notifyListeners = (mountIds: readonly string[]) => {
     for (const listener of listeners) {
       try {
@@ -378,283 +279,11 @@ export function createDiscoveryStore(
     }
   };
 
-  const isRouteReadyInMemory = (
+  const isRouteReady = (
     route: DiscoveredRoute | undefined,
     extraModuleInfo?: GlobalModuleInfo,
-  ): route is RemoteRoute => {
-    if (!isResolvedRemoteRoute(route)) return false;
-    if (isUrlLike(route.versionOrUrl)) return true;
-    return (
-      hasVersionInModuleInfo(
-        extraModuleInfo,
-        route.moduleName,
-        route.versionOrUrl,
-      ) ||
-      hasVersionInModuleInfo(
-        indexedModuleInfo,
-        route.moduleName,
-        route.versionOrUrl,
-      )
-    );
-  };
-
-  const activateRouteModules = (
-    routes: readonly RemoteRoute[],
-    availableModuleInfo: GlobalModuleInfo | undefined,
-    context: {
-      consumer: ApplicationRef | null;
-      mountId: string;
-      target: string;
-      registerFullModuleInfo?: boolean;
-    },
-  ): void => {
-    const instance = resolveInstance();
-    const mergedLookup: GlobalModuleInfo = availableModuleInfo
-      ? { ...indexedModuleInfo, ...availableModuleInfo }
-      : indexedModuleInfo;
-
-    const candidates = new Map<
-      string,
-      {
-        route: RemoteRoute;
-        name: string;
-        entry?: string;
-        version?: string;
-        rawVersionOrUrl: string;
-      }
-    >();
-
-    for (const route of routes) {
-      const existing = candidates.get(route.moduleName);
-      if (existing && existing.rawVersionOrUrl !== route.versionOrUrl) {
-        throw new DiscoveryError(
-          `Conflicting versions for module "${route.moduleName}" across discovered layers ("${existing.rawVersionOrUrl}" vs "${route.versionOrUrl}").`,
-          {
-            code: 'MODULE_CONFLICT',
-            consumer: context.consumer,
-            mountId: context.mountId,
-            target: context.target,
-          },
-        );
-      }
-      const prevRegistered = registeredModules.get(route.moduleName);
-      if (prevRegistered && prevRegistered !== route.versionOrUrl) {
-        throw new DiscoveryError(
-          `Module "${route.moduleName}" is already registered with "${prevRegistered}" and conflicts with "${route.versionOrUrl}".`,
-          {
-            code: 'MODULE_CONFLICT',
-            consumer: context.consumer,
-            mountId: context.mountId,
-            target: context.target,
-          },
-        );
-      }
-
-      if (isUrlLike(route.versionOrUrl)) {
-        candidates.set(route.moduleName, {
-          route,
-          name: route.moduleName,
-          entry: route.versionOrUrl,
-          rawVersionOrUrl: route.versionOrUrl,
-        });
-      } else {
-        if (
-          !hasVersionInModuleInfo(
-            mergedLookup,
-            route.moduleName,
-            route.versionOrUrl,
-          )
-        ) {
-          throw new DiscoveryError(
-            `Cannot resolve version "${route.versionOrUrl}" for module "${route.moduleName}": missing snapshot metadata in moduleInfo.`,
-            {
-              code: 'UNRESOLVED_VERSION',
-              consumer: context.consumer,
-              mountId: context.mountId,
-              target: context.target,
-            },
-          );
-        }
-        candidates.set(route.moduleName, {
-          route,
-          name: route.moduleName,
-          version: route.versionOrUrl,
-          rawVersionOrUrl: route.versionOrUrl,
-        });
-      }
-    }
-
-    // Validate against already registered remotes on the active MF instance.
-    if (instance) {
-      const existingRemotes = instance.options?.remotes || [];
-      for (const candidate of candidates.values()) {
-        const registered = existingRemotes.find(
-          item => item.name === candidate.name || item.alias === candidate.name,
-        );
-        if (!registered) continue;
-        if (
-          candidate.entry &&
-          'entry' in registered &&
-          registered.entry &&
-          registered.entry !== candidate.entry
-        ) {
-          throw new DiscoveryError(
-            `Module "${candidate.name}" is already registered with entry "${registered.entry}" and conflicts with "${candidate.entry}".`,
-            { code: 'MODULE_CONFLICT', target: context.target },
-          );
-        }
-        if (
-          candidate.version &&
-          'version' in registered &&
-          registered.version &&
-          registered.version !== '*' &&
-          registered.version !== candidate.version
-        ) {
-          throw new DiscoveryError(
-            `Module "${candidate.name}" is already registered with version "${registered.version}" and conflicts with "${candidate.version}".`,
-            { code: 'MODULE_CONFLICT', target: context.target },
-          );
-        }
-      }
-    }
-
-    if (context.registerFullModuleInfo) {
-      if (availableModuleInfo && Object.keys(availableModuleInfo).length > 0) {
-        helpers.global.addGlobalSnapshot(availableModuleInfo as any);
-      }
-    } else if (routes.length > 0) {
-      const scoped = selectScopedModuleInfo(mergedLookup, routes);
-      if (Object.keys(scoped).length > 0) {
-        helpers.global.addGlobalSnapshot(scoped as any);
-      }
-    }
-
-    const newRemotes: Array<
-      { name: string; entry: string } | { name: string; version: string }
-    > = [];
-    for (const candidate of candidates.values()) {
-      registeredModules.set(candidate.name, candidate.rawVersionOrUrl);
-      recordDynamicServiceRemote({
-        name: candidate.name,
-        ...(candidate.entry ? { entry: candidate.entry } : {}),
-        ...(candidate.version ? { version: candidate.version } : {}),
-      });
-      if (!instance) continue;
-      const alreadyRegistered = (instance.options?.remotes || []).some(
-        item => item.name === candidate.name || item.alias === candidate.name,
-      );
-      if (!alreadyRegistered) {
-        if (candidate.entry) {
-          newRemotes.push({ name: candidate.name, entry: candidate.entry });
-        } else if (candidate.version) {
-          newRemotes.push({ name: candidate.name, version: candidate.version });
-        }
-      }
-    }
-
-    if (instance && newRemotes.length > 0) {
-      instance.registerRemotes(newRemotes);
-    }
-  };
-
-  const registerMFModulesForLayers = (
-    layers: readonly StagedLayer[],
-    target: string,
-  ): void => {
-    const mergedLayerModuleInfo: GlobalModuleInfo = {};
-    let hasLayerModuleInfo = false;
-    for (const layer of layers) {
-      if (layer.moduleInfo && typeof layer.moduleInfo === 'object') {
-        Object.assign(mergedLayerModuleInfo, layer.moduleInfo);
-        hasLayerModuleInfo = true;
-      }
-    }
-
-    // Always detect cross-layer conflicting versions among addressed routes.
-    const seenAcrossLayers = new Map<string, string>();
-    for (const layer of layers) {
-      for (const route of layer.routes) {
-        if (!isResolvedRemoteRoute(route)) continue;
-        const prev = seenAcrossLayers.get(route.moduleName);
-        if (prev && prev !== route.versionOrUrl) {
-          throw new DiscoveryError(
-            `Conflicting versions for module "${route.moduleName}" across discovered layers ("${prev}" vs "${route.versionOrUrl}").`,
-            {
-              code: 'MODULE_CONFLICT',
-              consumer: layer.consumer,
-              mountId: layer.mountId,
-              target,
-            },
-          );
-        }
-        seenAcrossLayers.set(route.moduleName, route.versionOrUrl);
-      }
-    }
-
-    const routesToActivate: RemoteRoute[] = [];
-    if (strategy === 'eager') {
-      for (const layer of layers) {
-        for (const route of layer.routes) {
-          if (isResolvedRemoteRoute(route)) {
-            routesToActivate.push(route);
-          }
-        }
-      }
-      activateRouteModules(
-        routesToActivate,
-        hasLayerModuleInfo ? mergedLayerModuleInfo : undefined,
-        {
-          consumer: layers[0]?.consumer ?? null,
-          mountId: layers[0]?.mountId ?? 'root',
-          target,
-          registerFullModuleInfo: true,
-        },
-      );
-      return;
-    }
-
-    // Progressive modes ('matched-then-idle' & 'on-demand'):
-    // Register ONLY the currently matched resolved route(s); never eagerly
-    // register hundreds of unvisited sibling apps or throw UNRESOLVED_VERSION
-    // for unmatched siblings whose moduleInfo will be fetched lazily.
-    for (const layer of layers) {
-      if (isResolvedRemoteRoute(layer.matchedRoute)) {
-        routesToActivate.push(layer.matchedRoute);
-      }
-    }
-
-    if (routesToActivate.length > 0) {
-      activateRouteModules(
-        routesToActivate,
-        hasLayerModuleInfo ? mergedLayerModuleInfo : undefined,
-        {
-          consumer: layers[0]?.consumer ?? null,
-          mountId: layers[0]?.mountId ?? 'root',
-          target,
-          registerFullModuleInfo: false,
-        },
-      );
-    }
-  };
-
-  const buildDiscoveredContext = (
-    mount: MountState,
-    targetKey?: string,
-  ): DiscoveredContext => {
-    const rawMatched = targetKey
-      ? mount.matchedByTarget.get(targetKey)
-      : undefined;
-    return {
-      mountId: mount.mountId,
-      parentMountId: mount.parentMountId,
-      consumer: mount.consumer,
-      basename: mount.basename,
-      routes: Object.freeze(getEffectiveMountRoutes(mount)),
-      matchedRoute: isResolvedRemoteRoute(rawMatched) ? rawMatched : undefined,
-      ...(mount.sid !== undefined ? { sid: mount.sid } : {}),
-      ...(mount.hasCompletion ? { hasCompletion: true } : {}),
-    };
-  };
+  ): route is RemoteRoute =>
+    isRouteReadyInMemory(route, indexedModuleInfo, extraModuleInfo);
 
   const getCachedChain = (
     pathname: string,
@@ -662,7 +291,7 @@ export function createDiscoveryStore(
     targetKey: string,
   ): DiscoveredContext[] | undefined => {
     const rootMount = mounts.get('root');
-    if (!rootMount || !rootMount.routesByTarget.has(targetKey)) {
+    if (!rootMount || !rootMount.targets.has(targetKey)) {
       return undefined;
     }
     const contexts: DiscoveredContext[] = [];
@@ -670,7 +299,7 @@ export function createDiscoveryStore(
     const visited = new Set<string>();
 
     while (currentMount) {
-      if (!currentMount.routesByTarget.has(targetKey)) {
+      if (!currentMount.targets.has(targetKey)) {
         return undefined;
       }
       const routes = getEffectiveMountRoutes(currentMount);
@@ -685,7 +314,7 @@ export function createDiscoveryStore(
           : undefined;
 
       // If matched route is still an unresolved skeleton, cannot satisfy from cache.
-      if (matched && !isRouteReadyInMemory(matched.route)) {
+      if (matched && !isRouteReady(matched.route)) {
         return undefined;
       }
 
@@ -697,7 +326,7 @@ export function createDiscoveryStore(
         routes: Object.freeze(routes),
         matchedRoute: matchedResolved,
         ...(currentMount.sid !== undefined ? { sid: currentMount.sid } : {}),
-        ...(currentMount.hasCompletion ? { hasCompletion: true } : {}),
+        ...(currentMount.hasCompletion === true ? { hasCompletion: true } : {}),
       });
 
       if (!matched || !matchedResolved || !matchedResolved.discoverChildren) {
@@ -721,171 +350,6 @@ export function createDiscoveryStore(
     return contexts;
   };
 
-  const readReloadCounter = (targetKey: string): number => {
-    if (!isBrowser || typeof sessionStorage === 'undefined') return 0;
-    try {
-      const raw = sessionStorage.getItem(
-        `${RELOAD_STORAGE_PREFIX}${targetKey}`,
-      );
-      if (!raw) return 0;
-      const parsed = JSON.parse(raw) as { count?: number; ts?: number };
-      if (
-        typeof parsed.ts === 'number' &&
-        Date.now() - parsed.ts > reloadWindowMs
-      ) {
-        sessionStorage.removeItem(`${RELOAD_STORAGE_PREFIX}${targetKey}`);
-        return 0;
-      }
-      return typeof parsed.count === 'number' ? parsed.count : 0;
-    } catch {
-      return 0;
-    }
-  };
-
-  const incrementReloadCounter = (targetKey: string, nextCount: number) => {
-    if (!isBrowser || typeof sessionStorage === 'undefined') return;
-    try {
-      sessionStorage.setItem(
-        `${RELOAD_STORAGE_PREFIX}${targetKey}`,
-        JSON.stringify({ count: nextCount, ts: Date.now() }),
-      );
-    } catch {
-      // Ignore storage quota / private-mode restrictions.
-    }
-  };
-
-  const handleSnapshotExpired = async (
-    error: SnapshotExpiredError,
-    ctx: {
-      pathname: string;
-      search: string;
-      targetKey: string;
-      mountId: string;
-      consumer: ApplicationRef | null;
-      depth: number;
-      hookCalls: number;
-      startedAt: number;
-      phase?: DiscoveryPhase;
-      priority?: DiscoveryPriority;
-    },
-  ): Promise<DiscoverResult> => {
-    if (!isBrowser) {
-      onDiagnostic?.({
-        target: ctx.targetKey,
-        consumer: ctx.consumer,
-        mountId: ctx.mountId,
-        depth: ctx.depth,
-        hookCalls: ctx.hookCalls,
-        durationMs: Date.now() - ctx.startedAt,
-        phase: ctx.phase,
-        priority: ctx.priority,
-        outcome: 'expired',
-        reason: error.message,
-      });
-      throw error;
-    }
-
-    const reloadCount = readReloadCounter(ctx.targetKey);
-    const decision = resolver?.onSnapshotExpired
-      ? await resolver.onSnapshotExpired({
-          reason: error.message,
-          error,
-          source: error.source,
-          expectedSid: error.expectedSid,
-          receivedSid: error.receivedSid,
-          pathname: ctx.pathname,
-          search: ctx.search,
-          mountId: ctx.mountId,
-          consumer: ctx.consumer,
-          reloadCount,
-        })
-      : 'reload';
-
-    if (decision === 'defer') {
-      onDiagnostic?.({
-        target: ctx.targetKey,
-        consumer: ctx.consumer,
-        mountId: ctx.mountId,
-        depth: ctx.depth,
-        hookCalls: ctx.hookCalls,
-        durationMs: Date.now() - ctx.startedAt,
-        phase: ctx.phase,
-        priority: ctx.priority,
-        outcome: 'deferred',
-        reason: error.message,
-      });
-      const existing = [...mounts.values()].map(m =>
-        buildDiscoveredContext(m, ctx.targetKey),
-      );
-      return {
-        target: { pathname: ctx.pathname, search: ctx.search },
-        contexts: Object.freeze(existing),
-      };
-    }
-
-    if (reloadCount >= maxReloads) {
-      onDiagnostic?.({
-        target: ctx.targetKey,
-        consumer: ctx.consumer,
-        mountId: ctx.mountId,
-        depth: ctx.depth,
-        hookCalls: ctx.hookCalls,
-        durationMs: Date.now() - ctx.startedAt,
-        phase: ctx.phase,
-        priority: ctx.priority,
-        outcome: 'error',
-        reason: 'reload-loop-prevented',
-      });
-      throw new DiscoveryError(
-        `Snapshot expired repeatedly (${reloadCount} reloads within ${reloadWindowMs}ms); aborting reload to prevent an infinite loop.`,
-        {
-          code: 'RELOAD_LOOP',
-          target: ctx.targetKey,
-          consumer: ctx.consumer,
-          mountId: ctx.mountId,
-          depth: ctx.depth,
-          cause: error,
-        },
-      );
-    }
-
-    incrementReloadCounter(ctx.targetKey, reloadCount + 1);
-    onDiagnostic?.({
-      target: ctx.targetKey,
-      consumer: ctx.consumer,
-      mountId: ctx.mountId,
-      depth: ctx.depth,
-      hookCalls: ctx.hookCalls,
-      durationMs: Date.now() - ctx.startedAt,
-      phase: ctx.phase,
-      priority: ctx.priority,
-      outcome: 'expired',
-      reason: 'reloading',
-    });
-    reloadPage();
-    throw error;
-  };
-
-  const assertSidMatches = (
-    mount: MountState,
-    receivedSid: string | undefined,
-  ): void => {
-    if (
-      mount.sid !== undefined &&
-      receivedSid !== undefined &&
-      mount.sid !== receivedSid
-    ) {
-      throw createSnapshotExpiredError(
-        `Discovery mount "${mount.mountId}" snapshot sid changed from "${mount.sid}" to "${receivedSid}".`,
-        {
-          source: mount.mountId,
-          expectedSid: mount.sid,
-          receivedSid,
-        },
-      );
-    }
-  };
-
   const needsCompletion = (mount: MountState): boolean => {
     if (disposed || !isBrowser || strategy !== 'matched-then-idle') {
       return false;
@@ -893,30 +357,107 @@ export function createDiscoveryStore(
     if (mount.completionStatus === 'completed') {
       return false;
     }
-    if (mount.hasCompletion) {
+    if (mount.hasCompletion === true) {
       return true;
     }
-    let hasUnreadyRoute = false;
     for (const route of mount.routesByPattern.values()) {
-      if (!isRouteReadyInMemory(route)) {
-        hasUnreadyRoute = true;
-        break;
+      if (!isRouteReady(route)) {
+        return true;
       }
     }
-    if (hasUnreadyRoute) {
-      return true;
-    }
     // Respect explicit `hasCompletion: false` when all routes in this mount are already resolved.
-    if (mount.explicitNoCompletion) {
+    if (mount.hasCompletion === false) {
       return false;
     }
-    if (
+    return (
       typeof resolver?.loadCompletion === 'function' &&
       mount.completionStatus === 'idle'
-    ) {
-      return true;
+    );
+  };
+
+  /**
+   * Shared stateless context + validation + index-merge helper for Stage 2
+   * (`completion`) and Stage 3 (`route`) calls; each caller retains its own
+   * commit point, AbortSignal, error recovery, and activation boundaries.
+   */
+  const executeMountPhaseFetch = async (params: {
+    mount: MountState;
+    fn: DiscoveryLoadFn;
+    phase: 'completion' | 'route';
+    priority: DiscoveryPriority;
+    pathname: string;
+    search: string;
+    targetKey: string;
+    transactionId: string;
+    signal: AbortSignal;
+    abortMessage: string;
+    invalidResultMessage: string;
+  }): Promise<void> => {
+    const {
+      mount,
+      fn,
+      phase,
+      priority,
+      pathname,
+      search,
+      targetKey,
+      transactionId,
+      signal,
+      abortMessage,
+      invalidResultMessage,
+    } = params;
+
+    const expectedGeneration = mount.generation;
+    const ctx: DiscoveryContext = {
+      consumer: mount.consumer,
+      pathname,
+      search,
+      basename: mount.basename,
+      mountId: mount.mountId,
+      ...(mount.parentMountId ? { parentMountId: mount.parentMountId } : {}),
+      transactionId,
+      signal,
+      phase,
+      priority,
+      ...(mount.sid !== undefined ? { sid: mount.sid } : {}),
+    };
+
+    const rawResult = await Promise.resolve(fn(ctx));
+    if (disposed || signal.aborted || mount.generation !== expectedGeneration) {
+      throw (
+        signal.reason ??
+        new DiscoveryError(abortMessage, {
+          code: 'ABORTED',
+          target: targetKey,
+          mountId: mount.mountId,
+        })
+      );
     }
-    return false;
+    if (!rawResult || typeof rawResult !== 'object') {
+      throw new DiscoveryError(invalidResultMessage, {
+        code: 'INVALID_RESULT',
+        target: targetKey,
+        consumer: mount.consumer,
+        mountId: mount.mountId,
+      });
+    }
+
+    assertSidMatches(mount, rawResult.sid);
+
+    const validatedRoutes = validateRemoteRoutes(
+      rawResult.routes,
+      mount.consumer,
+      mount.mountId,
+      targetKey,
+    );
+
+    // Index routes and moduleInfo into memory ONLY; never eagerly call
+    // addGlobalSnapshot or instance.registerRemotes for unvisited siblings.
+    mergeRoutesIntoMount(mount, validatedRoutes);
+    indexModuleInfo(rawResult.moduleInfo);
+    if (mount.sid === undefined && rawResult.sid !== undefined) {
+      mount.sid = rawResult.sid;
+    }
   };
 
   const startCompletion = (
@@ -951,72 +492,26 @@ export function createDiscoveryStore(
     const startedAt = Date.now();
     const transactionId = `tx_${++txCounter}_${startedAt}`;
     const controller = new AbortController();
+    const expectedGeneration = mount.generation;
     mount.completionStatus = 'in-flight';
-    mount.completionPriority = priority;
     mount.completionController = controller;
 
     const promise = (async () => {
       try {
-        const ctx: DiscoveryContext = {
-          consumer: mount.consumer,
-          pathname: mount.basename,
-          search: '',
-          basename: mount.basename,
-          mountId: mount.mountId,
-          ...(mount.parentMountId
-            ? { parentMountId: mount.parentMountId }
-            : {}),
-          transactionId,
-          signal: controller.signal,
+        await executeMountPhaseFetch({
+          mount,
+          fn: completionFn,
           phase: 'completion',
           priority,
-          ...(mount.sid !== undefined ? { sid: mount.sid } : {}),
-        };
-
-        const rawResult = await Promise.resolve(completionFn(ctx));
-        if (disposed || controller.signal.aborted) {
-          throw new DiscoveryError('Background completion aborted.', {
-            code: 'ABORTED',
-            mountId: mount.mountId,
-          });
-        }
-        if (!rawResult || typeof rawResult !== 'object') {
-          throw new DiscoveryError(
+          pathname: mount.basename,
+          search: '',
+          targetKey: mount.basename,
+          transactionId,
+          signal: controller.signal,
+          abortMessage: 'Background completion aborted.',
+          invalidResultMessage:
             'Application discovery completion must return an object containing routes.',
-            {
-              code: 'INVALID_RESULT',
-              consumer: mount.consumer,
-              mountId: mount.mountId,
-            },
-          );
-        }
-
-        assertSidMatches(mount, rawResult.sid);
-
-        const validatedRoutes = validateRemoteRoutes(
-          rawResult.routes,
-          mount.consumer,
-          mount.mountId,
-          mount.basename,
-        );
-
-        // Index routes and moduleInfo into memory ONLY; never eagerly call
-        // addGlobalSnapshot or instance.registerRemotes for unvisited siblings.
-        for (const route of validatedRoutes) {
-          const pattern = normalizeRoutePattern(route.route);
-          const merged = mergeDiscoveredRoute(
-            mount.routesByPattern.get(pattern),
-            route,
-          );
-          mount.routesByPattern.set(pattern, merged);
-        }
-        if (rawResult.moduleInfo && typeof rawResult.moduleInfo === 'object') {
-          Object.assign(indexedModuleInfo, rawResult.moduleInfo);
-          hasIndexedModuleInfo = true;
-        }
-        if (mount.sid === undefined && rawResult.sid !== undefined) {
-          mount.sid = rawResult.sid;
-        }
+        });
 
         mount.hasCompletion = false;
         mount.completionStatus = 'completed';
@@ -1035,17 +530,22 @@ export function createDiscoveryStore(
           outcome: 'completed',
         });
       } catch (error) {
-        try {
-          lifecycle.onDiscard?.(transactionId, error);
-        } catch (discardError) {
-          console.error(discardError);
+        safeDiscard(transactionId, error);
+        const isCurrent =
+          mount.completionController === controller &&
+          mount.generation === expectedGeneration;
+        if (isCurrent) {
+          mount.completionController = undefined;
+          mount.completionPromise = undefined;
+          if (mount.completionStatus === 'in-flight') {
+            mount.completionStatus = 'failed';
+          }
         }
-        mount.completionController = undefined;
-        mount.completionPromise = undefined;
-        if (mount.completionStatus === 'in-flight') {
-          mount.completionStatus = 'failed';
-        }
-        if (isSnapshotExpiredError(error)) {
+        if (
+          isCurrent &&
+          !controller.signal.aborted &&
+          isSnapshotExpiredError(error)
+        ) {
           await handleSnapshotExpired(error, {
             pathname: lastTarget?.pathname ?? mount.basename,
             search: lastTarget?.search ?? '',
@@ -1069,7 +569,8 @@ export function createDiscoveryStore(
           durationMs: Date.now() - startedAt,
           phase: 'completion',
           priority,
-          outcome: controller.signal.aborted ? 'aborted' : 'error',
+          outcome:
+            controller.signal.aborted || !isCurrent ? 'aborted' : 'error',
           reason: error instanceof Error ? error.message : String(error),
         });
         throw error;
@@ -1126,66 +627,20 @@ export function createDiscoveryStore(
     const startedAt = Date.now();
     const transactionId = `tx_${++txCounter}_${startedAt}`;
     try {
-      const ctx: DiscoveryContext = {
-        consumer: mount.consumer,
-        pathname: target.pathname,
-        search: target.search,
-        basename: mount.basename,
-        mountId: mount.mountId,
-        ...(mount.parentMountId ? { parentMountId: mount.parentMountId } : {}),
-        transactionId,
-        signal,
+      await executeMountPhaseFetch({
+        mount,
+        fn: routeFn,
         phase: 'route',
         priority,
-        ...(mount.sid !== undefined ? { sid: mount.sid } : {}),
-      };
-
-      const rawResult = await Promise.resolve(routeFn(ctx));
-      if (disposed || signal.aborted) {
-        throw (
-          signal.reason ??
-          new DiscoveryError(
-            `Single-route discovery aborted for "${target.key}".`,
-            { code: 'ABORTED', target: target.key, mountId: mount.mountId },
-          )
-        );
-      }
-      if (!rawResult || typeof rawResult !== 'object') {
-        throw new DiscoveryError(
+        pathname: target.pathname,
+        search: target.search,
+        targetKey: target.key,
+        transactionId,
+        signal,
+        abortMessage: `Single-route discovery aborted for "${target.key}".`,
+        invalidResultMessage:
           'Application discovery route loader must return an object containing routes.',
-          {
-            code: 'INVALID_RESULT',
-            target: target.key,
-            consumer: mount.consumer,
-            mountId: mount.mountId,
-          },
-        );
-      }
-
-      assertSidMatches(mount, rawResult.sid);
-
-      const validatedRoutes = validateRemoteRoutes(
-        rawResult.routes,
-        mount.consumer,
-        mount.mountId,
-        target.key,
-      );
-
-      for (const route of validatedRoutes) {
-        const pattern = normalizeRoutePattern(route.route);
-        const merged = mergeDiscoveredRoute(
-          mount.routesByPattern.get(pattern),
-          route,
-        );
-        mount.routesByPattern.set(pattern, merged);
-      }
-      if (rawResult.moduleInfo && typeof rawResult.moduleInfo === 'object') {
-        Object.assign(indexedModuleInfo, rawResult.moduleInfo);
-        hasIndexedModuleInfo = true;
-      }
-      if (mount.sid === undefined && rawResult.sid !== undefined) {
-        mount.sid = rawResult.sid;
-      }
+      });
 
       lifecycle.onCommit?.(transactionId);
 
@@ -1213,11 +668,7 @@ export function createDiscoveryStore(
 
       return resolved;
     } catch (error) {
-      try {
-        lifecycle.onDiscard?.(transactionId, error);
-      } catch (discardError) {
-        console.error(discardError);
-      }
+      safeDiscard(transactionId, error);
       if (isSnapshotExpiredError(error)) {
         await handleSnapshotExpired(error, {
           pathname: target.pathname,
@@ -1487,85 +938,21 @@ export function createDiscoveryStore(
       }
 
       // Register MF snapshots and remotes BEFORE committing store state.
-      registerMFModulesForLayers(stagedLayers, target.key);
+      activator.registerMFModulesForLayers(stagedLayers, target.key);
 
       // Commit staged layers atomically.
       const touchedMounts: string[] = [];
       for (const layer of stagedLayers) {
-        let mount = mounts.get(layer.mountId);
-        if (!mount) {
-          mount = {
-            mountId: layer.mountId,
-            parentMountId: layer.parentMountId,
-            consumer: layer.consumer,
-            basename: layer.basename,
-            routesByPattern: new Map(),
-            routesByTarget: new Map(),
-            matchedByTarget: new Map(),
-            sid: layer.sid,
-            hasCompletion: Boolean(layer.hasCompletion),
-            explicitNoCompletion: layer.hasCompletion === false,
-            completionStatus: 'idle',
-          };
-          mounts.set(layer.mountId, mount);
-        } else {
-          mount.parentMountId = layer.parentMountId;
-          mount.consumer = layer.consumer;
-          mount.basename = layer.basename;
-          if (mount.sid === undefined && layer.sid !== undefined) {
-            mount.sid = layer.sid;
-          }
-          if (layer.hasCompletion === true) {
-            mount.hasCompletion = true;
-            mount.explicitNoCompletion = false;
-          } else if (layer.hasCompletion === false) {
-            mount.hasCompletion = false;
-            mount.explicitNoCompletion = true;
-          }
-        }
-
         if (cacheMode === 'reload') {
-          const previousMatch = mount.matchedByTarget.get(target.key);
-          if (previousMatch) {
-            const prevPattern = normalizeRoutePattern(previousMatch.route);
-            const stillPresent = layer.routes.some(
-              r => normalizeRoutePattern(r.route) === prevPattern,
-            );
-            if (!stillPresent) {
-              for (const [cachedKey, cachedList] of mount.routesByTarget) {
-                if (cachedKey === target.key) continue;
-                const filtered = cachedList.filter(
-                  r => normalizeRoutePattern(r.route) !== prevPattern,
-                );
-                if (filtered.length !== cachedList.length) {
-                  mount.routesByTarget.set(cachedKey, filtered);
-                }
-              }
+          for (const key of [...inFlightRouteResolutions.keys()]) {
+            if (key.startsWith(`${layer.mountId}::`)) {
+              inFlightRouteResolutions.delete(key);
             }
           }
         }
-
-        mount.routesByTarget.set(target.key, layer.routes);
-        mount.matchedByTarget.set(target.key, layer.matchedRoute);
-
-        if (cacheMode === 'reload') {
-          rebuildRoutesByPattern(mount);
-        } else {
-          for (const route of layer.routes) {
-            const pattern = normalizeRoutePattern(route.route);
-            mount.routesByPattern.set(
-              pattern,
-              mergeDiscoveredRoute(mount.routesByPattern.get(pattern), route),
-            );
-          }
-        }
-
+        upsertMountLayer(mounts, layer, target.key, cacheMode);
         touchedMounts.push(layer.mountId);
-
-        if (layer.moduleInfo && typeof layer.moduleInfo === 'object') {
-          Object.assign(indexedModuleInfo, layer.moduleInfo);
-          hasIndexedModuleInfo = true;
-        }
+        indexModuleInfo(layer.moduleInfo);
       }
 
       lastTarget = { pathname: target.pathname, search: target.search };
@@ -1601,7 +988,7 @@ export function createDiscoveryStore(
           ? layer.matchedRoute
           : undefined,
         ...(layer.sid !== undefined ? { sid: layer.sid } : {}),
-        ...(layer.hasCompletion ? { hasCompletion: true } : {}),
+        ...(layer.hasCompletion === true ? { hasCompletion: true } : {}),
       }));
 
       return {
@@ -1609,11 +996,7 @@ export function createDiscoveryStore(
         contexts: Object.freeze(contexts),
       };
     } catch (error) {
-      try {
-        lifecycle.onDiscard?.(transactionId, error);
-      } catch (discardError) {
-        console.error(discardError);
-      }
+      safeDiscard(transactionId, error);
 
       if (isSnapshotExpiredError(error)) {
         return handleSnapshotExpired(error, {
@@ -1698,11 +1081,7 @@ export function createDiscoveryStore(
         }
       });
       void promise.catch(() => {});
-      task = {
-        controller,
-        callers: 0,
-        promise,
-      };
+      task = { controller, callers: 0, promise };
       if (dedupeKey) {
         inFlight.set(dedupeKey, task);
       }
@@ -1758,6 +1137,12 @@ export function createDiscoveryStore(
     });
   };
 
+  /**
+   * Discover missing nested children after a parent route has already committed.
+   * Each child layer owns its own transaction with a single terminal state
+   * (`onCommit` OR `onDiscard`): grandchild recursion runs strictly AFTER the
+   * current child layer has exited its `try/catch` and committed.
+   */
   const discoverNestedChildrenIfNeeded = async (
     parentMount: MountState,
     resolved: RemoteRoute,
@@ -1768,6 +1153,16 @@ export function createDiscoveryStore(
     visited = new Set<string>(),
   ): Promise<void> => {
     if (!resolved.discoverChildren || !loadFn || depth >= maxDepth) return;
+    if (disposed || signal?.aborted) {
+      throw (
+        signal?.reason ??
+        new DiscoveryError(
+          `Nested application discovery aborted for "${target.key}".`,
+          { code: 'ABORTED', target: target.key, depth },
+        )
+      );
+    }
+
     const childMountId = deriveMountId(
       parentMount.mountId,
       matchedBasename,
@@ -1778,7 +1173,7 @@ export function createDiscoveryStore(
     visited.add(childMountId);
 
     const existingChild = mounts.get(childMountId);
-    if (existingChild && existingChild.routesByTarget.has(target.key)) {
+    if (existingChild?.targets.has(target.key)) {
       const existingMatch = matchDynamicRoute(
         getEffectiveMountRoutes(existingChild),
         target.pathname,
@@ -1787,9 +1182,9 @@ export function createDiscoveryStore(
       if (
         existingMatch &&
         isResolvedRemoteRoute(existingMatch.route) &&
-        isRouteReadyInMemory(existingMatch.route)
+        isRouteReady(existingMatch.route)
       ) {
-        activateRouteModules([existingMatch.route], undefined, {
+        activator.activateRouteModules([existingMatch.route], undefined, {
           consumer: existingChild.consumer,
           mountId: childMountId,
           target: target.key,
@@ -1812,14 +1207,24 @@ export function createDiscoveryStore(
     const controller = new AbortController();
     const onAbort = () => controller.abort(signal?.reason);
     signal?.addEventListener('abort', onAbort, { once: true });
-    const transactionId = `tx_${++txCounter}_${Date.now()}`;
+    const startedAt = Date.now();
+    const transactionId = `tx_${++txCounter}_${startedAt}`;
+    const childConsumer: ApplicationRef = {
+      moduleName: resolved.moduleName,
+      expose: resolved.expose,
+      versionOrUrl: resolved.versionOrUrl,
+    };
+    const childPhase: DiscoveryPhase =
+      strategy === 'eager' ? 'eager' : 'initial';
+
+    let committedChildMount: MountState | undefined;
+    let nextChildMatch:
+      | { route: RemoteRoute; matchedBasename: string }
+      | undefined;
+
     try {
       const childCtx: DiscoveryContext = {
-        consumer: {
-          moduleName: resolved.moduleName,
-          expose: resolved.expose,
-          versionOrUrl: resolved.versionOrUrl,
-        },
+        consumer: childConsumer,
         pathname: target.pathname,
         search: target.search,
         basename: matchedBasename,
@@ -1827,14 +1232,38 @@ export function createDiscoveryStore(
         parentMountId: parentMount.mountId,
         transactionId,
         signal: controller.signal,
-        phase: strategy === 'eager' ? 'eager' : 'initial',
+        phase: childPhase,
         priority: 'high',
+        ...(existingChild?.sid !== undefined ? { sid: existingChild.sid } : {}),
       };
+
       const rawChild = await Promise.resolve(loadFn(childCtx));
-      if (!rawChild || typeof rawChild !== 'object') return;
+      if (disposed || controller.signal.aborted) {
+        throw (
+          controller.signal.reason ??
+          new DiscoveryError(
+            `Nested application discovery aborted for "${target.key}".`,
+            {
+              code: 'ABORTED',
+              target: target.key,
+              consumer: childConsumer,
+              mountId: childMountId,
+              depth,
+            },
+          )
+        );
+      }
+      if (!rawChild || typeof rawChild !== 'object') {
+        lifecycle.onCommit?.(transactionId);
+        return;
+      }
+      if (existingChild) {
+        assertSidMatches(existingChild, rawChild.sid);
+      }
+
       const childRoutes = validateRemoteRoutes(
         rawChild.routes,
-        childCtx.consumer,
+        childConsumer,
         childMountId,
         target.key,
       );
@@ -1846,7 +1275,7 @@ export function createDiscoveryStore(
       const layer: StagedLayer = {
         mountId: childMountId,
         parentMountId: parentMount.mountId,
-        consumer: childCtx.consumer,
+        consumer: childConsumer,
         basename: matchedBasename,
         routes: childRoutes,
         matchedRoute: childMatch?.route,
@@ -1854,41 +1283,10 @@ export function createDiscoveryStore(
         sid: rawChild.sid,
         hasCompletion: rawChild.hasCompletion,
       };
-      registerMFModulesForLayers([layer], target.key);
+      activator.registerMFModulesForLayers([layer], target.key);
 
-      let childMount = mounts.get(childMountId);
-      if (!childMount) {
-        childMount = {
-          mountId: childMountId,
-          parentMountId: parentMount.mountId,
-          consumer: childCtx.consumer,
-          basename: matchedBasename,
-          routesByPattern: new Map(),
-          routesByTarget: new Map(),
-          matchedByTarget: new Map(),
-          sid: rawChild.sid,
-          hasCompletion: Boolean(rawChild.hasCompletion),
-          explicitNoCompletion: rawChild.hasCompletion === false,
-          completionStatus: 'idle',
-        };
-        mounts.set(childMountId, childMount);
-      } else if (rawChild.hasCompletion === false) {
-        childMount.hasCompletion = false;
-        childMount.explicitNoCompletion = true;
-      }
-      childMount.routesByTarget.set(target.key, childRoutes);
-      childMount.matchedByTarget.set(target.key, childMatch?.route);
-      for (const r of childRoutes) {
-        const pattern = normalizeRoutePattern(r.route);
-        childMount.routesByPattern.set(
-          pattern,
-          mergeDiscoveredRoute(childMount.routesByPattern.get(pattern), r),
-        );
-      }
-      if (rawChild.moduleInfo && typeof rawChild.moduleInfo === 'object') {
-        Object.assign(indexedModuleInfo, rawChild.moduleInfo);
-        hasIndexedModuleInfo = true;
-      }
+      committedChildMount = upsertMountLayer(mounts, layer, target.key);
+      indexModuleInfo(rawChild.moduleInfo);
       lifecycle.onCommit?.(transactionId);
       notifyListeners([childMountId]);
       if (isBrowser && strategy === 'matched-then-idle') {
@@ -1900,21 +1298,45 @@ export function createDiscoveryStore(
         isResolvedRemoteRoute(childMatch.route) &&
         childMatch.route.discoverChildren
       ) {
-        await discoverNestedChildrenIfNeeded(
-          childMount,
-          childMatch.route,
-          childMatch.matchedBasename,
-          target,
-          signal,
-          depth + 1,
-          visited,
-        );
+        nextChildMatch = {
+          route: childMatch.route,
+          matchedBasename: childMatch.matchedBasename,
+        };
       }
     } catch (error) {
-      lifecycle.onDiscard?.(transactionId, error);
+      safeDiscard(transactionId, error);
+      if (isSnapshotExpiredError(error)) {
+        await handleSnapshotExpired(error, {
+          pathname: target.pathname,
+          search: target.search,
+          targetKey: target.key,
+          mountId: childMountId,
+          consumer: childConsumer,
+          depth,
+          hookCalls: 1,
+          startedAt,
+          phase: childPhase,
+          priority: 'high',
+        });
+        return;
+      }
       throw error;
     } finally {
       signal?.removeEventListener('abort', onAbort);
+    }
+
+    // Recurse AFTER the current child transaction has exited its try/catch so
+    // a grandchild failure never invokes onDiscard on the already-committed tx.
+    if (committedChildMount && nextChildMatch) {
+      await discoverNestedChildrenIfNeeded(
+        committedChildMount,
+        nextChildMatch.route,
+        nextChildMatch.matchedBasename,
+        target,
+        signal,
+        depth + 1,
+        visited,
+      );
     }
   };
 
@@ -1967,9 +1389,9 @@ export function createDiscoveryStore(
     };
 
     const initialMatch = findMatch();
-    if (initialMatch && isRouteReadyInMemory(initialMatch.route)) {
+    if (initialMatch && isRouteReady(initialMatch.route)) {
       const readyRoute = initialMatch.route;
-      activateRouteModules([readyRoute], undefined, {
+      activator.activateRouteModules([readyRoute], undefined, {
         consumer: mount.consumer,
         mountId: mount.mountId,
         target: target.key,
@@ -2011,7 +1433,7 @@ export function createDiscoveryStore(
       ) {
         await startCompletion(mount, 'high');
         const afterEscalation = findMatch();
-        if (afterEscalation && isRouteReadyInMemory(afterEscalation.route)) {
+        if (afterEscalation && isRouteReady(afterEscalation.route)) {
           resolved = afterEscalation.route;
         }
       } else if (
@@ -2031,7 +1453,6 @@ export function createDiscoveryStore(
           'high',
           routeController.signal,
         );
-        // Prevent unhandled rejection when the losing leg settles later.
         void routeLeg.catch(() => {});
 
         resolved = await new Promise<RemoteRoute | undefined>(
@@ -2067,18 +1488,12 @@ export function createDiscoveryStore(
               () => {
                 if (settled) return;
                 const afterCompletion = findMatch();
-                if (
-                  afterCompletion &&
-                  isRouteReadyInMemory(afterCompletion.route)
-                ) {
+                if (afterCompletion && isRouteReady(afterCompletion.route)) {
                   routeController.abort();
                   finishWith(afterCompletion.route);
                 } else {
-                  // Completion finished without resolving this route; let routeLeg decide.
                   failures += 1;
-                  if (failures >= 2) {
-                    finishWith(undefined);
-                  }
+                  if (failures >= 2) finishWith(undefined);
                 }
               },
               err => failWith(err),
@@ -2089,16 +1504,11 @@ export function createDiscoveryStore(
             routeLeg.then(
               route => {
                 if (settled) return;
-                if (route && isRouteReadyInMemory(route)) {
-                  finishWith(route);
-                } else if (route) {
-                  // Route returned without required versioned moduleInfo; let activation throw UNRESOLVED_VERSION or wait if completion still running.
+                if (route) {
                   finishWith(route);
                 } else {
                   failures += 1;
-                  if (failures >= 2) {
-                    finishWith(undefined);
-                  }
+                  if (failures >= 2) finishWith(undefined);
                 }
               },
               err => failWith(err),
@@ -2132,7 +1542,7 @@ export function createDiscoveryStore(
       }
 
       if (resolved) {
-        activateRouteModules([resolved], undefined, {
+        activator.activateRouteModules([resolved], undefined, {
           consumer: mount.consumer,
           mountId: mount.mountId,
           target: target.key,
@@ -2238,7 +1648,7 @@ export function createDiscoveryStore(
         childMount.basename,
       );
       if (!childMatch) {
-        const hasTarget = [...childMount.routesByTarget.keys()].some(
+        const hasTarget = [...childMount.targets.keys()].some(
           k => k === pathname || k.startsWith(`${pathname}?`),
         );
         if (!hasTarget && childMount.completionStatus !== 'completed') {
@@ -2246,7 +1656,7 @@ export function createDiscoveryStore(
         }
         return true;
       }
-      if (!isRouteReadyInMemory(childMatch.route)) {
+      if (!isRouteReady(childMatch.route)) {
         return false;
       }
       currentMount = childMount;
@@ -2265,7 +1675,7 @@ export function createDiscoveryStore(
     if (!mount) return undefined;
     const normalized = normalizeRoutePattern(routePattern);
     const route = mount.routesByPattern.get(normalized);
-    if (!route || !isRouteReadyInMemory(route)) {
+    if (!route || !isRouteReady(route)) {
       return undefined;
     }
     if (
@@ -2284,7 +1694,7 @@ export function createDiscoveryStore(
     target = route.route,
   ): void => {
     const mount = mounts.get(mountId);
-    activateRouteModules([route], undefined, {
+    activator.activateRouteModules([route], undefined, {
       consumer: mount?.consumer ?? null,
       mountId,
       target,
@@ -2321,198 +1731,32 @@ export function createDiscoveryStore(
     getMountContext,
   };
 
-  const dehydrate = (): SerializedDiscoveryState | undefined => {
-    if (!mounts.size) return undefined;
-    const target = lastTarget ?? getLocation();
-    const targetKey = `${target.pathname}${target.search}`;
-
-    const matchedRoutesForPayload: RemoteRoute[] = [];
-    const contexts = [...mounts.values()].map(mount => {
-      const allRoutes = getEffectiveMountRoutes(mount);
-      const matched =
-        mount.matchedByTarget.get(targetKey) ??
-        matchDynamicRoute(allRoutes, target.pathname, mount.basename)?.route;
-      const matchedPattern = matched
-        ? normalizeRoutePattern(matched.route)
-        : undefined;
-      const matchedResolved = isResolvedRemoteRoute(matched)
-        ? matched
-        : undefined;
-
-      if (matchedResolved) {
-        matchedRoutesForPayload.push(matchedResolved);
-      }
-
-      const allRoutesReady =
-        allRoutes.length > 0 && allRoutes.every(r => isRouteReadyInMemory(r));
-
-      if (strategy === 'eager') {
-        return {
-          mountId: mount.mountId,
-          ...(mount.parentMountId
-            ? { parentMountId: mount.parentMountId }
-            : {}),
-          consumer: mount.consumer,
-          basename: mount.basename,
-          routes: allRoutes,
-          ...(matchedResolved ? { matchedRoute: matchedResolved } : {}),
-          ...(mount.sid !== undefined ? { sid: mount.sid } : {}),
-        };
-      }
-
-      // Respect explicit `hasCompletion: false` when all routes are already resolved,
-      // avoiding unnecessary client `phase: 'completion'` requests for SSR-only resolvers.
-      if (mount.explicitNoCompletion && allRoutesReady) {
-        for (const route of allRoutes) {
-          if (isResolvedRemoteRoute(route)) {
-            matchedRoutesForPayload.push(route);
-          }
-        }
-        return {
-          mountId: mount.mountId,
-          ...(mount.parentMountId
-            ? { parentMountId: mount.parentMountId }
-            : {}),
-          consumer: mount.consumer,
-          basename: mount.basename,
-          routes: allRoutes,
-          ...(matchedResolved ? { matchedRoute: matchedResolved } : {}),
-          ...(mount.sid !== undefined ? { sid: mount.sid } : {}),
-          hasCompletion: false,
-        };
-      }
-
-      // Stage 1 ('matched-then-idle' & 'on-demand'):
-      // Serialize full route list with ONLY matched route fully addressed and
-      // all unmatched sibling routes projected to pure lightweight skeletons.
-      let hasUnmatchedOrSkeleton = mount.hasCompletion;
-      const slimRoutes: DiscoveredRoute[] = allRoutes.map(route => {
-        const pattern = normalizeRoutePattern(route.route);
-        if (matchedPattern !== undefined && pattern === matchedPattern) {
-          if (!isResolvedRemoteRoute(route)) {
-            hasUnmatchedOrSkeleton = true;
-          }
-          return route;
-        }
-        hasUnmatchedOrSkeleton = true;
-        return toRouteSkeleton(route);
-      });
-
-      return {
-        mountId: mount.mountId,
-        ...(mount.parentMountId ? { parentMountId: mount.parentMountId } : {}),
-        consumer: mount.consumer,
-        basename: mount.basename,
-        routes: slimRoutes,
-        ...(matchedResolved ? { matchedRoute: matchedResolved } : {}),
-        ...(mount.sid !== undefined ? { sid: mount.sid } : {}),
-        ...(hasUnmatchedOrSkeleton ? { hasCompletion: true } : {}),
-      };
+  const dehydrate = (): SerializedDiscoveryState | undefined =>
+    dehydrateDiscoveryState({
+      mounts,
+      target: lastTarget ?? getLocation(),
+      strategy,
+      indexedModuleInfo,
+      hasIndexedModuleInfo,
+      snapshotOptions,
+      lifecycle,
     });
-
-    let serializedModuleInfo: GlobalModuleInfo | undefined;
-    if (hasIndexedModuleInfo) {
-      if (strategy === 'eager') {
-        const projected = projectAllModuleInfo(
-          indexedModuleInfo,
-          snapshotOptions,
-        );
-        if (Object.keys(projected).length > 0) {
-          serializedModuleInfo = projected;
-        }
-      } else {
-        const scoped = selectScopedModuleInfo(
-          indexedModuleInfo,
-          matchedRoutesForPayload,
-          snapshotOptions,
-        );
-        if (Object.keys(scoped).length > 0) {
-          serializedModuleInfo = scoped;
-        }
-      }
-    }
-
-    let lifecycleState: unknown;
-    try {
-      lifecycleState = lifecycle.dehydrate?.();
-    } catch (error) {
-      console.error(error);
-    }
-
-    return {
-      version: 1,
-      target,
-      contexts,
-      ...(serializedModuleInfo ? { moduleInfo: serializedModuleInfo } : {}),
-      ...(lifecycleState !== undefined ? { lifecycleState } : {}),
-    };
-  };
 
   const hydrate = (state: SerializedDiscoveryState): void => {
-    if (!state || state.version !== 1 || !Array.isArray(state.contexts)) {
-      return;
-    }
-    const targetKey = `${state.target.pathname}${state.target.search}`;
-    const layers: StagedLayer[] = state.contexts.map((ctx, index) => {
-      const validated = validateRemoteRoutes(
-        ctx.routes,
-        ctx.consumer,
-        ctx.mountId,
-        targetKey,
-      );
-      const matchedRoute =
-        ctx.matchedRoute ??
-        matchDynamicRoute(validated, state.target.pathname, ctx.basename)
-          ?.route;
-      return {
-        mountId: ctx.mountId,
-        parentMountId: ctx.parentMountId,
-        consumer: ctx.consumer,
-        basename: ctx.basename,
-        routes: validated,
-        matchedRoute,
-        moduleInfo: index === 0 ? state.moduleInfo : undefined,
-        sid: ctx.sid,
-        hasCompletion: ctx.hasCompletion,
-      };
+    const result = hydrateDiscoveryState({
+      state,
+      mounts,
+      activator,
+      indexModuleInfo,
+      lifecycle,
     });
-
-    registerMFModulesForLayers(layers, targetKey);
-
-    const touched: string[] = [];
-    for (const layer of layers) {
-      const routesByPattern = new Map<string, DiscoveredRoute>();
-      for (const route of layer.routes) {
-        routesByPattern.set(normalizeRoutePattern(route.route), route);
-      }
-      mounts.set(layer.mountId, {
-        mountId: layer.mountId,
-        parentMountId: layer.parentMountId,
-        consumer: layer.consumer,
-        basename: layer.basename,
-        routesByPattern,
-        routesByTarget: new Map([[targetKey, layer.routes]]),
-        matchedByTarget: new Map([[targetKey, layer.matchedRoute]]),
-        sid: layer.sid,
-        hasCompletion: Boolean(layer.hasCompletion),
-        explicitNoCompletion: layer.hasCompletion === false,
-        completionStatus: 'idle',
-      });
-      touched.push(layer.mountId);
-    }
-    if (state.moduleInfo && typeof state.moduleInfo === 'object') {
-      Object.assign(indexedModuleInfo, state.moduleInfo);
-      hasIndexedModuleInfo = true;
-    }
-    lastTarget = state.target;
-    if (state.lifecycleState !== undefined) {
-      lifecycle.hydrate?.(state.lifecycleState);
-    }
-    notifyListeners(touched);
+    if (!result) return;
+    lastTarget = result.target;
+    notifyListeners(result.touched);
 
     // Stage 2: After SSR hydration in browser, schedule idle low-priority completion.
     if (isBrowser && strategy === 'matched-then-idle') {
-      for (const mountId of touched) {
+      for (const mountId of result.touched) {
         scheduleIdleCompletion(mountId);
       }
     }

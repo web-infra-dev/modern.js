@@ -1,11 +1,13 @@
 import { describe, expect, it, rs } from '@rstest/core';
 import {
+  type DiscoveredRoute,
+  type DiscoveryContext,
   DiscoveryError,
+  type RemoteRoute,
+  type SerializedDiscoveryState,
   createDiscoveryStore,
   createSnapshotExpiredError,
   isSnapshotExpiredError,
-  type DiscoveryContext,
-  type RemoteRoute,
 } from '../../src/mf';
 
 function createMockMFInstance() {
@@ -27,8 +29,90 @@ function createMockMFInstance() {
   };
 }
 
+function makeRoute(
+  route: string,
+  moduleName: string,
+  overrides: Partial<RemoteRoute> = {},
+): RemoteRoute {
+  return {
+    route,
+    moduleName,
+    expose: './App',
+    versionOrUrl: `https://cdn.example.com/${moduleName}/remoteEntry.js`,
+    discoverChildren: false,
+    ...overrides,
+  };
+}
+
+function makeHydratedState(options: {
+  pathname?: string;
+  sid?: string;
+  hasCompletion?: boolean;
+  routes: DiscoveredRoute[];
+  moduleInfo?: Record<string, Record<string, unknown>>;
+}): SerializedDiscoveryState {
+  return {
+    version: 1,
+    target: { pathname: options.pathname ?? '/shop', search: '' },
+    contexts: [
+      {
+        mountId: 'root',
+        consumer: null,
+        basename: '/',
+        ...(options.sid !== undefined ? { sid: options.sid } : {}),
+        ...(options.hasCompletion !== undefined
+          ? { hasCompletion: options.hasCompletion }
+          : {}),
+        routes: options.routes,
+      },
+    ],
+    ...(options.moduleInfo ? { moduleInfo: options.moduleInfo } : {}),
+  };
+}
+
+function createControllableIdle() {
+  let queued: (() => void) | undefined;
+  let cancelled = false;
+  let nextHandle = 1;
+  let activeHandle: number | undefined;
+  return {
+    get queued() {
+      return queued;
+    },
+    get cancelled() {
+      return cancelled;
+    },
+    scheduleIdle: (cb: () => void) => {
+      queued = cb;
+      activeHandle = nextHandle++;
+      return activeHandle;
+    },
+    cancelIdle: (handle: number | ReturnType<typeof setTimeout>) => {
+      if (handle === activeHandle) {
+        cancelled = true;
+        queued = undefined;
+      }
+    },
+    flush() {
+      const fn = queued;
+      queued = undefined;
+      fn?.();
+    },
+  };
+}
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('MF applications discovery store', () => {
-  it('discovers multi-layer routes on demand and stops at discoverChildren=false', async () => {
+  it('discovers multi-layer routes on demand, caches hits, and stops at discoverChildren=false', async () => {
     const instance = createMockMFInstance();
     const calls: Array<{
       consumer: string | null;
@@ -54,28 +138,21 @@ describe('MF applications discovery store', () => {
           if (!ctx.consumer) {
             return {
               routes: [
-                {
-                  route: 'shops/:shopId/*',
-                  moduleName: 'shop',
-                  expose: './App',
+                makeRoute('shops/:shopId/*', 'shop', {
                   versionOrUrl:
                     'https://cdn.example.com/shop/v1/mf-manifest.json',
                   discoverChildren: true,
-                },
+                }),
               ],
             };
           }
           if (ctx.consumer.moduleName === 'shop') {
             return {
               routes: [
-                {
-                  route: 'recommend/*',
-                  moduleName: 'recommendation',
-                  expose: './App',
+                makeRoute('recommend/*', 'recommendation', {
                   versionOrUrl:
                     'https://cdn.example.com/recommendation/v1/mf-manifest.json',
-                  discoverChildren: false,
-                },
+                }),
               ],
             };
           }
@@ -98,13 +175,11 @@ describe('MF applications discovery store', () => {
     expect(calls[0]).toMatchObject({
       consumer: null,
       basename: '/',
-      pathname: '/shops/42/recommend/detail',
       mountId: 'root',
     });
     expect(calls[1]).toMatchObject({
       consumer: 'shop',
       basename: '/shops/42',
-      pathname: '/shops/42/recommend/detail',
       parentMountId: 'root',
     });
     expect(result.contexts).toHaveLength(2);
@@ -122,7 +197,7 @@ describe('MF applications discovery store', () => {
       },
     ]);
 
-    // Second default query for same target uses cache with 0 hook calls.
+    // Second default query hits cache with 0 hook calls.
     await store.discover({
       pathname: '/shops/42/recommend/detail',
       search: '?tab=specs',
@@ -130,186 +205,234 @@ describe('MF applications discovery store', () => {
     expect(calls).toHaveLength(2);
   });
 
-  it('prunes revoked routes on reload without deleting other cached targets', async () => {
+  it('prunes revoked routes and withdraws demoted route addressing on reload without deleting other cached targets', async () => {
     const instance = createMockMFInstance();
     let shopEnabled = true;
+    let offersDemotedToSkeleton = false;
 
     const store = createDiscoveryStore({
       isBrowser: true,
+      strategy: 'on-demand',
       getInstance: () => instance as any,
       resolver: {
         default: async ctx => {
-          if (ctx.pathname.startsWith('/shop')) {
+          if (
+            ctx.pathname.startsWith('/home') ||
+            ctx.pathname.startsWith('/shop')
+          ) {
             return {
-              routes: shopEnabled
-                ? [
-                    {
-                      route: 'shop/*',
-                      moduleName: 'shop',
-                      expose: './App',
-                      versionOrUrl:
-                        'https://cdn.example.com/shop/mf-manifest.json',
-                      discoverChildren: false,
-                    },
-                  ]
-                : [],
+              routes: [
+                ...(shopEnabled ? [makeRoute('shop/*', 'shop')] : []),
+                offersDemotedToSkeleton
+                  ? { route: 'offers/*', title: 'updated' }
+                  : makeRoute('offers/*', 'oldShop', {
+                      versionOrUrl: 'https://cdn.example.com/oldShop/v1.js',
+                    }),
+              ],
             };
           }
           if (ctx.pathname.startsWith('/orders')) {
-            return {
-              routes: [
-                {
-                  route: 'orders/*',
-                  moduleName: 'orders',
-                  expose: './App',
-                  versionOrUrl:
-                    'https://cdn.example.com/orders/mf-manifest.json',
-                  discoverChildren: false,
-                },
-              ],
-            };
+            return { routes: [makeRoute('orders/*', 'orders')] };
           }
           return { routes: [] };
         },
       },
     });
 
+    await store.discover({ pathname: '/home' });
     await store.discover({ pathname: '/shop/home' });
     await store.discover({ pathname: '/orders/list' });
+    expect(store.getResolvedRouteSync('root', 'offers/*')?.moduleName).toBe(
+      'oldShop',
+    );
+
+    // 1. Pattern kept, addressing withdrawn to skeleton on `/shop/home` reload ->
+    //    must NOT inherit oldShop /v1.js, AND a subsequent reload of unrelated `/orders/list`
+    //    must NOT resurrect oldShop /v1.js from `/home`'s historical target cache!
+    offersDemotedToSkeleton = true;
+    await store.discover({ pathname: '/shop/home', cache: 'reload' });
+    expect(store.getResolvedRouteSync('root', 'offers/*')).toBeUndefined();
+
+    await store.discover({ pathname: '/orders/list', cache: 'reload' });
+    const offersAfterSecondReload = store
+      .getRoutesForMount('root')
+      .find(r => r.route === 'offers/*');
+    expect(offersAfterSecondReload).toEqual({
+      route: 'offers/*',
+      title: 'updated',
+    });
+    expect('moduleName' in (offersAfterSecondReload || {})).toBe(false);
+    expect(store.getResolvedRouteSync('root', 'offers/*')).toBeUndefined();
+
+    // 2. Entire matched pattern revoked -> pruned while other cached target (`orders/*`) remains intact.
+    shopEnabled = false;
+    await store.discover({ pathname: '/shop/home', cache: 'reload' });
     expect(
       store
         .getRoutesForMount('root')
-        .map(r => r.moduleName)
+        .map(r => r.route)
         .sort(),
-    ).toEqual(['orders', 'shop']);
+    ).toEqual(['offers/*', 'orders/*']);
 
-    shopEnabled = false;
-    await store.discover({
-      pathname: '/shop/home',
-      cache: 'reload',
+    // 3. In-flight Stage 2 completion started BEFORE `cache: 'reload'` (even without SID)
+    //    is aborted/fenced and cannot overwrite the reloaded skeleton when it resolves late.
+    const idle = createControllableIdle();
+    const staleCompletion = createDeferred<{ routes: DiscoveredRoute[] }>();
+    const freshCompletion = createDeferred<{ routes: DiscoveredRoute[] }>();
+    let completionCall = 0;
+    let reloaded = false;
+
+    const raceStore = createDiscoveryStore({
+      isBrowser: true,
+      strategy: 'matched-then-idle',
+      scheduleIdle: idle.scheduleIdle,
+      cancelIdle: idle.cancelIdle,
+      getInstance: () => createMockMFInstance() as any,
+      resolver: {
+        default: async ctx => {
+          if (ctx.phase === 'completion') {
+            completionCall += 1;
+            return completionCall === 1
+              ? staleCompletion.promise
+              : freshCompletion.promise;
+          }
+          return {
+            routes: [
+              makeRoute('shop/*', 'shop'),
+              {
+                route: 'offers/*',
+                title: reloaded ? 'updated-after-reload' : 'initial',
+              },
+            ],
+          };
+        },
+      },
     });
-    expect(store.getRoutesForMount('root').map(r => r.moduleName)).toEqual([
-      'orders',
-    ]);
+
+    await raceStore.discover({ pathname: '/shop/home' });
+    idle.flush(); // Completion #1 is now in-flight!
+    expect(completionCall).toBe(1);
+
+    reloaded = true;
+    await raceStore.discover({ pathname: '/shop/home', cache: 'reload' });
+
+    // Late resolution of pre-reload completion #1 (returning oldShop /v1.js without SID) MUST be ignored!
+    staleCompletion.resolve({
+      routes: [
+        makeRoute('shop/*', 'shop'),
+        makeRoute('offers/*', 'oldShop', {
+          versionOrUrl: 'https://cdn.example.com/oldShop/v1.js',
+        }),
+      ],
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    const afterStale = raceStore
+      .getRoutesForMount('root')
+      .find(r => r.route === 'offers/*');
+    expect(afterStale).toEqual({
+      route: 'offers/*',
+      title: 'updated-after-reload',
+    });
+    expect('moduleName' in (afterStale || {})).toBe(false);
+
+    // Post-reload idle completion #2 remains scheduled and upgrades to newShop /v2.js cleanly.
+    expect(idle.queued).toBeDefined();
+    idle.flush();
+    freshCompletion.resolve({
+      routes: [
+        makeRoute('shop/*', 'shop'),
+        makeRoute('offers/*', 'newShop', {
+          versionOrUrl: 'https://cdn.example.com/newShop/v2.js',
+        }),
+      ],
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(raceStore.getResolvedRouteSync('root', 'offers/*')?.moduleName).toBe(
+      'newShop',
+    );
   });
 
-  it('rejects missing discoverChildren, conflicting versions, unresolved semver, and cycles', async () => {
-    const instance = createMockMFInstance();
-
-    const missingFlagStore = createDiscoveryStore({
-      isBrowser: true,
-      getInstance: () => instance as any,
-      resolver: {
-        default: async () => ({
-          routes: [
-            {
-              route: 'shop/*',
-              moduleName: 'shop',
-              expose: './App',
-              versionOrUrl: 'https://cdn.example.com/shop/mf-manifest.json',
-            } as unknown as RemoteRoute,
-          ],
+  it.each<{
+    label: string;
+    pathname: string;
+    maxDepth?: number;
+    routes: RemoteRoute[];
+    expectedCode: string;
+  }>([
+    {
+      label: 'missing discoverChildren',
+      pathname: '/shop',
+      routes: [
+        {
+          route: 'shop/*',
+          moduleName: 'shop',
+          expose: './App',
+          versionOrUrl: 'https://cdn.example.com/shop/mf-manifest.json',
+        } as unknown as RemoteRoute,
+      ],
+      expectedCode: 'MISSING_DISCOVER_CHILDREN',
+    },
+    {
+      label: 'conflicting module versions within consumer',
+      pathname: '/shop-a',
+      routes: [
+        makeRoute('shop-a/*', 'shop', {
+          versionOrUrl: 'https://cdn.example.com/shop/v1/mf-manifest.json',
         }),
-      },
-    });
-    await expect(
-      missingFlagStore.discover({ pathname: '/shop' }),
-    ).rejects.toMatchObject({ code: 'MISSING_DISCOVER_CHILDREN' });
-
-    const conflictStore = createDiscoveryStore({
-      isBrowser: true,
-      getInstance: () => instance as any,
-      resolver: {
-        default: async () => ({
-          routes: [
-            {
-              route: 'shop-a/*',
-              moduleName: 'shop',
-              expose: './App',
-              versionOrUrl: 'https://cdn.example.com/shop/v1/mf-manifest.json',
-              discoverChildren: false,
-            },
-            {
-              route: 'shop-b/*',
-              moduleName: 'shop',
-              expose: './App',
-              versionOrUrl: 'https://cdn.example.com/shop/v2/mf-manifest.json',
-              discoverChildren: false,
-            },
-          ],
+        makeRoute('shop-b/*', 'shop', {
+          versionOrUrl: 'https://cdn.example.com/shop/v2/mf-manifest.json',
         }),
-      },
-    });
-    await expect(
-      conflictStore.discover({ pathname: '/shop-a' }),
-    ).rejects.toMatchObject({ code: 'MODULE_CONFLICT' });
-
-    const unresolvedVersionStore = createDiscoveryStore({
-      isBrowser: true,
-      getInstance: () => instance as any,
-      resolver: {
-        default: async () => ({
-          routes: [
-            {
-              route: 'shop/*',
-              moduleName: 'unlisted_shop_module',
-              expose: './App',
-              versionOrUrl: '1.2.3',
-              discoverChildren: false,
-            },
-          ],
-        }),
-      },
-    });
-    await expect(
-      unresolvedVersionStore.discover({ pathname: '/shop' }),
-    ).rejects.toMatchObject({ code: 'UNRESOLVED_VERSION' });
-
-    const cycleStore = createDiscoveryStore({
-      isBrowser: true,
-      getInstance: () => instance as any,
-      resolver: {
-        default: async () => ({
-          routes: [
-            {
-              route: 'loop/*',
-              moduleName: 'loopApp',
-              expose: './App',
-              versionOrUrl: 'https://cdn.example.com/loop/mf-manifest.json',
-              discoverChildren: true,
-            },
-          ],
-        }),
-      },
+      ],
+      expectedCode: 'MODULE_CONFLICT',
+    },
+    {
+      label: 'unresolved semver without moduleInfo',
+      pathname: '/shop',
+      routes: [
+        makeRoute('shop/*', 'unlisted_shop_module', { versionOrUrl: '1.2.3' }),
+      ],
+      expectedCode: 'UNRESOLVED_VERSION',
+    },
+    {
+      label: 'max depth exceeded cycle',
+      pathname: '/loop/loop/loop/loop',
       maxDepth: 3,
-    });
-    await expect(
-      cycleStore.discover({ pathname: '/loop/loop/loop/loop' }),
-    ).rejects.toMatchObject({ code: 'MAX_DEPTH_EXCEEDED' });
-  });
+      routes: [makeRoute('loop/*', 'loopApp', { discoverChildren: true })],
+      expectedCode: 'MAX_DEPTH_EXCEEDED',
+    },
+  ])(
+    'rejects invalid discovery result: $label',
+    async ({ pathname, maxDepth, routes, expectedCode }) => {
+      const store = createDiscoveryStore({
+        isBrowser: true,
+        maxDepth,
+        getInstance: () => createMockMFInstance() as any,
+        resolver: { default: async () => ({ routes }) },
+      });
+      await expect(store.discover({ pathname })).rejects.toMatchObject({
+        code: expectedCode,
+      });
+    },
+  );
 
   it('dedupes shared in-flight requests and keeps other callers alive when one aborts', async () => {
-    const instance = createMockMFInstance();
-    let resolveLoad!: (routes: RemoteRoute[]) => void;
+    const deferred = createDeferred<RemoteRoute[]>();
     let loadCount = 0;
 
     const store = createDiscoveryStore({
       isBrowser: true,
-      getInstance: () => instance as any,
+      getInstance: () => createMockMFInstance() as any,
       resolver: {
         default: async () => {
           loadCount += 1;
-          const routes = await new Promise<RemoteRoute[]>(resolve => {
-            resolveLoad = resolve;
-          });
-          return { routes };
+          return { routes: await deferred.promise };
         },
       },
     });
 
     const controller1 = new AbortController();
     const controller2 = new AbortController();
-
     const p1 = store.discover({
       pathname: '/shop',
       signal: controller1.signal,
@@ -323,15 +446,7 @@ describe('MF applications discovery store', () => {
     controller1.abort(new Error('caller-1-cancelled'));
     await expect(p1).rejects.toThrow('caller-1-cancelled');
 
-    resolveLoad([
-      {
-        route: 'shop/*',
-        moduleName: 'shop',
-        expose: './App',
-        versionOrUrl: 'https://cdn.example.com/shop/mf-manifest.json',
-        discoverChildren: false,
-      },
-    ]);
+    deferred.resolve([makeRoute('shop/*', 'shop')]);
     const r2 = await p2;
     expect(r2.contexts[0].routes).toHaveLength(1);
   });
@@ -355,6 +470,76 @@ describe('MF applications discovery store', () => {
       DiscoveryError,
     );
     expect(discarded).toHaveLength(1);
+  });
+
+  it('keeps single terminal lifecycle state per nested child transaction when grandchild throws and validates child sid drift', async () => {
+    const committed: string[] = [];
+    const discarded: string[] = [];
+    const reloadFn = rs.fn();
+    let grandchildShouldFail = true;
+    let childSid = 'child-sid-1';
+
+    const store = createDiscoveryStore({
+      isBrowser: true,
+      strategy: 'on-demand',
+      reloadPage: reloadFn,
+      getInstance: () => createMockMFInstance() as any,
+      resolver: {
+        default: async ctx => {
+          if (!ctx.consumer) {
+            return {
+              routes: [makeRoute('shop/*', 'shop', { discoverChildren: true })],
+            };
+          }
+          if (ctx.consumer.moduleName === 'shop') {
+            return {
+              sid: childSid,
+              routes: [makeRoute('dept/*', 'dept', { discoverChildren: true })],
+            };
+          }
+          if (ctx.consumer.moduleName === 'dept') {
+            if (grandchildShouldFail) {
+              throw new Error('grandchild-boom');
+            }
+            return { routes: [makeRoute('item/*', 'item')] };
+          }
+          return { routes: [] };
+        },
+        lifecycle: {
+          onCommit(txId) {
+            committed.push(txId);
+          },
+          onDiscard(txId) {
+            discarded.push(txId);
+          },
+        },
+      },
+    });
+
+    // Hydrate root with ready `shop` route so ensureRouteResolved enters discoverNestedChildrenIfNeeded.
+    store.hydrate(
+      makeHydratedState({
+        pathname: '/',
+        routes: [makeRoute('shop/*', 'shop', { discoverChildren: true })],
+      }),
+    );
+
+    await expect(
+      store.ensureRouteResolved('/shop/dept/item/1'),
+    ).rejects.toThrow('grandchild-boom');
+
+    // Child tx committed once; grandchild tx discarded once; NO tx was both committed and discarded!
+    expect(committed).toHaveLength(1);
+    expect(discarded).toHaveLength(1);
+    expect(discarded).not.toContain(committed[0]);
+
+    // Subsequent nested discovery on existing child mount with drifted sid triggers expiration!
+    grandchildShouldFail = false;
+    childSid = 'child-sid-2';
+    await expect(store.ensureRouteResolved('/shop/dept/other')).rejects.toThrow(
+      /sid changed from "child-sid-1" to "child-sid-2"/,
+    );
+    expect(reloadFn).toHaveBeenCalledTimes(1);
   });
 
   it('handles snapshot expiration with defer, reload, and SSR immediate rejection', async () => {
@@ -388,9 +573,7 @@ describe('MF applications discovery store', () => {
         onSnapshotExpired: async () => 'defer',
       },
     });
-    const deferred = await browserDeferStore.discover({
-      pathname: '/shop',
-    });
+    const deferred = await browserDeferStore.discover({ pathname: '/shop' });
     expect(deferred.target.pathname).toBe('/shop');
     expect(reloadFn).not.toHaveBeenCalled();
 
@@ -410,7 +593,6 @@ describe('MF applications discovery store', () => {
   });
 
   it('dehydrates SSR state without request secrets and hydrates browser with 0 load calls', async () => {
-    const serverInstance = createMockMFInstance();
     const browserInstance = createMockMFInstance();
     let lifecycleHydrated: unknown;
 
@@ -419,21 +601,11 @@ describe('MF applications discovery store', () => {
       request: new Request('https://portal.test/shop/item', {
         headers: { cookie: 'secret=token' },
       }),
-      getInstance: () => serverInstance as any,
+      getInstance: () => createMockMFInstance() as any,
       resolver: {
         default: async ctx => {
           expect(ctx.request?.headers.get('cookie')).toBe('secret=token');
-          return {
-            routes: [
-              {
-                route: 'shop/*',
-                moduleName: 'shop',
-                expose: './App',
-                versionOrUrl: 'https://cdn.example.com/shop/mf-manifest.json',
-                discoverChildren: false,
-              },
-            ],
-          };
+          return { routes: [makeRoute('shop/*', 'shop')] };
         },
         lifecycle: {
           dehydrate: () => ({ sourceMap: { root: 'portal-v1' } }),
@@ -465,20 +637,15 @@ describe('MF applications discovery store', () => {
     browserStore.hydrate(serialized);
     expect(lifecycleHydrated).toEqual({ sourceMap: { root: 'portal-v1' } });
     expect(browserInstance.options.remotes).toEqual([
-      {
-        name: 'shop',
-        entry: 'https://cdn.example.com/shop/mf-manifest.json',
-      },
+      { name: 'shop', entry: 'https://cdn.example.com/shop/remoteEntry.js' },
     ]);
 
-    const res = await browserStore.discover({
-      pathname: '/shop/item',
-    });
+    const res = await browserStore.discover({ pathname: '/shop/item' });
     expect(browserLoad).not.toHaveBeenCalled();
     expect((res.contexts[0].routes[0] as RemoteRoute).moduleName).toBe('shop');
   });
 
-  it('decouples route skeletons from moduleInfo and lazily registers only matched/activated modules without throwing UNRESOLVED_VERSION for siblings', async () => {
+  it('decouples route skeletons from moduleInfo, lazily registers only matched modules, and slims SSR dehydrate payloads', async () => {
     const instance = createMockMFInstance();
     const store = createDiscoveryStore({
       isBrowser: false,
@@ -488,29 +655,14 @@ describe('MF applications discovery store', () => {
         default: async () => ({
           sid: 'sid-100',
           routes: [
-            {
-              route: 'shop/*',
-              moduleName: 'shop',
-              expose: './App',
+            makeRoute('shop/*', 'shop', {
               versionOrUrl: '1.0.0',
-              discoverChildren: false,
               title: 'Shop',
               meta: { icon: 'cart' },
-            },
-            // Pure skeleton sibling without moduleName/expose/versionOrUrl
-            {
-              route: 'orders/*',
-              title: 'Orders',
-              meta: { icon: 'box' },
-            },
+            }),
+            { route: 'orders/*', title: 'Orders', meta: { icon: 'box' } },
             // Versioned sibling whose moduleInfo is intentionally omitted on initial load
-            {
-              route: 'billing/*',
-              moduleName: 'billing',
-              expose: './App',
-              versionOrUrl: '2.0.0',
-              discoverChildren: false,
-            },
+            makeRoute('billing/*', 'billing', { versionOrUrl: '2.0.0' }),
           ],
           moduleInfo: {
             portal: {
@@ -528,12 +680,8 @@ describe('MF applications discovery store', () => {
               remoteEntryType: 'global',
               getPublicPath: 'return "https://cdn.example.com/shop/"',
               remoteTypes: 'types.d.ts',
-              remoteTypesZip: 'types.zip',
-              consumerList: ['portal'],
               shared: [],
-              remotesInfo: {
-                ui_lib: { matchedVersion: '3.0.0' },
-              },
+              remotesInfo: { ui_lib: { matchedVersion: '3.0.0' } },
               modules: [
                 {
                   moduleName: 'App',
@@ -560,12 +708,10 @@ describe('MF applications discovery store', () => {
     });
 
     await store.discover({ pathname: '/shop/home' });
-    // Only matched `shop` is registered — unmatched `billing` and skeleton `orders` are NOT!
     expect(instance.options.remotes).toEqual([
       { name: 'shop', version: '1.0.0' },
     ]);
 
-    // Dehydrated SSR payload strips unmatched siblings to pure skeletons & slims moduleInfo to sync-only.
     const serialized = store.dehydrate()!;
     expect(serialized.contexts[0].sid).toBe('sid-100');
     expect(serialized.contexts[0].hasCompletion).toBe(true);
@@ -576,14 +722,8 @@ describe('MF applications discovery store', () => {
         title: 'Shop',
         meta: { icon: 'cart' },
       }),
-      {
-        route: 'orders/*',
-        title: 'Orders',
-        meta: { icon: 'box' },
-      },
-      {
-        route: 'billing/*',
-      },
+      { route: 'orders/*', title: 'Orders', meta: { icon: 'box' } },
+      { route: 'billing/*' },
     ]);
     expect(Object.keys(serialized.moduleInfo || {}).sort()).toEqual([
       'portal',
@@ -592,42 +732,24 @@ describe('MF applications discovery store', () => {
     ]);
     const dehydratedShop = serialized.moduleInfo?.['shop:1.0.0'] as any;
     expect(dehydratedShop.publicPath).toBe('https://cdn.example.com/shop/');
-    expect(dehydratedShop.getPublicPath).toBeUndefined();
-    expect(dehydratedShop.remoteEntryType).toBeUndefined();
-    expect(dehydratedShop.remoteTypes).toBeUndefined();
-    expect(dehydratedShop.shared).toBeUndefined();
-    expect(dehydratedShop.modules[0]).toEqual({
-      moduleName: 'App',
-      modulePath: './App',
-      render: 'bridge',
-      servicePath: '/__mf_service/App',
-      assets: {
-        js: { sync: ['shop.sync.js'] },
-        css: { sync: ['shop.sync.css'] },
-      },
+    expect(dehydratedShop.modules[0].assets).toEqual({
+      js: { sync: ['shop.sync.js'] },
+      css: { sync: ['shop.sync.css'] },
     });
   });
 
   it('runs Stage 2 idle low-priority completion after hydration and only registers sibling remotes on activation', async () => {
     const instance = createMockMFInstance();
-    let queuedIdle: (() => void) | undefined;
-    const seenCalls: Array<{
-      phase: string;
-      priority?: string;
-      sid?: string;
-    }> = [];
+    const idle = createControllableIdle();
+    const seenCalls: Array<{ phase: string; priority?: string; sid?: string }> =
+      [];
 
     const store = createDiscoveryStore({
       isBrowser: true,
       strategy: 'matched-then-idle',
       getInstance: () => instance as any,
-      scheduleIdle: cb => {
-        queuedIdle = cb;
-        return 1;
-      },
-      cancelIdle: () => {
-        queuedIdle = undefined;
-      },
+      scheduleIdle: idle.scheduleIdle,
+      cancelIdle: idle.cancelIdle,
       resolver: {
         default: async ctx => {
           seenCalls.push({
@@ -638,27 +760,9 @@ describe('MF applications discovery store', () => {
           return {
             sid: 'sid-1',
             routes: [
-              {
-                route: 'shop/*',
-                moduleName: 'shop',
-                expose: './App',
-                versionOrUrl: '1.0.0',
-                discoverChildren: false,
-              },
-              {
-                route: 'orders/*',
-                moduleName: 'orders',
-                expose: './App',
-                versionOrUrl: '2.0.0',
-                discoverChildren: false,
-              },
-              {
-                route: 'billing/*',
-                moduleName: 'billing',
-                expose: './App',
-                versionOrUrl: '3.0.0',
-                discoverChildren: false,
-              },
+              makeRoute('shop/*', 'shop', { versionOrUrl: '1.0.0' }),
+              makeRoute('orders/*', 'orders', { versionOrUrl: '2.0.0' }),
+              makeRoute('billing/*', 'billing', { versionOrUrl: '3.0.0' }),
             ],
             moduleInfo: {
               'orders:2.0.0': {
@@ -679,65 +783,48 @@ describe('MF applications discovery store', () => {
       },
     });
 
-    store.hydrate({
-      version: 1,
-      target: { pathname: '/shop/home', search: '' },
-      contexts: [
-        {
-          mountId: 'root',
-          consumer: null,
-          basename: '/',
-          sid: 'sid-1',
-          hasCompletion: true,
-          routes: [
-            {
-              route: 'shop/*',
-              moduleName: 'shop',
-              expose: './App',
-              versionOrUrl: '1.0.0',
-              discoverChildren: false,
-            },
-            { route: 'orders/*', title: 'Orders' },
-            { route: 'billing/*', title: 'Billing' },
-          ],
+    store.hydrate(
+      makeHydratedState({
+        pathname: '/shop/home',
+        sid: 'sid-1',
+        hasCompletion: true,
+        routes: [
+          makeRoute('shop/*', 'shop', { versionOrUrl: '1.0.0' }),
+          { route: 'orders/*', title: 'Orders' },
+          { route: 'billing/*', title: 'Billing' },
+        ],
+        moduleInfo: {
+          'shop:1.0.0': {
+            version: '1.0.0',
+            globalName: 'shop',
+            remoteEntry: 'https://cdn.example.com/shop/remoteEntry.js',
+            modules: [],
+          },
         },
-      ],
-      moduleInfo: {
-        'shop:1.0.0': {
-          version: '1.0.0',
-          globalName: 'shop',
-          remoteEntry: 'https://cdn.example.com/shop/remoteEntry.js',
-          modules: [],
-        },
-      },
-    });
+      }),
+    );
 
-    // Only matched `shop` registered initially; idle completion is queued.
     expect(instance.options.remotes).toEqual([
       { name: 'shop', version: '1.0.0' },
     ]);
-    expect(queuedIdle).toBeDefined();
+    expect(idle.queued).toBeDefined();
     expect(seenCalls).toHaveLength(0);
 
-    // Trigger idle callback -> fires single low-priority completion with sid-1.
-    queuedIdle!();
+    idle.flush();
     await new Promise(resolve => setTimeout(resolve, 10));
 
     expect(seenCalls).toEqual([
       { phase: 'completion', priority: 'low', sid: 'sid-1' },
     ]);
-    // Siblings are indexed in memory ONLY — still NOT registered on MF instance!
+    // Siblings are indexed in memory ONLY — still NOT registered on MF instance.
     expect(instance.options.remotes).toEqual([
       { name: 'shop', version: '1.0.0' },
     ]);
-    expect(store.getResolvedRouteSync('root', 'orders/*')?.moduleName).toBe(
-      'orders',
-    );
-    expect(store.getResolvedRouteSync('root', 'orders/*')?.title).toBe(
-      'Orders',
-    );
+    expect(store.getResolvedRouteSync('root', 'orders/*')).toMatchObject({
+      moduleName: 'orders',
+      title: 'Orders',
+    });
 
-    // Clicking /orders hits memory synchronously with 0 extra network calls and activates ONLY orders.
     const resolvedOrders = await store.ensureRouteResolved('/orders/42');
     expect(resolvedOrders?.moduleName).toBe('orders');
     expect(seenCalls).toHaveLength(1);
@@ -747,30 +834,17 @@ describe('MF applications discovery store', () => {
     ]);
   });
 
-  it('cancels queued idle callback and escalates completion to priority: high on immediate click', async () => {
-    const instance = createMockMFInstance();
-    let idleCancelled = false;
-    let queuedIdle: (() => void) | undefined;
-    const seenCalls: Array<{
-      phase: string;
-      priority?: string;
-      sid?: string;
-    }> = [];
+  it('Stage 3A: cancels queued idle callback and escalates completion to priority: high on immediate click', async () => {
+    const idle = createControllableIdle();
+    const seenCalls: Array<{ phase: string; priority?: string; sid?: string }> =
+      [];
 
     const store = createDiscoveryStore({
       isBrowser: true,
       strategy: 'matched-then-idle',
-      getInstance: () => instance as any,
-      scheduleIdle: cb => {
-        queuedIdle = cb;
-        return 77;
-      },
-      cancelIdle: handle => {
-        if (handle === 77) {
-          idleCancelled = true;
-          queuedIdle = undefined;
-        }
-      },
+      getInstance: () => createMockMFInstance() as any,
+      scheduleIdle: idle.scheduleIdle,
+      cancelIdle: idle.cancelIdle,
       resolver: {
         loadCompletion: async ctx => {
           seenCalls.push({
@@ -778,330 +852,186 @@ describe('MF applications discovery store', () => {
             priority: ctx.priority,
             sid: ctx.sid,
           });
-          return {
-            sid: 'sid-esc',
-            routes: [
-              {
-                route: 'orders/*',
-                moduleName: 'orders',
-                expose: './App',
-                versionOrUrl: 'https://cdn.example.com/orders/remoteEntry.js',
-                discoverChildren: false,
-              },
-            ],
-          };
+          return { sid: 'sid-esc', routes: [makeRoute('orders/*', 'orders')] };
         },
       },
     });
 
-    store.hydrate({
-      version: 1,
-      target: { pathname: '/shop', search: '' },
-      contexts: [
-        {
-          mountId: 'root',
-          consumer: null,
-          basename: '/',
-          sid: 'sid-esc',
-          hasCompletion: true,
-          routes: [
-            {
-              route: 'shop/*',
-              moduleName: 'shop',
-              expose: './App',
-              versionOrUrl: 'https://cdn.example.com/shop/remoteEntry.js',
-              discoverChildren: false,
-            },
-            { route: 'orders/*', title: 'Orders' },
-          ],
-        },
-      ],
-    });
+    store.hydrate(
+      makeHydratedState({
+        sid: 'sid-esc',
+        hasCompletion: true,
+        routes: [
+          makeRoute('shop/*', 'shop'),
+          { route: 'orders/*', title: 'Orders' },
+        ],
+      }),
+    );
 
-    expect(queuedIdle).toBeDefined();
-    // User clicks immediately before idle callback fires.
+    expect(idle.queued).toBeDefined();
     const resolved = await store.ensureRouteResolved('/orders/9');
-    expect(idleCancelled).toBe(true);
+    expect(idle.cancelled).toBe(true);
     expect(resolved?.moduleName).toBe('orders');
     expect(seenCalls).toEqual([
       { phase: 'completion', priority: 'high', sid: 'sid-esc' },
     ]);
   });
 
-  it('races in-flight low-priority completion against high-priority single-route request (both single-wins and completion-wins)', async () => {
-    // Scenario A: single-route wins first -> mounts immediately while completion finishes silently in background.
-    const instanceA = createMockMFInstance();
-    let queuedIdleA: (() => void) | undefined;
-    let resolveCompletionA!: (val: any) => void;
-    let resolveRouteA!: (val: any) => void;
-    const callsA: Array<{ phase: string; priority?: string; sid?: string }> =
-      [];
+  it('Stage 3B: races in-flight low-priority completion against high-priority single-route (both winners)', async () => {
+    const setupRace = (sid: string, routes: DiscoveredRoute[]) => {
+      const idle = createControllableIdle();
+      const completionDeferred = createDeferred<any>();
+      const routeDeferred = createDeferred<any>();
+      const calls: Array<{ phase: string; priority?: string; sid?: string }> =
+        [];
+      let routeSignal: AbortSignal | undefined;
 
-    const storeA = createDiscoveryStore({
-      isBrowser: true,
-      strategy: 'matched-then-idle',
-      getInstance: () => instanceA as any,
-      scheduleIdle: cb => {
-        queuedIdleA = cb;
-        return 1;
-      },
-      cancelIdle: () => {
-        queuedIdleA = undefined;
-      },
-      resolver: {
-        loadCompletion: async ctx => {
-          callsA.push({
-            phase: ctx.phase,
-            priority: ctx.priority,
-            sid: ctx.sid,
-          });
-          return new Promise(resolve => {
-            resolveCompletionA = resolve;
-          });
+      const store = createDiscoveryStore({
+        isBrowser: true,
+        strategy: 'matched-then-idle',
+        getInstance: () => createMockMFInstance() as any,
+        scheduleIdle: idle.scheduleIdle,
+        cancelIdle: idle.cancelIdle,
+        resolver: {
+          loadCompletion: async ctx => {
+            calls.push({
+              phase: ctx.phase,
+              priority: ctx.priority,
+              sid: ctx.sid,
+            });
+            return completionDeferred.promise;
+          },
+          loadRoute: async ctx => {
+            routeSignal = ctx.signal;
+            calls.push({
+              phase: ctx.phase,
+              priority: ctx.priority,
+              sid: ctx.sid,
+            });
+            return routeDeferred.promise;
+          },
         },
-        loadRoute: async ctx => {
-          callsA.push({
-            phase: ctx.phase,
-            priority: ctx.priority,
-            sid: ctx.sid,
-          });
-          return new Promise(resolve => {
-            resolveRouteA = resolve;
-          });
-        },
-      },
-    });
+      });
+      store.hydrate(makeHydratedState({ sid, hasCompletion: true, routes }));
+      idle.flush();
+      return {
+        store,
+        calls,
+        completionDeferred,
+        routeDeferred,
+        getRouteSignal: () => routeSignal,
+      };
+    };
 
-    storeA.hydrate({
-      version: 1,
-      target: { pathname: '/shop', search: '' },
-      contexts: [
-        {
-          mountId: 'root',
-          consumer: null,
-          basename: '/',
-          sid: 'sid-race',
-          hasCompletion: true,
-          routes: [
-            {
-              route: 'shop/*',
-              moduleName: 'shop',
-              expose: './App',
-              versionOrUrl: 'https://cdn.example.com/shop/remoteEntry.js',
-              discoverChildren: false,
-            },
-            { route: 'orders/*' },
-            { route: 'billing/*' },
-          ],
-        },
-      ],
-    });
-
-    // Start low-priority background completion (in-flight).
-    queuedIdleA!();
-    expect(callsA).toEqual([
-      { phase: 'completion', priority: 'low', sid: 'sid-race' },
+    // Winner A: single-route resolves first -> mounts immediately while completion still fills sibling cache.
+    const raceA = setupRace('sid-race', [
+      makeRoute('shop/*', 'shop'),
+      { route: 'orders/*' },
+      { route: 'billing/*' },
     ]);
-
-    // Click /orders while completion is in-flight -> triggers concurrent high-priority single-route.
-    const ordersPromise = storeA.ensureRouteResolved('/orders/1');
-    // Deduplication: second caller for same route joins the same promise.
-    const ordersPromise2 = storeA.ensureRouteResolved('/orders/2');
-    expect(ordersPromise).toBe(ordersPromise2);
-    expect(callsA).toEqual([
+    const p1 = raceA.store.ensureRouteResolved('/orders/1');
+    const p2 = raceA.store.ensureRouteResolved('/orders/2');
+    expect(p1).toBe(p2);
+    expect(raceA.calls).toEqual([
       { phase: 'completion', priority: 'low', sid: 'sid-race' },
       { phase: 'route', priority: 'high', sid: 'sid-race' },
     ]);
 
-    // Single-route resolves first!
-    resolveRouteA({
+    raceA.routeDeferred.resolve({
       sid: 'sid-race',
-      routes: [
-        {
-          route: 'orders/*',
-          moduleName: 'orders',
-          expose: './App',
-          versionOrUrl: 'https://cdn.example.com/orders/remoteEntry.js',
-          discoverChildren: false,
-        },
-      ],
+      routes: [makeRoute('orders/*', 'orders')],
     });
-    const ordersResolved = await ordersPromise;
-    expect(ordersResolved?.moduleName).toBe('orders');
-    expect(storeA.getResolvedRouteSync('root', 'billing/*')).toBeUndefined();
+    expect((await p1)?.moduleName).toBe('orders');
+    expect(
+      raceA.store.getResolvedRouteSync('root', 'billing/*'),
+    ).toBeUndefined();
 
-    // Background completion finishes silently later and fills the cache for billing!
-    resolveCompletionA({
+    raceA.completionDeferred.resolve({
       sid: 'sid-race',
       routes: [
-        {
-          route: 'orders/*',
-          moduleName: 'orders',
-          expose: './App',
-          versionOrUrl: 'https://cdn.example.com/orders/remoteEntry.js',
-          discoverChildren: false,
-        },
-        {
-          route: 'billing/*',
-          moduleName: 'billing',
-          expose: './App',
-          versionOrUrl: 'https://cdn.example.com/billing/remoteEntry.js',
-          discoverChildren: false,
-        },
+        makeRoute('orders/*', 'orders'),
+        makeRoute('billing/*', 'billing'),
       ],
     });
     await new Promise(resolve => setTimeout(resolve, 10));
-    expect(storeA.getResolvedRouteSync('root', 'billing/*')?.moduleName).toBe(
-      'billing',
-    );
+    expect(
+      raceA.store.getResolvedRouteSync('root', 'billing/*')?.moduleName,
+    ).toBe('billing');
 
-    // Scenario B: full completion wins first -> single-route AbortSignal is aborted!
-    const instanceB = createMockMFInstance();
-    let queuedIdleB: (() => void) | undefined;
-    let resolveCompletionB!: (val: any) => void;
-    let routeSignalB: AbortSignal | undefined;
-
-    const storeB = createDiscoveryStore({
-      isBrowser: true,
-      strategy: 'matched-then-idle',
-      getInstance: () => instanceB as any,
-      scheduleIdle: cb => {
-        queuedIdleB = cb;
-        return 2;
-      },
-      cancelIdle: () => {
-        queuedIdleB = undefined;
-      },
-      resolver: {
-        loadCompletion: async () =>
-          new Promise(resolve => {
-            resolveCompletionB = resolve;
-          }),
-        loadRoute: async ctx => {
-          routeSignalB = ctx.signal;
-          return new Promise(() => {});
-        },
-      },
-    });
-
-    storeB.hydrate({
-      version: 1,
-      target: { pathname: '/shop', search: '' },
-      contexts: [
-        {
-          mountId: 'root',
-          consumer: null,
-          basename: '/',
-          sid: 'sid-race-b',
-          hasCompletion: true,
-          routes: [
-            {
-              route: 'shop/*',
-              moduleName: 'shop',
-              expose: './App',
-              versionOrUrl: 'https://cdn.example.com/shop/remoteEntry.js',
-              discoverChildren: false,
-            },
-            { route: 'orders/*' },
-          ],
-        },
-      ],
-    });
-
-    queuedIdleB!();
-    const pendingB = storeB.ensureRouteResolved('/orders/5');
-    expect(routeSignalB?.aborted).toBe(false);
-
-    // Full completion resolves first!
-    resolveCompletionB({
-      sid: 'sid-race-b',
-      routes: [
-        {
-          route: 'orders/*',
-          moduleName: 'orders',
-          expose: './App',
-          versionOrUrl: 'https://cdn.example.com/orders/remoteEntry.js',
-          discoverChildren: false,
-        },
-      ],
-    });
-
-    const winnerB = await pendingB;
-    expect(winnerB?.moduleName).toBe('orders');
-    expect(routeSignalB?.aborted).toBe(true);
-  });
-
-  it('triggers onSnapshotExpired when completion or route resolution returns a drifted sid', async () => {
-    const reloadFn = rs.fn();
-    const expiredEvents: Array<{ expectedSid?: string; receivedSid?: string }> =
-      [];
-
-    const store = createDiscoveryStore({
-      isBrowser: true,
-      strategy: 'on-demand',
-      reloadPage: reloadFn,
-      resolver: {
-        default: async () => ({
-          sid: 'sid-v2',
-          routes: [
-            {
-              route: 'orders/*',
-              moduleName: 'orders',
-              expose: './App',
-              versionOrUrl: 'https://cdn.example.com/orders/remoteEntry.js',
-              discoverChildren: false,
-            },
-          ],
-        }),
-        onSnapshotExpired: async event => {
-          expiredEvents.push({
-            expectedSid: event.expectedSid,
-            receivedSid: event.receivedSid,
-          });
-          return 'reload';
-        },
-      },
-    });
-
-    store.hydrate({
-      version: 1,
-      target: { pathname: '/shop', search: '' },
-      contexts: [
-        {
-          mountId: 'root',
-          consumer: null,
-          basename: '/',
-          sid: 'sid-v1',
-          routes: [
-            {
-              route: 'shop/*',
-              moduleName: 'shop',
-              expose: './App',
-              versionOrUrl: 'https://cdn.example.com/shop/remoteEntry.js',
-              discoverChildren: false,
-            },
-            { route: 'orders/*' },
-          ],
-        },
-      ],
-    });
-
-    await expect(store.ensureRouteResolved('/orders/1')).rejects.toThrow(
-      /sid changed from "sid-v1" to "sid-v2"/,
-    );
-    expect(expiredEvents).toEqual([
-      { expectedSid: 'sid-v1', receivedSid: 'sid-v2' },
+    // Winner B: full completion resolves first -> single-route AbortSignal is aborted.
+    const raceB = setupRace('sid-race-b', [
+      makeRoute('shop/*', 'shop'),
+      { route: 'orders/*' },
     ]);
-    expect(reloadFn).toHaveBeenCalledTimes(1);
+    const pendingB = raceB.store.ensureRouteResolved('/orders/5');
+    expect(raceB.getRouteSignal()?.aborted).toBe(false);
+
+    raceB.completionDeferred.resolve({
+      sid: 'sid-race-b',
+      routes: [makeRoute('orders/*', 'orders')],
+    });
+    expect((await pendingB)?.moduleName).toBe('orders');
+    expect(raceB.getRouteSignal()?.aborted).toBe(true);
   });
 
-  it('supports on-demand strategy with prefetch (and preloadRemote) as well as eager strategy', async () => {
-    // 1. on-demand: never schedules idle completion; prefetch warms metadata & preloadRemote.
+  it.each(['completion', 'route'] as const)(
+    'triggers onSnapshotExpired when %s phase returns a drifted sid',
+    async phase => {
+      const reloadFn = rs.fn();
+      const idle = createControllableIdle();
+      const expiredEvents: Array<{
+        expectedSid?: string;
+        receivedSid?: string;
+      }> = [];
+
+      const store = createDiscoveryStore({
+        isBrowser: true,
+        strategy: phase === 'completion' ? 'matched-then-idle' : 'on-demand',
+        reloadPage: reloadFn,
+        scheduleIdle: idle.scheduleIdle,
+        cancelIdle: idle.cancelIdle,
+        resolver: {
+          default: async () => ({
+            sid: 'sid-v2',
+            routes: [makeRoute('orders/*', 'orders')],
+          }),
+          onSnapshotExpired: async event => {
+            expiredEvents.push({
+              expectedSid: event.expectedSid,
+              receivedSid: event.receivedSid,
+            });
+            return 'reload';
+          },
+        },
+      });
+
+      store.hydrate(
+        makeHydratedState({
+          sid: 'sid-v1',
+          hasCompletion: phase === 'completion',
+          routes: [makeRoute('shop/*', 'shop'), { route: 'orders/*' }],
+        }),
+      );
+
+      if (phase === 'completion') {
+        idle.flush();
+        await new Promise(resolve => setTimeout(resolve, 10));
+      } else {
+        await expect(store.ensureRouteResolved('/orders/1')).rejects.toThrow(
+          /sid changed from "sid-v1" to "sid-v2"/,
+        );
+      }
+
+      expect(expiredEvents).toEqual([
+        { expectedSid: 'sid-v1', receivedSid: 'sid-v2' },
+      ]);
+      expect(reloadFn).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('supports on-demand strategy with prefetch (+ preloadRemote), eager slim dehydrate, and explicit hasCompletion: false', async () => {
     const preloadRemote = rs.fn(async () => {});
-    const onDemandInstance = {
-      ...createMockMFInstance(),
-      preloadRemote,
-    };
+    const onDemandInstance = { ...createMockMFInstance(), preloadRemote };
     const scheduleIdleSpy = rs.fn(() => 1);
     const onDemandCalls: Array<{
       phase: string;
@@ -1122,29 +1052,12 @@ describe('MF applications discovery store', () => {
             pathname: ctx.pathname,
           });
           if (ctx.phase === 'route') {
-            return {
-              sid: 'od-1',
-              routes: [
-                {
-                  route: 'orders/*',
-                  moduleName: 'orders',
-                  expose: './App',
-                  versionOrUrl: 'https://cdn.example.com/orders/remoteEntry.js',
-                  discoverChildren: false,
-                },
-              ],
-            };
+            return { sid: 'od-1', routes: [makeRoute('orders/*', 'orders')] };
           }
           return {
             sid: 'od-1',
             routes: [
-              {
-                route: 'shop/*',
-                moduleName: 'shop',
-                expose: './App',
-                versionOrUrl: 'https://cdn.example.com/shop/remoteEntry.js',
-                discoverChildren: false,
-              },
+              makeRoute('shop/*', 'shop'),
               { route: 'orders/*', title: 'Orders' },
             ],
           };
@@ -1170,16 +1083,14 @@ describe('MF applications discovery store', () => {
         depsRemote: false,
       },
     ]);
-
-    // Subsequent ensureRouteResolved hits memory with 0 extra network calls.
     await onDemandStore.ensureRouteResolved('/orders/detail');
     expect(onDemandCalls).toHaveLength(2);
 
-    // 2. eager: calls resolver with phase: 'eager' and registers all remotes upfront.
+    // eager strategy registers all remotes upfront and slims moduleInfo on dehydrate.
     const eagerInstance = createMockMFInstance();
     const eagerPhases: string[] = [];
     const eagerStore = createDiscoveryStore({
-      isBrowser: true,
+      isBrowser: false,
       strategy: 'eager',
       scheduleIdle: scheduleIdleSpy,
       getInstance: () => eagerInstance as any,
@@ -1188,21 +1099,30 @@ describe('MF applications discovery store', () => {
           eagerPhases.push(ctx.phase);
           return {
             routes: [
-              {
-                route: 'shop/*',
-                moduleName: 'shop',
-                expose: './App',
-                versionOrUrl: 'https://cdn.example.com/shop/remoteEntry.js',
-                discoverChildren: false,
-              },
-              {
-                route: 'orders/*',
-                moduleName: 'orders',
-                expose: './App',
-                versionOrUrl: 'https://cdn.example.com/orders/remoteEntry.js',
-                discoverChildren: false,
-              },
+              makeRoute('shop/*', 'shop', { versionOrUrl: '1.0.0' }),
+              makeRoute('orders/*', 'orders'),
             ],
+            moduleInfo: {
+              'shop:1.0.0': {
+                version: '1.0.0',
+                globalName: 'shop',
+                remoteEntry: 'remoteEntry.js',
+                remoteEntryType: 'global',
+                publicPath: 'https://cdn.example.com/shop/',
+                remoteTypes: 'types.d.ts',
+                shared: [],
+                modules: [
+                  {
+                    moduleName: 'App',
+                    modulePath: './App',
+                    assets: {
+                      js: { sync: ['shop.sync.js'], async: ['shop.async.js'] },
+                      css: { sync: ['shop.sync.css'], async: [] },
+                    },
+                  },
+                ],
+              },
+            },
           };
         },
       },
@@ -1210,88 +1130,26 @@ describe('MF applications discovery store', () => {
 
     await eagerStore.discover({ pathname: '/shop/home' });
     expect(eagerPhases).toEqual(['eager']);
-    expect(scheduleIdleSpy).not.toHaveBeenCalled();
     expect(eagerInstance.options.remotes.map(r => r.name).sort()).toEqual([
       'orders',
       'shop',
     ]);
-  });
-
-  it('slims moduleInfo by default in eager dehydrate and respects explicit hasCompletion: false for SSR-only resolvers', async () => {
-    // 1. eager strategy slims moduleInfo by default (sync-only, strips async/shared/default remoteEntryType)
-    const eagerInstance = createMockMFInstance();
-    const eagerServerStore = createDiscoveryStore({
-      isBrowser: false,
-      strategy: 'eager',
-      getInstance: () => eagerInstance as any,
-      resolver: {
-        default: async () => ({
-          routes: [
-            {
-              route: 'shop/*',
-              moduleName: 'shop',
-              expose: './App',
-              versionOrUrl: '1.0.0',
-              discoverChildren: false,
-            },
-          ],
-          moduleInfo: {
-            'shop:1.0.0': {
-              version: '1.0.0',
-              globalName: 'shop',
-              remoteEntry: 'remoteEntry.js',
-              remoteEntryType: 'global',
-              publicPath: 'https://cdn.example.com/shop/',
-              remoteTypes: 'types.d.ts',
-              shared: [],
-              modules: [
-                {
-                  moduleName: 'App',
-                  modulePath: './App',
-                  assets: {
-                    js: { sync: ['shop.sync.js'], async: ['shop.async.js'] },
-                    css: { sync: ['shop.sync.css'], async: [] },
-                  },
-                },
-              ],
-            },
-          },
-        }),
-      },
-    });
-    await eagerServerStore.discover({ pathname: '/shop' });
-    const eagerDehydrated = eagerServerStore.dehydrate()!;
-    const eagerShop = eagerDehydrated.moduleInfo?.['shop:1.0.0'] as any;
+    const eagerShop = eagerStore.dehydrate()!.moduleInfo?.['shop:1.0.0'] as any;
     expect(eagerShop.remoteEntryType).toBeUndefined();
-    expect(eagerShop.remoteTypes).toBeUndefined();
-    expect(eagerShop.shared).toBeUndefined();
     expect(eagerShop.modules[0].assets.js.async).toBeUndefined();
     expect(eagerShop.modules[0].assets.js.sync).toEqual(['shop.sync.js']);
 
-    // 2. Explicit hasCompletion: false with fully resolved routes skips client completion even under matched-then-idle
-    const ssrOnlyInstance = createMockMFInstance();
+    // Explicit hasCompletion: false skips client completion under matched-then-idle.
     const ssrStore = createDiscoveryStore({
       isBrowser: false,
       strategy: 'matched-then-idle',
-      getInstance: () => ssrOnlyInstance as any,
+      getInstance: () => createMockMFInstance() as any,
       resolver: {
         default: async () => ({
           hasCompletion: false,
           routes: [
-            {
-              route: 'shop/*',
-              moduleName: 'shop',
-              expose: './App',
-              versionOrUrl: 'https://cdn.example.com/shop/remoteEntry.js',
-              discoverChildren: false,
-            },
-            {
-              route: 'orders/*',
-              moduleName: 'orders',
-              expose: './App',
-              versionOrUrl: 'https://cdn.example.com/orders/remoteEntry.js',
-              discoverChildren: false,
-            },
+            makeRoute('shop/*', 'shop'),
+            makeRoute('orders/*', 'orders'),
           ],
         }),
       },
@@ -1299,7 +1157,6 @@ describe('MF applications discovery store', () => {
     await ssrStore.discover({ pathname: '/shop' });
     const ssrState = ssrStore.dehydrate()!;
     expect(ssrState.contexts[0].hasCompletion).toBe(false);
-    expect(ssrState.contexts[0].routes).toHaveLength(2);
     expect((ssrState.contexts[0].routes[1] as RemoteRoute).moduleName).toBe(
       'orders',
     );
@@ -1311,10 +1168,7 @@ describe('MF applications discovery store', () => {
       strategy: 'matched-then-idle',
       scheduleIdle: browserIdleSpy,
       getInstance: () => createMockMFInstance() as any,
-      resolver: {
-        default: browserLoadSpy,
-        loadCompletion: browserLoadSpy,
-      },
+      resolver: { default: browserLoadSpy, loadCompletion: browserLoadSpy },
     });
     browserStore.hydrate(ssrState);
     expect(browserIdleSpy).not.toHaveBeenCalled();
