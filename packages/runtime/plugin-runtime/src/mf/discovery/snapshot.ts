@@ -2,6 +2,7 @@ import {
   type SlimGlobalModuleInfo,
   projectGlobalModuleInfo,
   projectModuleInfoEntry,
+  findModuleInfoKey as sdkFindModuleInfoKey,
 } from '@module-federation/sdk';
 import type {
   DiscoverySnapshotOptions,
@@ -14,27 +15,11 @@ export function findModuleInfoKey(
   moduleName: string,
   version?: string,
 ): string | undefined {
-  if (!moduleInfo || typeof moduleInfo !== 'object') return undefined;
-  if (version) {
-    const exact = `${moduleName}:${version}`;
-    if (moduleInfo[exact]) return exact;
-    for (const key of Object.keys(moduleInfo)) {
-      if (key.endsWith(`:${moduleName}:${version}`)) return key;
-    }
-  }
-  const direct = moduleInfo[moduleName];
-  if (direct && typeof direct === 'object') {
-    if (
-      version &&
-      'version' in direct &&
-      direct.version &&
-      direct.version !== version
-    ) {
-      return undefined;
-    }
-    return moduleName;
-  }
-  return undefined;
+  return sdkFindModuleInfoKey(
+    moduleInfo as SlimGlobalModuleInfo | undefined,
+    moduleName,
+    version,
+  );
 }
 
 function collectRouteRootKeys(
