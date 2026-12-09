@@ -138,9 +138,11 @@ describe('manifest-based MCP Apps', () => {
       ),
     );
     expect(manifest.views.local.html).toBe('./ui/mcp-ui-local.html');
-    const htmlFiles = await readdir(path.join(appDir, 'dist/html'), {
-      recursive: true,
-    });
+    const htmlFiles = (
+      await readdir(path.join(appDir, 'dist/html'), {
+        recursive: true,
+      })
+    ).map(file => file.replaceAll('\\', '/'));
     expect(htmlFiles.some(file => file.includes('mcp-ui-local/'))).toBe(true);
     expect(htmlFiles.some(file => file.includes('inspector'))).toBe(false);
     expect(manifest.views.local.html).not.toBe(manifest.views.localAlt.html);
