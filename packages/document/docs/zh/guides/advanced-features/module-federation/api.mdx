@@ -14,10 +14,10 @@ function createModernBridgeComponent<Props = Record<string, unknown>>(
 ): () => BridgeProvider<Props>;
 ```
 
-| 参数            | 类型                         | 必填 / 默认值 | 说明                                                                                                                     |
-| :-------------- | :--------------------------- | :------------ | :----------------------------------------------------------------------------------------------------------------------- |
-| `rootComponent` | `React.ComponentType<Props>` | 必填          | 通常由 `createRoot()` 或 `createRoot({ route })` 返回的根组件                                                            |
-| `isService`     | `boolean`                    | `false`       | 设为 `true` 时声明为 [Service App](/guides/advanced-features/module-federation/service-app)，自动发布 HTTP 流式 SSR 端点 |
+| 参数            | 类型                         | 必填 / 默认值 | 说明                                                                                                                           |
+| :-------------- | :--------------------------- | :------------ | :----------------------------------------------------------------------------------------------------------------------------- |
+| `rootComponent` | `React.ComponentType<Props>` | 必填          | 通常由 `createRoot()` 或 `createRoot({ route })` 返回的根组件                                                                  |
+| `isService`     | `boolean`                    | `false`       | 设为 `true` 时声明为 [Service App](/guides/advanced-features/module-federation/service-app/basic)，自动发布 HTTP 流式 SSR 端点 |
 
 返回值：默认导出给 `module-federation.config.ts` 中 `exposes` 使用的 Bridge 工厂函数。
 
@@ -57,12 +57,14 @@ function createReactRemote<Props = Record<string, unknown>>(
 ): ReactRemoteComponent<Props>;
 
 function ReactRemote<Props = Record<string, unknown>>(
-  props: ReactRemoteProps<Props>,
+  props: ReactRemoteProps<Props> | ModernReactRemoteByIdProps<Props>,
 ): React.ReactElement | null;
 ```
 
-- `<ReactRemote>` 接收与 `createReactRemote` 相同的选项，并通过 `props` 字段传递业务属性；请保持 `remote` 函数引用稳定（定义在模块作用域或使用 `useCallback`）。
-- 底层协议与完整选项定义请参阅 [Module Federation React Bridge API](https://module-federation.io/zh/guide/bridge/react/api.html)。
+- `<ReactRemote>` 已标记 `'use client'`，支持两种入参形态：
+  - **函数加载器**：传 `remote: () => loadRemote(...)`（请保持函数引用稳定，定义在模块作用域或使用 `useCallback`）；
+  - **可序列化模块 ID**：传 `id: 'remote/Expose'`（`ModernReactRemoteByIdProps`），可在 **RSC Server Component 宿主**中直接渲染而无需传递函数 Prop。
+- 业务属性统一通过 `props` 字段传入；底层协议与完整选项定义请参阅 [Module Federation React Bridge API](https://module-federation.io/zh/guide/bridge/react/api.html)。
 
 ### useRemoteBasename
 
@@ -84,13 +86,15 @@ function useRemoteBasename(): string;
 function useDiscovery(): DiscoveryService;
 ```
 
-返回的 `DiscoveryService` 包含三个方法：
+返回的 `DiscoveryService` 包含五个方法：
 
-| 方法                | 签名                                                     | 说明                                                                                 |
-| :------------------ | :------------------------------------------------------- | :----------------------------------------------------------------------------------- |
-| `discover`          | `(options?: DiscoverOptions) => Promise<DiscoverResult>` | 主动触发指定 `pathname` / `search` 的动态发现；传 `cache: 'reload'` 跳过本地缓存重拉 |
-| `getRoutesForMount` | `(mountId: string) => readonly RemoteRoute[]`            | 读取指定挂载点（根宿主为 `'root'`）当前已提交的动态路由列表                          |
-| `getMountContext`   | `(mountId: string) => DiscoveredContext \| undefined`    | 读取指定挂载点的完整上下文（含 `basename`、`consumer`、`matchedRoute`）              |
+| 方法                  | 签名                                                                              | 说明                                                                                           |
+| :-------------------- | :-------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------- |
+| `discover`            | `(options?: DiscoverOptions) => Promise<DiscoverResult>`                          | 主动触发指定 `pathname` / `search` 的动态发现；传 `cache: 'reload'` 跳过本地缓存重拉           |
+| `ensureRouteResolved` | `(pathname: string, options?: EnsureRouteOptions) => Promise<RemoteRoute \| undefined>` | 确保目标路径已完成寻址解析（内存命中时零等待返回；否则自动升优空闲补全或竞速单路由快车道）     |
+| `prefetch`            | `(pathname: string, options?: PrefetchOptions) => Promise<RemoteRoute \| undefined>`    | 预解析目标路径元信息并默认调用 `preloadRemote` 预热 `sync` JS/CSS 资源（适合导航悬停预加载）     |
+| `getRoutesForMount`   | `(mountId: string) => readonly DiscoveredRoute[]`                                 | 读取指定挂载点（根宿主为 `'root'`）当前已提交的动态路由列表（含已解析路由与未补全 `RouteSkeleton`） |
+| `getMountContext`     | `(mountId: string) => DiscoveredContext \| undefined`                             | 读取指定挂载点的完整上下文（含 `basename`、`consumer`、`matchedRoute`、`sid`、`hasCompletion`） |
 
 ### createSnapshotExpiredError 与 isSnapshotExpiredError
 
@@ -109,7 +113,25 @@ function isSnapshotExpiredError(error: unknown): error is SnapshotExpiredError;
 <summary>查看动态应用发现完整 TypeScript 类型定义</summary>
 
 ```ts
-export interface RemoteRoute {
+export type DiscoveryStrategy = 'matched-then-idle' | 'on-demand' | 'eager';
+export type DiscoveryPhase = 'initial' | 'completion' | 'route' | 'eager';
+export type DiscoveryPriority = 'high' | 'low' | 'auto';
+export type DiscoverySnapshotAssetsMode = 'sync' | 'all' | 'none';
+
+export interface DiscoverySnapshotOptions {
+  assetsMode?: DiscoverySnapshotAssetsMode;
+  includeShared?: boolean;
+}
+
+export interface RouteSkeleton {
+  route: string;
+  title?: string;
+  meta?: Record<string, unknown>;
+  discoverChildren?: boolean;
+  props?: Record<string, unknown>;
+}
+
+export interface RemoteRoute extends RouteSkeleton {
   route: string;
   moduleName: string;
   expose: string;
@@ -118,6 +140,8 @@ export interface RemoteRoute {
   props?: Record<string, unknown>;
   render?: 'bridge' | 'component';
 }
+
+export type DiscoveredRoute = RemoteRoute | RouteSkeleton;
 
 export interface DiscoveryContext {
   consumer: Pick<RemoteRoute, 'moduleName' | 'expose' | 'versionOrUrl'> | null;
@@ -128,12 +152,17 @@ export interface DiscoveryContext {
   parentMountId?: string;
   transactionId: string;
   signal: AbortSignal;
+  phase: DiscoveryPhase;
+  priority?: DiscoveryPriority;
+  sid?: string;
   request?: Request;
 }
 
 export interface DiscoveryLoadResult {
-  routes: RemoteRoute[];
+  routes: DiscoveredRoute[];
   moduleInfo?: Record<string, Record<string, unknown> | undefined>;
+  sid?: string;
+  hasCompletion?: boolean;
 }
 
 export interface DiscoverOptions {
@@ -142,6 +171,32 @@ export interface DiscoverOptions {
   cache?: 'default' | 'reload';
   signal?: AbortSignal;
   timeoutMs?: number;
+}
+
+export interface EnsureRouteOptions {
+  mountId?: string;
+  routePattern?: string;
+  search?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export interface PrefetchOptions {
+  mountId?: string;
+  search?: string;
+  signal?: AbortSignal;
+  preloadAssets?: boolean;
+}
+
+export interface DiscoveredContext {
+  mountId: string;
+  parentMountId?: string;
+  consumer: Pick<RemoteRoute, 'moduleName' | 'expose' | 'versionOrUrl'> | null;
+  basename: string;
+  routes: readonly DiscoveredRoute[];
+  matchedRoute?: RemoteRoute;
+  sid?: string;
+  hasCompletion?: boolean;
 }
 
 export interface SnapshotExpiredEvent {

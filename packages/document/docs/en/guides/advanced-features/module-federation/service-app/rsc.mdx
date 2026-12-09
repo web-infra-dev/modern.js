@@ -1,0 +1,184 @@
+import { Tab, Tabs } from '@theme';
+import ThemeDiagram from '@site/src/components/ThemeDiagram';
+
+# RSC Service App
+
+This guide covers exporting React Server Components (RSC) directly as remote Service Apps and consuming them from **RSC hosts**, **classic Streaming SSR hosts**, or **pure CSR hosts** (on both Node.js and Edge Workers).
+
+<ThemeDiagram
+  light="/images/module-federation/rsc-service-app-en-light.svg"
+  dark="/images/module-federation/rsc-service-app-en-dark.svg"
+  alt="Modern.js RSC Service App compile-time dual-sided build and cross-host consumption architecture"
+/>
+
+## Export a Server Component
+
+With `server.rsc: true` and `moduleFederation.serviceProvider` (or Edge Worker SSR) enabled, expose a React Server Component file directly in `exposes` — **no manual Bridge wrapper boilerplate required**:
+
+```tsx title="src/exports/ProductList.tsx"
+import { AddToCartButton } from '../components/AddToCartButton'; // 'use client'
+
+export default async function ProductList({
+  category = 'all',
+}: {
+  category?: string;
+}) {
+  // Server-only DB queries and secrets never enter the client bundle
+  const items = await fetchProductsFromDB(category);
+
+  return (
+    <section>
+      <h2>{category}</h2>
+      <ul>
+        {items.map(item => (
+          <li key={item.id}>
+            {item.title}
+            <AddToCartButton productId={item.id} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+```
+
+Enable RSC, the `autoShared` preset, and `serviceProvider` in `modern.config.ts`:
+
+<Tabs>
+<Tab label="Node Server">
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: {
+    ssr: { mode: 'stream' },
+    rsc: true,
+  },
+  moduleFederation: {
+    autoShared: true,
+    config: {
+      name: 'rsc_products',
+      exposes: {
+        './ProductList': './src/exports/ProductList.tsx',
+      },
+    },
+    serviceProvider: {
+      origin: 'https://products.example.com',
+    },
+  },
+  plugins: [appTools()],
+});
+```
+
+</Tab>
+<Tab label="Pure Edge Worker">
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: {
+    ssr: false,
+    rsc: true,
+  },
+  deploy: {
+    worker: {
+      ssr: true,
+    },
+  },
+  moduleFederation: {
+    autoShared: true,
+    config: {
+      name: 'rsc_products',
+      exposes: {
+        './ProductList': './src/exports/ProductList.tsx',
+      },
+    },
+    serviceProvider: {
+      origin: 'https://products.example.com',
+    },
+  },
+  plugins: [appTools()],
+});
+```
+
+</Tab>
+</Tabs>
+
+Key compile-time guarantees:
+
+- **Zero server code leaks**: Modern.js splits each expose into a server RSC Service entry and a client bridge shell that uses `import type` only — server implementations and credentials never enter browser bundles.
+- **Automatic opt-in with per-expose overrides**: When `serviceProvider` or `deploy.worker.ssr: true` is configured, exposes in an RSC project default to RSC Service Apps. Opt out an individual expose via `{ import: './src/components/Button.tsx', isService: false }`.
+
+## Consume in Any Host
+
+`<ReactRemote>` from `@modern-js/runtime/mf` is marked `'use client'` and accepts a serializable `id` prop, so **both RSC hosts and classic non-RSC hosts can consume RSC Service Apps** — and render them side-by-side with classic Service Apps:
+
+<Tabs>
+<Tab label="RSC Server Component Host">
+
+Because Server Components cannot pass function props (`remote={() => loadRemote(...)}`) across the RSC boundary, pass the serializable string `id` prop instead:
+
+```tsx title="src/routes/page.tsx"
+import { ReactRemote } from '@modern-js/runtime/mf';
+
+export default async function HomePage() {
+  return (
+    <main>
+      <ReactRemote
+        id="rsc_products/ProductList"
+        props={{ category: 'featured' }}
+      />
+    </main>
+  );
+}
+```
+
+</Tab>
+<Tab label="Classic SSR / CSR Host">
+
+Classic non-RSC hosts can use either `<ReactRemote id="..." />` or `createReactRemote`:
+
+```tsx title="src/routes/page.tsx"
+import { useState } from 'react';
+import { ReactRemote } from '@modern-js/runtime/mf';
+
+export default function CatalogPage() {
+  const [category, setCategory] = useState('featured');
+
+  return (
+    <div>
+      <button type="button" onClick={() => setCategory('new')}>
+        Switch Category
+      </button>
+      <ReactRemote
+        id="rsc_products/ProductList"
+        loading={<p>Loading...</p>}
+        props={{ category }}
+      />
+    </div>
+  );
+}
+```
+
+</Tab>
+</Tabs>
+
+## First-Screen Streaming and Flight-Only Updates
+
+- **Single-connection first-screen multiplexing**: Host SSR makes a single upstream request (`acceptMode: 'html+flight'`) carrying both SSR HTML and inline Flight bootstrap frames. The browser hydrates the shell synchronously while inner `<Suspense>` boundaries keep streaming with zero extra round-trips.
+- **Stateful client updates**: When `props` change on a mounted RSC Service App (such as changing `category` above), the client fetches pure Flight (`acceptMode: 'flight'`) through the same-origin ingress. The producer skips HTML SSR and streams Flight frames applied via `React.startTransition`, preserving local Client Component state.
+
+## Shared Dependency Boundaries
+
+- **Enable `moduleFederation.autoShared: true`**: Automatically shares `react`, `react-dom`, and `react-dom/client` as singletons on the client with unified `requiredVersion` resolved from `package.json`, avoiding a ~65 KB gzipped duplicate `react-dom/client` in producers.
+- **Automatic exclusions**: Modern.js excludes `react-server-dom-rspack` from MF `shared` everywhere and excludes `react` / `react-dom` on RSC server/worker builds to preserve React Server conditional exports.
+
+## Next Steps
+
+- [Running on Edge Workers](/guides/advanced-features/module-federation/service-app/edge): Wire Cloudflare Worker entrypoints and Service Bindings.
+- [Edge RSC Service App Demo (`2heal1/mf-rsc-service-demo`)](https://github.com/2heal1/mf-rsc-service-demo): Live Cloudflare Workers workspace showcasing pure Edge RSC producers consumed by both RSC and classic non-RSC hosts.
+- [MCP Apps × RSC Service App Demo (`2heal1/mf-mcp-apps-rsc-demo`)](https://github.com/2heal1/mf-mcp-apps-rsc-demo): End-to-end example streaming a remote RSC Service App inside SEP-1865 MCP Apps sandboxes (Doubao Desktop, ChatGPT, Claude Desktop).
+- [Configuration](/guides/advanced-features/module-federation/configuration): View all `autoShared`, `serviceProvider`, and `services` options.
+- [API](/guides/advanced-features/module-federation/api): Check `<ReactRemote>` `id` props and TypeScript definitions.

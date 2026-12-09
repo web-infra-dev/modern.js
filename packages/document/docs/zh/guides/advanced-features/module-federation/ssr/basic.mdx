@@ -106,9 +106,9 @@ export default function Page() {
 
 - **React 版本基线**：应用级 SSR 的首版验证基线为 **React / React DOM 19.3.1**，且生产者的服务端与浏览器端须使用一致版本。未打补丁的 React 18.3.1 在 Node 流式输出时存在多字节 UTF-8 跨缓冲区产生 NUL 字节的上游问题（见 [React #26228](https://github.com/facebook/react/pull/26228) / [React #31134](https://github.com/facebook/react/issues/31134)），不在首版 SSR 支持范围内（CSR 不受影响）。
 - **Hash Router**：HTTP 请求不携带 URL fragment（`#...`），无法在服务端完成 Hash 路由匹配；使用 Hash Router 的远程应用请配置 `noSSR: true`。
-- **暂不支持 RSC**：React Server Components 应用不属于当前 Bridge SSR 支持范围。
+- **RSC 应用**：React Server Components 不走同进程 Bridge SSR，请使用 [RSC Service App](/guides/advanced-features/module-federation/service-app/rsc)。
 
 ## 下一步
 
 - [缓存更新](/guides/advanced-features/module-federation/ssr/cache-update)：在生产环境不重启 Node 服务的前提下更新远端 SSR 模块缓存。
-- [Service App](/guides/advanced-features/module-federation/service-app)：将远程应用的 SSR 与数据访问部署在生产者独立 HTTP 服务中。
+- [Service App](/guides/advanced-features/module-federation/service-app/basic)：将远程应用的 SSR 与数据访问部署在生产者独立 HTTP 服务中。

@@ -14,10 +14,10 @@ function createModernBridgeComponent<Props = Record<string, unknown>>(
 ): () => BridgeProvider<Props>;
 ```
 
-| Parameter       | Type                         | Required / Default | Description                                                                                                                              |
-| :-------------- | :--------------------------- | :----------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
-| `rootComponent` | `React.ComponentType<Props>` | Required           | Root component returned by `createRoot()` or `createRoot({ route })`                                                                     |
-| `isService`     | `boolean`                    | `false`            | Declares a [Service App](/guides/advanced-features/module-federation/service-app) so Modern.js publishes its HTTP streaming SSR endpoint |
+| Parameter       | Type                         | Required / Default | Description                                                                                                                                    |
+| :-------------- | :--------------------------- | :----------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rootComponent` | `React.ComponentType<Props>` | Required           | Root component returned by `createRoot()` or `createRoot({ route })`                                                                           |
+| `isService`     | `boolean`                    | `false`            | Declares a [Service App](/guides/advanced-features/module-federation/service-app/basic) so Modern.js publishes its HTTP streaming SSR endpoint |
 
 Returns: A Bridge factory function to default-export from an exposed module in `module-federation.config.ts`.
 
@@ -57,12 +57,14 @@ function createReactRemote<Props = Record<string, unknown>>(
 ): ReactRemoteComponent<Props>;
 
 function ReactRemote<Props = Record<string, unknown>>(
-  props: ReactRemoteProps<Props>,
+  props: ReactRemoteProps<Props> | ModernReactRemoteByIdProps<Props>,
 ): React.ReactElement | null;
 ```
 
-- `<ReactRemote>` accepts the same options as `createReactRemote` and forwards business props via `props`; keep the `remote` loader reference stable (module scope or `useCallback`).
-- See [Module Federation React Bridge API](https://module-federation.io/guide/bridge/react/api.html) for the full low-level specification.
+- `<ReactRemote>` is marked `'use client'` and supports two input forms:
+  - **Loader function**: pass `remote: () => loadRemote(...)` (keep the reference stable at module scope or with `useCallback`);
+  - **Serializable module ID**: pass `id: 'remote/Expose'` (`ModernReactRemoteByIdProps`) to render directly from **RSC Server Component hosts** without passing function props across the RSC boundary.
+- Forward business properties via `props`; see [Module Federation React Bridge API](https://module-federation.io/guide/bridge/react/api.html) for the full low-level specification.
 
 ### useRemoteBasename
 
@@ -86,11 +88,13 @@ function useDiscovery(): DiscoveryService;
 
 `DiscoveryService` methods:
 
-| Method              | Signature                                                | Description                                                                                  |
-| :------------------ | :------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
-| `discover`          | `(options?: DiscoverOptions) => Promise<DiscoverResult>` | Proactively resolves a target `pathname` / `search` (pass `cache: 'reload'` to bypass cache) |
-| `getRoutesForMount` | `(mountId: string) => readonly RemoteRoute[]`            | Returns committed dynamic routes for a mount point (`'root'` for the top-level host)         |
-| `getMountContext`   | `(mountId: string) => DiscoveredContext \| undefined`    | Returns full mount metadata (`basename`, `consumer`, `matchedRoute`)                         |
+| Method                | Signature                                                                               | Description                                                                                                       |
+| :-------------------- | :-------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| `discover`            | `(options?: DiscoverOptions) => Promise<DiscoverResult>`                                | Proactively resolves a target `pathname` / `search` (pass `cache: 'reload'` to bypass cache)                      |
+| `ensureRouteResolved` | `(pathname: string, options?: EnsureRouteOptions) => Promise<RemoteRoute \| undefined>` | Ensures the target route is fully addressed (0 ms memory hit, or escalates idle completion / races fast-lane)     |
+| `prefetch`            | `(pathname: string, options?: PrefetchOptions) => Promise<RemoteRoute \| undefined>`    | Resolves target route metadata and warms `sync` JS/CSS assets via `preloadRemote` by default (ideal on link hover) |
+| `getRoutesForMount`   | `(mountId: string) => readonly DiscoveredRoute[]`                                       | Returns committed dynamic routes for a mount point (`'root'` for top-level host; includes `RouteSkeleton` items)  |
+| `getMountContext`     | `(mountId: string) => DiscoveredContext \| undefined`                                   | Returns full mount metadata (`basename`, `consumer`, `matchedRoute`, `sid`, `hasCompletion`)                      |
 
 ### createSnapshotExpiredError and isSnapshotExpiredError
 
@@ -109,7 +113,25 @@ function isSnapshotExpiredError(error: unknown): error is SnapshotExpiredError;
 <summary>Full TypeScript types for Dynamic Application Discovery</summary>
 
 ```ts
-export interface RemoteRoute {
+export type DiscoveryStrategy = 'matched-then-idle' | 'on-demand' | 'eager';
+export type DiscoveryPhase = 'initial' | 'completion' | 'route' | 'eager';
+export type DiscoveryPriority = 'high' | 'low' | 'auto';
+export type DiscoverySnapshotAssetsMode = 'sync' | 'all' | 'none';
+
+export interface DiscoverySnapshotOptions {
+  assetsMode?: DiscoverySnapshotAssetsMode;
+  includeShared?: boolean;
+}
+
+export interface RouteSkeleton {
+  route: string;
+  title?: string;
+  meta?: Record<string, unknown>;
+  discoverChildren?: boolean;
+  props?: Record<string, unknown>;
+}
+
+export interface RemoteRoute extends RouteSkeleton {
   route: string;
   moduleName: string;
   expose: string;
@@ -118,6 +140,8 @@ export interface RemoteRoute {
   props?: Record<string, unknown>;
   render?: 'bridge' | 'component';
 }
+
+export type DiscoveredRoute = RemoteRoute | RouteSkeleton;
 
 export interface DiscoveryContext {
   consumer: Pick<RemoteRoute, 'moduleName' | 'expose' | 'versionOrUrl'> | null;
@@ -128,12 +152,17 @@ export interface DiscoveryContext {
   parentMountId?: string;
   transactionId: string;
   signal: AbortSignal;
+  phase: DiscoveryPhase;
+  priority?: DiscoveryPriority;
+  sid?: string;
   request?: Request;
 }
 
 export interface DiscoveryLoadResult {
-  routes: RemoteRoute[];
+  routes: DiscoveredRoute[];
   moduleInfo?: Record<string, Record<string, unknown> | undefined>;
+  sid?: string;
+  hasCompletion?: boolean;
 }
 
 export interface DiscoverOptions {
@@ -142,6 +171,32 @@ export interface DiscoverOptions {
   cache?: 'default' | 'reload';
   signal?: AbortSignal;
   timeoutMs?: number;
+}
+
+export interface EnsureRouteOptions {
+  mountId?: string;
+  routePattern?: string;
+  search?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export interface PrefetchOptions {
+  mountId?: string;
+  search?: string;
+  signal?: AbortSignal;
+  preloadAssets?: boolean;
+}
+
+export interface DiscoveredContext {
+  mountId: string;
+  parentMountId?: string;
+  consumer: Pick<RemoteRoute, 'moduleName' | 'expose' | 'versionOrUrl'> | null;
+  basename: string;
+  routes: readonly DiscoveredRoute[];
+  matchedRoute?: RemoteRoute;
+  sid?: string;
+  hasCompletion?: boolean;
 }
 
 export interface SnapshotExpiredEvent {

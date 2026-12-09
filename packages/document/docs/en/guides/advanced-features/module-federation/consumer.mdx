@@ -78,7 +78,7 @@ export default function Page() {
 
 Key usage notes:
 
-- **`remote` must be a loader function**: Pass `() => loadRemote('remote/Button')` or `() => PreloadedButton` (raw strings are not supported).
+- **`remote` must be a loader function, or pass a serializable `id`**: Pass `() => loadRemote('remote/Button')` for `remote`; when rendering inside an **RSC Server Component host** (which cannot pass function props), pass the string `id` prop instead: `<ReactRemote id="remote/Button" props={{ label: 'Hi' }} />`.
 - **Keep `<ReactRemote>`'s `remote` reference stable**: Define it at module scope or wrap it in `useCallback` so parent re-renders do not reset loading state.
 - **Named exports & client-only rendering**: Pass `exportName` for named component exports; pass `noSSR: true` to skip server execution and render only in the browser.
 - **Explicit prop typing**: When `@mf-types` is not generated, annotate props directly as `createReactRemote<{ label?: string }>({ ... })`.
