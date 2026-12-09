@@ -22,7 +22,7 @@ title: tsconfigPath
 服务端 tsconfig 按以下顺序解析，命中即停止：
 
 1. **显式配置**：`server.tsconfigPath`（相对 `appDirectory` 解析，也支持绝对路径）。
-2. **约定文件**：`<appDirectory>/tsconfig.server.json` 存在时自动使用，无需任何配置。
+2. **约定文件**：`<appDirectory>/tsconfig.server.json` 继承了 `./tsconfig.json`、且 `module` 为 `NodeNext` 或 `Node16` 时自动使用，无需任何配置。不满足这两个条件的同名文件（例如给其他工具使用的配置）会被忽略并打印一条警告，需要使用时请显式配置 `server.tsconfigPath`。
 3. **回退**：`<appDirectory>/tsconfig.json`。
 
 前两种情况下，除了强制输出（见下文）外，文件内容原样使用。
@@ -79,7 +79,7 @@ title: tsconfigPath
 
 这四个 `compilerOptions` 只覆盖对应的键，其余选项全部继承自 `tsconfig.json`。`@modern-js/tsconfig/server` 作为参考预设发布，内容就是这四个字段，供支持 `extends` 数组的工具（tsc >= 5.0）使用；推荐的 `tsconfig.server.json` 把它们直接写在文件内，让仍在使用 ts-node 10 的工具也能读取（它不支持 `extends` 数组）。
 
-Modern.js 不会自动生成 `tsconfig.server.json`。存量项目可以用迁移 Skill 的脚本写入（见 [迁移存量项目](/guides/basic-features/typescript#迁移存量项目)），也可以按上面的内容手动添加。
+Modern.js 不会自动生成 `tsconfig.server.json`。存量项目可以使用迁移 Skill 写入（见[升级到 3.14](/guides/basic-features/typescript#upgrade)），也可以按上面的内容手动添加。
 
 编译 `api/`、`server/`、`shared/` 时，Modern.js 总是产出 JS（忽略 `noEmit` 与 `emitDeclarationOnly`，服务端编译本身就是产出步骤）；`declaration` 保持配置文件中的取值，开启时由同一次 `tsc` 调用生成 `.d.ts`（跨项目 BFF 依赖它），其中的别名同样改写为相对路径。
 

@@ -1,19 +1,22 @@
+import TsconfigServerJson from '@site-docs-en/components/tsconfig-server-json';
+import TsconfigMigrateSkill from '@site-docs-en/components/tsconfig-migrate-skill';
+
 # TypeScript Configuration
 
-Modern.js ships shared TypeScript presets in `@modern-js/tsconfig`. A project usually needs just two files: the main `tsconfig.json`, and a `tsconfig.server.json` only when it has server-side code.
+Modern.js provides TypeScript presets through `@modern-js/tsconfig`. A project uses `tsconfig.json` as its main config; a project with BFF or a custom server also needs the server config `tsconfig.server.json`.
 
 ## Presets
 
-| Preset                       | Purpose                                                                                                                                                                                                                                                                   |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@modern-js/tsconfig/base`   | Main config. `module: ESNext`, `moduleResolution: bundler`, `jsx: react-jsx`, `target: ES2022`, `strict`. Used by the editor, Rspack alias resolution and type-checking.                                                                                                  |
-| `@modern-js/tsconfig/server` | Reference preset with the four server-side emit overrides: `module: NodeNext`, `moduleResolution: NodeNext`, `noEmit: false`, `declaration: false`. For tools that support `extends` arrays (tsc >= 5.0); the recommended `tsconfig.server.json` inlines the same fields. |
-| `@modern-js/tsconfig/legacy` | The previous `base` (`module: commonjs`, `moduleResolution: node`, `target: ES2015`). Rollback aid only; TypeScript 6 reports these options as deprecated.                                                                                                                |
-| `@modern-js/tsconfig/react`  | Deprecated alias of `base`. Use `base` directly.                                                                                                                                                                                                                          |
+| Preset                       | Description                                                                                                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@modern-js/tsconfig/base`   | The default preset, in bundler mode: `module: ESNext`, `moduleResolution: bundler`, `target: ES2022`, `jsx: react-jsx`, with `strict` enabled.                     |
+| `@modern-js/tsconfig/server` | Server overrides, the same `compilerOptions` as `tsconfig.server.json` below. For tools that support `extends` arrays (tsc >= 5.0).                                |
+| `@modern-js/tsconfig/legacy` | The `base` of 3.13 and earlier (`module: commonjs`, `moduleResolution: node`, `target: ES2015`). Only for a temporary rollback, see [Upgrading to 3.14](#upgrade). |
+| `@modern-js/tsconfig/react`  | Deprecated alias of `base`.                                                                                                                                        |
 
-## Two-file layout
+## Configuring tsconfig.json
 
-`tsconfig.json` is the single main config, and every path alias (`paths`) lives here:
+`tsconfig.json` extends `base`, and all path aliases (`paths`) are declared in this file:
 
 ```json title="tsconfig.json"
 {
@@ -33,90 +36,162 @@ Modern.js ships shared TypeScript presets in `@modern-js/tsconfig`. A project us
 }
 ```
 
-`isolatedModules`, `moduleDetection: force` and `noEmitOnError` are set in the project file rather than in `base`, so upgrading `@modern-js/tsconfig` does not add these checks to an existing project. With `noEmitOnError: true`, a type error in `api/` fails `modern build`; without it, BFF type errors are only reported. New projects get them from the template; add them to an existing `tsconfig.json` when you are ready to fix what they report.
+:::tip
+`isolatedModules`, `moduleDetection` and `noEmitOnError` are set by the project rather than by `base`, so upgrading `@modern-js/tsconfig` does not add these checks to an existing project. With `noEmitOnError` enabled, type errors in `api/` fail `modern build`.
+:::
 
-When the project has a BFF (`api/`) or a custom server (`server/`), add `"@api/*": ["./api/lambda/*"]` to `paths`, add `api` and `server` to `include`, and create:
+## Configuring tsconfig.server.json {#server-tsconfig}
 
-```json title="tsconfig.server.json"
-{
-  "extends": "./tsconfig.json",
-  "compilerOptions": {
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "noEmit": false,
-    "declaration": false
-  },
-  "include": ["api", "server", "shared"]
-}
+For a project with BFF (`api/`) or a custom server (`server/`):
+
+1. Add `"@api/*": ["./api/lambda/*"]` to `paths` in `tsconfig.json`, and add `api` and `server` to `include`.
+2. Add `tsconfig.server.json`:
+
+<TsconfigServerJson />
+
+The bundler expects `module: ESNext`, while server code should resolve modules by Node.js rules (`NodeNext`), so the server overrides the module options. The output format is decided by the `type` field in `package.json`, not by these two options.
+
+### Resolution order
+
+Modern.js picks the server tsconfig in the following order:
+
+1. The file set by [server.tsconfigPath](/configure/app/server/tsconfig-path).
+2. `tsconfig.server.json`. It must extend `./tsconfig.json` and set `module` to `NodeNext` or `Node16`; otherwise it is ignored with a warning.
+3. `tsconfig.json`. If its `module` is an ES module value and the project does not set `type: module`, server code is compiled with `module: CommonJS`.
+
+## Upgrading to 3.14 {#upgrade}
+
+Since 3.14, `@modern-js/tsconfig/base` uses bundler mode, and the previous `base` is kept as `@modern-js/tsconfig/legacy`. A project whose `tsconfig.json` extends `base` without setting `module` or `moduleResolution` gets the new config after upgrading.
+
+### Config changes
+
+| Option                    | 3.13 and earlier | 3.14                            |
+| ------------------------- | ---------------- | ------------------------------- |
+| `module`                  | `commonjs`       | `ESNext`                        |
+| `moduleResolution`        | `node`           | `bundler`                       |
+| `target`                  | `ES2015`         | `ES2022`                        |
+| `lib`                     | `DOM`, `ESNext`  | `DOM`, `DOM.Iterable`, `ESNext` |
+| `jsx`                     | `preserve`       | `react-jsx`                     |
+| `useDefineForClassFields` | not set          | `false`                         |
+
+### Common type errors {#type-errors}
+
+`moduleResolution: bundler` resolves modules through the `exports` field of each dependency's `package.json`, and `module: ESNext` does not allow CommonJS-only syntax, so type checking may report new errors after upgrading. `modern build` type-checks by default, so these errors fail the build.
+
+| Error    | Cause                                                                                         | Fix                                                                                                                 |
+| -------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `TS7016` | The dependency's `exports` does not declare types                                             | See [Handling TS7016](#ts7016)                                                                                      |
+| `TS2307` | The imported subpath is not in the dependency's `exports`, e.g. `@reduxjs/toolkit/dist/index` | Import from an entry declared in `exports`, e.g. `@reduxjs/toolkit`                                                 |
+| `TS1202` | Uses `import x = require()`                                                                   | Change it to `import * as x from`; if TS2497 is then reported, change it to `import x from`                         |
+| `TS1203` | Uses `export =`                                                                               | Change it to `export default`, and update code that loads the file with `require()` (the value moves to `.default`) |
+
+#### Handling TS7016 {#ts7016}
+
+Upgrade the dependency to a version that declares types in `exports` if possible. Otherwise, declare the module in a declaration file of the project:
+
+```ts title="types/shims.d.ts"
+declare module 'some-lib';
 ```
 
-The framework uses this file to compile `api/`, `server/` and `shared/` (with the project's own `tsc` command) and to run server source at dev time. The four `compilerOptions` override only their own keys; everything else, including `paths`, is inherited from `tsconfig.json`. They are the same fields as `@modern-js/tsconfig/server`, inlined so tools still on ts-node 10 (which does not support `extends` arrays) can read the file.
+The module is then typed as `any`. To keep its types, add an alias for the package's type file in `paths` and export from the alias:
 
-## Why two files
-
-Bundlers expect `module: ESNext`, while the type check of server code should resolve modules the way Node does (`NodeNext`). No single `module` value satisfies both, so the server side overrides the module options separately. The output format is decided by the framework from `package.json#type`, independently of these two fields.
-
-## Without `tsconfig.server.json`
-
-The server config is resolved as `server.tsconfigPath` → `tsconfig.server.json` → `tsconfig.json`. When `tsconfig.server.json` is picked up by convention, a one-line message shows which file is used. When it falls back to `tsconfig.json`, the output still follows `package.json#type` (a CommonJS project still gets `require`) and nothing is reported; only when its `module` is an ES module value and the project is not `type: module` is the server code compiled with `module: CommonJS`, as with the previous base preset. `type: module` projects are never rewritten. See [server.tsconfigPath](/configure/app/server/tsconfig-path) for the full rule.
-
-## Migrating an existing project
-
-The previous create template wrote `"baseUrl": "./"` into `tsconfig.json`. TypeScript 6 reports TS5101 for `baseUrl` (deprecated) and TypeScript 7 reports TS5102 (removed). Projects that upgrade Modern.js but stay on TypeScript 5.x are not affected, and the framework build keeps honoring `baseUrl`.
-
-Upgrading dependencies never rewrites project files. To migrate, run the `modernjs-migrate-tsconfig` Skill:
-
-```bash
-# Install the Skill (--agent: claude-code / codex / cursor / ...)
-npx skills add web-infra-dev/modern.js --skill modernjs-migrate-tsconfig
-
-# Or run the script directly; <skillDir> is where the Skill was installed
-node <skillDir>/scripts/migrate-tsconfig.mjs <projectDir>
-```
-
-Results go to `changed` (applied) and `manual` (left to you) in `<projectDir>/.agents/runs/modernjs-migrate-tsconfig/report.json`. The script is safe to run again.
-
-| Project state                                                                                                      | What the script does                                                                                                                                                                                 |
-| ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `baseUrl` is set                                                                                                   | Prefixes every `paths` entry with the old `baseUrl` so it is relative to `tsconfig.json`, adds a `"*"` mapping when source files use bare imports resolved through `baseUrl`, then removes `baseUrl` |
-| `api/lambda` exists and `paths` has no `@api/*`                                                                    | Adds `"@api/*": ["./api/lambda/*"]`                                                                                                                                                                  |
-| Not `type: module`, has `api/` or `server/`, no `tsconfig.server.json` and no `server.tsconfigPath`                | Writes the `tsconfig.server.json` shown above                                                                                                                                                        |
-| It writes `tsconfig.server.json` and `api/`, `server/` or `shared/` has a relative `import()` without an extension | Lists each one as a manual item: under NodeNext `import()` stays a native ES module import, so it needs a `.js` extension (otherwise tsc reports TS2835 and the module is not found at runtime)      |
-| `tsconfig.json` has comments or trailing commas                                                                    | Leaves the file untouched and lists the changes above as manual items                                                                                                                                |
-| `baseUrl` is declared in a config it `extends`                                                                     | Leaves that config untouched and lists it as a manual item                                                                                                                                           |
-
-The rewrite is equivalent to `baseUrl`. For example, with `baseUrl: "./src"` and a source file importing `utils/log` (resolved to `src/utils/log.ts`):
-
-```json title="Before"
+```json title="tsconfig.json"
 {
   "compilerOptions": {
-    "baseUrl": "./src",
     "paths": {
-      "@/*": ["*"],
-      "@shared/*": ["../shared/*"]
+      "some-lib/__types__": ["./node_modules/some-lib/dist/index.d.ts"]
     }
   }
 }
 ```
 
-```json title="After"
+```ts title="types/shims.d.ts"
+declare module 'some-lib' {
+  export * from 'some-lib/__types__';
+}
+```
+
+Add the directory of the declaration file to `include` in both `tsconfig.json` and `tsconfig.server.json`.
+
+:::warning
+Do not map the package name directly to a `.d.ts` file in `paths`. The build and the server compile also use `paths`, so the code would resolve to the type file, and the build fails or the app throws at runtime.
+:::
+
+### Rolling back to legacy
+
+If you cannot change the code yet, change `extends` to `@modern-js/tsconfig/legacy`. Type checking then behaves as before the upgrade:
+
+```json title="tsconfig.json"
+{
+  "extends": "@modern-js/tsconfig/legacy"
+}
+```
+
+:::warning
+`moduleResolution: node`, used by `legacy`, is deprecated in TypeScript 6 and needs `"ignoreDeprecations": "6.0"` in `compilerOptions`; TypeScript 7 removes it, so `legacy` cannot be used there. Migrate to the new config as soon as possible.
+:::
+
+### Migrating to the new config
+
+<TsconfigMigrateSkill />
+
+You can also migrate by hand with the following steps. If the project has rolled back to `legacy`, change `extends` back to `@modern-js/tsconfig/base` first.
+
+#### 1. Remove baseUrl
+
+Make the entries in `paths` relative to the directory of `tsconfig.json`, then remove `baseUrl`. If the source has imports that rely on `baseUrl`, such as `import { log } from 'utils/log'`, add a `"*"` mapping:
+
+**Before**:
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "baseUrl": "./src",
+    "paths": {
+      "@/*": ["*"]
+    }
+  }
+}
+```
+
+**After**:
+
+```json title="tsconfig.json"
 {
   "compilerOptions": {
     "paths": {
       "@/*": ["./src/*"],
-      "@shared/*": ["./shared/*"],
       "*": ["./src/*"]
     }
   }
 }
 ```
 
-Without such bare imports no `"*"` mapping is added. Without the Skill, apply the table above by hand.
+Without such imports, the `"*"` mapping is not needed.
+
+:::tip
+TypeScript 6 deprecates `baseUrl` (TS5101), and TypeScript 7 removes it (TS5102).
+:::
+
+#### 2. Add tsconfig.server.json
+
+If the project has `api/` or `server/`, add the file as described in [Configuring tsconfig.server.json](#server-tsconfig).
+
+:::warning
+Under `NodeNext`, a relative `import()` in server code needs an explicit `.js` extension; otherwise type checking reports TS2835 and the module cannot be found at runtime.
+:::
+
+#### 3. Fix type errors
+
+Run `npx tsc --noEmit -p tsconfig.json`, and fix each error as described in [Common type errors](#type-errors).
+
+#### 4. Verify the build
+
+Run `modern build` and make sure the build succeeds.
 
 ## Notes
 
-- Never declare `paths` in `tsconfig.server.json`: TypeScript replaces `paths` wholesale instead of merging it key by key.
-- `baseUrl` is no longer needed. Relative entries in `paths` are resolved against the directory of the file that declares them.
-- If a project keeps `baseUrl` on TypeScript 6, the server type check ignores TS5101 and the other deprecations and does not fail because of them; other type errors still fail the build.
-- The server compile does not rely on the TypeScript JS API, so BFF and custom servers keep working on TypeScript 7; ts-node is no longer needed.
-- Keep `@modern-js/tsconfig` and `@modern-js/app-tools` on the same version: the framework has to know how to compile `api/`, `server/` and `shared/` from a bundler-mode `tsconfig.json`.
+- Do not declare `paths` in `tsconfig.server.json`: TypeScript replaces `paths` as a whole instead of merging it key by key.
+- The server compile does not rely on the TypeScript JS API, so BFF and custom servers support TypeScript 7, and ts-node is no longer needed.
+- If a project keeps `baseUrl` on TypeScript 6, the server type check ignores TS5101 and other deprecations.
+- Keep `@modern-js/tsconfig` on the same version as `@modern-js/app-tools`.

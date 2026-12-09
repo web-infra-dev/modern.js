@@ -70,6 +70,40 @@ describe('resolveServerTsconfigInfo', () => {
     }
   });
 
+  it('uses an inline NodeNext convention file that extends tsconfig.json', () => {
+    const appDir = fixture('convention-inline');
+
+    expect(resolveServerTsconfigInfo(appDir)).toEqual({
+      path: path.join(appDir, SERVER_TSCONFIG_FILENAME),
+      source: 'convention',
+    });
+  });
+
+  it.each([
+    ['convention-other-tool', 'does not extend tsconfig.json'],
+    ['convention-no-extends', 'is NodeNext but does not extend tsconfig.json'],
+    ['convention-commonjs', 'extends tsconfig.json but is not NodeNext'],
+  ])('ignores %s (%s), warns once and falls back to tsconfig.json', name => {
+    const appDir = fixture(name);
+    const warn = rstest.spyOn(logger, 'warn').mockImplementation(() => {});
+
+    try {
+      const info = resolveServerTsconfigInfo(appDir);
+      resolveServerTsconfigInfo(appDir);
+
+      expect(info).toEqual({
+        path: path.join(appDir, 'tsconfig.json'),
+        source: 'fallback',
+        compilerOverrides: { module: 'CommonJS' },
+      });
+      expect(resolveServerTsconfig(appDir)).toBe(info.path);
+      expect(warn).toBeCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain(SERVER_TSCONFIG_FILENAME);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('never rewrites the convention file', () => {
     // tsconfig.json of this fixture is ESNext; the convention file wins and
     // its own module options are trusted.

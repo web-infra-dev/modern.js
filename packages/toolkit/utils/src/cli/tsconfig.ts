@@ -1,7 +1,11 @@
 import path from 'path';
 import { fs } from '../compiled';
 import { SERVER_TSCONFIG_FILENAME, TS_CONFIG_FILENAME } from './constants';
-import { readTsConfigWithExtends } from './get';
+import {
+  readTsConfigByFile,
+  readTsConfigWithExtends,
+  resolveTsConfigExtends,
+} from './get';
 import { logger } from './logger';
 
 export type ServerTsconfigSource = 'explicit' | 'convention' | 'fallback';
@@ -65,6 +69,67 @@ const readModuleType = (appDirectory: string): 'module' | 'commonjs' => {
   }
 };
 
+const NODE_MODULE_KINDS = new Set(['node16', 'nodenext']);
+
+/**
+ * A `tsconfig.server.json` found by convention is only used when it has the
+ * documented shape: it extends the project's `tsconfig.json` and resolves to
+ * `module: NodeNext` / `Node16`. Projects can keep a file with that name for
+ * other tools without the framework picking it up.
+ */
+const isConventionServerTsconfig = (
+  appDirectory: string,
+  conventionPath: string,
+): boolean => {
+  try {
+    const mainConfig = fs.realpathSync(
+      path.resolve(appDirectory, TS_CONFIG_FILENAME),
+    );
+    const seen = new Set<string>();
+    let extendsMain = false;
+    const visit = (file: string) => {
+      const real = fs.realpathSync(file);
+      if (seen.has(real) || extendsMain) {
+        return;
+      }
+      seen.add(real);
+      if (real === mainConfig) {
+        extendsMain = true;
+        return;
+      }
+      for (const spec of [readTsConfigByFile(real)?.extends ?? []].flat()) {
+        const parent =
+          typeof spec === 'string' &&
+          resolveTsConfigExtends(spec, path.dirname(real));
+        if (parent) {
+          visit(parent);
+        }
+      }
+    };
+    visit(conventionPath);
+    const { module } = readTsConfigWithExtends(conventionPath).compilerOptions;
+    return (
+      extendsMain &&
+      typeof module === 'string' &&
+      NODE_MODULE_KINDS.has(module.toLowerCase())
+    );
+  } catch {
+    return false;
+  }
+};
+
+const warnedConventionPaths = new Set<string>();
+
+const warnIgnoredConvention = (conventionPath: string) => {
+  if (warnedConventionPaths.has(conventionPath)) {
+    return;
+  }
+  warnedConventionPaths.add(conventionPath);
+  logger.warn(
+    `${SERVER_TSCONFIG_FILENAME} is ignored because it does not extend ./${TS_CONFIG_FILENAME} with module NodeNext; server-side code uses ${TS_CONFIG_FILENAME}. Set server.tsconfigPath to use it anyway.`,
+  );
+};
+
 const resolveServerTsconfigPath = (
   appDirectory: string,
   configuredPath?: string,
@@ -80,7 +145,10 @@ const resolveServerTsconfigPath = (
 
   const conventionPath = path.resolve(appDirectory, SERVER_TSCONFIG_FILENAME);
   if (fs.existsSync(conventionPath)) {
-    return { path: conventionPath, source: 'convention' };
+    if (isConventionServerTsconfig(appDirectory, conventionPath)) {
+      return { path: conventionPath, source: 'convention' };
+    }
+    warnIgnoredConvention(conventionPath);
   }
 
   return {
@@ -108,6 +176,7 @@ const logConventionTsconfig = (tsconfigPath: string) => {
  * custom server compile, the dev-time require hooks).
  *
  * Precedence: explicit `server.tsconfigPath` → `<appDir>/tsconfig.server.json`
+ * (only when it extends `tsconfig.json` with `module: NodeNext` / `Node16`)
  * → `<appDir>/tsconfig.json`.
  *
  * Only the fallback may be rewritten: a bundler-mode `tsconfig.json`

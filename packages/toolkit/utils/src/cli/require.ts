@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { moduleResolve } from 'import-meta-resolve';
 import { findExists } from './fs';
 
@@ -139,12 +139,11 @@ const tryResolveESM = (name: string, ...resolvePath: string[]) => {
   const conditions = new Set(['node', 'import', 'module', 'default']);
   for (const p of resolvePath) {
     try {
-      return moduleResolve(
-        name,
-        pathToFileURL(`${p}/`),
-        conditions,
-        false,
-      ).pathname.replace(/^\/(\w)\:/, '$1:');
+      // `fileURLToPath` decodes `%7E`, `%20`, etc.; `URL#pathname` keeps them
+      // encoded, which breaks paths like Windows 8.3 names (`RUNNER~1`).
+      return fileURLToPath(
+        moduleResolve(name, pathToFileURL(`${p}/`), conditions, false),
+      );
     } catch {
       // ignore
     }
