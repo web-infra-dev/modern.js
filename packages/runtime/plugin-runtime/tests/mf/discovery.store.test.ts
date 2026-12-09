@@ -216,7 +216,10 @@ describe('MF applications discovery store', () => {
       getInstance: () => instance as any,
       resolver: {
         default: async ctx => {
-          if (ctx.pathname.startsWith('/shop')) {
+          if (
+            ctx.pathname.startsWith('/home') ||
+            ctx.pathname.startsWith('/shop')
+          ) {
             return {
               routes: [
                 ...(shopEnabled ? [makeRoute('shop/*', 'shop')] : []),
@@ -236,20 +239,29 @@ describe('MF applications discovery store', () => {
       },
     });
 
+    await store.discover({ pathname: '/home' });
     await store.discover({ pathname: '/shop/home' });
     await store.discover({ pathname: '/orders/list' });
     expect(store.getResolvedRouteSync('root', 'offers/*')?.moduleName).toBe(
       'oldShop',
     );
 
-    // 1. Pattern kept, addressing withdrawn to skeleton -> must NOT inherit oldShop /v1.js!
+    // 1. Pattern kept, addressing withdrawn to skeleton on `/shop/home` reload ->
+    //    must NOT inherit oldShop /v1.js, AND a subsequent reload of unrelated `/orders/list`
+    //    must NOT resurrect oldShop /v1.js from `/home`'s historical target cache!
     offersDemotedToSkeleton = true;
     await store.discover({ pathname: '/shop/home', cache: 'reload' });
-    const offersAfterReload = store
+    expect(store.getResolvedRouteSync('root', 'offers/*')).toBeUndefined();
+
+    await store.discover({ pathname: '/orders/list', cache: 'reload' });
+    const offersAfterSecondReload = store
       .getRoutesForMount('root')
       .find(r => r.route === 'offers/*');
-    expect(offersAfterReload).toEqual({ route: 'offers/*', title: 'updated' });
-    expect('moduleName' in (offersAfterReload || {})).toBe(false);
+    expect(offersAfterSecondReload).toEqual({
+      route: 'offers/*',
+      title: 'updated',
+    });
+    expect('moduleName' in (offersAfterSecondReload || {})).toBe(false);
     expect(store.getResolvedRouteSync('root', 'offers/*')).toBeUndefined();
 
     // 2. Entire matched pattern revoked -> pruned while other cached target (`orders/*`) remains intact.

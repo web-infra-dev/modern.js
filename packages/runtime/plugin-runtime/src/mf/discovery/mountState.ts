@@ -147,54 +147,69 @@ export function upsertMountLayer(
     }
   }
 
-  let revokedPattern: string | undefined;
-  if (cacheMode === 'reload') {
-    const previousMatch = mount.targets.get(targetKey)?.matched;
-    if (previousMatch) {
-      const prevPattern = normalizeRoutePattern(previousMatch.route);
-      const stillPresent = layer.routes.some(
-        r => normalizeRoutePattern(r.route) === prevPattern,
-      );
-      if (!stillPresent) {
-        revokedPattern = prevPattern;
-        for (const [cachedKey, record] of mount.targets) {
-          if (cachedKey === targetKey) continue;
-          const filtered = record.routes.filter(
-            r => normalizeRoutePattern(r.route) !== prevPattern,
-          );
-          if (filtered.length !== record.routes.length) {
-            mount.targets.set(cachedKey, { ...record, routes: filtered });
-          }
-        }
-      }
-    }
-  }
-
-  mount.targets.set(targetKey, {
-    routes: layer.routes,
-    matched: layer.matchedRoute,
-  });
-
   if (cacheMode === 'reload') {
     const reloadedByPattern = new Map<string, DiscoveredRoute>();
     for (const route of layer.routes) {
       reloadedByPattern.set(normalizeRoutePattern(route.route), route);
     }
-    const rebuilt = new Map<string, DiscoveredRoute>();
+
+    const previousMatch = mount.targets.get(targetKey)?.matched;
+    const prevMatchedPattern = previousMatch
+      ? normalizeRoutePattern(previousMatch.route)
+      : undefined;
+    const revokedPattern =
+      prevMatchedPattern !== undefined &&
+      !reloadedByPattern.has(prevMatchedPattern)
+        ? prevMatchedPattern
+        : undefined;
+
+    mount.targets.set(targetKey, {
+      routes: layer.routes,
+      matched: layer.matchedRoute,
+    });
+
+    // Propagate authoritative reload updates (both revoked pattern removal and
+    // replaced/demoted route definitions) into sibling target caches so a later
+    // reload of an unrelated target can never resurrect withdrawn addressing.
     for (const [cachedKey, record] of mount.targets.entries()) {
       if (cachedKey === targetKey) continue;
+      let changed = false;
+      const nextRoutes: DiscoveredRoute[] = [];
       for (const route of record.routes) {
         const pattern = normalizeRoutePattern(route.route);
-        if (pattern === revokedPattern || reloadedByPattern.has(pattern)) {
+        if (pattern === revokedPattern) {
+          changed = true;
           continue;
         }
-        rebuilt.set(pattern, mergeDiscoveredRoute(rebuilt.get(pattern), route));
+        const authoritative = reloadedByPattern.get(pattern);
+        if (authoritative !== undefined) {
+          nextRoutes.push(authoritative);
+          if (authoritative !== route) changed = true;
+          continue;
+        }
+        nextRoutes.push(route);
+      }
+      if (changed) {
+        const matchedPattern = record.matched
+          ? normalizeRoutePattern(record.matched.route)
+          : undefined;
+        const nextMatched =
+          matchedPattern === undefined || matchedPattern === revokedPattern
+            ? undefined
+            : (reloadedByPattern.get(matchedPattern) ?? record.matched);
+        mount.targets.set(cachedKey, {
+          routes: nextRoutes,
+          matched: nextMatched,
+        });
       }
     }
-    // Authoritatively apply freshly reloaded routes (including patterns whose
-    // addressing was withdrawn back to a skeleton) without inheriting stale addressing.
-    for (const [pattern, route] of reloadedByPattern.entries()) {
-      rebuilt.set(pattern, route);
+
+    const rebuilt = new Map<string, DiscoveredRoute>();
+    for (const record of mount.targets.values()) {
+      for (const route of record.routes) {
+        const pattern = normalizeRoutePattern(route.route);
+        rebuilt.set(pattern, mergeDiscoveredRoute(rebuilt.get(pattern), route));
+      }
     }
     mount.routesByPattern = rebuilt;
     mount.generation += 1;
@@ -211,6 +226,10 @@ export function upsertMountLayer(
         ? 'completed'
         : 'idle';
   } else {
+    mount.targets.set(targetKey, {
+      routes: layer.routes,
+      matched: layer.matchedRoute,
+    });
     mergeRoutesIntoMount(mount, layer.routes);
   }
 
