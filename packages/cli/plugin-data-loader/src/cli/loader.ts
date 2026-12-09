@@ -69,10 +69,16 @@ export default async function loader(
         : [...JS_EXTENSIONS],
       fullySpecified: false,
     });
-    const clientModule = await resolve(
-      path.dirname(this.resourcePath),
-      request,
-    );
+    let clientModule: string | false | undefined;
+    try {
+      clientModule = await resolve(path.dirname(this.resourcePath), request);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Cannot resolve client loader ${request} for ${this.resourcePath}: ${reason}`,
+        { cause: error },
+      );
+    }
     if (!clientModule) {
       throw new Error(
         `Cannot resolve client loader ${request} for ${this.resourcePath}`,
