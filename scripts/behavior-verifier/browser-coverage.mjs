@@ -9,19 +9,24 @@ const require = createRequire(
 const puppeteer = require('puppeteer');
 const { launchOptions, killApp, getPort } = require('./utils/modernTestUtils');
 
+const SILENT_MAC_FLAGS = [
+  '--disable-crash-reporter',
+  '--disable-breakpad',
+  '--single-process',
+];
+
 export async function browserOptions() {
   if (process.platform === 'darwin') {
-    try {
-      const probe = await puppeteer.launch(launchOptions);
-      await probe.close();
-    } catch {
-      return {
-        ...launchOptions,
-        headless: 'shell',
-        pipe: true,
-        args: [...launchOptions.args, '--single-process'],
-      };
+    const args = [...(launchOptions.args ?? [])];
+    for (const flag of SILENT_MAC_FLAGS) {
+      if (!args.includes(flag)) args.push(flag);
     }
+    return {
+      ...launchOptions,
+      headless: 'shell',
+      pipe: true,
+      args,
+    };
   }
   return launchOptions;
 }

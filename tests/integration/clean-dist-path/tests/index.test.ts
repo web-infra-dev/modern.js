@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fs } from '@modern-js/utils';
 import {
@@ -14,13 +15,18 @@ test('preserves existing dist files and emits HTML when cleanDistPath is false',
 
   try {
     await fs.outputFile(preservedFile, preservedContent);
+    const before = await stat(preservedFile, { bigint: true });
     const result = await modernBuild(appDir);
 
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
     await expect(fs.readFile(preservedFile, 'utf8')).resolves.toBe(
       preservedContent,
     );
-    expect(await fs.pathExists(htmlFile)).toBe(true);
+    // A build could rewrite the old file and restore its original content.
+    const after = await stat(preservedFile, { bigint: true });
+    expect(after.ino).toBe(before.ino);
+    expect(after.mtimeNs).toBe(before.mtimeNs);
+    await expect(fs.readFile(htmlFile, 'utf8')).resolves.toMatch(/<html\b/i);
   } finally {
     await cleanup();
   }

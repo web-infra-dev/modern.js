@@ -68,16 +68,25 @@ function difference(on, off = new Map()) {
   return ranges;
 }
 
+function contains(ranges, node) {
+  return Boolean(
+    node && ranges.some(([lo, hi]) => lo <= node.start && node.start < hi),
+  );
+}
+
 export function discoverMutants(repoRoot, onDir, offDir) {
   const packages = path.join(repoRoot, 'packages');
   const on = collect(onDir, packages);
   const off = collect(offDir, packages);
   return discover(repoRoot, [...on.keys()], file => {
-    const ranges = difference(on.get(file), off.get(file));
-    if (!ranges.length) return;
+    const onOnlyRanges = difference(on.get(file), off.get(file));
+    const offOnlyRanges = difference(off.get(file), on.get(file));
+    if (!onOnlyRanges.length && !offOnlyRanges.length) return;
+    const onRanRanges = difference(on.get(file));
     return {
-      onOnly: node =>
-        ranges.some(([lo, hi]) => lo <= node.start && node.start < hi),
+      onOnly: node => contains(onOnlyRanges, node),
+      offOnly: node => contains(offOnlyRanges, node),
+      ranOn: node => contains(onRanRanges, node),
     };
   });
 }
@@ -217,13 +226,20 @@ function discover(repoRoot, files, coverage) {
         for (const branch of ['consequent', 'alternate']) {
           const other =
             node[branch === 'alternate' ? 'consequent' : 'alternate'];
+          const skippedInOn =
+            types.isIfStatement(node) &&
+            branch === 'alternate' &&
+            !node.alternate &&
+            diff.ranOn?.(node.test) &&
+            diff.offOnly?.(node.consequent);
           if (
             !entered(node[branch]) &&
+            !skippedInOn &&
             !(
               node[branch] &&
               diff.ranOn?.(node[branch]) &&
               other &&
-              diff.offOnly(other)
+              diff.offOnly?.(other)
             )
           )
             continue;

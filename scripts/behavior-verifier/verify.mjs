@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inspectTest, appendConfig } from './static-gate.mjs';
 import { browserOptions, capture } from './browser-coverage.mjs';
 import {
   discoverBrowserMutants,
@@ -42,12 +43,14 @@ function loadBehaviors(markdown) {
       .map(cell => cell.trim().replaceAll('\\|', '|'));
   const lines = markdown.split(/\r?\n/);
   const header = lines.findIndex(
-    line => cells(line).join('|') === '要验证的行为|正确的表现|适用形态',
+    line =>
+      cells(line).join('|') ===
+      '要验证的行为|必须做到的（该干什么）|绝不能出现的（不能干什么）|适用形态',
   );
-  assert.ok(header >= 0, 'Missing three-column behavior table in behaviors.md');
+  assert.ok(header >= 0, 'Missing four-column behavior table in behaviors.md');
   const separator = cells(lines[header + 1] ?? '');
   assert.ok(
-    separator.length === 3 && separator.every(cell => /^:?-{3,}:?$/.test(cell)),
+    separator.length === 4 && separator.every(cell => /^:?-{3,}:?$/.test(cell)),
     'Invalid behavior table separator',
   );
   const behaviors = new Map();
@@ -55,12 +58,12 @@ function loadBehaviors(markdown) {
     if (!line.trim().startsWith('|')) break;
     const columns = cells(line);
     assert.ok(
-      columns.length === 3 && columns.every(Boolean),
+      columns.length === 4 && columns.every(Boolean),
       `Invalid behavior row: ${line}`,
     );
-    const [title, expected] = columns;
+    const [title, must, mustNot, form] = columns;
     assert.ok(!behaviors.has(title), `Duplicate behavior: ${title}`);
-    behaviors.set(title, expected);
+    behaviors.set(title, { must, mustNot, form });
   }
   return behaviors;
 }
@@ -102,19 +105,16 @@ function runTest(testRoot, testFile, env = {}) {
   if (result.error) throw result.error;
   const output = result.stdout + result.stderr;
   // A runner/configuration failure with no executed tests cannot kill a mutant.
-  if (result.status === 0) {
-    assert.match(output, /Tests\s+[1-9]\d* passed/, output);
-    return true;
-  }
-  assert.equal(result.status, 1, output);
-  assert.match(output, /Tests\s+[1-9]\d* failed/, output);
-  if (!env.LAYER3_MUTATION_SPEC)
-    throw new Error(`Baseline failed: ${testFile}\n${output}`);
-  return false;
+  const passed = Number(output.match(/Tests\s+(\d+) passed/)?.[1] ?? 0);
+  const failed = Number(output.match(/Tests\s+(\d+) failed/)?.[1] ?? 0);
+  assert.ok(
+    (result.status === 0 && passed > 0) || (result.status === 1 && failed > 0),
+    output,
+  );
+  return { passed, failed, output };
 }
 
-async function verify(temp, title, expected, binding) {
-  const started = performance.now();
+async function prepare(temp, binding) {
   const browser = binding.runtime === 'browser';
   const fixture = path.resolve(repo, binding.fixtureRoot ?? binding.appDir);
   const sourceApp = path.resolve(repo, binding.appDir);
@@ -137,7 +137,11 @@ async function verify(temp, title, expected, binding) {
     mkdirSync(modules);
     for (const name of readdirSync(path.join(source, 'node_modules'))) {
       // rstest and jiti write caches relative to their working directory.
-      if (name.startsWith('.') && name !== '.bin') continue;
+      if (
+        (name.startsWith('.') && name !== '.bin') ||
+        (source === tests && name === 'puppeteer')
+      )
+        continue;
       symlinkSync(
         path.join(source, 'node_modules', name),
         path.join(modules, name),
@@ -147,19 +151,38 @@ async function verify(temp, title, expected, binding) {
   }
   const options = browser && (await browserOptions());
   const utils = path.join(testRoot, 'utils');
+  cpSync(path.join(tests, 'utils'), utils, {
+    recursive: true,
+    dereference: true,
+  });
   if (browser && options.pipe) {
-    mkdirSync(utils);
-    cpSync(
-      path.join(tests, 'utils/modernTestUtils.js'),
-      path.join(utils, 'modernTestUtils.js'),
-    );
+    const file = path.join(utils, 'launchOptions.js');
     writeFileSync(
-      path.join(utils, 'launchOptions.js'),
-      `const {launchOptions} = require(${JSON.stringify(path.join(tests, 'utils/launchOptions.js'))});
-module.exports.launchOptions = {...launchOptions, headless:'shell', pipe:true, args:[...launchOptions.args,'--single-process']};
-`,
+      file,
+      read(file) +
+        '\nObject.assign(module.exports.launchOptions, ' +
+        JSON.stringify({
+          headless: options.headless,
+          pipe: true,
+          args: options.args,
+        }) +
+        ');\n',
     );
-  } else symlinkSync(path.join(tests, 'utils'), utils, 'dir');
+  }
+  const shim = path.join(testRoot, 'node_modules/puppeteer');
+  mkdirSync(shim);
+  cpSync(
+    new URL('./puppeteer-shim.cjs', import.meta.url),
+    path.join(shim, 'index.js'),
+  );
+  writeFileSync(
+    path.join(shim, 'settings.json'),
+    JSON.stringify({
+      real: require.resolve('puppeteer'),
+      ignoreUrls: binding.ignoreUrls ?? [],
+      allowErrors: binding.allowErrors ?? [],
+    }),
+  );
   cpSync(
     path.join(tests, 'rstest.config.mts'),
     path.join(testRoot, 'rstest.config.mts'),
@@ -191,27 +214,122 @@ module.exports.launchOptions = {...launchOptions, headless:'shell', pipe:true, a
       );
   }
 
-  const config = path.join(app, binding.controlFile ?? 'modern.config.ts');
-  const entries = {};
-  const original = read(config);
-  const { from, to } = binding.controlConfigReplace;
+  // Fixture-local dependency links take precedence over tests/node_modules.
+  const localPuppeteer = path.join(app, 'node_modules/puppeteer');
+  if (existsSync(localPuppeteer)) {
+    remove(localPuppeteer);
+    symlinkSync(shim, localPuppeteer, 'dir');
+  }
+  return {
+    temp,
+    app,
+    testRoot,
+    target: path.relative(tests, testFile),
+    options,
+  };
+}
+
+function validateBinding(binding) {
+  const { control, matrix = [], runtime = 'node' } = binding;
+  assert.ok(['node', 'browser'].includes(runtime), 'Unknown runtime');
   assert.ok(
-    from &&
-      typeof to === 'string' &&
-      from !== to &&
-      original.split(from).length === 2,
-    `Expected one control switch in ${binding.appDir}`,
+    ['configReplace', 'routeDiff', 'none'].includes(control?.type),
+    'Unknown control type',
   );
-  for (const [mode, source] of [
-    ['on', original],
-    ['off', original.replace(from, () => to)],
+  if (control.type === 'configReplace') {
+    const controlFile = control.file ?? 'modern.config.ts';
+    assert.ok(
+      typeof controlFile === 'string' &&
+        controlFile.length > 0 &&
+        !path.isAbsolute(controlFile) &&
+        !controlFile.split(/[/\\]/).includes('..'),
+      'Invalid control file path',
+    );
+    assert.ok(
+      typeof control.from === 'string' &&
+        control.from &&
+        typeof control.to === 'string' &&
+        control.to !== control.from,
+      'Invalid control replacement',
+    );
+  }
+  if (
+    control.type === 'routeDiff' ||
+    (runtime === 'browser' && control.type === 'configReplace')
+  ) {
+    const visits = control.type === 'routeDiff' ? control : binding.visits;
+    assert.ok(
+      runtime === 'browser' &&
+        ['on', 'off'].every(
+          mode =>
+            typeof visits?.[mode] === 'string' && visits[mode].startsWith('/'),
+        ),
+      'Expected browser ON/OFF paths',
+    );
+    if (control.type === 'routeDiff')
+      assert.notEqual(visits.on, visits.off, 'Expected different routes');
+  }
+  for (const patterns of [
+    binding.ignoreUrls ?? [],
+    binding.allowErrors ?? [],
   ]) {
+    assert.ok(
+      Array.isArray(patterns) &&
+        patterns.every(p => typeof p === 'string' && p.length),
+      'Expected nonempty safety patterns',
+    );
+  }
+  assert.ok(
+    Array.isArray(matrix) &&
+      matrix.every(
+        e =>
+          typeof e.name === 'string' &&
+          e.name.trim() &&
+          typeof e.configAppend === 'string' &&
+          e.configAppend.trim(),
+      ),
+    'Invalid matrix entry',
+  );
+  assert.equal(
+    new Set(matrix.map(e => e.name)).size,
+    matrix.length,
+    'Duplicate matrix variant',
+  );
+}
+
+function switchControl(app, control) {
+  if (control.type !== 'configReplace') return () => {};
+  const file = path.join(app, control.file ?? 'modern.config.ts');
+  const original = read(file);
+  assert.ok(
+    original.split(control.from).length === 2,
+    'Expected one control switch',
+  );
+  return mode =>
+    writeFileSync(
+      file,
+      mode === 'on'
+        ? original
+        : original.replace(control.from, () => control.to),
+    );
+}
+
+async function mutationGate(
+  { temp, app, options, testRoot, target },
+  binding,
+  setMode,
+) {
+  const browser = binding.runtime === 'browser';
+  const entries = {};
+  for (const mode of ['on', 'off']) {
     clean(app);
-    writeFileSync(config, source);
+    setMode(mode);
     if (browser) {
       entries[mode] = await capture(
         app,
-        binding.visits[mode],
+        (binding.control.type === 'routeDiff'
+          ? binding.control
+          : binding.visits)[mode],
         mutationEnv({ targetRuntime: 'browser' }),
         options,
       );
@@ -223,21 +341,17 @@ module.exports.launchOptions = {...launchOptions, headless:'shell', pipe:true, a
     });
     assert.equal(result.code, 0, result.stderr || result.stdout);
   }
-  writeFileSync(config, original);
+  setMode('on');
   const mutants = browser
     ? discoverBrowserMutants(repo, entries.on, entries.off)
     : discoverMutants(repo, path.join(temp, 'on'), path.join(temp, 'off'));
-  const target = path.relative(tests, testFile);
-  console.log(`Discovered ${mutants.length} candidates for ${title}`);
-  clean(app);
-  runTest(testRoot, target);
   const killed = new Set();
   const survived = [];
   const markerFile = path.join(temp, 'marker.json');
   for (const mutant of mutants) {
     clean(app);
     remove(markerFile);
-    const passed = runTest(
+    const { failed } = runTest(
       testRoot,
       target,
       mutationEnv({ ...mutant, targetRuntime: binding.runtime, markerFile }),
@@ -247,9 +361,9 @@ module.exports.launchOptions = {...launchOptions, headless:'shell', pipe:true, a
     assert.equal(marker.filePath, mutant.filePath);
     assert.ok(marker.hitCount > 0, `Missing mutation hit: ${mutant.id}`);
     console.log(
-      `${mutant.id} — hitCount=${marker.hitCount}, ${passed ? 'survived' : 'killed'}`,
+      `${mutant.id} — hitCount=${marker.hitCount}, ${failed ? 'killed' : 'survived'}`,
     );
-    if (!passed) {
+    if (failed) {
       killed.add(mutant.id);
       continue;
     }
@@ -258,7 +372,7 @@ module.exports.launchOptions = {...launchOptions, headless:'shell', pipe:true, a
     console.log(
       JSON.stringify({
         ok: false,
-        gate: 'gate3-auto-mutation',
+        gate: 'gate4-auto-mutation',
         code: 'MUTANT_SURVIVED',
         evidence: {
           mutantId,
@@ -272,13 +386,129 @@ module.exports.launchOptions = {...launchOptions, headless:'shell', pipe:true, a
       }),
     );
   }
-  console.log(
-    `Verification Receipt — ${title}\n${expected}\n${binding.testFile} — baseline passed, ${mutants.length} mutants, ${((performance.now() - started) / 1000).toFixed(1)}s`,
+  assert.ok(
+    killed.size > 0,
+    gateError('NO_MUTANT_KILLED', {
+      testFile: binding.testFile,
+      total: mutants.length,
+    }),
   );
-  console.log(
-    `Killed (${killed.size}): ${[...killed].join(', ') || 'none'}\nSurvived (${survived.length}): ${survived.map(m => m.id).join(', ') || 'none'}`,
-  );
-  assert.ok(killed.size > 0, `No mutant killed by ${binding.testFile}`);
+  return `${killed.size}/${mutants.length} killed (survived: ${survived.length})`;
+}
+
+function gateError(code, evidence) {
+  return Object.assign(new Error(code), { gateCode: code, evidence });
+}
+
+function guardedRun(ctx, variant) {
+  const safetyFile = path.join(ctx.temp, 'safety.json');
+  writeFileSync(safetyFile, '');
+  const { failed, passed, output } = runTest(ctx.testRoot, ctx.target, {
+    BEHAVIOR_SAFETY_FILE: safetyFile,
+  });
+  const evidence = { pageErrors: [], failedRequests: [], hydrationErrors: [] };
+  for (const line of read(safetyFile).split('\n').filter(Boolean)) {
+    const { kind, message } = JSON.parse(line);
+    evidence[kind].push(message);
+  }
+  if (failed || Object.values(evidence).some(list => list.length)) {
+    throw gateError(
+      variant
+        ? 'MATRIX_VARIANT_FAILED'
+        : failed
+          ? 'BASELINE_FAILED'
+          : 'IMPLICIT_SAFETY_VIOLATION',
+      { ...evidence, variant, ...(failed ? { output } : {}) },
+    );
+  }
+  return `${passed} passed, 0 page errors, 0 failed requests, 0 hydration errors`;
+}
+
+const gates = [
+  ['gate1-anti-cheat', 'Anti-Cheat', 'FORBIDDEN_TEST_PATTERN'],
+  ['gate2-baseline-safety', 'Baseline (ON)', 'BASELINE_FAILED'],
+  ['gate3-control-off', 'Control (OFF)', 'CONTROL_OFF_INVALID'],
+  ['gate4-auto-mutation', 'Auto-Mutation', 'MUTATION_RUN_FAILED'],
+  ['gate5-matrix', 'Matrix', 'MATRIX_VARIANT_FAILED'],
+];
+
+async function verify(temp, title, { must, mustNot }, binding) {
+  const started = performance.now();
+  const rows = [];
+  let variant;
+  const record = (status, detail) => {
+    const index = rows.length;
+    rows.push(
+      `  [${status}] Gate ${index + 1} ${gates[index][1].padEnd(14)} — ${detail}`,
+    );
+  };
+  let ok = false;
+  try {
+    validateBinding(binding);
+    const { testFile, control } = binding;
+    const violations = inspectTest(
+      testFile,
+      read(path.resolve(repo, testFile)),
+    );
+    if (violations.length)
+      throw gateError(violations[0].code, { testFile, violations });
+    record('PASS', '0 internal coupling, 0 .skip, 0 mocks');
+    const ctx = await prepare(temp, binding);
+    clean(ctx.app);
+    record('PASS', guardedRun(ctx));
+    const setMode = switchControl(ctx.app, control);
+    if (control.type === 'configReplace') {
+      setMode('off');
+      clean(ctx.app);
+      const { failed } = runTest(ctx.testRoot, ctx.target);
+      if (!failed) throw gateError('CONTROL_OFF_PASSED', { testFile, control });
+      record('PASS', `${failed} failed as expected`);
+      setMode('on');
+    } else record('SKIP', control.type);
+    if (control.type === 'none') record('SKIP', control.type);
+    else record('PASS', await mutationGate(ctx, binding, setMode));
+    if (binding.matrix?.length) {
+      const config = path.join(ctx.app, 'modern.config.ts');
+      const original = read(config);
+      for (const entry of binding.matrix) {
+        variant = entry.name;
+        writeFileSync(config, appendConfig(original, entry.configAppend));
+        clean(ctx.app);
+        guardedRun(ctx, variant);
+      }
+      record(
+        'PASS',
+        `${binding.matrix.length}/${binding.matrix.length} variants passed (${binding.matrix.map(e => e.name).join(', ')})`,
+      );
+    } else record('SKIP', 'none configured');
+    ok = true;
+  } catch (error) {
+    const [gate, , fallback] = gates[rows.length];
+    const code = error.gateCode ?? fallback;
+    console.error(
+      JSON.stringify({
+        ok: false,
+        gate,
+        code,
+        evidence: error.evidence ?? {
+          testFile: binding.testFile,
+          variant,
+          message: error.message,
+        },
+      }),
+    );
+    record('FAIL', code);
+    process.exitCode = 1;
+  } finally {
+    console.log(`Verification Receipt — ${title}
+  Must:    ${must}
+  MustNot: ${mustNot}（+ 全局零异常/零4xx5xx/零Hydration守卫）
+  Test:    ${binding.testFile}
+
+${rows.join('\n')}
+
+Result: ${ok ? 'VERIFIED' : 'FAILED'} (${((performance.now() - started) / 1000).toFixed(1)}s)`);
+  }
 }
 
 const behaviors = loadBehaviors(
