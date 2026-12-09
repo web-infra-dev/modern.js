@@ -46,19 +46,5 @@
     "rsbuild-plugin-open-graph": "1.1.3",
     "ts-node": "^10.9.2",
     "typescript": "^5"
-  },
-  "nx": {
-    "targets": {
-      "build": {
-        "inputs": [
-          "build",
-          "^build",
-          "{projectRoot}/docs/**/*"
-        ],
-        "outputs": [
-          "{projectRoot}/doc_build"
-        ]
-      }
-    }
   }
 }

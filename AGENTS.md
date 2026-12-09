@@ -5,7 +5,7 @@
 ## 这是什么仓库
 
 - Modern.js：基于 React 的渐进式 Web 框架（当前主仓为 **v3**）。
-- pnpm + nx monorepo。包的划分见 `pnpm-workspace.yaml`，主要分区：
+- pnpm + turborepo monorepo。包的划分见 `pnpm-workspace.yaml`，主要分区：
   - `packages/solutions/app-tools` — 应用工程方案（高风险区）
   - `packages/cli/*` — 构建器与 CLI 插件（builder 等，高风险区）
   - `packages/runtime/*` — 运行时（高风险区）

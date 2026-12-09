@@ -51,7 +51,7 @@
       ".release/**",
       "packages/*/**/compiled/**",
       "pnpm-workspace.yaml",
-      "nx.json",
+      "turbo.json",
       "{rstack,rstest}.config.*",
       "tsconfig*.json",
       ".npmrc",
