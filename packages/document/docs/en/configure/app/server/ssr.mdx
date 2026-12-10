@@ -56,7 +56,7 @@ In a production environment, there are scenarios where it is necessary to active
 
 There are two ways to fall back actively:
 
-- Call `c.set('forceCSR', true)` in a server middleware. This is a decision made by the server itself, so it does not require `server.ssr.forceCSR`.
+- Call `c.set('forceCSR', '1')` in a server middleware. This is a decision made by the server itself, so it does not require `server.ssr.forceCSR`.
 - Add the `?csr=true` query string or the `x-modern-ssr-fallback` request header. Both come from the client, so they only take effect when `server.ssr.forceCSR` is `true`. This keeps external requests from bypassing SSR.
 
 For example, in a custom Web Server middleware, you can actively fallback when traffic exceeds a certain threshold:
@@ -69,7 +69,7 @@ import {
 
 export const handler: MiddlewareHandler = async (c, next) => {
   if (condition) {
-    c.set('forceCSR', true);
+    c.set('forceCSR', '1');
   }
   await next();
 };

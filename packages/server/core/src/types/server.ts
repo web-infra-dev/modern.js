@@ -107,7 +107,7 @@ type ServerVariables = {
    * The current matched route, now only expose entryName field.
    */
   route: Required<Pick<ServerRoute, 'entryName' | 'urlPath'>>;
-  forceCSR?: boolean | string;
+  forceCSR?: string;
 };
 
 export type ServerEnv = {

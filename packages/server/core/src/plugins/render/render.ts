@@ -354,7 +354,7 @@ async function getRenderMode(
   forceCSR?: boolean,
   nodeReq?: NodeRequest,
   onFallback?: FallbackWrapper,
-  contextForceCSR?: boolean | string,
+  contextForceCSR?: string,
 ): Promise<'ssr' | 'csr' | 'data' | 'rsc-action' | 'rsc-tree'> {
   const query = parseQuery(req);
   if (req.headers.get('x-rsc-action')) {

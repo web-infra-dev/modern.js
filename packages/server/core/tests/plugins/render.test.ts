@@ -344,7 +344,7 @@ describe('should render html correctly', () => {
   });
 });
 
-function createContextForceCSRPlugin(value: boolean | string): ServerPlugin {
+function createContextForceCSRPlugin(value: string): ServerPlugin {
   return {
     name: 'context-force-csr',
     setup(api) {
@@ -395,11 +395,11 @@ describe('context forceCSR without ssr.forceCSR', () => {
     expect(byHeader.fallbackHeader).toBeNull();
   });
 
-  it('falls back to CSR when a server middleware sets forceCSR to true', async () => {
+  it('falls back to CSR when a server middleware sets forceCSR', async () => {
     const monitorEvents: MonitorEvent[] = [];
     const server = await createSSRServer(ssrPwd, { ssr: true }, [
       createMonitorCapturePlugin(monitorEvents),
-      createContextForceCSRPlugin(true),
+      createContextForceCSRPlugin('1'),
     ]);
 
     const result = await request(server, '/');
@@ -430,16 +430,14 @@ describe('context forceCSR without ssr.forceCSR', () => {
     expectFallbackReport(monitorEvents, 'header');
   });
 
-  it('keeps SSR when a server middleware sets forceCSR to a falsy value', async () => {
-    for (const value of [false, '']) {
-      const server = await createSSRServer(ssrPwd, { ssr: true }, [
-        createContextForceCSRPlugin(value),
-      ]);
+  it('keeps SSR when a server middleware sets forceCSR to an empty string', async () => {
+    const server = await createSSRServer(ssrPwd, { ssr: true }, [
+      createContextForceCSRPlugin(''),
+    ]);
 
-      const result = await request(server, '/?csr=1');
-      expect(result.html).toBe('SSR Render');
-      expect(result.fallbackHeader).toBeNull();
-    }
+    const result = await request(server, '/?csr=1');
+    expect(result.html).toBe('SSR Render');
+    expect(result.fallbackHeader).toBeNull();
   });
 });
 

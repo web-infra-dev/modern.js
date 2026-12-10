@@ -37,7 +37,7 @@ export interface RenderOptions {
   rscSSRManifest?: RscSSRManifest;
 
   nodeReq?: NodeRequest;
-  contextForceCSR?: boolean | string;
+  contextForceCSR?: string;
 }
 
 export type Render = (

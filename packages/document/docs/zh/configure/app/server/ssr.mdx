@@ -57,7 +57,7 @@ export default defineConfig({
 
 主动降级有两种方式：
 
-- 在服务端中间件中调用 `c.set('forceCSR', true)`。这是服务端自身的决策，无需配置 `server.ssr.forceCSR`。
+- 在服务端中间件中调用 `c.set('forceCSR', '1')`。这是服务端自身的决策，无需配置 `server.ssr.forceCSR`。
 - 通过请求的查询字符串 `?csr=true` 或请求头 `x-modern-ssr-fallback` 降级。这两者来自客户端，需要将 `server.ssr.forceCSR` 配置为 `true` 才会生效，避免外部请求随意绕过 SSR。
 
 例如在自定义 Web Server 的中间件中，检测到流量大于某一阈值时，主动降级：
@@ -70,7 +70,7 @@ import {
 
 export const handler: MiddlewareHandler = async (c, next) => {
   if (condition) {
-    c.set('forceCSR', true);
+    c.set('forceCSR', '1');
   }
   await next();
 };
