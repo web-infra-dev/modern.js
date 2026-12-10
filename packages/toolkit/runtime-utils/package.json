@@ -183,7 +183,7 @@
   "devDependencies": {
     "@modern-js/rslib": "workspace:*",
     "@scripts/rstest-config": "workspace:*",
-    "@types/ioredis-mock": "^8.2.8",
+    "@types/ioredis-mock": "^8.2.9",
     "@types/node": "^20",
     "@types/serialize-javascript": "^5.0.4",
     "ioredis-mock": "^8.13.1",
