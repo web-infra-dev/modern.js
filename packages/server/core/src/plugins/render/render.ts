@@ -354,7 +354,7 @@ async function getRenderMode(
   forceCSR?: boolean,
   nodeReq?: NodeRequest,
   onFallback?: FallbackWrapper,
-  contextForceCSR?: string,
+  contextForceCSR?: boolean | string,
 ): Promise<'ssr' | 'csr' | 'data' | 'rsc-action' | 'rsc-tree'> {
   const query = parseQuery(req);
   if (req.headers.get('x-rsc-action')) {
@@ -373,8 +373,12 @@ async function getRenderMode(
       (req.headers.get(fallbackHeader) as string) ||
       (nodeReq?.headers[fallbackHeader] as string);
 
-    if (forceCSR && (query.csr || fallbackHeaderValue || contextForceCSR)) {
-      if (query.csr) {
+    // `?csr=1` and the fallback request header come from the client, so they
+    // only take effect when `ssr.forceCSR` is enabled. `c.set('forceCSR', ...)`
+    // is set by server code (e.g. a custom web server middleware), so it is
+    // trusted and also applies when `ssr.forceCSR` is off.
+    if ((forceCSR && (query.csr || fallbackHeaderValue)) || contextForceCSR) {
+      if (forceCSR && query.csr) {
         await onFallback?.('query');
       } else {
         const reason = fallbackHeaderValue?.split(';')[1]?.split('=')[1];
