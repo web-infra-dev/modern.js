@@ -15,7 +15,7 @@ export interface BridgeRenderInfo {
   signal?: AbortSignal;
   rootOptions?: {
     identifierPrefix?: string;
-    onRecoverableError?: (error: unknown) => void;
+    onRecoverableError?: (error: unknown, errorInfo: unknown) => void;
   };
   [key: string]: unknown;
 }

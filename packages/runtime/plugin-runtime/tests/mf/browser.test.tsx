@@ -245,12 +245,41 @@ it('retains memory navigation and page state when Bridge updates ordinary props'
   container.remove();
 });
 
-it('prefetches a Service App stream into window.__MF_BRIDGE_PREFETCH__ with credentials/headers and supports abort/clear', async () => {
+it('prefetches a Service App NDJSON stream with credentials/headers and cleans up on abort', async () => {
   clearPrefetchedBridgeServices();
   const requests: Array<{ url: string; init?: RequestInit }> = [];
+  const encoder = new TextEncoder();
   const customFetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
     requests.push({ url: String(url), init });
-    return new Response('', { status: 200 });
+    const parsed = JSON.parse(String(init?.body));
+    const frames = [
+      {
+        type: 'meta',
+        protocol: 'module-federation/bridge-ssr/producer/v1',
+        buildVersion: 'prefetch-build-1',
+        identifierPrefix: parsed.request.identifierPrefix,
+        hydration: 'progressive',
+      },
+      { type: 'html', html: '<div>prefetched</div>' },
+      { type: 'ready', snapshot: { ok: true } },
+      { type: 'done' },
+    ];
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              `${frames.map(frame => JSON.stringify(frame)).join('\n')}\n`,
+            ),
+          );
+          controller.close();
+        },
+      }),
+      {
+        status: 200,
+        headers: { 'content-type': 'application/x-ndjson' },
+      },
+    );
   }) as typeof fetch;
 
   try {
@@ -280,15 +309,11 @@ it('prefetches a Service App stream into window.__MF_BRIDGE_PREFETCH__ with cred
       basename: '/inventory',
       props: { tenant: 'acme' },
     });
-    const globalQueue = (window as any).__MF_BRIDGE_PREFETCH__;
-    if (Array.isArray(globalQueue)) {
-      expect(globalQueue).toHaveLength(1);
-    }
+    expect(window.__MF_BRIDGE_SSR__?.get(handle.sessionId)).toBeDefined();
     handle.abort();
-    if (Array.isArray(globalQueue)) {
-      expect(globalQueue).toHaveLength(0);
-    }
+    expect(window.__MF_BRIDGE_SSR__?.get(handle.sessionId)).toBeUndefined();
   } finally {
     clearPrefetchedBridgeServices();
+    delete window.__MF_BRIDGE_SSR__;
   }
 });
