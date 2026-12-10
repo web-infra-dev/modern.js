@@ -15,9 +15,11 @@ metadata:
 
 1. **选定目标**
    若用户尚未指定目录或测试文件，先运行：
+
    ```bash
    node scripts/behavior-verifier/preflight.mjs --scan-integration
    ```
+
    优先从尚未绑定的 `ready` 或 `supportedEdge` 目录中选定目标，避免盲选 `redlineE2eFix` 中的多应用联动目录。
 
 2. **通读测试与对应源码**
@@ -37,20 +39,26 @@ metadata:
 
 5. **逐条编写并预检绑定**
    一次只处理一条已确认的行为。编写 `tests/behaviors/bindings.json` 前，先运行：
+
    ```bash
    node scripts/behavior-verifier/verify.mjs --help
    ```
+
    以 `--help` 输出为唯一契约来源，为当前行为补充绑定（键名与 `behaviors.md` 行为标题逐字一致），然后运行预检：
+
    ```bash
    node scripts/behavior-verifier/preflight.mjs --behavior "<行为标题>"
    ```
+
    预检通过后再运行完整验证。
 
 6. **验证当前行为**
    先阅读[验证器使用与排查指南](../../../scripts/behavior-verifier/README.md)，再运行：
+
    ```bash
    node scripts/behavior-verifier/verify.mjs --behavior "<行为标题>"
    ```
+
    浏览器用例或机器资源紧张时可追加 `--concurrency 1`。
 
    启用目标能力时测试应通过。只关闭该能力时，应用应仍能构建，但行为断言应失败。测试还须检出至少一个实际执行到的变异，并通过验证器的静态检查和配置矩阵检查。

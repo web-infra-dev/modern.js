@@ -1,7 +1,7 @@
 interface:
-  display_name: "Migrate E2E Behavior"
-  short_description: "引导维护者按行为契约与 5 门禁形式化验证改造既有 E2E 测试"
-  default_prompt: "使用 $migrate-e2e-behavior 改造指定 tests/integration 目录的 E2E 测试。"
+  display_name: 'Migrate E2E Behavior'
+  short_description: '引导维护者按行为契约与 5 门禁形式化验证改造既有 E2E 测试'
+  default_prompt: '使用 $migrate-e2e-behavior 改造指定 tests/integration 目录的 E2E 测试。'
 
 policy:
   allow_implicit_invocation: false
