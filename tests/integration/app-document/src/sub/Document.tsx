@@ -12,6 +12,11 @@ import {
 import React, { useContext } from 'react';
 import AliasMessage from '../test/App';
 
+// Render the function name so the output reveals unwanted name mangling.
+function DocumentNameProbe(): null {
+  return null;
+}
+
 export default function Document(): React.ReactElement {
   const { entryName, templateParams } = useContext(DocumentContext);
   const comments = (
@@ -43,6 +48,7 @@ export default function Document(): React.ReactElement {
   return (
     <Html lang="zh-CN">
       <Head {...{ class: 'head' }}>
+        <meta name="document-name-probe" content={DocumentNameProbe.name} />
         {inlineAssets}
         {comments}
       </Head>
