@@ -1,5 +1,6 @@
 {
   "$schema": "./node_modules/turbo/schema.json",
+  "globalEnv": ["RUNNER_OS"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
@@ -7,9 +8,6 @@
         "$TURBO_DEFAULT$",
         "!tests/**",
         "!test/**",
-        "!**/__tests__/**",
-        "!**/*.test.*",
-        "!**/*.spec.*",
         "!README.md",
         "!CHANGELOG.md"
       ],
@@ -61,7 +59,13 @@
     },
     "@modern-js/create#build": {
       "dependsOn": ["@modern-js/i18n-utils#build", "@modern-js/rslib#build"],
-      "inputs": ["$TURBO_DEFAULT$", "!tests/**", "!README.md", "!CHANGELOG.md"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!tests/**",
+        "!README.md",
+        "!CHANGELOG.md",
+        "$TURBO_ROOT$/packages/toolkit/mcp-apps/package.json"
+      ],
       "outputs": ["dist/**"]
     }
   }
