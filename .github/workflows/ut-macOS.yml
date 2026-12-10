@@ -1,11 +1,15 @@
 name: Unit Test (macOS)
 
 concurrency:
-  group: macos-unit-test-${{ github.head_ref }}
-  cancel-in-progress: true
+  group: macos-unit-test-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Controls when the action will run.
 on:
+  # Warm macOS build:required cache on main pushes (tests run on PR/merge_group)
+  push:
+    branches: [main]
+
   # Triggers the workflow on pull request events but only for the main branch
   pull_request:
     branches: [main]
@@ -32,6 +36,7 @@ jobs:
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
 
       - name: Check skip CI
+        if: github.event_name != 'push'
         run: echo "RESULT=$(node ./scripts/skipCI.js)" >> "$GITHUB_OUTPUT"
         id: skip-ci
 
@@ -44,16 +49,16 @@ jobs:
           node-version: '22'
           cache: 'pnpm'
 
-      - name: Turbo Cache
+      - name: Restore Turbo Cache
         id: turbo-cache
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4
         with:
           path: .turbo/cache
           key: turbo-v1-${{ runner.os }}-ut-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
             turbo-v1-${{ runner.os }}-ut-${{ github.ref_name }}-
-            turbo-v1-${{ runner.os }}-ut-
+            turbo-v1-${{ runner.os }}-ut-main-
 
       - name: Install Dependencies
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
@@ -66,6 +71,14 @@ jobs:
           TURBO_TEAM: ${{ vars.TURBO_TEAM }}
         run: pnpm run build:required
 
+      - name: Save Turbo Cache
+        if: github.event_name == 'push' && steps.turbo-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4
+        with:
+          path: .turbo/cache
+          key: turbo-v1-${{ runner.os }}-ut-${{ github.ref_name }}-${{ github.sha }}
+
       - name: Test
-        if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
+        if: github.event_name != 'push' && steps.skip-ci.outputs.RESULT != 'true'
         run: pnpm run test:ut
