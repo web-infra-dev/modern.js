@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "mcp-apps-integration",
-  "version": "0.0.8",
+  "version": "0.0.0-canary-20261210051812",
   "scripts": {
     "dev": "modern dev",
     "build": "modern build",
