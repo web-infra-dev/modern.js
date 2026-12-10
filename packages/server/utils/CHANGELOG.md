@@ -1,5 +1,27 @@
 # @modern-js/server-utils
 
+## 3.16.0
+
+### Patch Changes
+
+- ee495ab: fix(server-utils): write the generated server tsconfig per output directory so parallel builds of one app no longer overwrite each other's
+
+  fix(server-utils): 服务端编译的临时 tsconfig 按输出目录分别生成，同一应用并行构建时不再互相覆盖
+
+- ee495ab: fix(server-utils): keep the server compile and dev loading of projects upgrading from 3.13 or earlier as before
+
+  fix(server-utils): 从 3.13 及更早版本升级的项目，服务端编译与 dev 加载行为保持不变
+
+- 2d231e6: feat: point type errors caused by the 3.14 tsconfig base change at the upgrade guide
+
+  feat: 类型检查报错中由 3.14 tsconfig base 变更导致的错误会提示查看升级指南
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+  - @modern-js/utils@3.16.0
+
 ## 3.15.0
 
 ### Patch Changes

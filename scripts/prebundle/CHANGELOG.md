@@ -1,5 +1,12 @@
 # @scripts/prebundle
 
+## 2.66.12
+
+### Patch Changes
+
+- Updated dependencies [2d231e6]
+  - @modern-js/tsconfig@3.16.0
+
 ## 2.66.11
 
 ### Patch Changes
