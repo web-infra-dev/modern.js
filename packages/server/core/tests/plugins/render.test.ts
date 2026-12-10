@@ -411,16 +411,23 @@ describe('context forceCSR without ssr.forceCSR', () => {
     expectFallbackReport(monitorEvents, 'header');
   });
 
-  it('reports the request header reason when a server middleware sets forceCSR', async () => {
+  it('does not report the client fallback reason when a server middleware sets forceCSR', async () => {
+    const monitorEvents: MonitorEvent[] = [];
     const server = await createSSRServer(ssrPwd, { ssr: true }, [
+      createMonitorCapturePlugin(monitorEvents),
       createContextForceCSRPlugin('1'),
     ]);
 
-    const result = await request(server, '/', {
-      'x-modern-ssr-fallback': '1;reason=tcc',
+    const result = await request(server, '/?csr=1', {
+      'x-modern-ssr-fallback': '1;reason=</script><script>alert(1)',
     });
     expect(result.html).toMatch(/Hello Modern/);
-    expect(result.fallbackHeader).toBe('1;reason=header,tcc');
+    expect(result.html).not.toContain('alert(1)');
+    expect(result.html).toContain(
+      `<script id="__modern_ssr_fallback_reason__" type="application/json">{"reason":"header"}</script>`,
+    );
+    expect(result.fallbackHeader).toBe('1;reason=header');
+    expectFallbackReport(monitorEvents, 'header');
   });
 
   it('keeps SSR when a server middleware sets forceCSR to a falsy value', async () => {
