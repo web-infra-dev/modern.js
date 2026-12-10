@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "ssg-fixtures-web-server",
-  "version": "2.66.11",
+  "version": "2.66.12",
   "scripts": {
     "build": "modern build",
     "dev": "modern dev"

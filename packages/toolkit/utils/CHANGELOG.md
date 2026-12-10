@@ -1,5 +1,25 @@
 # @modern-js/utils
 
+## 3.16.0
+
+### Patch Changes
+
+- ee495ab: fix(server-utils): keep the server compile and dev loading of projects upgrading from 3.13 or earlier as before
+
+  fix(server-utils): 从 3.13 及更早版本升级的项目，服务端编译与 dev 加载行为保持不变
+
+- 2d231e6: fix(utils): only pick up tsconfig.server.json by convention when it extends tsconfig.json with module NodeNext
+
+  fix(utils): 只有继承 tsconfig.json 且 module 为 NodeNext 的 tsconfig.server.json 才会按约定使用
+
+- 2d231e6: feat: point type errors caused by the 3.14 tsconfig base change at the upgrade guide
+
+  feat: 类型检查报错中由 3.14 tsconfig base 变更导致的错误会提示查看升级指南
+
+- 2d231e6: fix(utils): decode the resolved file URL in the ESM build of `tryResolve`, so paths with `~` or spaces (e.g. Windows short names like `RUNNER~1`) resolve
+
+  fix(utils): ESM 构建下 `tryResolve` 解码解析得到的文件 URL，含 `~` 或空格的路径（如 Windows 短路径 `RUNNER~1`）可以正常解析
+
 ## 3.15.0
 
 ## 3.14.0

@@ -1,5 +1,15 @@
 # entries-app-builder
 
+## 2.66.12
+
+### Patch Changes
+
+- Updated dependencies [d02e175]
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [a5c80e8]
+  - @modern-js/app-tools@3.16.0
+
 ## 2.66.11
 
 ### Patch Changes

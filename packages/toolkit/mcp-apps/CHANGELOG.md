@@ -1,5 +1,23 @@
 # @modern-js/mcp-apps
 
+## 3.16.0
+
+### Minor Changes
+
+- 8eb9452: feat(mcp-apps): use hash-free component entry names with collision validation and existing server.routes configuration.
+
+  feat(mcp-apps): 移除组件入口名中的 hash，增加命名冲突校验并复用现有 server.routes 配置。
+
+### Patch Changes
+
+- 6f0a3f7: fix(mcp-apps): generate a short project-local stdio launcher and resolve development server discovery beside it
+
+  fix(mcp-apps): 生成项目内的短路径 stdio 启动脚本，并从脚本同目录读取开发服务地址
+
+- a5c80e8: chore(deps): upgrade @rsbuild/core to 2.3.9, which includes Rspack 2.3.7
+
+  chore(deps): 将 @rsbuild/core 升级至 2.3.9，包含 Rspack 2.3.7
+
 ## 3.15.0
 
 ## 3.14.0
