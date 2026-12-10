@@ -72,19 +72,7 @@ export const isEdgeWorkerOnlyConfig = (
   return false;
 };
 
-export const skipByTarget = (target: unknown) => {
-  if (target === undefined || target === null) {
-    return false;
-  }
-  if (
-    isWebTarget(target) ||
-    isNodeTarget(target) ||
-    isWebWorkerTarget(target)
-  ) {
-    return false;
-  }
-  return false;
-};
+export const skipByTarget = (_target: unknown) => false;
 
 export function isDev() {
   return process.env.NODE_ENV === 'development';

@@ -2,10 +2,10 @@ name: Module Federation E2E
 
 on:
   pull_request:
-    branches: [main, feat/module-federation-builtin]
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main, feat/module-federation-builtin]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

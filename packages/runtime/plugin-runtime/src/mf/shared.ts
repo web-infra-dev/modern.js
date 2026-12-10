@@ -1,3 +1,4 @@
+import { normalizeMemoryRouterConfig } from '../router/runtime/memory';
 import type { BridgeRenderInfo } from './types';
 import { getScopedRootDefinition } from '../core/react/scopeDefinition';
 import {
@@ -25,8 +26,9 @@ export function applicationURL(
   info: Pick<BridgeRenderInfo, 'url' | 'memoryRoute'>,
   fallback: string,
 ): string {
+  const normalizedMemory = normalizeMemoryRouterConfig(info.memoryRoute);
   return new URL(
-    info.memoryRoute?.entryPath || info.url || fallback,
+    normalizedMemory?.activePath || info.url || fallback,
     fallback,
   ).toString();
 }

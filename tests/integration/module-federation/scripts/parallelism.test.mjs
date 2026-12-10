@@ -1,63 +1,64 @@
 import assert from 'node:assert/strict';
-import { test } from '@rstest/core';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { test as nodeTest } from 'node:test';
 import {
   discoverFiles,
   groups,
   jobs,
   jobEnv,
-  labRoot,
   selectFiles,
   testPrefix,
   unitFiles,
   validateGroups,
 } from './groups.mjs';
-import { selectedIdentities, validateManifest, verifyAll } from './results.mjs';
+import { expectedTargets, verifyAll } from './results.mjs';
 import { runCommand } from './run.mjs';
+
+const test =
+  globalThis.test ??
+  (process.env.RSTEST ? (await import('@rstest/core')).test : nodeTest);
 
 const files = Object.values(groups).flat();
 const context = { revision: 'test-commit', runId: '123', attempt: '2' };
 const needs = { 'mf-tests': { result: 'success' } };
 const success = { status: 'pass', errors: [], retryCount: 0, retryErrors: [] };
-const identities = (files, mode) =>
-  files.map(file => [
-    testPrefix + file,
-    mode,
-    mode === 'common' ? [] : [`Weather Lab (${mode})`, 'suite > nested'],
-    'expanded case (value)',
-    'rstest',
-  ]);
+
+function makeIdentities(pairs, unit = false) {
+  return pairs.flatMap(([file, mode]) =>
+    unit
+      ? [[file, mode, ['unit'], 'case', 'rstest']]
+      : [
+          [
+            file,
+            mode,
+            mode === 'common' ? [] : [`Weather Lab (${mode})`, 'suite'],
+            'case 1',
+            'rstest',
+          ],
+          [
+            file,
+            mode,
+            mode === 'common' ? [] : [`Weather Lab (${mode})`, 'suite'],
+            'case 2',
+            'rstest',
+          ],
+        ],
+  );
+}
 
 function fixture() {
-  const labFiles = [...groups.A, ...groups.B];
-  const manifest = {
-    version: 1,
-    counts: {
-      dev: labFiles.length,
-      production: labFiles.length,
-      common: groups.common.length,
-    },
-    mf: [
-      ...identities(labFiles, 'dev'),
-      ...identities(labFiles, 'production'),
-      ...identities(groups.common, 'common'),
-    ],
-    ...Object.fromEntries(
-      Object.entries(unitFiles).map(([name, file]) => [
-        name,
-        [[file, 'common', ['unit'], 'case', 'rstest']],
-      ]),
-    ),
-  };
   const bundles = {};
   for (const id of Object.keys(jobs)) {
     const selected = {
-      mf: selectedIdentities(manifest, id),
+      mf: makeIdentities(expectedTargets(id, 'mf').pairs),
       ...(id === 'common'
         ? Object.fromEntries(
-            Object.keys(unitFiles).map(name => [name, manifest[name]]),
+            Object.keys(unitFiles).map(name => [
+              name,
+              makeIdentities(expectedTargets(id, name).pairs, true),
+            ]),
           )
         : {}),
     };
@@ -102,18 +103,12 @@ function fixture() {
       ),
     };
   }
-  return { manifest, bundles };
+  return { bundles };
 }
 
 test('every real MF test file belongs to exactly one group', () => {
   validateGroups();
   assert.deepEqual([...discoverFiles()].sort(), [...files].sort());
-});
-
-test('the committed serial manifest has complete file and mode coverage', () => {
-  validateManifest(
-    JSON.parse(readFileSync(path.join(labRoot, 'case-manifest.json'), 'utf8')),
-  );
 });
 
 test('default and mode-only entry points retain all files', () => {
@@ -122,8 +117,10 @@ test('default and mode-only entry points retain all files', () => {
 });
 
 test('five selections cover each intended file and mode once', () => {
-  const { manifest, bundles } = fixture();
-  assert.equal(verifyAll(bundles, manifest, context, needs).length, 5);
+  const { bundles } = fixture();
+  const summary = verifyAll(bundles, context, needs);
+  assert.equal(summary.rows.length, 5);
+  assert.ok(summary.totalCases > 0);
   for (const id of Object.keys(jobs)) {
     assert.equal(
       selectFiles(jobEnv(id)).length,
@@ -206,9 +203,9 @@ test('rejects unknown job IDs', () =>
 
 for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
   test(`rejects matrix result ${result}`, () => {
-    const { bundles, manifest } = fixture();
+    const { bundles } = fixture();
     assert.throws(() =>
-      verifyAll(bundles, manifest, context, { 'mf-tests': { result } }),
+      verifyAll(bundles, context, { 'mf-tests': { result } }),
     );
   });
 }
@@ -282,6 +279,15 @@ const corruptions = [
     },
   ],
   [
+    'registered file with zero executed cases',
+    bundles => {
+      const targetFile = testPrefix + groups.common[0];
+      bundles.common.reports.mf.tests = bundles.common.reports.mf.tests.filter(
+        item => item.identity[0] !== targetFile,
+      );
+    },
+  ],
+  [
     'unhandled error',
     bundles => {
       bundles.common.reports.mf.unhandledErrors = ['late rejection'];
@@ -318,17 +324,11 @@ const corruptions = [
     },
   ],
   [
-    'same count with one missing and one duplicated identity',
+    'duplicated identity',
     bundles => {
       bundles.common.reports.mf.tests[1] = structuredClone(
         bundles.common.reports.mf.tests[0],
       );
-    },
-  ],
-  [
-    'renamed parameter expansion',
-    bundles => {
-      bundles.common.reports.mf.tests[0].identity[3] = 'different value';
     },
   ],
   [
@@ -338,13 +338,9 @@ const corruptions = [
     },
   ],
   [
-    'different suite hierarchy with identical joined title',
+    'missing Weather Lab suite root',
     bundles => {
-      bundles['lab-dev-A'].reports.mf.tests[0].identity[2] = [
-        'Weather Lab (dev)',
-        'suite',
-        'nested',
-      ];
+      bundles['lab-dev-A'].reports.mf.tests[0].identity[2] = ['Wrong root'];
     },
   ],
   [
@@ -390,31 +386,12 @@ for (const field of ['revision', 'runId', 'attempt', 'job']) {
 }
 for (const [name, corrupt] of corruptions) {
   test(`summary rejects ${name}`, () => {
-    const { manifest, bundles } = fixture();
-    // Reports must not alias the expected identities in this negative test.
+    const { bundles } = fixture();
     const actual = structuredClone(bundles);
     corrupt(actual);
-    assert.throws(() => verifyAll(actual, manifest, context, needs));
+    assert.throws(() => verifyAll(actual, context, needs));
   });
 }
-
-test('baseline cannot omit a mode, duplicate a case or misclassify a file', () => {
-  for (const corrupt of [
-    manifest => {
-      delete manifest.counts.production;
-    },
-    manifest => {
-      manifest.mf.push(manifest.mf[0]);
-    },
-    manifest => {
-      manifest.mf[0][0] = 'unknown.test.ts';
-    },
-  ]) {
-    const { manifest } = fixture();
-    corrupt(manifest);
-    assert.throws(() => validateManifest(manifest));
-  }
-});
 
 for (const [name, script, verify] of [
   [

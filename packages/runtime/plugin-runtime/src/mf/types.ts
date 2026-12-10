@@ -1,5 +1,6 @@
 import type React from 'react';
 import type {
+  BridgeMemoryRoute,
   BridgeNavigation,
   ProviderFnParams,
 } from '@module-federation/bridge-react/base';
@@ -10,7 +11,7 @@ export interface BridgeRenderInfo {
   url?: string;
   basename?: string;
   navigation?: BridgeNavigation;
-  memoryRoute?: { entryPath?: string };
+  memoryRoute?: BridgeMemoryRoute;
   signal?: AbortSignal;
   rootOptions?: {
     identifierPrefix?: string;
@@ -28,7 +29,7 @@ export interface BridgeStreamInfo {
   rootComponent?: React.ComponentType<any>;
   url: string;
   basename?: string;
-  memoryRoute?: { entryPath?: string };
+  memoryRoute?: BridgeMemoryRoute;
   identifierPrefix: string;
   headers?: Record<string, string>;
   props: Record<string, unknown>;

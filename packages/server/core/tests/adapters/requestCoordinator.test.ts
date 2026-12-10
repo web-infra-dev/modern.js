@@ -441,3 +441,42 @@ it('keeps admission closed after close drain timeout and allows cleanup retry af
   await gate.close();
   expect(gate.status.activeRequests).toBe(0);
 });
+
+it('waits for underlying stream cancel() handshake to finish before releasing the request lease on abort', async () => {
+  const gate = coordinator();
+  const cancelGate = deferred();
+  const pullStarted = deferred();
+  const abortController = new AbortController();
+  const response = await gate.handle(
+    new Request('http://localhost/stream', { signal: abortController.signal }),
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          async pull() {
+            pullStarted.resolve();
+            await new Promise(() => {});
+          },
+          async cancel() {
+            await cancelGate.promise;
+          },
+        }),
+      ),
+  );
+  const reader = response.body!.getReader();
+  const pendingRead = reader.read();
+  await pullStarted.promise;
+  abortController.abort(new Error('client disconnected'));
+  await pendingRead.catch(() => {});
+  await tick();
+  expect(gate.status.activeRequests).toBe(1);
+  let published = false;
+  const updating = gate.update(async () => {
+    published = true;
+  });
+  await tick();
+  expect(published).toBe(false);
+  cancelGate.resolve();
+  await updating;
+  expect(published).toBe(true);
+  expect(gate.status.activeRequests).toBe(0);
+});

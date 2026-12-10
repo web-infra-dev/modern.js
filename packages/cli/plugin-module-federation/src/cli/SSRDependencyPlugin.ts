@@ -49,7 +49,12 @@ export class SSRDependencyPlugin {
                 if (rootIds.length !== 1 || rootIds[0] === null) {
                   reasons.push('unsupported-entry-roots');
                 }
-                const chunks = entryChunk.id != null ? [entryChunk.id] : [];
+                const chunks = point.chunks
+                  .map(item => item.id)
+                  .filter(
+                    (id): id is string | number =>
+                      id !== null && id !== undefined,
+                  );
                 return {
                   application: name,
                   entry,

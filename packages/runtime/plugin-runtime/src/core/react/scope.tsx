@@ -9,6 +9,7 @@ import {
 import React, { useContext, useEffect, useState } from 'react';
 import { createRoot as createReactRoot, type Root } from 'react-dom/client';
 import { wrapRuntimeContextProvider } from './wrapper';
+import { normalizeMemoryRouterConfig } from '../../router/runtime/memory';
 
 export type { ScopedRootDefinition } from './scopeDefinition';
 export { getScopedRootDefinition } from './scopeDefinition';
@@ -37,16 +38,24 @@ export function createScopedRoot(
     const navigation = bridge?.memoryRoute ? undefined : bridge?.navigation;
     const [instance] = useState(() => {
       const memory = Boolean(bridge?.memoryRoute);
+      const normalizedMemory = normalizeMemoryRouterConfig(
+        bridge?.memoryRoute,
+        window.location.href,
+        basename,
+      );
       const url = new URL(
-        bridge?.memoryRoute?.entryPath || window.location.href,
+        normalizedMemory?.activePath || window.location.href,
         window.location.href,
       );
       const instance = createScopeRuntime(definition, {
         isBrowser: true,
-        basename: memory ? '/' : basename,
+        basename: normalizedMemory ? normalizedMemory.basename || '/' : basename,
         initialUrl: `${url.pathname}${url.search}${url.hash}`,
         context: {
           ssrContext: createBrowserRequestContext(url, undefined, 'stream'),
+          ...(bridge?.memoryRoute
+            ? { _internalMemoryRoute: bridge.memoryRoute }
+            : {}),
         },
         memory,
       });

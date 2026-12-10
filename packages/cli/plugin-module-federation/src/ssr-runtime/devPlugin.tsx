@@ -16,9 +16,7 @@ export const mfSSRDevPlugin = (): RuntimePlugin<
       shouldUpdate = false;
       const nodeUtils = await import('@module-federation/node/utils');
       shouldUpdate = await nodeUtils.revalidate();
-      console.log('shouldUpdate: ', shouldUpdate);
       if (shouldUpdate) {
-        console.log('should RELOAD', shouldUpdate);
         await nodeUtils.flushChunks();
         flushDataFetch();
       }

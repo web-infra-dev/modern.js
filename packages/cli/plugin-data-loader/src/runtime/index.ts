@@ -182,9 +182,14 @@ export const handleRequest: ServerLoaderBundle['handleRequest'] = async ({
             requestContext,
           });
         } catch (queryError) {
-          // Allow layout loaders of a scoped producer app to resolve when a
+          // Allow layout loaders of a scoped MF producer app to resolve when a
           // host dynamically mounts a nested child application under that layout.
-          if (isRouteErrorResponse(queryError) && queryError.status === 404) {
+          // Ordinary non-MF apps keep strict 404 semantics on unmatched URLs.
+          if (
+            Boolean((routesConfig as any)?.__mfDynamicChildLayouts) &&
+            isRouteErrorResponse(queryError) &&
+            queryError.status === 404
+          ) {
             const expanded = appendDynamicChildForLayout(
               transformNestedRoutes(routesConfig),
               routeId,

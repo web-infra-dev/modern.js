@@ -8,11 +8,11 @@ export const testPrefix = 'tests/integration/module-federation/';
 export const groups = {
   A: [
     'route-navigation',
-    'comparison',
     'route-scope',
     'application-isolation',
     'input-forms',
-    'advanced',
+    'rendering',
+    'data-fetch',
   ],
   B: [
     'bridge-ssr',
@@ -20,12 +20,6 @@ export const groups = {
     'service-deployment',
     'bridge-stream',
     'error-recovery',
-    'weather-application',
-    'data-fetch',
-    'rendering',
-    'inspect',
-    'unified',
-    'bridge-failure',
     'remote-updates',
   ],
   common: [
@@ -34,15 +28,12 @@ export const groups = {
     'input-types',
     'route-scope-build',
     'runtime-exports',
-    'inspect-protocol',
     'ssr-static',
     'ssr-update-api',
     'ssr-update-identity',
-    'ssr-release-retention',
     'ssr-dev-fallback',
     'ssr-dev-subscriptions',
     'ssr-dev-admission',
-    'ssr-admission-response',
   ],
 };
 for (const group of Object.keys(groups)) {

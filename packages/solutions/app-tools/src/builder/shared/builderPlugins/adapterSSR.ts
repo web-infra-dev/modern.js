@@ -276,6 +276,18 @@ function applyRouterPlugin(
     : enableInlineRouteManifests;
 
   if (existNestedRoutes || workerSSR) {
+    const mf = normalizedConfig.moduleFederation;
+    const mfEnabled =
+      mf !== false &&
+      (mf !== undefined ||
+        ['ts', 'mts', 'js', 'mjs', 'cjs'].some(ext =>
+          fs.existsSync(
+            path.resolve(
+              appContext.appDirectory,
+              `module-federation.config.${ext}`,
+            ),
+          ),
+        ));
     chain.plugin(pluginName).use(RouterPlugin, [
       {
         HtmlBundlerPlugin,
@@ -285,6 +297,7 @@ function applyRouterPlugin(
         scriptLoading: normalizedConfig.html?.scriptLoading,
         nonce: normalizedConfig.security?.nonce,
         useRsc: isUseRsc(normalizedConfig),
+        enableScopedRouteManifest: mfEnabled,
       },
     ]);
   }

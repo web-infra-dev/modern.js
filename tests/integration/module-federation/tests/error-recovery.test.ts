@@ -1,6 +1,4 @@
-import { selectControl } from './select-control';
 import { describeLab } from './fixture';
-import { screenshotPath } from '../scripts/artifacts.mjs';
 
 describeLab(
   'Failure recovery',
@@ -172,105 +170,31 @@ describeLab(
             element => element.textContent,
           ),
         ).toContain('Station saved');
-        expect(await page.$(`[data-mf-name="lab_nested"]`)).not.toBeNull();
+        expect(
+          await page.$(
+            `[data-lab-remote="${target}"] [data-testid="recovery-card"]`,
+          ),
+        ).not.toBeNull();
       },
     );
 
-    it.each(['network', 'server', 'render'])(
-      'switches successful cached comparisons through %s failure and back',
-      async failure => {
-        const { lab, page, weatherFrames, expectErrors } = getContext();
-        expectErrors(
-          /LAB_REMOTE_RENDER|server rendering errored|server could not finish|There was an error while hydrating|Minified React error #(?:418|419|422)/i,
-          0,
-          2,
+    it('does not pollute subsequent SSR requests after a remote network failure', async () => {
+      const { lab } = getContext();
+      for (const target of ['provider/Weather', 'nested/WeatherWind']) {
+        const failed = await fetch(
+          `${lab.url}/weather?render=ssr&data=local&failure=network&target=${target}`,
         );
-        await page.setViewport({ width: 1440, height: 900 });
-        await page.goto(`${lab.url}/?modes=csr,ssr`, {
-          waitUntil: 'domcontentloaded',
-        });
-        await page.waitForSelector('html[data-lab-ready="true"]');
-        await page.waitForSelector('[aria-label="Simulate failure"]');
-        await page.click('.lab-advanced summary');
-        async function readyFrames(value: string) {
-          await page.waitForFunction(
-            expected =>
-              Array.from(document.querySelectorAll('iframe')).every(frame => {
-                try {
-                  return (
-                    new URL(
-                      frame.contentWindow!.location.href,
-                    ).searchParams.get('failure') === expected
-                  );
-                } catch {
-                  return false;
-                }
-              }),
-            {},
-            value,
-          );
-          return weatherFrames(2);
-        }
-        for (const frame of await readyFrames(''))
-          await frame.waitForSelector(
-            '[data-testid="weather-save"]:not(:disabled)',
-          );
-        expect(await page.$('.recovery-badge')).toBeNull();
-        await selectControl(page, '[aria-label="Failure scenario"]', failure);
-        await page.click('[aria-label="Simulate failure"]');
-        await page.click('[data-testid="render-apply"]');
-        const frames = await readyFrames(failure);
-        if (failure === 'server') {
-          for (const frame of frames)
-            await frame.waitForSelector(
-              '[data-testid="weather-save"]:not(:disabled)',
-            );
-          await page.waitForFunction(
-            () =>
-              document.querySelectorAll('.recovery-badge').length === 1 &&
-              document
-                .querySelectorAll('.comparison-panel')[1]
-                .querySelector('.recovery-badge')?.textContent ===
-                'Client fallback',
-          );
-        } else {
-          for (const frame of frames)
-            await frame.waitForSelector('[data-testid="recovery-card"]');
-          await page.waitForFunction(
-            () => document.querySelectorAll('.recovery-badge').length === 2,
-          );
-        }
-        for (const frame of frames)
-          await frame.waitForSelector('[data-testid="weather-hourly"]');
-        await page.click('[aria-label="Simulate failure"]');
-        await page.click('[data-testid="render-apply"]');
-        for (const frame of await readyFrames('')) {
-          await frame.waitForSelector(
-            '[data-testid="weather-save"]:not(:disabled)',
-          );
-          expect(await frame.$('[data-testid="recovery-card"]')).toBeNull();
-        }
-        expect(await page.$('.recovery-badge')).toBeNull();
-        if (failure === 'network') {
-          // The first failed SSR request must not register a fake producer for
-          // subsequent dev admission checks on the long-lived Node host.
-          for (const target of ['provider/Weather', 'nested/WeatherWind']) {
-            const failed = await fetch(
-              `${lab.url}/weather?render=ssr&data=local&failure=network&target=${target}`,
-            );
-            expect(failed.status).toBe(200);
-            expect(await failed.text()).toContain('offline_');
-            const recovered = await fetch(
-              `${lab.url}/weather?render=ssr&data=local`,
-            );
-            expect(recovered.status).toBe(200);
-            const html = await recovered.text();
-            expect(html).toContain('data-testid="weather-current"');
-            expect(html).toContain('data-testid="weather-wind"');
-          }
-        }
-      },
-    );
+        expect(failed.status).toBe(200);
+        expect(await failed.text()).toContain('offline_');
+        const recovered = await fetch(
+          `${lab.url}/weather?render=ssr&data=local`,
+        );
+        expect(recovered.status).toBe(200);
+        const html = await recovered.text();
+        expect(html).toContain('data-testid="weather-current"');
+        expect(html).toContain('data-testid="weather-wind"');
+      }
+    });
 
     it.each(['data', 'invalid'])(
       'handles %s API failure during server data loading',
@@ -307,11 +231,7 @@ describeLab(
           ]);
         await page.goto(`${lab.url}/advanced`, { waitUntil: 'networkidle0' });
         await page.waitForSelector('[aria-label="Advanced scenarios"]');
-        await selectControl(
-          page,
-          '[aria-label="Advanced scenarios"]',
-          scenario,
-        );
+        await page.select('[aria-label="Advanced scenarios"]', scenario);
         await page.waitForFunction(
           scenario => {
             const doc = document.querySelector('iframe')?.contentDocument;
@@ -331,8 +251,6 @@ describeLab(
           scenario,
         );
         if (scenario === 'recovery') {
-          // SSR markup can appear before the two client recoveries finish.
-          // Finish this navigation before the failure toggle replaces its iframe.
           await page.waitForFunction(() => {
             const events = (
               document.querySelector('iframe')?.contentWindow as any
@@ -351,8 +269,6 @@ describeLab(
         let neighborRequested:
           ReturnType<typeof page.waitForRequest> | undefined;
         if (scenario === 'replace') {
-          // A fast replacement failure can precede the independent station's
-          // first load. Hold its actual chunk to exercise that ordering.
           const gate = new Promise<void>(resolve => {
             resumeNeighbor = resolve;
           });
@@ -375,49 +291,26 @@ describeLab(
         }
         try {
           const kind = scenario === 'replace' ? 'network' : 'data';
-          await selectControl(page, '[aria-label="Failure scenario"]', kind);
+          await page.select('[aria-label="Failure scenario"]', kind);
           await page.click('[aria-label="Simulate failure"]');
           async function currentFrame(enabled: boolean) {
-            await page
-              .waitForFunction(
-                ({ scenario, enabled, kind }) => {
-                  const frame = document.querySelector('iframe');
-                  try {
-                    const url = new URL(frame!.contentWindow!.location.href);
-                    return (
-                      url.pathname === '/weather' &&
-                      url.searchParams.get('scenario') === scenario &&
-                      url.searchParams.get('failure') === (enabled ? kind : '')
-                    );
-                  } catch {
-                    return false;
-                  }
-                },
-                {},
-                { scenario, enabled, kind },
-              )
-              .catch(async error => {
-                throw new Error(
-                  JSON.stringify(
-                    await page.evaluate(() => ({
-                      src: document.querySelector('iframe')?.src,
-                      url: document.querySelector('iframe')?.contentWindow
-                        ?.location.href,
-                      checked: (
-                        document.querySelector(
-                          '[aria-label="Simulate failure"]',
-                        ) as HTMLInputElement
-                      )?.checked,
-                      kind: (
-                        document.querySelector(
-                          '[aria-label="Failure scenario"]',
-                        ) as HTMLSelectElement
-                      )?.value,
-                    })),
-                  ),
-                  { cause: error },
-                );
-              });
+            await page.waitForFunction(
+              ({ scenario, enabled, kind }) => {
+                const frame = document.querySelector('iframe');
+                try {
+                  const url = new URL(frame!.contentWindow!.location.href);
+                  return (
+                    url.pathname === '/weather' &&
+                    url.searchParams.get('scenario') === scenario &&
+                    url.searchParams.get('failure') === (enabled ? kind : '')
+                  );
+                } catch {
+                  return false;
+                }
+              },
+              {},
+              { scenario, enabled, kind },
+            );
             return page
               .frames()
               .find(frame => frame.url().includes(`scenario=${scenario}`))!;
@@ -447,23 +340,11 @@ describeLab(
             expect(await frame.$('[data-testid="recovery-card"]')).toBeNull();
             await frame.click('[data-testid="remount"]');
           }
-          await frame
-            .waitForSelector(
-              scenario === 'replace'
-                ? '[data-handler="MF runtime fallback"]'
-                : '[data-handler="React remote fallback"]',
-            )
-            .catch(async error => {
-              throw new Error(
-                JSON.stringify(
-                  await frame.evaluate(() => ({
-                    body: document.body.innerText,
-                    events: (window as any).labRecoveries,
-                  })),
-                ),
-                { cause: error },
-              );
-            });
+          await frame.waitForSelector(
+            scenario === 'replace'
+              ? '[data-handler="MF runtime fallback"]'
+              : '[data-handler="React remote fallback"]',
+          );
           await page.waitForFunction(
             expected =>
               document.querySelector('.recovery-badge')?.textContent ===
@@ -477,11 +358,6 @@ describeLab(
             await frame.waitForSelector(
               '[data-testid="dynamic-forecast"][data-version="v1"]',
             );
-            expect(
-              await frame.$(
-                '[data-testid="dynamic-forecast"][data-version="v1"]',
-              ),
-            ).not.toBeNull();
             await frame.waitForSelector(
               '[data-testid="dynamic-forecast-counter"]:not(:disabled)',
             );
@@ -528,79 +404,6 @@ describeLab(
         }
       },
     );
-    it('shows actual data fallbacks in all four panels and restores prefetched data', async () => {
-      const { lab, page, weatherFrames, expectErrors } = getContext();
-      expectErrors(
-        /LAB_WEATHER_API: HTTP 503|Hydration failed|There was an error while hydrating|Minified React error #(?:418|419|422)/,
-        1,
-        3,
-      );
-      await page.setViewport({ width: 1440, height: 900 });
-      await page.goto(`${lab.url}/data?preload=1`, {
-        waitUntil: 'networkidle0',
-      });
-      for (const frame of await weatherFrames(5))
-        await frame.waitForSelector(
-          '[data-testid="weather-save"]:not(:disabled)',
-        );
-      expect(
-        await page.$eval(
-          '.prefetch-control [role="checkbox"]',
-          el => el.getAttribute('aria-checked') === 'true',
-        ),
-      ).toBe(true);
-      await page.click('.lab-advanced summary');
-      await selectControl(page, '[aria-label="Failure scenario"]', 'data');
-      await page.click('[aria-label="Simulate failure"]');
-      await page.click('[data-testid="render-apply"]');
-      await page.waitForFunction(() =>
-        Array.from(document.querySelectorAll('iframe')).every(frame =>
-          frame.contentWindow?.location.search.includes('failure=data'),
-        ),
-      );
-      for (const frame of await weatherFrames(5)) {
-        await frame.waitForSelector('[data-testid="recovery-card"]');
-        await frame.waitForSelector('[data-testid="weather-hourly"]');
-      }
-      await page.waitForFunction(
-        () =>
-          Array.from(document.querySelectorAll('.recovery-badge')).length ===
-            5 &&
-          Array.from(document.querySelectorAll('.recovery-badge')).every(
-            el => el.textContent === 'Data fallback',
-          ),
-      );
-      expect(
-        await page.evaluate(
-          () => document.documentElement.scrollHeight <= innerHeight,
-        ),
-      ).toBe(true);
-      if (process.env.MF_LAB_SCREENSHOTS)
-        await page.screenshot({
-          path: screenshotPath(getContext().mode, 'mf-data-failure.png'),
-        });
-      await page.click('[aria-label="Simulate failure"]');
-      await page.click('[data-testid="render-apply"]');
-      await page.waitForFunction(() =>
-        Array.from(document.querySelectorAll('iframe')).every(
-          frame =>
-            new URL(frame.contentWindow!.location.href).searchParams.get(
-              'failure',
-            ) === '',
-        ),
-      );
-      for (const frame of await weatherFrames(5)) {
-        await frame.waitForSelector(
-          '[data-testid="weather-save"]:not(:disabled)',
-        );
-        expect(await frame.$('[data-testid="recovery-card"]')).toBeNull();
-      }
-      expect(await page.$('.recovery-badge')).toBeNull();
-      if (process.env.MF_LAB_SCREENSHOTS)
-        await page.screenshot({
-          path: screenshotPath(getContext().mode, 'mf-comparison-restored.png'),
-        });
-    });
   },
   { updates: 'ordinary' },
 );

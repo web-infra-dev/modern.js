@@ -9,9 +9,8 @@ import {
   UVWeather,
   SunsetWeather,
 } from '../../../provider/src/weather-cards';
+
 const runtime = getInstance()!;
-// Start the actual MF loader while the route module initializes, before React
-// renders its lazy component. SSR data is already provided in the HTML.
 if (typeof window !== 'undefined') {
   const query = new URLSearchParams(window.location.search);
   if (
@@ -20,14 +19,6 @@ if (typeof window !== 'undefined') {
     query.get('prefetch') === '1'
   ) {
     performance.mark('weather-prefetch-start');
-    window.parent.postMessage(
-      {
-        type: 'mf-weather',
-        event: 'Data prefetch started',
-        at: Math.round(performance.now()),
-      },
-      window.location.origin,
-    );
     void runtime
       .prefetch({
         id: 'provider/WeatherData',
@@ -36,22 +27,11 @@ if (typeof window !== 'undefined') {
           labFailure: query.get('failure') || '',
         },
       })
-      .catch(() => {
-        window.parent.postMessage(
-          {
-            type: 'mf-weather',
-            event: 'Data request failed',
-            at: Math.round(performance.now()),
-          },
-          window.location.origin,
-        );
-      });
+      .catch(() => {});
   }
 }
 
-const loading = (
-  <div className="weather-wait">Connecting to weather station…</div>
-);
+const loading = <div>Connecting to weather station…</div>;
 const Current = labComponent<{ local?: boolean }>(
   { loading },
   'provider/Weather',
@@ -64,6 +44,7 @@ const ClientData = labComponent(
 const Hourly = labComponent({ loading }, 'dynamic/WeatherHourly');
 const Days = labComponent({ loading }, 'nested/WeatherDays');
 const Wind = labComponent({ loading }, 'nested/WeatherWind');
+
 export default function WeatherPage() {
   const [params] = useSearchParams();
   const scenario = params.get('scenario');
@@ -75,64 +56,51 @@ export default function WeatherPage() {
     scenario === 'data'
   ) {
     return (
-      <div className="advanced-shell">
-        <main className="advanced-stage">
-          <WeatherExperiments name={scenario} />
-        </main>
-      </div>
+      <main>
+        <WeatherExperiments name={scenario} />
+      </main>
     );
   }
   const compact = params.get('compact') === '1';
   const local = params.get('data') === 'local';
-  const sharedSky = params.get('sharedSky') === '1';
   return (
-    <main
-      className={`weather-scene ${compact ? 'compact' : ''} ${sharedSky ? 'shared-sky' : ''}`}
-    >
-      {!sharedSky && (
+    <main className="weather-scene">
+      <HostLocalStateBadge />
+      {params.get('focus') === 'nested' ? (
         <>
-          <div className="sky-cloud cloud-one" />
-          <div className="sky-cloud cloud-two" />
+          <Current local />
+          <div>
+            <Days />
+            <Wind />
+          </div>
+        </>
+      ) : (
+        <>
+          {params.get('data') === 'mf' ? (
+            params.get('render') === 'csr' ? (
+              <ClientData />
+            ) : (
+              <Data />
+            )
+          ) : (
+            <Current local={local} />
+          )}
+          {params.get('focus') !== 'current' && (
+            <div>
+              <Hourly />
+              {!compact && (
+                <>
+                  <Days />
+                  <Wind />
+                  <AirWeather />
+                  <UVWeather />
+                  <SunsetWeather />
+                </>
+              )}
+            </div>
+          )}
         </>
       )}
-      <div className="weather-content">
-        <HostLocalStateBadge />
-        {params.get('focus') === 'nested' ? (
-          <>
-            <Current local />
-            <div className="weather-grid">
-              <Days />
-              <Wind />
-            </div>
-          </>
-        ) : (
-          <>
-            {params.get('data') === 'mf' ? (
-              params.get('render') === 'csr' ? (
-                <ClientData />
-              ) : (
-                <Data />
-              )
-            ) : (
-              <Current local={local} />
-            )}
-            {params.get('focus') !== 'current' && (
-              <div className="weather-grid">
-                <Hourly />
-                {!compact && (
-                  <>
-                    <Days />
-                    <Wind />
-                    <AirWeather />
-                    <UVWeather />
-                    <SunsetWeather />
-                  </>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </div>
     </main>
   );
 }

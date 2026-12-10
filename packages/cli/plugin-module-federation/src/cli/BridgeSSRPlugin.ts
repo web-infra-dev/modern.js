@@ -1,6 +1,6 @@
-import type { Rspack } from '@rsbuild/core';
-import path from 'node:path';
 import fs from 'node:fs';
+import path from 'node:path';
+import type { Rspack } from '@rsbuild/core';
 import { isNodeTarget, isWebWorkerTarget } from './utils';
 
 export const getBridgeSSRRuntimePlugin = (cliDirectory: string) => ({
@@ -13,57 +13,91 @@ export const getBridgeSSRRuntimePlugin = (cliDirectory: string) => ({
   config: {},
 });
 
-const resolveBridgePackage = (appDirectory: string, metaName: string) => {
-  let consumerDirectory = appDirectory;
-  try {
-    consumerDirectory = path.dirname(
-      require.resolve(`@${metaName}/runtime/package.json`, {
-        paths: [appDirectory],
-      }),
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND')
-      throw error;
-    // Explicit non-React entries can enable MF without installing the runtime.
+const resolveExportTarget = (
+  packageDir: string,
+  entry: unknown,
+): string | undefined => {
+  if (!entry) return undefined;
+  if (typeof entry === 'string') {
+    return require.resolve(path.resolve(packageDir, entry));
   }
+  if (typeof entry === 'object') {
+    const obj = entry as Record<string, unknown>;
+    const candidate =
+      obj.default ??
+      (obj.import as Record<string, unknown> | undefined)?.default ??
+      obj.import ??
+      (obj.node as Record<string, unknown> | undefined)?.default ??
+      obj.node;
+    if (typeof candidate === 'string') {
+      return require.resolve(path.resolve(packageDir, candidate));
+    }
+  }
+  return undefined;
+};
+
+const resolveRuntimePackageJson = (
+  appDirectory: string,
+  metaName: string,
+): { packageDir: string; exports?: Record<string, any> } | undefined => {
+  for (const basePkg of [`@${metaName}/runtime`, '@modern-js/runtime']) {
+    let resolvedPath: string | undefined;
+    try {
+      resolvedPath = require.resolve(`${basePkg}/package.json`, {
+        paths: [appDirectory, __dirname],
+      });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') {
+        let cur = path.resolve(appDirectory);
+        for (;;) {
+          const candidate = path.join(
+            cur,
+            'node_modules',
+            basePkg,
+            'package.json',
+          );
+          if (fs.existsSync(candidate)) {
+            resolvedPath = candidate;
+            break;
+          }
+          const parent = path.dirname(cur);
+          if (parent === cur) break;
+          cur = parent;
+        }
+      } else if (code !== 'MODULE_NOT_FOUND') {
+        throw error;
+      }
+    }
+    if (resolvedPath) {
+      const pkg = JSON.parse(fs.readFileSync(resolvedPath, 'utf8'));
+      return { packageDir: path.dirname(resolvedPath), exports: pkg.exports };
+    }
+  }
+  return undefined;
+};
+
+const resolveBridgeModules = (appDirectory: string, metaName: string) => {
+  const runtimePkg = resolveRuntimePackageJson(appDirectory, metaName);
+  const consumerDirectory = runtimePkg?.packageDir ?? appDirectory;
   const bridgePackage = require.resolve(
     '@module-federation/bridge-react/package.json',
     { paths: [consumerDirectory, __dirname] },
   );
   const pkg = JSON.parse(fs.readFileSync(bridgePackage, 'utf8'));
   const packageDir = path.dirname(bridgePackage);
-  return { packageDir, exports: pkg.exports };
-};
-
-const resolveExportTarget = (
-  packageDir: string,
-  entry: any,
-): string | undefined => {
-  if (!entry) return undefined;
-  const target =
-    typeof entry === 'string'
-      ? entry
-      : typeof entry.default === 'string'
-        ? entry.default
-        : undefined;
-  return target ? require.resolve(path.resolve(packageDir, target)) : undefined;
-};
-
-const resolveBridgeModules = (appDirectory: string, metaName: string) => {
-  const { packageDir, exports } = resolveBridgePackage(appDirectory, metaName);
-  const contextModule = resolveExportTarget(
-    packageDir,
-    exports['./ssr']?.import,
-  )!;
-  const baseEdgeModule = resolveExportTarget(
-    packageDir,
-    exports['./base']?.workerd?.import ?? exports['./base']?.node?.import,
-  );
-  const indexEdgeModule = resolveExportTarget(
-    packageDir,
-    exports['.']?.workerd?.import ?? exports['.']?.node?.import,
-  );
-  return { contextModule, baseEdgeModule, indexEdgeModule };
+  const exports = pkg.exports;
+  return {
+    contextModule: resolveExportTarget(packageDir, exports['./ssr']?.import)!,
+    baseEdgeModule: resolveExportTarget(
+      packageDir,
+      exports['./base']?.workerd?.import ?? exports['./base']?.node?.import,
+    ),
+    indexEdgeModule: resolveExportTarget(
+      packageDir,
+      exports['.']?.workerd?.import ?? exports['.']?.node?.import,
+    ),
+  };
 };
 
 /** Select producer and consumer server lifecycles inside Node and Edge (webworker) builds. */
@@ -79,25 +113,26 @@ export class BridgeSSRPlugin {
     const isWorker = isWebWorkerTarget(target);
     if (!isNode && !isWorker) return;
 
-    const resolveRuntimeClientMf = () => {
+    const runtimePkg = resolveRuntimePackageJson(
+      compiler.context,
+      this.metaName,
+    );
+    const resolveRuntimeSubpath = (subpath: string): string | undefined => {
+      if (!runtimePkg?.exports) return undefined;
       try {
-        const runtimePkg = require.resolve(
-          `@${this.metaName}/runtime/package.json`,
-          {
-            paths: [compiler.context, __dirname],
-          },
+        return resolveExportTarget(
+          runtimePkg.packageDir,
+          runtimePkg.exports[subpath],
         );
-        const pkg = JSON.parse(fs.readFileSync(runtimePkg, 'utf8'));
-        const entry = resolveExportTarget(
-          path.dirname(runtimePkg),
-          pkg.exports?.['./mf']?.default,
-        );
-        return entry;
       } catch {
         return undefined;
       }
     };
-    const runtimeClientMfModule = resolveRuntimeClientMf();
+    const runtimeClientMfModule = resolveRuntimeSubpath('./mf');
+    const runtimeServerMfModule = resolveRuntimeSubpath('./mf/server');
+    const runtimeRouteScopeServerModule = resolveRuntimeSubpath(
+      './internal/route-scope/server',
+    );
 
     const resolved = this.contextModule
       ? {
@@ -121,14 +156,10 @@ export class BridgeSSRPlugin {
             data.request,
           )
         ) {
-          // pnpm peer variants and CJS/ESM must share the Host's SSR context.
-          // This entry contains no Router, provider or request-global state.
           data.request = contextModule;
         } else if (
           /^@module-federation\/bridge-react\/v(?:18|19)$/.test(data.request)
         ) {
-          // An expose's server/worker artifact uses the stream producer, even when its
-          // source names the React-version browser entry. Web builds keep it.
           data.request = isWorker
             ? '@module-federation/bridge-react/server-edge'
             : '@module-federation/bridge-react/server';
@@ -136,14 +167,12 @@ export class BridgeSSRPlugin {
           isWorker &&
           data.request === '@module-federation/bridge-react/server'
         ) {
-          // Edge / webworker builds select the WinterTC server producer entry (zero node:*).
           data.request = '@module-federation/bridge-react/server-edge';
         } else if (
           isWorker &&
           baseEdgeModule &&
           data.request === '@module-federation/bridge-react/base'
         ) {
-          // Edge / webworker builds select the WinterTC DOM-free consumer entry.
           data.request = baseEdgeModule;
         } else if (
           isWorker &&
@@ -155,23 +184,22 @@ export class BridgeSSRPlugin {
           data.request === `@${this.metaName}/runtime/mf` ||
           data.request === '@modern-js/runtime/mf'
         ) {
-          // Inside RSC (`react-server-components` layer), resolve to the client
-          // `'use client'` module path so ServerPlugin and ClientPlugin share the
-          // exact same Client Manifest module ID while Layers.ssr still selects
-          // the server/edge `@module-federation/bridge-react/base` entry.
           if (
             issuerLayer === 'react-server-components' &&
             runtimeClientMfModule
           ) {
             data.request = runtimeClientMfModule;
           } else {
-            data.request = '@modern-js/runtime/mf/server';
+            data.request =
+              runtimeServerMfModule ?? `@${this.metaName}/runtime/mf/server`;
           }
         } else if (
           data.request === `@${this.metaName}/runtime/internal/route-scope` ||
           data.request === '@modern-js/runtime/internal/route-scope'
         ) {
-          data.request = '@modern-js/runtime/internal/route-scope/server';
+          data.request =
+            runtimeRouteScopeServerModule ??
+            `@${this.metaName}/runtime/internal/route-scope/server`;
         } else if (
           /[\\/]ssr-runtime[\\/]bridgeStreamPlugin\.(?:mjs|js)$/.test(
             data.request,

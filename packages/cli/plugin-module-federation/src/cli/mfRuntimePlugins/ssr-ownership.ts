@@ -3,7 +3,10 @@ import {
   getNodeInstanceLifecycle,
 } from '@module-federation/node/lifecycle';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { recordSSRRemoteSnapshot } from '../../server/ssrRuntimeGraph';
+import {
+  collectScopeSharedRecords,
+  recordSSRRemoteSnapshot,
+} from '../../server/ssrRuntimeGraph';
 import {
   helpers,
   type ModuleFederation,
@@ -173,25 +176,20 @@ export default function ssrOwnership(): ModuleFederationRuntimePlugin {
       const otherInstances = (
         (globalThis as any).__FEDERATION__?.__INSTANCES__ || []
       ).filter((instance: any) => !ownedInstances.has(instance));
+      const allSharedRecords = Object.values(
+        (globalThis as any).__FEDERATION__?.__SHARE__ || {},
+      ).flatMap((scopes: any) => collectScopeSharedRecords(scopes));
       for (const [key, entry] of entries) {
-        const externallyUsed = Object.values(
-          (globalThis as any).__FEDERATION__?.__SHARE__ || {},
-        ).some((scopes: any) =>
-          Object.values(scopes).some((packages: any) =>
-            Object.values(packages).some((versions: any) =>
-              Object.values(versions).some(
-                (shared: any) =>
-                  shared.from === entry.info.name &&
-                  shared.useIn?.some(
-                    (name: string) =>
-                      !owners.has(name) ||
-                      otherInstances.some(
-                        (instance: any) => instance.name === name,
-                      ),
-                  ),
-              ),
+        const externallyUsed = allSharedRecords.some(
+          (shared: any) =>
+            shared.from === entry.info.name &&
+            shared.useIn?.some(
+              (name: string) =>
+                !owners.has(name) ||
+                otherInstances.some(
+                  (instance: any) => instance.name === name,
+                ),
             ),
-          ),
         );
         const externallyLoaded = otherInstances.some((instance: any) =>
           [...instance.moduleCache.values()].some(

@@ -20,6 +20,7 @@ import {
   SERVER_ENTRY_POINT_FILE_NAME,
 } from './constants';
 import { resolveSSRMode } from './ssr/mode';
+import { isModuleFederationActive } from './federation/active';
 import * as template from './template';
 import * as serverTemplate from './template.server';
 
@@ -301,7 +302,11 @@ export const generateCode = async (
           `./${entryName}/${ENTRY_POINT_RUNTIME_GLOBAL_CONTEXT_FILE_NAME}.js`,
         );
         await fs.outputFile(contextFile, contextCode, 'utf8');
-        if (!nestedRoutesEntry && !entrypoint.pageRoutesEntry) {
+        if (
+          isModuleFederationActive(mf, appDirectory) &&
+          !nestedRoutesEntry &&
+          !entrypoint.pageRoutesEntry
+        ) {
           await fs.outputJSON(
             path.join(internalDirectory, entryName, 'route-scope.json'),
             {

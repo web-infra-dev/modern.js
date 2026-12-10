@@ -17,6 +17,7 @@ import { addBasename, normalizeBasename, removeBasename } from './location';
 import {
   type ModernReactRemoteComponent,
   type ModernReactRemoteInputProps,
+  ServerRoutedRemote,
   useMountBasename,
   useResolvedModernRemoteProps,
 } from './remote.routing';
@@ -94,14 +95,6 @@ function RoutedRemote({
   );
 }
 
-function ServerRoutedRemote({
-  inferBasename = false,
-  ...options
-}: ReactRemoteProps & { inferBasename?: boolean }) {
-  const basename = useMountBasename(options.basename, inferBasename);
-  return <CoreReactRemote key={basename} {...options} basename={basename} />;
-}
-
 /** Generic consumption stays independent unless a mount prefix is supplied. */
 function ModernReactRemote(input: ModernReactRemoteInputProps) {
   const options = useResolvedModernRemoteProps(input);
@@ -120,8 +113,6 @@ function ModernReactRemote(input: ModernReactRemoteInputProps) {
   );
 }
 
-// Keep the framework adapter on Core's callable contracts so remote source,
-// export selection and business-props inference cannot diverge between entries.
 export const ReactRemote = ModernReactRemote as ModernReactRemoteComponent;
 
 export const createReactRemote = ((options: CreateReactRemoteOptions) =>
@@ -146,6 +137,7 @@ function BrowserRemote(options: ReactRemoteProps) {
       : normalizeBasename(options.basename);
   const navigation = useMemo<BridgeNavigation>(
     () => ({
+      createHref: to => to,
       getLocation: () =>
         `${window.location.pathname}${window.location.search}${window.location.hash}`,
       subscribe: listener => {

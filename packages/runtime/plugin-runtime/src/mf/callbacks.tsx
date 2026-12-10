@@ -4,6 +4,7 @@ import {
   type ApplicationSnapshot,
   createApplication,
 } from '../application';
+import { normalizeMemoryRouterConfig } from '../router/runtime/memory';
 import { createChildDiscoveryPlugin } from './discovery/plugin';
 import {
   applicationDefinition,
@@ -29,11 +30,11 @@ export type {
 
 type Instance = {
   app: ApplicationInstance;
+  basename: string | undefined;
   ready: Promise<void>;
   root: BridgeRoot;
 };
 
-// render and hydrate must find the same instance when Bridge later updates it.
 const instances = new WeakMap<HTMLElement, Instance>();
 
 function dispose(container: HTMLElement, instance: Instance) {
@@ -50,22 +51,46 @@ function containerElement(container?: HTMLElement | string): HTMLElement {
   return element;
 }
 
+function effectiveBasename(
+  info: BridgeRenderInfo,
+  hydration?: BridgeHydrateInfo,
+): string {
+  if (info.memoryRoute) {
+    return (
+      normalizeMemoryRouterConfig(info.memoryRoute, '/', info.basename)
+        ?.basename || '/'
+    );
+  }
+  return (
+    info.basename ??
+    (hydration?.snapshot as ApplicationSnapshot | undefined)?.basename ??
+    '/'
+  );
+}
+
+function discoveryMountOptions(
+  info: BridgeRenderInfo,
+  snapshot?: ApplicationSnapshot,
+) {
+  const meta = extractMountMetadata(info);
+  const mountId = meta.mountId ?? snapshot?.mountId;
+  if (!mountId) return {};
+  return {
+    mountId,
+    consumer: meta.consumer ?? snapshot?.consumer,
+    plugins: [createChildDiscoveryPlugin(mountId, meta.discoveryStore)],
+  };
+}
+
 function options(info: BridgeRenderInfo) {
-  const { mountId, consumer, discoveryStore } = extractMountMetadata(info);
   return {
     url: applicationURL(info, window.location.href),
-    basename: info.memoryRoute ? '/' : info.basename,
+    basename: effectiveBasename(info),
     memoryRoute: info.memoryRoute,
     ...('navigation' in info ? { navigation: info.navigation } : {}),
     identifierPrefix: info.rootOptions?.identifierPrefix,
     props: applicationProps(info),
-    ...(mountId
-      ? {
-          mountId,
-          consumer,
-          plugins: [createChildDiscoveryPlugin(mountId, discoveryStore)],
-        }
-      : {}),
+    ...discoveryMountOptions(info),
     signal: info.signal,
     onRecoverableError: info.rootOptions?.onRecoverableError,
   };
@@ -82,6 +107,7 @@ function initialize(
   });
   const instance: Instance = {
     app,
+    basename: effectiveBasename(info, hydration),
     ready: Promise.resolve(),
     root: {
       render(next) {
@@ -107,26 +133,13 @@ function initialize(
       if (!hydration.updates)
         throw new Error('Modern Bridge hydration requires a data stream');
       const snapshot = hydration.snapshot as ApplicationSnapshot;
-      const meta = extractMountMetadata(info);
-      const effectiveMountId = meta.mountId ?? snapshot?.mountId;
       await app.hydrate(container, snapshot, {
         signal: info.signal,
         onRecoverableError: info.rootOptions?.onRecoverableError,
         updates: hydration.updates,
         memoryRoute: info.memoryRoute,
         navigation: info.navigation,
-        ...(effectiveMountId
-          ? {
-              mountId: effectiveMountId,
-              consumer: meta.consumer ?? snapshot?.consumer,
-              plugins: [
-                createChildDiscoveryPlugin(
-                  effectiveMountId,
-                  meta.discoveryStore,
-                ),
-              ],
-            }
-          : {}),
+        ...discoveryMountOptions(info, snapshot),
       });
     } else {
       await app.mount(container, options(info));
@@ -150,6 +163,13 @@ export async function render(
   const dom = containerElement(container);
   const current = instances.get(dom);
   if (!current || current.app.disposed) return initialize(element, dom, info);
+  if (
+    ('basename' in info || 'memoryRoute' in info) &&
+    effectiveBasename(info) !== current.basename
+  ) {
+    dispose(dom, current);
+    return initialize(element, dom, info);
+  }
   current.ready = current.ready
     .then(async () => {
       if (

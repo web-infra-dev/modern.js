@@ -172,3 +172,27 @@ it.each(['mock', 'callback'])(
     }
   },
 );
+
+it.each(['sync', 'async'] as const)(
+  'advances a 2-argument %s Connect middleware that returns without writing a response body',
+  async kind => {
+    const f = await fixture(
+      kind === 'sync'
+        ? (_req, res) => {
+            res.setHeader('x-passthrough', 'sync');
+          }
+        : async (_req, res) => {
+            await Promise.resolve();
+            res.setHeader('x-passthrough', 'async');
+          },
+    );
+    try {
+      const response = await fetch(`${f.url}/next`);
+      expect(response.headers.get('x-passthrough')).toBe(kind);
+      expect(await response.text()).toBe('next');
+      expect(f.application.status.activeRequests).toBe(0);
+    } finally {
+      await f.close();
+    }
+  },
+);

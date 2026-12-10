@@ -1,11 +1,10 @@
-import { Select, SelectItem } from '../../components/ui/controls';
 import {
   FailureControls,
   renderFailures,
   dataFailures,
 } from '../../failure/Controls';
 import { useState, useEffect, useRef } from 'react';
-import { LabLayout } from '../../components/LabLayout';
+
 export default function Page() {
   const [scenario, setScenario] = useState<
     'recovery' | 'lifecycle' | 'replace' | 'bridge' | 'data'
@@ -30,27 +29,16 @@ export default function Page() {
     return () => window.removeEventListener('message', receive);
   }, [run, scenario]);
   return (
-    <LabLayout
-      section="render"
-      title="Experiments"
-      description="Remote replacement, recovery and standalone app experiments."
-    >
-      <header className="comparison-intro">
-        <div>
-          <span>WEATHER / ADVANCED</span>
-          <h1>
-            Weather experiments{' '}
-            {recovery && (
-              <small className="recovery-badge" role="status">
-                {recovery}
-              </small>
-            )}
-          </h1>
-          <p>
-            Remote replacement, data recovery, loader lifecycle and independent
-            weather stations.
-          </p>
-        </div>
+    <main>
+      <header>
+        <h1>
+          Weather experiments{' '}
+          {recovery && (
+            <small className="recovery-badge" role="status">
+              {recovery}
+            </small>
+          )}
+        </h1>
         {scenario !== 'bridge' && (
           <FailureControls
             enabled={failureEnabled}
@@ -69,29 +57,28 @@ export default function Page() {
             }}
           />
         )}
-        <Select
+        <select
           aria-label="Advanced scenarios"
           value={scenario}
-          onValueChange={value => {
-            setScenario(value as typeof scenario);
+          onChange={event => {
+            setScenario(event.target.value as typeof scenario);
             setFailure('network');
             setRun(value => value + 1);
           }}
         >
-          <SelectItem value="replace">Remote replacement</SelectItem>
-          <SelectItem value="recovery">Data recovery</SelectItem>
-          <SelectItem value="lifecycle">Data lifecycle</SelectItem>
-          <SelectItem value="data">Remote data sources</SelectItem>
-          <SelectItem value="bridge">Independent weather stations</SelectItem>
-        </Select>
+          <option value="replace">Remote replacement</option>
+          <option value="recovery">Data recovery</option>
+          <option value="lifecycle">Data lifecycle</option>
+          <option value="data">Remote data sources</option>
+          <option value="bridge">Independent weather stations</option>
+        </select>
       </header>
       <iframe
         key={`${scenario}:${run}`}
         ref={frame}
-        className="advanced-frame"
         title="Advanced weather experiment"
         src={`/weather?scenario=${scenario}&failure=${failureEnabled ? failure : ''}&run=${run}&after=${scenario === 'lifecycle' ? 'remount' : ''}&target=${scenario === 'replace' ? 'replacement/' : scenario === 'lifecycle' ? 'dynamic/Reload' : ''}`}
       />
-    </LabLayout>
+    </main>
   );
 }

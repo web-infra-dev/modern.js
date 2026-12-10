@@ -3,8 +3,7 @@ import type { ModuleFederation } from '@module-federation/enhanced/runtime';
 import type { ModuleInfo } from '@module-federation/sdk';
 
 const snapshotKey = Symbol.for('modern-js.mf.ssr.selected-snapshot');
-/** Keep resolution evidence with its Module, including custom snapshot hooks.
- * Removing the Module releases it without a second cache or eviction policy. */
+
 export function recordSSRRemoteSnapshot(
   consumer: ModuleFederation,
   name: string,
@@ -26,11 +25,50 @@ export function getSSRRemoteSnapshot(
   );
 }
 
+/** Collect all Shared records across default and layered (`[LAYERED_SHARES]`) scopes. */
+export function collectScopeSharedRecords(
+  scopeMap: Record<string, any> | undefined,
+): any[] {
+  if (!scopeMap) return [];
+  const getAll = (helpers.share as any)?.getAllSharedVersions as
+    | ((scope: Record<string, any>) => Array<{ versions: Record<string, any> }>)
+    | undefined;
+  const out: any[] = [];
+  for (const packages of Object.values(scopeMap)) {
+    if (!packages || typeof packages !== 'object') continue;
+    if (typeof getAll === 'function') {
+      for (const entry of getAll(packages)) {
+        out.push(...Object.values(entry.versions || {}));
+      }
+      continue;
+    }
+    for (const versions of Object.values(packages)) {
+      if (versions && typeof versions === 'object') {
+        out.push(...Object.values(versions));
+      }
+    }
+    for (const sym of Object.getOwnPropertySymbols(packages)) {
+      const layered = (packages as any)[sym];
+      if (layered instanceof Map) {
+        for (const layers of layered.values()) {
+          if (layers instanceof Map) {
+            for (const versions of layers.values()) {
+              if (versions && typeof versions === 'object') {
+                out.push(...Object.values(versions));
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
 type SSRRuntime = ModuleFederation & {
   retainedProviders?: Set<ModuleFederation>;
 };
 
-/** Read the live graph rather than retaining a second set of container references. */
 export function collectSSRRuntimeGraph(
   roots: Iterable<ModuleFederation>,
   { includeRetained = false } = {},
@@ -40,8 +78,6 @@ export function collectSSRRuntimeGraph(
     ...(globalThis.__FEDERATION__?.__INSTANCES__ || []),
     ...pending,
   ]);
-  // Retired containers can have left the global registry while another runtime
-  // still owns them. Include them for lookup without treating them as active.
   const retained = [...known];
   for (const instance of retained)
     for (const provider of (instance as SSRRuntime).retainedProviders || [])
@@ -67,7 +103,6 @@ export function collectSSRRuntimeGraph(
   return instances;
 }
 
-/** A registration is scoped to its consuming runtime, not globally to its name. */
 export function collectSSRRemoteRegistrations(
   roots: Iterable<ModuleFederation>,
 ) {
@@ -79,7 +114,6 @@ export function collectSSRRemoteRegistrations(
   );
 }
 
-/** Retiring a Service scope must leave other scopes' live containers intact. */
 export function isSSRRuntimeReferenced(
   provider: ModuleFederation,
   retiring: ReadonlySet<ModuleFederation>,
@@ -100,18 +134,14 @@ export function isSSRRuntimeReferenced(
     )
   )
     return true;
-  const records = (instance: ModuleFederation) =>
-    Object.values(instance.shareScopeMap || {}).flatMap(packages =>
-      Object.values(packages).flatMap(versions => Object.values(versions)),
-    );
   const owned = new Set(
-    records(provider).filter(
+    collectScopeSharedRecords(provider.shareScopeMap).filter(
       record =>
         record.from === provider.name && (record.loaded || record.loading),
     ),
   );
   return peers.some(peer =>
-    records(peer).some(
+    collectScopeSharedRecords(peer.shareScopeMap).some(
       record => owned.has(record) && record.useIn?.includes(peer.name),
     ),
   );

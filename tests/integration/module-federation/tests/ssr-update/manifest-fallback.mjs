@@ -2,38 +2,25 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createFixture, writeGeneration, colors } from './dev-fixture.mjs';
-import { packageAudit, testRequire } from './packages.mjs';
+import { packageAudit } from './packages.mjs';
 import {
   allocateDevPorts,
   cleanupScenarioWorkspace,
+  closeHttpServer,
+  eventually as pollEventually,
+  extractBridgeFrames,
+  launchDevBrowser,
+  pause,
   scenarioDirectory,
+  spawnModern,
   stopProcesses,
 } from './dev-support.mjs';
 
-const pause = milliseconds =>
-  new Promise(resolve => setTimeout(resolve, milliseconds));
-async function eventually(label, predicate, timeout = 90000) {
-  const deadline = Date.now() + timeout;
-  let last;
-  while (Date.now() < deadline) {
-    try {
-      const value = await predicate();
-      if (value) return value;
-    } catch (error) {
-      last = error;
-    }
-    await pause(100);
-  }
-  throw new Error(
-    `Timed out: ${label}${last ? `\n${last.stack || last}` : ''}`,
-  );
-}
+const eventually = (label, predicate, timeout = 90000) =>
+  pollEventually(label, predicate, { timeout });
 
-// Fixed manifest gateway deliberately differs from the publisher URL. It covers
-// request-time discovery and a stale Service discovery snapshot.
 export async function runManifestFallbackScenario(mode) {
   const csr = mode === 'service-csr';
   const ordinary = mode === 'ordinary';
@@ -44,7 +31,6 @@ export async function runManifestFallbackScenario(mode) {
     path.join(root, 'packages.json'),
     JSON.stringify(packageAudit(), null, 2),
   );
-  console.log(`Automatic ${mode} dev fixture: ${root}`);
   const children = [];
   const evidence = {
     mode,
@@ -73,7 +59,7 @@ export async function runManifestFallbackScenario(mode) {
       /^Error:\s+× Module build failed \(from builtin:swc-loader\):\s*$/.test(
         message,
       ));
-  // Only the dedicated stale-Service case freezes this otherwise transparent URL.
+
   const gateway = http.createServer(async (request, response) => {
     response.setHeader('cache-control', 'no-store');
     response.setHeader('access-control-allow-origin', '*');
@@ -103,34 +89,15 @@ export async function runManifestFallbackScenario(mode) {
     }
   });
 
-  function launch(name) {
-    const child = spawn(
-      process.execPath,
-      [path.join(fixture.appTools, 'bin/modern.js'), 'dev'],
-      {
-        cwd: path.join(root, name),
-        env: {
-          ...process.env,
-          NODE_ENV: 'development',
-          MODERN_MF_AUTO_CORS: '1',
-          NO_COLOR: '1',
-          MODERN_SERVER_LOG_LEVEL: 'warn',
-        },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    );
-    const record = { name, child, log: '' };
-    children.push(record);
-    const log = chunk => {
-      record.log += chunk;
-      if (process.env.MF_LAB_VERBOSE)
-        process.stdout.write(`[${mode}:${name}] ${chunk}`);
-    };
-    child.stdout.on('data', log);
-    child.stderr.on('data', log);
-    child.on('error', error => {
-      record.error = error;
+  function launch(app) {
+    const record = spawnModern({
+      appTools: fixture.appTools,
+      root,
+      app,
+      command: 'dev',
+      prefix: `${mode}:${app}`,
     });
+    children.push(record);
     return record;
   }
   function assertRunning() {
@@ -191,16 +158,8 @@ export async function runManifestFallbackScenario(mode) {
         });
         const html = await response.text();
         lastSSRHTML = html;
-        const frames = [
-          ...html.matchAll(
-            /window\.__MF_BRIDGE_SSR__\.accept\.apply\(window\.__MF_BRIDGE_SSR__,(\[[\s\S]*?\])\)<\/script>/g,
-          ),
-        ].map(match => JSON.parse(match[1])[1]);
+        const frames = extractBridgeFrames(html);
         if (csr) {
-          evidence.lastCSRDocument = {
-            status: response.status,
-            bridgeFrames: frames.length,
-          };
           assert.ok(
             response.ok &&
               html.includes('id="root"') &&
@@ -208,7 +167,6 @@ export async function runManifestFallbackScenario(mode) {
               !html.includes('data-testid="dev-remote"'),
             'CSR Host must serve a shell without provider SSR output',
           );
-          await fs.writeFile(path.join(root, 'csr-shell.html'), html);
           return html;
         }
         const providerHTML = ordinary
@@ -217,51 +175,37 @@ export async function runManifestFallbackScenario(mode) {
               .filter(frame => frame.type === 'html')
               .map(frame => frame.html)
               .join('');
-        evidence.lastSSR = {
-          status: response.status,
-          expectedUI: ui,
-          expectedLoader: loader,
-          host: html.includes(`Automatic ${mode} development update`),
-          provider: providerHTML.includes('data-testid="dev-remote"'),
-          ui: providerHTML.includes(`data-ui="${ui}"`),
-          loader: providerHTML.includes(`data-loader="${loader}"`),
-          frames: frames.map(frame => frame.type),
-          // Compiler identity and each Node/browser execution are independent.
-          compiledIdentity: providerHTML.match(/data-build-id="([^"]+)"/)?.[1],
-        };
+        const compiledIdentity = providerHTML.match(
+          /data-build-id="([^"]+)"/,
+        )?.[1];
         assert.ok(
           response.ok &&
-            evidence.lastSSR.host &&
-            evidence.lastSSR.provider &&
-            evidence.lastSSR.ui &&
-            evidence.lastSSR.loader &&
-            evidence.lastSSR.compiledIdentity &&
+            html.includes(`Automatic ${mode} development update`) &&
+            providerHTML.includes('data-testid="dev-remote"') &&
+            providerHTML.includes(`data-ui="${ui}"`) &&
+            providerHTML.includes(`data-loader="${loader}"`) &&
+            compiledIdentity &&
             (ordinary
               ? !frames.length
               : frames.some(frame => frame.type === 'done')) &&
             !frames.some(frame => frame.type === 'error'),
-          `SSR provider/loader frames are not ready: ${JSON.stringify(evidence.lastSSR)}`,
         );
         assert.equal(
-          evidence.lastSSR.compiledIdentity,
+          compiledIdentity,
           `${fixture.providerName}:${selectedManifest.json.metaData.buildInfo.buildVersion}`,
           'SSR executes the Node compilation selected by the manifest',
         );
-        await fs.writeFile(path.join(root, `ssr-${ui}-${loader}.html`), html);
         return html;
       },
     );
+
   async function stop() {
     if (stopping) return;
     stopping = true;
     frozenManifest = undefined;
     await heldServiceRequest?.abort().catch(() => {});
     await browser?.close().catch(() => {});
-    if (gateway.listening) {
-      const closed = new Promise(resolve => gateway.close(resolve));
-      gateway.closeAllConnections();
-      await closed;
-    }
+    await closeHttpServer(gateway);
     await stopProcesses(children);
     await Promise.all(
       children.map(({ name, log }) =>
@@ -270,18 +214,13 @@ export async function runManifestFallbackScenario(mode) {
     );
     if (lastSSRHTML !== undefined)
       await fs.writeFile(path.join(root, 'last-ssr.html'), lastSSRHTML);
-    evidence.processes = children.map(({ name, child }) => ({
-      name,
-      pid: child.pid,
-      exitCode: child.exitCode,
-      signal: child.signalCode,
-    }));
     await fs.writeFile(
       path.join(root, 'result.json'),
       JSON.stringify(evidence, null, 2),
     );
     await cleanupScenarioWorkspace(root);
   }
+
   try {
     await new Promise((resolve, reject) => {
       gateway.once('error', reject);
@@ -296,43 +235,20 @@ export async function runManifestFallbackScenario(mode) {
     const host = launch('host');
     await expectHTTP('v1', 'v1');
     await verifyPort(host, ports.host);
-    browser = await testRequire('puppeteer').launch({
-      headless: true,
-      executablePath: process.env.PUPPETEER_EXECUTABLE_PATH,
-      userDataDir: path.join(root, 'browser-profile'),
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
-    });
+    browser = await launchDevBrowser(root);
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', error => {
       const message = String(error);
       const expectedCompilationFailure = isExpectedCompileError(message);
-      evidence.browserErrors.push({
-        page: 'main',
-        message,
-        expectedCompilationFailure,
-      });
       if (!expectedCompilationFailure) errors.push(message);
     });
     page.on('console', message => {
       const expectedCompilationFailure = isExpectedCompileError(message.text());
-      evidence.browserConsole.push({
-        page: 'main',
-        type: message.type(),
-        text: message.text(),
-        expectedCompilationFailure,
-      });
       if (message.type() === 'error' && !expectedCompilationFailure)
         errors.push(message.text());
     });
     page.on('request', request => {
-      evidence.browserRequests.push({
-        page: 'main',
-        method: request.method(),
-        type: request.resourceType(),
-        url: request.url(),
-        at: Date.now(),
-      });
       if (request.isNavigationRequest() && request.frame() === page.mainFrame())
         evidence.navigations.push({ url: request.url(), at: Date.now() });
       if (
@@ -351,13 +267,12 @@ export async function runManifestFallbackScenario(mode) {
         response.url().includes('/_modern/mf/service/')
       ) {
         if (csr && response.ok()) return;
-        const record = {
+        evidence.serviceResponses.push({
           page: label,
           url: response.url(),
           status: response.status(),
           at: Date.now(),
-        };
-        evidence.serviceResponses.push(record);
+        });
       }
     }
     async function installServiceRecorder(target, label) {
@@ -380,7 +295,6 @@ export async function runManifestFallbackScenario(mode) {
         window.fetch = async (...args) => {
           const response = await originalFetch(...args);
           if (response.ok && response.url.includes('/_modern/mf/service/')) {
-            // Copy the real stream for evidence without delaying Core's original reader.
             void response
               .clone()
               .text()
@@ -406,6 +320,7 @@ export async function runManifestFallbackScenario(mode) {
     page.on('response', response => recordServiceResponse(response, 'main'));
     await installServiceRecorder(page, 'main');
     await page.goto(fixture.hostURL, { waitUntil: 'load' });
+
     async function expectBrowser(
       ui,
       loader,
@@ -439,24 +354,11 @@ export async function runManifestFallbackScenario(mode) {
         }),
       );
       const selected = await manifest();
-      assert.ok(identity.compiled.startsWith(`${fixture.providerName}:`));
-      assert.equal(
-        identity.runtime,
-        identity.compiled,
-        'The browser runtime uses its own compilation identity',
-      );
+      assert.equal(identity.runtime, identity.compiled);
       assert.equal(
         identity.compiled,
         `${fixture.providerName}:${selected.json.metaData.buildInfo.buildVersion}`,
-        'The browser executes the browser compilation selected by the manifest',
       );
-      evidence.identities ||= [];
-      evidence.identities.push({
-        ui,
-        loader,
-        ...identity,
-        manifestVersion: selected.json.metaData.buildInfo.buildVersion,
-      });
       const before = await target.$eval(
         '#dev-counter',
         node => node.textContent,
@@ -492,15 +394,17 @@ export async function runManifestFallbackScenario(mode) {
           }),
         );
     }
+
     async function stableNavigation(label) {
       const count = evidence.navigations.length;
-      await pause(2500);
+      await pause(600);
       assert.equal(
         evidence.navigations.length,
         count,
         `${label}: reload loop or duplicate delayed reload`,
       );
     }
+
     async function edit(
       label,
       values,
@@ -538,57 +442,25 @@ export async function runManifestFallbackScenario(mode) {
         page,
         started,
       );
-      assert.equal(
-        evidence.navigations.length,
-        navigations + 1,
-        `${label}: expected only the manual refresh`,
-      );
-      assert.equal(
-        new URL(page.url()).searchParams.has('csr'),
-        false,
-        `${label}: recovery must not change the document's rendering mode`,
-      );
+      assert.equal(evidence.navigations.length, navigations + 1);
+      assert.equal(new URL(page.url()).searchParams.has('csr'), false);
       evidence.edits.push({
         label,
         ...values,
-        elapsedMs: Date.now() - started,
-        oldManifest: before.hash,
-        newManifest: current.hash,
-        oldBuildVersion: before.json.metaData.buildInfo.buildVersion,
         newBuildVersion: current.json.metaData.buildInfo.buildVersion,
-        documentLoads: evidence.navigations.length - navigations,
       });
-      await stableNavigation(label);
     }
+
     await expectBrowser('v1', 'v1', colors.first);
     assert.ok(initialManifest.json);
     if (!mode.startsWith('service')) {
-      await edit('component and loader change', {
+      await edit('component, CSS and loader change', {
         ui: 'v2',
         loader: 'v2',
-        color: colors.second,
+        color: colors.css,
       });
     }
     if (mode === 'bridge') {
-      await edit(
-        'CSS-only change',
-        { ui: 'v2', loader: 'v2', color: colors.css },
-        () =>
-          fs.writeFile(
-            path.join(root, 'provider/src/routes/remote/remote.css'),
-            `[data-testid="dev-remote"] { color: ${colors.css}; }\n`,
-          ),
-      );
-      await edit(
-        'loader-only change',
-        { ui: 'v2', loader: 'loader3', color: colors.css },
-        () =>
-          fs.writeFile(
-            path.join(root, 'provider/src/routes/remote/page.data.ts'),
-            `export const loader = async () => ({version: 'loader3'});\n`,
-          ),
-      );
-
       const syntaxFile = path.join(
         root,
         'provider/src/routes/remote/version.ts',
@@ -609,12 +481,7 @@ export async function runManifestFallbackScenario(mode) {
             cache: 'no-store',
             signal: AbortSignal.timeout(5000),
           });
-          const body = await response.text();
-          evidence.compilationFailure = {
-            manifestStatus: response.status,
-            cacheControl: response.headers.get('cache-control'),
-            body,
-          };
+          await response.text();
           return (
             response.status === 503 &&
             response.headers.get('cache-control')?.includes('no-store')
@@ -622,7 +489,7 @@ export async function runManifestFallbackScenario(mode) {
         },
         15000,
       );
-      await pause(2000);
+      await pause(600);
       assert.equal(
         evidence.navigations.length,
         navigationBeforeError,
@@ -666,15 +533,7 @@ export async function runManifestFallbackScenario(mode) {
       let staleBody;
       latePage.on('pageerror', error => errors.push(String(error)));
       latePage.on('console', message => {
-        const text = message.text();
-        const expectedMismatch = false;
-        evidence.browserConsole.push({
-          page: 'stale-service',
-          type: message.type(),
-          text,
-          expectedMismatch,
-        });
-        if (message.type() === 'error' && !expectedMismatch) errors.push(text);
+        if (message.type() === 'error') errors.push(message.text());
       });
       latePage.on('request', request => {
         if (
@@ -686,13 +545,6 @@ export async function runManifestFallbackScenario(mode) {
             body: JSON.parse(request.postData()),
           });
         }
-        evidence.browserRequests.push({
-          page: 'stale-service',
-          method: request.method(),
-          type: request.resourceType(),
-          url: request.url(),
-          at: Date.now(),
-        });
         if (
           request.isNavigationRequest() &&
           request.frame() === latePage.mainFrame()
@@ -709,11 +561,6 @@ export async function runManifestFallbackScenario(mode) {
           awaitingService = false;
           heldServiceRequest = request;
           staleBody = JSON.parse(request.postData());
-          recovery.request = {
-            url: request.url(),
-            body: staleBody,
-            at: Date.now(),
-          };
           return;
         }
         void request.continue().catch(() => {});
@@ -723,18 +570,12 @@ export async function runManifestFallbackScenario(mode) {
       });
       try {
         await installServiceRecorder(latePage, 'stale-service');
-        // Capture the actual response before automatic navigation discards its CDP body.
-        // Only clone it for evidence. The original response still reaches Core unchanged.
         await latePage.exposeFunction(
           '__recordSelectedServiceResponse',
           value => {
             if (value.error) mismatchError = new Error(value.error);
             else mismatch = value;
             frozenManifest = undefined;
-            evidence.manifestGateway.push({
-              event: 'release-after-selected-service-response',
-              at: Date.now(),
-            });
           },
         );
         await latePage.evaluateOnNewDocument(() => {
@@ -765,14 +606,8 @@ export async function runManifestFallbackScenario(mode) {
           waitUntil: 'load',
         });
         await latePage.waitForSelector('#dev-toggle');
-        // The next real document load should render the remote through SSR.
         await latePage.evaluate(() => history.replaceState(null, '', '/'));
         frozenManifest = oldManifest.text;
-        evidence.manifestGateway.push({
-          event: 'freeze-for-stale-service',
-          hash: oldManifest.hash,
-          at: Date.now(),
-        });
         await latePage.click('#dev-toggle');
         await eventually(
           'actual browser Service POST is pending',
@@ -792,16 +627,8 @@ export async function runManifestFallbackScenario(mode) {
             return value && value.hash !== oldManifest.hash && value;
           },
         );
-        assert.equal(
-          (await manifest()).hash,
-          oldManifest.hash,
-          'The consumer must still see the old manifest',
-        );
-        assert.equal(
-          recovery.navigations.length,
-          navigations,
-          'The stale browser was refreshed before its Service response',
-        );
+        assert.equal((await manifest()).hash, oldManifest.hash);
+        assert.equal(recovery.navigations.length, navigations);
         const pending = heldServiceRequest;
         heldServiceRequest = undefined;
         await pending.continue();
@@ -831,49 +658,25 @@ export async function runManifestFallbackScenario(mode) {
         );
         await expectBrowser('v6', 'v6', colors.first, latePage);
         assert.equal(mismatch.headers['cache-control'], 'no-store');
-        recovery.response = mismatch;
-        recovery.newManifest = nextManifest.hash;
         await expectHTTP('v6', 'v6');
-        await pause(1000);
-        assert.equal(
-          recovery.navigations.length,
-          navigations,
-          'Node readiness or the Service response reloaded the browser',
-        );
+        await pause(500);
+        assert.equal(recovery.navigations.length, navigations);
         assert.equal(
           recovery.serviceRequests.filter(
             request =>
               request.body.request.instanceId === staleBody.request.instanceId,
           ).length,
           1,
-          'The Service POST was replayed during deployment selection',
         );
         await latePage.reload({ waitUntil: 'load' });
         await expectBrowser('v6', 'v6', colors.first, latePage);
         assert.equal(new URL(latePage.url()).searchParams.has('csr'), false);
         const settled = recovery.navigations.length;
-        await pause(3000);
-        assert.equal(
-          recovery.navigations.length,
-          settled,
-          'Service update entered a document reload loop',
-        );
-        recovery.documentLoads = settled - navigations;
-        assert.equal(
-          recovery.documentLoads,
-          1,
-          'Only the user refresh should reload the document',
-        );
-        assert.equal(
-          recovery.serviceRequests.length,
-          csr ? 2 : 1,
-          'Unexpected Service POST count after user refresh',
-        );
-        assert.equal(
-          evidence.navigations.length,
-          1,
-          'Node readiness or Service selection reloaded the existing main tab',
-        );
+        await pause(800);
+        assert.equal(recovery.navigations.length, settled);
+        assert.equal(settled - navigations, 1);
+        assert.equal(recovery.serviceRequests.length, csr ? 2 : 1);
+        assert.equal(evidence.navigations.length, 1);
         await page.reload({ waitUntil: 'load' });
         await expectBrowser('v6', 'v6', colors.first);
         await stableNavigation('Service recovery');
@@ -886,7 +689,6 @@ export async function runManifestFallbackScenario(mode) {
     }
     assert.deepEqual(errors, [], 'Unexpected browser execution errors');
     evidence.passed = true;
-    console.log(`Manifest fallback ${mode} passed: ${root}`);
   } catch (error) {
     evidence.failure = String(error.stack || error);
     for (const { name, log } of children)

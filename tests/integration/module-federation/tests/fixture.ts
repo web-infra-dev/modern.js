@@ -16,26 +16,28 @@ import { createWorkspace } from '../scripts/workspace.mjs';
 
 const selector = (id: string) => `[data-testid="${id}"]`;
 
-export function setupLab(
-  mode: 'dev' | 'production',
-  options: {
-    service?: boolean;
-    basename?: string;
-    hash?: boolean;
-    documentBase?: string;
-    clientLayoutLoaders?: boolean;
-    conditionalClientRedirect?: boolean;
-    initialRouteNoSSR?: boolean;
-    applicationIsolation?: boolean;
-    bridgeInputEvidence?: boolean;
-    publicRoutesOnly?: boolean;
-    updates?: 'ordinary' | 'bridge' | 'service';
-    serviceDeployment?: boolean;
-    serviceNested?: boolean;
-    partialUpdates?: boolean;
-    mode?: 'dev' | 'production';
-  } = {},
-) {
+export type LabOptions = {
+  service?: boolean;
+  basename?: string;
+  hash?: boolean;
+  documentBase?: string;
+  clientLayoutLoaders?: boolean;
+  conditionalClientRedirect?: boolean;
+  initialRouteNoSSR?: boolean;
+  applicationIsolation?: boolean;
+  bridgeInputEvidence?: boolean;
+  publicRoutesOnly?: boolean;
+  updates?: 'ordinary' | 'bridge' | 'service';
+  serviceDeployment?: boolean;
+  serviceNested?: boolean;
+  partialUpdates?: boolean;
+  mode?: 'dev' | 'production';
+  v2?: boolean;
+  nested?: boolean;
+  weatherDelay?: number;
+};
+
+export function setupLab(mode: 'dev' | 'production', options: LabOptions = {}) {
   let lab: Awaited<ReturnType<typeof startLab>>;
   let browser: Browser;
   let workspace: string;
@@ -80,6 +82,7 @@ export function setupLab(
     workspace = await createWorkspace({
       service: options.service,
       updates: options.updates,
+      nested: options.nested,
     });
     if (!options.publicRoutesOnly)
       await cp(
@@ -238,11 +241,13 @@ export default function Document() {
         serviceDeployment: options.serviceDeployment,
         serviceNested: options.serviceNested,
         ssrScope: options.partialUpdates ? 'entries' : undefined,
+        v2: options.v2,
+        nested: options.nested,
+        weatherDelay: options.weatherDelay,
       },
     );
     browser = await puppeteer.launch({
       headless: true,
-      // Remove the profile with this Lab only after Chrome has closed.
       userDataDir: path.join(workspace, '.browser-profile'),
       executablePath: process.env.PUPPETEER_EXECUTABLE_PATH,
       args: ['--no-sandbox', '--disable-dev-shm-usage'],
@@ -309,10 +314,6 @@ export default function Document() {
     page.on('requestfailed', request => {
       pendingRequests.delete(request.url());
       requestStarts.delete(request);
-      // Chromium can report a spurious CDP loadingFailed(ERR_ABORTED) when a
-      // chunked 200 NDJSON Service stream's Mojo DataPipe closes at EOF ahead
-      // of URLLoaderClient::OnComplete, even though net::URLRequest succeeded.
-      // Real truncation still throws in fetchBridgeService and triggers fallback.
       if (
         request.url().includes('/_modern/mf/service/') &&
         request.response()?.status() === 200 &&
@@ -343,45 +344,11 @@ export default function Document() {
       for (const error of browserErrors)
         expect(error).toMatch(expectedErrors.pattern);
     } else if (expectsRecovery) {
-      // The existing adapter renders the error fallback on the server. React
-      // reports recoverable hydration errors when the two client retries succeed.
       expect(browserErrors).toHaveLength(2);
       for (const error of browserErrors)
         expect(error).toMatch(/Hydration failed|Minified React error #418/);
     } else expect(browserErrors).toEqual([]);
   });
-  async function weatherFrames(count: number) {
-    await page
-      .waitForFunction(
-        expected => {
-          const frames = Array.from(
-            document.querySelectorAll<HTMLIFrameElement>('iframe'),
-          ).filter(frame => new URL(frame.src).pathname.endsWith('/weather'));
-          return (
-            frames.length === expected &&
-            frames.every(frame =>
-              frame.contentDocument?.querySelector('.weather-scene'),
-            )
-          );
-        },
-        {},
-        count,
-      )
-      .catch(async error => {
-        const state = await page.$$eval('iframe', frames =>
-          frames.map(frame => ({
-            url: frame.src,
-            ready: frame.contentDocument?.readyState,
-            body: frame.contentDocument?.body?.textContent?.slice(0, 800),
-          })),
-        );
-        throw new Error(
-          `Weather frames did not become ready: ${JSON.stringify({ frames: state, host: lab.logs.get('host-v1')?.slice(-6000) })}`,
-          { cause: error },
-        );
-      });
-    return page.frames().filter(frame => frame.url().includes('/weather?'));
-  }
   async function visit(route: string, id: string) {
     await page.goto(`${lab.url}/${route}`, { waitUntil: 'networkidle0' });
     await page.waitForSelector(selector(id)).catch(async error => {
@@ -416,7 +383,6 @@ export default function Document() {
     visit,
     text,
     click,
-    weatherFrames,
     selector,
     expectErrorGroups(groups: { pattern: RegExp; count: number }[]) {
       expectedErrorGroups = groups;
@@ -434,23 +400,7 @@ export type LabContext = ReturnType<typeof setupLab>;
 export function describeLab(
   name: string,
   register: (getContext: LabContext) => void,
-  options: {
-    service?: boolean;
-    basename?: string;
-    hash?: boolean;
-    documentBase?: string;
-    clientLayoutLoaders?: boolean;
-    conditionalClientRedirect?: boolean;
-    initialRouteNoSSR?: boolean;
-    applicationIsolation?: boolean;
-    bridgeInputEvidence?: boolean;
-    publicRoutesOnly?: boolean;
-    updates?: 'ordinary' | 'bridge' | 'service';
-    serviceDeployment?: boolean;
-    serviceNested?: boolean;
-    partialUpdates?: boolean;
-    mode?: 'dev' | 'production';
-  } = {},
+  options: LabOptions = {},
 ) {
   rstest.setConfig({ testTimeout: 60000, hookTimeout: 600000, retry: 0 });
   const modes = options.mode

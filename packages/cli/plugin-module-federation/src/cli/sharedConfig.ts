@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { yaml } from '@modern-js/utils';
-import { isRequiredVersion, type moduleFederationPlugin } from '@module-federation/sdk';
+import {
+  isRequiredVersion,
+  type moduleFederationPlugin,
+} from '@module-federation/sdk';
 import type { AutoSharedOptions } from '../types';
 
 type AppPackageManifest = {
@@ -29,7 +32,12 @@ const NON_CONCRETE_SPEC_PREFIXES = [
 function isConcreteSemverRange(spec: string | undefined): boolean {
   if (typeof spec !== 'string') return false;
   const trimmed = spec.trim();
-  if (!trimmed || trimmed === '*' || trimmed === 'latest' || trimmed === 'next') {
+  if (
+    !trimmed ||
+    trimmed === '*' ||
+    trimmed === 'latest' ||
+    trimmed === 'next'
+  ) {
     return false;
   }
   if (NON_CONCRETE_SPEC_PREFIXES.some(prefix => trimmed.startsWith(prefix))) {
@@ -54,11 +62,12 @@ function extractBasePackageName(shareKey: string): string | undefined {
       ? `${parts[0]}/${parts[1]}`
       : undefined;
   }
-  const first = shareKey.split('/')[0];
-  return first || undefined;
+  return shareKey.split('/')[0] || undefined;
 }
 
-function readAppPackageManifest(appDirectory: string): AppPackageManifest | undefined {
+function readAppPackageManifest(
+  appDirectory: string,
+): AppPackageManifest | undefined {
   const pkgPath = path.join(appDirectory, 'package.json');
   try {
     if (!fs.existsSync(pkgPath)) return undefined;
@@ -88,13 +97,11 @@ function readNearestPnpmWorkspaceCatalogs(
             : null;
         }
       } catch {
-        // Ignore unreadable or missing workspace manifest at this directory.
+        // Ignore unreadable or missing workspace manifest.
       }
     }
     const parent = path.dirname(current);
-    if (parent === current) {
-      return null;
-    }
+    if (parent === current) return null;
     current = parent;
   }
 }
@@ -111,9 +118,7 @@ function resolveCatalogVersionSpec(
       ? (workspaceCatalogs.catalog?.[basePkg] ??
         workspaceCatalogs.catalogs?.default?.[basePkg])
       : workspaceCatalogs.catalogs?.[catalogName]?.[basePkg];
-  if (rawEntry === undefined || rawEntry === null) {
-    return undefined;
-  }
+  if (rawEntry === undefined || rawEntry === null) return undefined;
   const spec = String(rawEntry).trim();
   return isConcreteSemverRange(spec) ? spec : undefined;
 }
@@ -141,104 +146,105 @@ function resolveInstalledPackageJson(
         current = parent;
       }
     } catch {
-      // Ignore unresolvable package.
+      // Unresolvable from appDirectory.
     }
-    return undefined;
   }
+  return undefined;
 }
 
-export function createPackageVersionResolver(appDirectory: string) {
-  const appManifest = readAppPackageManifest(appDirectory);
-  const cache = new Map<string, string | undefined>();
+export type PackageVersionResolver = (
+  basePkg: string | undefined,
+) => string | undefined;
+
+export function createPackageVersionResolver(
+  appDirectory: string,
+): PackageVersionResolver {
+  const manifest = readAppPackageManifest(appDirectory);
+  const memo = new Map<string, string | undefined>();
   let appRequire: NodeRequire | undefined;
   let workspaceCatalogs: PnpmWorkspaceCatalogs | null | undefined;
 
-  const getRequire = () => {
-    if (!appRequire) {
-      appRequire = createRequire(path.join(appDirectory, 'package.json'));
-    }
-    return appRequire;
-  };
-
-  const getWorkspaceCatalogs = () => {
-    if (workspaceCatalogs === undefined) {
-      workspaceCatalogs = readNearestPnpmWorkspaceCatalogs(appDirectory);
-    }
-    return workspaceCatalogs;
-  };
-
-  return (basePkg: string): string | undefined => {
-    if (cache.has(basePkg)) {
-      return cache.get(basePkg);
-    }
-
-    const declared =
-      appManifest?.dependencies?.[basePkg] ??
-      appManifest?.peerDependencies?.[basePkg] ??
-      appManifest?.devDependencies?.[basePkg];
-    const trimmedDeclared = declared?.trim();
-
-    if (trimmedDeclared && isConcreteSemverRange(trimmedDeclared)) {
-      cache.set(basePkg, trimmedDeclared);
-      return trimmedDeclared;
-    }
-
-    if (trimmedDeclared?.startsWith('catalog:')) {
-      const fromCatalog = resolveCatalogVersionSpec(
-        getWorkspaceCatalogs(),
-        trimmedDeclared,
-        basePkg,
-      );
-      if (fromCatalog) {
-        cache.set(basePkg, fromCatalog);
-        return fromCatalog;
-      }
-    }
+  return (basePkg: string | undefined): string | undefined => {
+    if (!basePkg) return undefined;
+    if (memo.has(basePkg)) return memo.get(basePkg);
 
     let resolved: string | undefined;
-    try {
-      const pkgJsonPath = resolveInstalledPackageJson(getRequire(), basePkg);
-      if (pkgJsonPath) {
-        const installed = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as {
-          version?: string;
-        };
-        const version = installed.version?.trim();
-        if (version) {
-          resolved = version.includes('-') ? version : `^${version}`;
+    const declared =
+      manifest?.dependencies?.[basePkg] ??
+      manifest?.peerDependencies?.[basePkg] ??
+      manifest?.devDependencies?.[basePkg];
+
+    if (isConcreteSemverRange(declared)) {
+      resolved = declared!.trim();
+    } else {
+      if (typeof declared === 'string' && declared.trim().startsWith('catalog:')) {
+        if (workspaceCatalogs === undefined) {
+          workspaceCatalogs = readNearestPnpmWorkspaceCatalogs(appDirectory);
+        }
+        resolved = resolveCatalogVersionSpec(
+          workspaceCatalogs,
+          declared.trim(),
+          basePkg,
+        );
+      }
+      if (!resolved) {
+        try {
+          appRequire ??= createRequire(path.join(appDirectory, 'package.json'));
+          const installedPkgPath = resolveInstalledPackageJson(
+            appRequire,
+            basePkg,
+          );
+          if (installedPkgPath) {
+            const installed = JSON.parse(
+              fs.readFileSync(installedPkgPath, 'utf8'),
+            ) as { version?: string };
+            if (
+              typeof installed.version === 'string' &&
+              isConcreteSemverRange(installed.version)
+            ) {
+              resolved = `^${installed.version.trim()}`;
+            }
+          }
+        } catch {
+          // Leave undefined if not installed.
         }
       }
-    } catch {
-      resolved = undefined;
     }
 
-    cache.set(basePkg, resolved);
+    memo.set(basePkg, resolved);
     return resolved;
   };
 }
 
 function backfillSharedObjectEntry(
-  key: string,
+  shareKey: string,
   value: unknown,
-  resolveVersion: (basePkg: string) => string | undefined,
+  resolveVersion: PackageVersionResolver,
 ): unknown {
-  const basePkg = extractBasePackageName(key);
+  const basePkg = extractBasePackageName(shareKey);
   if (!basePkg) return value;
 
   if (typeof value === 'string') {
-    // Either an explicit semver shorthand (`{ react: '^19.0.0' }`) or import alias (`{ react: 'react' }`).
-    if (value !== key && isRequiredVersion(value)) {
-      return value;
-    }
-    const requiredVersion = resolveVersion(basePkg);
+    if (isRequiredVersion(value)) return value;
+    const targetPkg = extractBasePackageName(value) ?? basePkg;
+    const requiredVersion = resolveVersion(targetPkg);
     return requiredVersion ? { import: value, requiredVersion } : value;
   }
 
   if (value && typeof value === 'object' && !Array.isArray(value)) {
-    const cfg = value as moduleFederationPlugin.SharedConfig;
-    if (cfg.requiredVersion !== undefined) {
+    const cfg = value as Record<string, any>;
+    if (
+      cfg.requiredVersion !== undefined ||
+      cfg.version === false ||
+      cfg.import === false
+    ) {
       return cfg;
     }
-    const targetPkg = cfg.packageName || basePkg;
+    const importPkg =
+      typeof cfg.import === 'string'
+        ? extractBasePackageName(cfg.import)
+        : undefined;
+    const targetPkg = importPkg || cfg.packageName || basePkg;
     const requiredVersion = resolveVersion(targetPkg);
     return requiredVersion ? { ...cfg, requiredVersion } : cfg;
   }
@@ -246,21 +252,14 @@ function backfillSharedObjectEntry(
   return value;
 }
 
-/**
- * Unify `requiredVersion` across all issuers in the compilation (`src/`, `.modern-js/`,
- * and `node_modules/@module-federation/bridge-react`) using a single O(1) lookup from
- * `<appDirectory>/package.json` (with installed `node_modules/<pkg>/package.json` fallback).
- *
- * This prevents Rspack's per-issuer `ConsumeSharedPlugin` inference from emitting
- * multiple conflicting `ConsumeSharedModule` IDs for the same shared dependency,
- * while avoiding repeated filesystem walks during compilation.
- */
 export function resolveSharedRequiredVersions(
   shared: moduleFederationPlugin.Shared | undefined,
   appDirectory: string | undefined,
+  existingResolver?: PackageVersionResolver,
 ): moduleFederationPlugin.Shared | undefined {
   if (!shared || !appDirectory) return shared;
-  const resolveVersion = createPackageVersionResolver(appDirectory);
+  const resolveVersion =
+    existingResolver ?? createPackageVersionResolver(appDirectory);
 
   if (Array.isArray(shared)) {
     return shared.map(item => {
@@ -299,62 +298,277 @@ function shouldEnableAutoSharedReact(
   return autoShared.react !== false;
 }
 
-function toSharedRecord(
-  shared: moduleFederationPlugin.Shared | undefined,
-): Record<string, any> {
-  const out: Record<string, any> = {};
-  if (!shared) return out;
-  if (Array.isArray(shared)) {
-    for (const item of shared) {
-      if (typeof item === 'string') {
-        out[item] = {};
-      } else if (item && typeof item === 'object') {
-        Object.assign(out, item);
-      }
-    }
-    return out;
+function mergeAutoSingletonValue(key: string, existing: unknown): unknown {
+  if (existing === undefined) return { singleton: true };
+  if (typeof existing === 'string') {
+    return existing !== key && isRequiredVersion(existing)
+      ? { singleton: true, requiredVersion: existing }
+      : { import: existing, singleton: true };
   }
-  return { ...shared };
+  if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
+    return { singleton: true, ...existing };
+  }
+  return existing;
 }
 
-/**
- * Apply opt-in `moduleFederation.autoShared` presets (`react`, `react-dom`,
- * `react-dom/client` as singletons) without overriding explicit user settings.
- */
+function hasReactDomClientInstalled(appDirectory: string | undefined): boolean {
+  if (!appDirectory) return true;
+  const pkgPath = path.join(appDirectory, 'package.json');
+  if (!fs.existsSync(pkgPath)) return true;
+  try {
+    const req = createRequire(pkgPath);
+    const reactPkgPath = resolveInstalledPackageJson(req, 'react-dom');
+    if (!reactPkgPath) return true;
+    const parsed = JSON.parse(fs.readFileSync(reactPkgPath, 'utf8')) as {
+      version?: string;
+      exports?: Record<string, unknown>;
+    };
+    if (parsed.exports && './client' in parsed.exports) return true;
+    if (typeof parsed.version === 'string') {
+      const major = Number.parseInt(parsed.version.replace(/^[^\d]*/, ''), 10);
+      if (Number.isFinite(major) && major < 18) return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 export function applyAutoShared(
   shared: moduleFederationPlugin.Shared | undefined,
   autoShared: boolean | AutoSharedOptions | undefined,
   appDirectory: string | undefined,
+  existingResolver?: PackageVersionResolver,
 ): moduleFederationPlugin.Shared | undefined {
   if (!shouldEnableAutoSharedReact(autoShared)) {
     return shared;
   }
 
-  const record = toSharedRecord(shared);
+  const includeClient = hasReactDomClientInstalled(appDirectory);
+
+  if (Array.isArray(shared)) {
+    const hasReactDomPrefix = shared.some(item =>
+      typeof item === 'string'
+        ? item === 'react-dom/'
+        : Boolean(
+            item &&
+              typeof item === 'object' &&
+              Object.prototype.hasOwnProperty.call(item, 'react-dom/'),
+          ),
+    );
+    const targetKeys =
+      hasReactDomPrefix || !includeClient
+        ? ['react', 'react-dom']
+        : ['react', 'react-dom', 'react-dom/client'];
+    const seen = new Set<string>();
+    const nextArray = shared.map(item => {
+      if (typeof item === 'string' && targetKeys.includes(item)) {
+        seen.add(item);
+        return { [item]: { singleton: true } };
+      }
+      if (item && typeof item === 'object') {
+        let touched = false;
+        const copy: Record<string, any> = {};
+        for (const [k, v] of Object.entries(item)) {
+          if (targetKeys.includes(k)) {
+            seen.add(k);
+            touched = true;
+            copy[k] = mergeAutoSingletonValue(k, v);
+          } else {
+            copy[k] = v;
+          }
+        }
+        return touched ? copy : item;
+      }
+      return item;
+    });
+    for (const key of targetKeys) {
+      if (!seen.has(key)) {
+        nextArray.push({ [key]: { singleton: true } });
+      }
+    }
+    return appDirectory
+      ? resolveSharedRequiredVersions(
+          nextArray as moduleFederationPlugin.Shared,
+          appDirectory,
+          existingResolver,
+        )
+      : (nextArray as moduleFederationPlugin.Shared);
+  }
+
+  const record: Record<string, any> = shared ? { ...shared } : {};
   const hasReactDomPrefix = Object.prototype.hasOwnProperty.call(
     record,
     'react-dom/',
   );
-  // `'react-dom/'` only matches subpaths (`react-dom/client`, etc.), NOT bare `'react-dom'`.
-  const targetKeys = hasReactDomPrefix
-    ? ['react', 'react-dom']
-    : ['react', 'react-dom', 'react-dom/client'];
+  const targetKeys =
+    hasReactDomPrefix || !includeClient
+      ? ['react', 'react-dom']
+      : ['react', 'react-dom', 'react-dom/client'];
 
   for (const key of targetKeys) {
-    const existing = record[key];
-    if (existing === undefined) {
-      record[key] = { singleton: true };
-    } else if (typeof existing === 'string') {
-      record[key] =
-        existing !== key && isRequiredVersion(existing)
-          ? { singleton: true, requiredVersion: existing }
-          : { import: existing, singleton: true };
-    } else if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
-      record[key] = { singleton: true, ...existing };
-    }
+    record[key] = mergeAutoSingletonValue(key, record[key]);
   }
 
   return appDirectory
-    ? resolveSharedRequiredVersions(record, appDirectory)
+    ? resolveSharedRequiredVersions(record, appDirectory, existingResolver)
     : record;
+}
+
+function isExcludedRscSharedKey(
+  pkg: string,
+  isServerOrWorker = false,
+): boolean {
+  if (
+    pkg === 'react-server-dom-rspack' ||
+    pkg.startsWith('react-server-dom-rspack/') ||
+    pkg === 'react/jsx-runtime' ||
+    pkg === 'react/jsx-dev-runtime'
+  ) {
+    return true;
+  }
+  if (
+    isServerOrWorker &&
+    (pkg === 'react' ||
+      pkg.startsWith('react/') ||
+      pkg === 'react-dom' ||
+      pkg.startsWith('react-dom/'))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const PAIRED_REACT_POLICY_KEYS = [
+  'singleton',
+  'strictVersion',
+  'eager',
+  'shareScope',
+  'requiredVersion',
+  'issuerLayer',
+  'layer',
+  'allowNodeModulesSuffixMatch',
+  'treeShaking',
+] as const;
+
+function clonePairedReactPolicy(
+  source: unknown,
+  defaultRange?: string,
+): Record<string, any> | string | boolean {
+  const fallback = {
+    singleton: false,
+    ...(defaultRange ? { requiredVersion: defaultRange } : {}),
+  };
+  if (typeof source === 'boolean') return source;
+  if (typeof source === 'string') {
+    return isRequiredVersion(source) ? source : fallback;
+  }
+  if (source && typeof source === 'object' && !Array.isArray(source)) {
+    const cfg = source as Record<string, any>;
+    const paired: Record<string, any> = {};
+    for (const key of PAIRED_REACT_POLICY_KEYS) {
+      if (cfg[key] !== undefined) paired[key] = cfg[key];
+    }
+    if (paired.requiredVersion === undefined && defaultRange) {
+      paired.requiredVersion = defaultRange;
+    }
+    return paired;
+  }
+  return fallback;
+}
+
+function ensurePairedReactShared(
+  shared: Record<string, any>,
+  reactRange?: string,
+  reactDomRange?: string,
+): Record<string, any> {
+  const hasReact = Object.prototype.hasOwnProperty.call(shared, 'react');
+  const hasReactDom = Object.prototype.hasOwnProperty.call(shared, 'react-dom');
+
+  if (!hasReact && !hasReactDom) {
+    shared.react = {
+      singleton: false,
+      ...(reactRange ? { requiredVersion: reactRange } : {}),
+    };
+    shared['react-dom'] = {
+      singleton: false,
+      ...(reactDomRange ? { requiredVersion: reactDomRange } : {}),
+    };
+  } else if (hasReact && !hasReactDom) {
+    shared['react-dom'] = clonePairedReactPolicy(shared.react, reactDomRange);
+  } else if (!hasReact && hasReactDom) {
+    shared.react = clonePairedReactPolicy(shared['react-dom'], reactRange);
+  }
+  return shared;
+}
+
+export function sanitizeRscSharedConfig(
+  shared: moduleFederationPlugin.Shared | undefined,
+  options: {
+    appDirectory: string;
+    ensureReactPair?: boolean;
+    isServerOrWorker?: boolean;
+    resolveVersion?: PackageVersionResolver;
+  },
+): moduleFederationPlugin.Shared | undefined {
+  const isServerOrWorker = Boolean(options.isServerOrWorker);
+  const resolvePkgVersion =
+    options.resolveVersion ?? createPackageVersionResolver(options.appDirectory);
+  const reactRange =
+    resolvePkgVersion('react') ?? resolvePkgVersion('react-dom');
+  const reactDomRange = resolvePkgVersion('react-dom') ?? reactRange;
+
+  if (Array.isArray(shared)) {
+    const filtered: Array<string | Record<string, any>> = [];
+    for (const item of shared) {
+      if (typeof item === 'string') {
+        if (!isExcludedRscSharedKey(item, isServerOrWorker)) filtered.push(item);
+      } else if (item && typeof item === 'object') {
+        const nextObj: Record<string, any> = {};
+        for (const [k, v] of Object.entries(item)) {
+          if (!isExcludedRscSharedKey(k, isServerOrWorker)) nextObj[k] = v;
+        }
+        if (Object.keys(nextObj).length) filtered.push(nextObj);
+      }
+    }
+    if (!options.ensureReactPair || isServerOrWorker) {
+      return resolveSharedRequiredVersions(
+        filtered as moduleFederationPlugin.Shared,
+        options.appDirectory,
+        resolvePkgVersion,
+      );
+    }
+    const merged: Record<string, any> = {};
+    for (const item of filtered) {
+      if (typeof item === 'string') merged[item] = {};
+      else Object.assign(merged, item);
+    }
+    return resolveSharedRequiredVersions(
+      ensurePairedReactShared(merged, reactRange, reactDomRange),
+      options.appDirectory,
+      resolvePkgVersion,
+    );
+  }
+
+  const next: Record<string, any> = {};
+  if (shared && typeof shared === 'object') {
+    for (const [pkg, cfg] of Object.entries(shared)) {
+      if (!isExcludedRscSharedKey(pkg, isServerOrWorker)) next[pkg] = cfg;
+    }
+  }
+
+  if (!options.ensureReactPair || isServerOrWorker) {
+    if (!shared) return undefined;
+    return resolveSharedRequiredVersions(
+      next,
+      options.appDirectory,
+      resolvePkgVersion,
+    );
+  }
+
+  return resolveSharedRequiredVersions(
+    ensurePairedReactShared(next, reactRange, reactDomRange),
+    options.appDirectory,
+    resolvePkgVersion,
+  );
 }

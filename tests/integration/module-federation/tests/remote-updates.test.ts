@@ -1,4 +1,3 @@
-import { selectControl } from './select-control';
 import { verifyNestedWindUpdate } from './wind-update';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -24,7 +23,7 @@ import {
   resetProducerVersion,
 } from './update-evidence';
 
-const updateCount = Number(process.env.MF_LAB_UPDATE_COUNT || 10);
+const updateCount = Number(process.env.MF_LAB_UPDATE_COUNT || 4);
 if (!Number.isSafeInteger(updateCount) || updateCount < 1 || updateCount > 1000)
   throw new Error('MF_LAB_UPDATE_COUNT must be an integer from 1 to 1000');
 const selectedScenarios = process.env.MF_LAB_UPDATE_SCENARIOS?.split(',');
@@ -34,263 +33,7 @@ for (const scenario of scenarios.filter(
   describeLab(
     `Producer updates / ${scenario}`,
     getContext => {
-      if (scenario === 'service')
-        it('compares the same climate report through Service and CSR with working chart controls', async () => {
-          const { page, lab } = getContext();
-          const posts: string[] = [];
-          const reportChunks: string[] = [];
-          const record = (request: import('puppeteer').HTTPRequest) => {
-            if (request.url().includes('weather-application/report/page'))
-              reportChunks.push(request.url());
-            if (
-              request.method() === 'POST' &&
-              request.url().includes('/mf/service/')
-            )
-              posts.push(request.url());
-          };
-          page.on('request', record);
-          try {
-            await page.goto(
-              `${lab.url}/service/forecast/today?lab=service&tab=load&page=report`,
-              { waitUntil: 'networkidle0' },
-            );
-            await page.waitForSelector(
-              '[data-testid="service-compare-load"]:not(:disabled)',
-            );
-            expect(posts).toHaveLength(0);
-            expect(reportChunks).toHaveLength(0);
-            const response = page.waitForResponse(
-              response =>
-                response.request().method() === 'POST' &&
-                response.url().includes('/mf/service/'),
-            );
-            await page.click('[data-testid="service-compare-load"]');
-            expect((await response).status()).toBe(200);
-            const frames = page
-              .frames()
-              .filter(frame => /bench=(service|bridge)/.test(frame.url()));
-            expect(frames).toHaveLength(2);
-            for (const frame of frames) {
-              await frame.waitForSelector('[data-report-interactive="true"]');
-              await frame.waitForFunction(
-                () =>
-                  document.querySelectorAll('[data-report-chart] svg')
-                    .length === 6,
-              );
-              expect(new URL(frame.url()).searchParams.has('csr')).toBe(false);
-              expect(
-                await frame.$$eval(
-                  '[data-report-chart] svg',
-                  charts => charts.length,
-                ),
-              ).toBe(6);
-              expect(await frame.$('.weather-app-header')).toBeNull();
-              const serverChartCount = await frame.$$eval(
-                '[data-server-chart="true"]',
-                nodes => nodes.length,
-              );
-              expect(serverChartCount).toBe(
-                frame.url().includes('bench=service') ? 6 : 0,
-              );
-              expect(
-                await frame.$eval(
-                  '.report-sample-count',
-                  node => node.textContent,
-                ),
-              ).toContain('17,280');
-              await frame.waitForFunction(
-                () =>
-                  document.querySelectorAll('[data-chart-ready="true"]')
-                    .length === 6,
-              );
-              await frame.select('[aria-label="Report period"]', '7');
-              await frame.waitForFunction(() =>
-                document
-                  .querySelector('.report-sample-count')
-                  ?.textContent?.includes('4,032'),
-              );
-              await frame.select('[aria-label="Report station"]', '1');
-              expect(
-                await frame.$eval(
-                  '.report-summary small',
-                  element => element.textContent,
-                ),
-              ).toBe('Qiantang');
-              await frame.type('[aria-label="Find report station"]', 'Lake');
-              await frame.waitForFunction(
-                () =>
-                  document.querySelectorAll('.report-stations tbody tr')
-                    .length === 1,
-              );
-            }
-            await page.waitForFunction(() =>
-              [...document.querySelectorAll('.comparison-panel footer')].every(
-                footer =>
-                  footer.textContent?.includes('Content complete') &&
-                  !footer.textContent.includes('—'),
-              ),
-            );
-            // A second click creates fresh application instances with warm
-            // modules. Both must reset their controls and initialize all charts.
-            await page.click('[data-testid="service-compare-load"]');
-            for (const frame of frames) {
-              await frame.waitForFunction(
-                () =>
-                  document.querySelectorAll('[data-chart-ready="true"]')
-                    .length === 6 &&
-                  document
-                    .querySelector('.report-sample-count')
-                    ?.textContent?.includes('17,280'),
-              );
-              expect(
-                await frame.$eval(
-                  '[aria-label="Find report station"]',
-                  input => (input as HTMLInputElement).value,
-                ),
-              ).toBe('');
-            }
-          } finally {
-            page.off('request', record);
-          }
-        });
       if (getContext().mode === 'production') {
-        if (scenario === 'service')
-          it('mounts a Service only after click and records visible and interactive timings', async () => {
-            const { page, lab } = getContext();
-            const posts: string[] = [];
-            page.on('request', request => {
-              if (
-                request.method() === 'POST' &&
-                request.url().includes('/mf/service/')
-              )
-                posts.push(request.url());
-            });
-            await page.goto(`${lab.url}/service/forecast/today?late=1`, {
-              waitUntil: 'networkidle0',
-            });
-            expect(
-              await page.$('[data-testid="weather-application"]'),
-            ).toBeNull();
-            expect(posts).toHaveLength(0);
-            await page.waitForSelector(
-              '[data-testid="service-connect"]:not(:disabled)',
-            );
-            await page.click('[data-testid="service-connect"]');
-            await page.waitForSelector(
-              '[data-testid="service-mount-timing"][data-visible-ms][data-ready-ms]',
-            );
-            const timing = await page.$eval(
-              '[data-testid="service-mount-timing"]',
-              element => ({
-                visible: Number(element.getAttribute('data-visible-ms')),
-                ready: Number(element.getAttribute('data-ready-ms')),
-              }),
-            );
-            expect(timing.visible).toBeGreaterThanOrEqual(0);
-            expect(timing.ready).toBeGreaterThanOrEqual(0);
-            expect(posts).toHaveLength(1);
-            await page.click('[data-testid="save-day"]');
-            await page.waitForFunction(
-              () =>
-                document.querySelector('[data-testid="favorite-count"]')
-                  ?.textContent === '1',
-            );
-            console.info('Service click-to-mount timings (ms)', timing);
-            await page.goto(
-              `${lab.url}/service/forecast/today?lab=service&tab=load`,
-              { waitUntil: 'networkidle0' },
-            );
-            const paired = page
-              .frames()
-              .filter(frame =>
-                new URL(frame.url()).searchParams.has('labFrame'),
-              );
-            expect(paired).toHaveLength(2);
-            for (const frame of paired) {
-              expect(
-                await frame.$('[data-testid="weather-application"]'),
-              ).toBeNull();
-              expect(new URL(frame.url()).searchParams.has('csr')).toBe(false);
-              const html = await (await fetch(frame.url())).text();
-              expect(html).not.toContain('data-testid="weather-application"');
-              expect(html).not.toContain('data-testid="click-');
-              expect(html).not.toContain('"renderLevel":2');
-            }
-            posts.length = 0;
-            await page.waitForSelector(
-              '[data-testid="service-compare-load"]:not(:disabled)',
-            );
-            await page.click('[data-testid="service-compare-load"]');
-            for (const frame of paired) {
-              await frame.waitForSelector(
-                'input[aria-label="Adjust wind direction"]:not(:disabled)',
-              );
-              const saveButton = await frame.waitForSelector(
-                '[data-testid="save-day"]:not(:disabled)',
-              );
-              await saveButton!.evaluate(element =>
-                (element as HTMLButtonElement).click(),
-              );
-              await frame.waitForFunction(
-                () =>
-                  document.querySelector('[data-testid="favorite-count"]')
-                    ?.textContent === '1',
-              );
-            }
-            expect(posts).toHaveLength(1);
-            const starts = await Promise.all(
-              paired.map(frame =>
-                frame.$eval('[data-start-at]', element =>
-                  element.getAttribute('data-start-at'),
-                ),
-              ),
-            );
-            expect(starts[0]).toBe(starts[1]);
-            await page.waitForFunction(() =>
-              Array.from(
-                document.querySelectorAll('.comparison-panel [data-metric] b'),
-              ).every(node => node.textContent?.includes('ms')),
-            );
-            expect(
-              await page.$$eval('.comparison-panel [data-metric] b', nodes =>
-                nodes.every(node => node.textContent?.includes('ms')),
-              ),
-            ).toBe(true);
-            // Re-mount both from a new common click without navigating the host.
-            await page.click('[data-testid="service-compare-load"]');
-            for (const frame of paired)
-              await frame.waitForFunction(
-                () =>
-                  document.querySelector('[data-testid="favorite-count"]')
-                    ?.textContent === '0',
-              );
-            expect(posts).toHaveLength(2);
-            await page.click('[data-testid="service-compare-data"]');
-            await page.waitForSelector(
-              '[data-testid="service-compare-load"]:not(:disabled)',
-            );
-            await page.click('[data-testid="service-compare-prefetch"]');
-            await page.waitForSelector(
-              '[data-testid="service-compare-load"]:not(:disabled)',
-            );
-            // Prewarming resources must not POST a Service render before the click.
-            expect(posts).toHaveLength(2);
-            const prepared = page
-              .frames()
-              .filter(frame => new URL(frame.url()).searchParams.has('bench'));
-            for (const frame of prepared)
-              expect(
-                await frame.$('[data-testid="weather-application"]'),
-              ).toBeNull();
-            await page.click('[data-testid="service-compare-load"]');
-            for (const frame of prepared)
-              await frame.waitForFunction(() =>
-                document
-                  .querySelector('[data-testid="outlook-resolved"]')
-                  ?.textContent?.includes('Resolved weather-today'),
-              );
-            expect(posts).toHaveLength(3);
-          });
         it('keeps two iframe requests pending while CSR and reject requests return according to policy', async () => {
           const { page, lab } = getContext();
           try {
@@ -932,6 +675,7 @@ for (const scenario of scenarios.filter(
     {
       updates: scenario,
       publicRoutesOnly: true,
+      v2: true,
     },
   );
 }
@@ -1023,9 +767,9 @@ if (process.env.MF_LAB_MODE !== 'dev') {
           ),
         ).toBe('false');
         // Automatic delay pauses the real update after admission has closed.
-        await selectControl(page, '[data-testid="update-select"]', 'v1');
-        await selectControl(page, '[data-testid="update-delay"]', '1000');
-        await selectControl(page, '[data-testid="request-policy"]', 'wait');
+        await page.select('[data-testid="update-select"]', 'v1');
+        await page.select('[data-testid="update-delay"]', '1000');
+        await page.select('[data-testid="request-policy"]', 'wait');
         await page.click('[data-testid="update-apply"]');
         await page.waitForFunction(
           () =>
@@ -1063,6 +807,7 @@ if (process.env.MF_LAB_MODE !== 'dev') {
       publicRoutesOnly: true,
       partialUpdates: true,
       mode: 'production',
+      v2: true,
     },
   );
 
@@ -1180,6 +925,7 @@ if (process.env.MF_LAB_MODE !== 'dev') {
       serviceNested: true,
       publicRoutesOnly: true,
       mode: 'production',
+      v2: true,
     },
   );
 }

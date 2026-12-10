@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { modernPackage, resolvePackageRoot } from './packages.mjs';
+import { appTools, react, reactDOM, prepareApp } from './fixture-app.mjs';
 
 export const colors = {
   first: 'rgb(20, 80, 140)',
@@ -33,10 +33,6 @@ export async function createFixture(root, mode, ports) {
   const service = mode.startsWith('service');
   const ordinary = mode === 'ordinary';
   const modeKey = mode.replaceAll('-', '_');
-  const appTools = modernPackage('@modern-js/app-tools');
-  const runtime = modernPackage('@modern-js/runtime');
-  const react = resolvePackageRoot('react');
-  const reactDOM = resolvePackageRoot('react-dom');
   const providerURL = `http://localhost:${ports.provider}`;
   const hostURL = `http://localhost:${ports.host}`;
   const manifestURL = `http://localhost:${ports.manifest}/static/mf-manifest.json`;
@@ -44,56 +40,7 @@ export async function createFixture(root, mode, ports) {
     ? ['provider', 'middle', 'host']
     : ['provider', 'host']) {
     const directory = path.join(root, app);
-    await fs.mkdir(path.join(directory, 'src/routes'), {
-      recursive: true,
-    });
-    const modules = path.join(directory, 'node_modules');
-    const packages = {
-      '@modern-js/app-tools': appTools,
-      '@modern-js/runtime': runtime,
-      '@modern-js/plugin-module-federation': modernPackage(
-        '@modern-js/plugin-module-federation',
-      ),
-      '@modern-js/tsconfig': modernPackage('@modern-js/tsconfig'),
-      '@module-federation/enhanced': resolvePackageRoot(
-        '@module-federation/enhanced',
-      ),
-      react,
-      'react-dom': reactDOM,
-    };
-    for (const [name, target] of Object.entries(packages)) {
-      const destination = path.join(modules, name);
-      await fs.mkdir(path.dirname(destination), { recursive: true });
-      await fs.symlink(target, destination);
-    }
-    await fs.writeFile(
-      path.join(directory, 'package.json'),
-      JSON.stringify(
-        {
-          name: `dev-update-${mode}-${app}`,
-          private: true,
-          dependencies: Object.fromEntries(
-            await Promise.all(
-              Object.entries(packages).map(async ([name, target]) => [
-                name,
-                JSON.parse(
-                  await fs.readFile(path.join(target, 'package.json'), 'utf8'),
-                ).version,
-              ]),
-            ),
-          ),
-        },
-        null,
-        2,
-      ),
-    );
-    await fs.writeFile(
-      path.join(directory, 'tsconfig.json'),
-      JSON.stringify({
-        compilerOptions: { jsx: 'react-jsx' },
-        exclude: ['node_modules', 'dist'],
-      }),
-    );
+    await prepareApp(directory, `dev-update-${mode}-${app}`);
     const provider = app === 'provider';
     const middle = app === 'middle';
     const origin = `http://localhost:${ports[app]}`;
@@ -151,10 +98,6 @@ export default defineConfig({
   },
 });
 `,
-    );
-    await fs.writeFile(
-      path.join(directory, 'src/routes/layout.tsx'),
-      `import {Outlet} from '@modern-js/runtime/router'; export default () => <Outlet/>;\n`,
     );
     await fs.writeFile(
       path.join(directory, 'src/routes/page.tsx'),
@@ -235,7 +178,6 @@ export default function Remote(${ordinary ? '{data}: {data: {version: string}}' 
   }, []);
   return <section data-testid="dev-remote" data-ui={version} data-loader={data.version}
     data-runtime-id={runtimeId}>
-    {/* This diagnostic marker intentionally differs between Node and browser compilations. */}
     <output ref={identity} hidden suppressHydrationWarning data-build-id={FEDERATION_BUILD_IDENTIFIER} />
     <h2>Remote UI {version}</h2><p>Remote loader {data.version}</p>
     <button ref={button} id="dev-counter" onClick={() => setCount(value => value + 1)}>count:{count}</button>

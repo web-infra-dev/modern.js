@@ -1,24 +1,14 @@
 import path from 'node:path';
-import { weatherMetricsScript } from './metrics';
 import { appTools, defineConfig } from '@modern-js/app-tools';
 import { port, origin } from '../ports';
 import { updateRequestPolicy } from '../update-lab';
+
 const name = 'host';
 const partial = process.env.MF_LAB_SSR_SCOPE === 'entries';
+
 export default defineConfig({
   html: {
     title: 'Weather Lab · Module Federation',
-    meta: {
-      viewport: 'width=device-width, initial-scale=1, viewport-fit=cover',
-    },
-    tags: [
-      {
-        tag: 'script',
-        children: weatherMetricsScript,
-        head: true,
-        append: false,
-      },
-    ],
   },
   server: {
     tsconfigPath: './tsconfig.server.json',
@@ -51,15 +41,7 @@ export default defineConfig({
       'process.env.MF_LAB_SERVICE_NESTED':
         process.env.MF_LAB_SERVICE_NESTED ||
         (process.env.MF_LAB_UPDATES === 'all' ? '1' : ''),
-      'process.env.MF_LAB_DEV_ORIGIN': process.env.MF_LAB_DEV_ORIGIN || '',
-      'process.env.MF_LAB_DEV_PARTIAL_ORIGIN':
-        process.env.MF_LAB_DEV_PARTIAL_ORIGIN || '',
-      'process.env.MF_LAB_UPDATE_ORIGIN':
-        process.env.MF_LAB_UPDATE_ORIGIN || '',
-      'process.env.MF_LAB_PARTIAL_ORIGIN':
-        process.env.MF_LAB_PARTIAL_ORIGIN || '',
       'process.env.MF_LAB_ORIGIN': origin('host', 4300),
-      'process.env.MF_LAB_CONSUMER': origin('consumer', 4308),
       'process.env.MF_LAB_API': origin('api', 4306),
       'process.env.MF_LAB_LIBRARY': origin('library', 4303),
       'process.env.MF_LAB_LIBRARY_V2': origin('libraryV2', 4305),
