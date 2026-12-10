@@ -761,6 +761,12 @@ export const moduleFederationConfigPlugin = (
                   ...(policy.direct !== undefined
                     ? { direct: policy.direct }
                     : {}),
+                  ...(policy.credentials !== undefined
+                    ? { credentials: policy.credentials }
+                    : {}),
+                  ...(policy.headers !== undefined
+                    ? { headers: policy.headers }
+                    : {}),
                 },
               ]),
             ),

@@ -27,7 +27,9 @@ function createMockChain(
   initialOutput: Record<string, unknown> = {},
 ) {
   const outputValues = new Map<string, unknown>(Object.entries(initialOutput));
-  const publicPath = rs.fn((val: unknown) => outputValues.set('publicPath', val));
+  const publicPath = rs.fn((val: unknown) =>
+    outputValues.set('publicPath', val),
+  );
   const targetFn = rs.fn();
   return {
     outputValues,
@@ -174,8 +176,12 @@ describe('patchMFConfig & configuration fidelity', () => {
           },
         },
       });
-      expect(instance.options.shared.inherited[0].strategy).toBe('loaded-first');
-      expect(instance.options.shared.explicit[0].strategy).toBe('version-first');
+      expect(instance.options.shared.inherited[0].strategy).toBe(
+        'loaded-first',
+      );
+      expect(instance.options.shared.explicit[0].strategy).toBe(
+        'version-first',
+      );
     }
   });
 
@@ -194,10 +200,13 @@ describe('patchMFConfig & configuration fidelity', () => {
     expect(client.getPublicPath).toBe(getPublicPath);
     expect(server.runtimePlugins).not.toBe(client.runtimePlugins);
 
-    const inline = { name: 'inline', getPublicPath: 'function() { return "/"; }' };
-    expect(await getMFConfig({ config: inline, configPath: '/missing.ts' })).toBe(
-      inline,
-    );
+    const inline = {
+      name: 'inline',
+      getPublicPath: 'function() { return "/"; }',
+    };
+    expect(
+      await getMFConfig({ config: inline, configPath: '/missing.ts' }),
+    ).toBe(inline);
 
     const dir = await mkdtemp(path.join(os.tmpdir(), 'modern-mf-reload-'));
     const configPath = path.join(dir, 'module-federation.config.ts');
@@ -212,10 +221,34 @@ describe('patchMFConfig & configuration fidelity', () => {
   });
 
   it.each([
-    [false, false, true, false, { experiments: { optimization: { target: 'web' } } }],
-    [true, false, true, false, { experiments: { optimization: { target: 'web' } } }],
-    [true, true, true, false, { experiments: { optimization: { target: 'node' } } }],
-    [true, false, true, true, { experiments: { optimization: { target: 'webworker' } } }],
+    [
+      false,
+      false,
+      true,
+      false,
+      { experiments: { optimization: { target: 'web' } } },
+    ],
+    [
+      true,
+      false,
+      true,
+      false,
+      { experiments: { optimization: { target: 'web' } } },
+    ],
+    [
+      true,
+      true,
+      true,
+      false,
+      { experiments: { optimization: { target: 'node' } } },
+    ],
+    [
+      true,
+      false,
+      true,
+      true,
+      { experiments: { optimization: { target: 'webworker' } } },
+    ],
     [true, true, false, false, { name: 'host' }],
   ] as const)(
     'setDefaultOptimizationTarget(ssr=%s, server=%s, auto=%s, worker=%s)',
@@ -253,7 +286,10 @@ describe('moduleFederationConfigPlugin setup & output paths', () => {
     warnSpy.mockClear();
     const consumer = await runConfigPluginSetup({
       originPluginOptions: {
-        config: { name: 'host', remotes: { remote: 'http://localhost:3000/r.js' } },
+        config: {
+          name: 'host',
+          remotes: { remote: 'http://localhost:3000/r.js' },
+        },
       },
       modernConfig: {
         dev: { assetPrefix: 'http://localhost:3001/', lazyCompilation: true },
@@ -276,9 +312,24 @@ describe('moduleFederationConfigPlugin setup & output paths', () => {
   });
 
   it.each([
-    ['node', '/final/server-output', { root: 'build', server: 'ssr' }, '/final/server-output'],
-    ['node', undefined, { root: 'build', server: 'ssr' }, path.resolve('/project/build/ssr')],
-    ['node', undefined, { root: '/external/build', server: 'server-render' }, path.resolve('/external/build/server-render')],
+    [
+      'node',
+      '/final/server-output',
+      { root: 'build', server: 'ssr' },
+      '/final/server-output',
+    ],
+    [
+      'node',
+      undefined,
+      { root: 'build', server: 'ssr' },
+      path.resolve('/project/build/ssr'),
+    ],
+    [
+      'node',
+      undefined,
+      { root: '/external/build', server: 'server-render' },
+      path.resolve('/external/build/server-render'),
+    ],
     ['node', undefined, {}, path.resolve('/project/dist/bundles')],
     ['web', undefined, { root: 'build', server: 'ssr' }, '/project/build'],
   ] as const)(
@@ -330,6 +381,9 @@ describe('moduleFederationConfigPlugin setup & output paths', () => {
     const privateServices = {
       'weather/App': {
         timeoutMs: 15000,
+        direct: true,
+        credentials: 'include' as const,
+        headers: { 'x-browser-tenant': 'public-tenant' },
         serviceHeaders: { authorization: 'private-test-value' },
         forwardHeaders: ['cookie'],
       },
@@ -344,9 +398,14 @@ describe('moduleFederationConfigPlugin setup & output paths', () => {
         services: privateServices,
       },
     });
-    const browserPlugins = JSON.stringify(withPolicy.state.csrConfig.runtimePlugins);
+    const browserPlugins = JSON.stringify(
+      withPolicy.state.csrConfig.runtimePlugins,
+    );
     expect(browserPlugins).toContain('/_modern/mf/service/');
     expect(browserPlugins).toContain('weather/App');
+    expect(browserPlugins).toContain('"direct":true');
+    expect(browserPlugins).toContain('"credentials":"include"');
+    expect(browserPlugins).toContain('"x-browser-tenant":"public-tenant"');
     expect(browserPlugins).not.toContain('private-test-value');
     expect(browserPlugins).not.toContain('cookie');
     expect(withPolicy.state.ssrConfig.shareStrategy).toBe('version-first');
@@ -375,7 +434,9 @@ describe('Edge / webworker Service mode & Bridge metadata options', () => {
     expect(isWebWorkerTarget(['web-worker', 'es2022'])).toBe(true);
     expect(isWebWorkerTarget('web')).toBe(false);
     expect(skipByTarget('web-worker')).toBe(false);
-    expect(isEdgeWorkerOnlyConfig({ deploy: { worker: { ssr: true } } })).toBe(true);
+    expect(isEdgeWorkerOnlyConfig({ deploy: { worker: { ssr: true } } })).toBe(
+      true,
+    );
     expect(isEdgeWorkerOnlyConfig({ server: { ssr: true } })).toBe(false);
 
     const config: any = {
@@ -404,32 +465,33 @@ describe('Edge / webworker Service mode & Bridge metadata options', () => {
     try {
       const distDir = path.join(tmpDir, 'dist');
       const internalDir = path.join(tmpDir, '.modern-js');
-      const { state, chainCallbacks, serverPlugins } = await runConfigPluginSetup({
-        originPluginOptions: {
-          config: {
-            name: 'edge_producer',
-            exposes: { './App': './src/ServiceApp.tsx' },
-            manifest: { filePath: 'custom', fileName: 'my-manifest.json' },
+      const { state, chainCallbacks, serverPlugins } =
+        await runConfigPluginSetup({
+          originPluginOptions: {
+            config: {
+              name: 'edge_producer',
+              exposes: { './App': './src/ServiceApp.tsx' },
+              manifest: { filePath: 'custom', fileName: 'my-manifest.json' },
+            },
+            serviceProvider: {
+              origin: 'https://edge.example.com',
+              cache: { maxAgeMs: 5000 },
+              cors: ['https://static-csr.example.com'],
+            },
+            ssr: { cacheUpdates: true },
           },
-          serviceProvider: {
-            origin: 'https://edge.example.com',
-            cache: { maxAgeMs: 5000 },
-            cors: ['https://static-csr.example.com'],
+          userConfig: { ssr: true },
+          distOutputDir: distDir,
+          modernConfig: {
+            server: { ssr: { mode: 'stream' } },
+            deploy: { worker: { ssr: true } },
           },
-          ssr: { cacheUpdates: true },
-        },
-        userConfig: { ssr: true },
-        distOutputDir: distDir,
-        modernConfig: {
-          server: { ssr: { mode: 'stream' } },
-          deploy: { worker: { ssr: true } },
-        },
-        appContext: {
-          appDirectory: tmpDir,
-          distDirectory: distDir,
-          internalDirectory: internalDir,
-        },
-      });
+          appContext: {
+            appDirectory: tmpDir,
+            distDirectory: distDir,
+            internalDirectory: internalDir,
+          },
+        });
 
       expect(serverPlugins).toHaveLength(0);
       expect(state.csrConfig.manifest.collectBridgeMetadata).toBe(true);
@@ -440,7 +502,9 @@ describe('Edge / webworker Service mode & Bridge metadata options', () => {
       expect(outputValues.get('asyncChunks')).toBe(false);
       const generated = fs.readFileSync(state.edgeServiceEntryPath, 'utf8');
       expect(generated).toContain('custom/my-manifest.json');
-      expect(generated).toContain('const cors = ["https://static-csr.example.com"];');
+      expect(generated).toContain(
+        'const cors = ["https://static-csr.example.com"];',
+      );
 
       const additionalData = state.csrConfig.manifest.additionalData;
       await expect(
@@ -455,17 +519,24 @@ describe('Edge / webworker Service mode & Bridge metadata options', () => {
       const validStats = await additionalData({
         stats: {
           metaData: {},
-          exposes: [{ name: 'App', path: './App', render: 'bridge', isService: true }],
+          exposes: [
+            { name: 'App', path: './App', render: 'bridge', isService: true },
+          ],
         },
       });
-      expect(validStats.metaData.serviceBaseUrl).toBe('https://edge.example.com/');
+      expect(validStats.metaData.serviceBaseUrl).toBe(
+        'https://edge.example.com/',
+      );
 
       // Hashed worker asset sentinel injection & second-run failure check
       const workerOutDir = path.join(distDir, 'worker');
       const nestedDir = path.join(workerOutDir, 'chunks');
       fs.mkdirSync(nestedDir, { recursive: true });
       fs.mkdirSync(path.join(distDir, 'custom'), { recursive: true });
-      const hashedFile = path.join(nestedDir, 'mf-service-provider.abc12345.js');
+      const hashedFile = path.join(
+        nestedDir,
+        'mf-service-provider.abc12345.js',
+      );
       fs.writeFileSync(
         hashedFile,
         'const manifest = JSON.parse("__MODERN_MF_EDGE_MANIFEST_JSON__");',

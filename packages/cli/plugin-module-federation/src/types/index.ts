@@ -13,6 +13,15 @@ export type ModernBridgeServicePolicy = BridgeServicePolicy & {
    * @default false
    */
   direct?: boolean;
+  /**
+   * Browser Fetch credentials mode (for example `'include'` for cross-origin cookie authentication).
+   */
+  credentials?: RequestCredentials;
+  /**
+   * Browser-safe HTTP transport headers attached to browser Service requests.
+   * Keep server-only secrets in `serviceHeaders` instead.
+   */
+  headers?: Record<string, string>;
 };
 
 export type ModernBridgeServices = Record<string, ModernBridgeServicePolicy>;
@@ -23,8 +32,10 @@ export type DiscoveryStrategy = 'matched-then-idle' | 'on-demand' | 'eager';
 
 export type DiscoverySnapshotAssetsMode = SnapshotAssetsMode;
 
-export interface DiscoverySnapshotOptions
-  extends Pick<ProjectModuleInfoOptions, 'assetsMode' | 'includeShared'> {}
+export interface DiscoverySnapshotOptions extends Pick<
+  ProjectModuleInfoOptions,
+  'assetsMode' | 'includeShared'
+> {}
 
 export interface DiscoveryOptions {
   /** Path to the runtime discovery resolver module (e.g. './src/discovery.ts'). */
