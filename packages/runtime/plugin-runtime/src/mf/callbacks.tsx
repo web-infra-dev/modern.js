@@ -92,7 +92,10 @@ function options(info: BridgeRenderInfo) {
     props: applicationProps(info),
     ...discoveryMountOptions(info),
     signal: info.signal,
-    onRecoverableError: info.rootOptions?.onRecoverableError,
+    onRecoverableError: info.rootOptions?.onRecoverableError
+      ? (error: unknown) =>
+          info.rootOptions?.onRecoverableError?.(error, undefined)
+      : undefined,
   };
 }
 
@@ -119,7 +122,7 @@ function initialize(
           })
           .catch(error => {
             dispose(container, instance);
-            info.rootOptions?.onRecoverableError?.(error);
+            info.rootOptions?.onRecoverableError?.(error, undefined);
           });
       },
       unmount() {
@@ -135,7 +138,9 @@ function initialize(
       const snapshot = hydration.snapshot as ApplicationSnapshot;
       await app.hydrate(container, snapshot, {
         signal: info.signal,
-        onRecoverableError: info.rootOptions?.onRecoverableError,
+        onRecoverableError: info.rootOptions?.onRecoverableError
+          ? error => info.rootOptions?.onRecoverableError?.(error, undefined)
+          : undefined,
         updates: hydration.updates,
         memoryRoute: info.memoryRoute,
         navigation: info.navigation,

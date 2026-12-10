@@ -11,10 +11,7 @@ import {
   ModuleFederation,
   helpers,
 } from '@module-federation/enhanced/runtime';
-import {
-  generateSnapshotFromManifest,
-  getResourceUrl,
-} from '@module-federation/sdk';
+import { generateSnapshotFromManifest } from '@module-federation/sdk';
 import {
   createBridgeServiceHandler,
   fetchBridgeService,
@@ -41,6 +38,7 @@ import {
   mergeEffectiveServiceRemotes,
   parseServiceIngressOrigin,
   resolveServiceAssetPrefix,
+  resolveServiceExposeStylesheets,
 } from './edgeService';
 
 export interface BridgeServiceMiddlewareOptions {
@@ -212,20 +210,10 @@ function deployment(
       const snapshot = match.remoteSnapshot;
       const renderInfo = attachProducerRscAssetPrefix(info, snapshot);
       const result = await provider.renderStream(renderInfo);
-      const metadata =
-        snapshot && 'modules' in snapshot
-          ? snapshot.modules.find(
-              item =>
-                item.modulePath === match.expose ||
-                item.moduleName === match.expose.replace(/^\.\//, ''),
-            )
-          : undefined;
-      const stylesheets =
-        snapshot && metadata
-          ? metadata.assets.css.sync.map(asset =>
-              getResourceUrl(snapshot, asset),
-            )
-          : [];
+      const stylesheets = resolveServiceExposeStylesheets(
+        snapshot,
+        match.expose,
+      );
       const dependencies = () =>
         [...collectSSRRuntimeGraph([runtime!])].flatMap(consumer =>
           [...consumer.moduleCache.values()].flatMap(loaded => {

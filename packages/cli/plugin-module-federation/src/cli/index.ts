@@ -35,4 +35,9 @@ export const builtinModuleFederationPlugin = (): FederationCliPlugin => ({
   },
 });
 export default builtinModuleFederationPlugin;
-export type { ModuleFederationConfig, PluginOptions } from '../types';
+export type {
+  ModuleFederationConfig,
+  PluginOptions,
+  ServicePrefetchOptions,
+  ServicePrefetchRouteConfig,
+} from '../types';

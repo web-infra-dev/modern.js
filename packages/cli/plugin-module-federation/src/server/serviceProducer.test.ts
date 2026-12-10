@@ -927,4 +927,147 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
     );
     expect(await allowed!.text()).toContain('CORS OK');
   });
+
+  it('resolves meta.stylesheets against client publicPath instead of server ssrPublicPath in both Node and Static/Edge producers', async () => {
+    const name = `service_css_prefix_${randomUUID().replaceAll('-', '')}`;
+    let origin: string;
+    const server = createServer((request, response) => {
+      if (request.url !== '/bundles/remoteEntry.js') {
+        response.writeHead(404).end('Unexpected Node asset URL');
+        return;
+      }
+      response.setHeader('content-type', 'application/javascript');
+      response.end(`module.exports = {
+        init() {},
+        get(expose) {
+          if (expose !== './App') throw Error('Unexpected expose');
+          return Promise.resolve(() => ({ default: () => ({
+            async renderStream() {
+              return {
+                protocol: ${JSON.stringify(protocol)},
+                hydration: 'progressive',
+                abort() {},
+                messages: new ReadableStream({
+                  start(output) {
+                    output.enqueue({ type: 'html', html: '<div>styled</div>' });
+                    output.enqueue({ type: 'ready', snapshot: {} });
+                    output.enqueue({ type: 'done' });
+                    output.close();
+                  }
+                })
+              };
+            }
+          }) }));
+        }
+      };`);
+    });
+    servers.push(server);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+
+    const manifest: Manifest = {
+      id: name,
+      name,
+      metaData: {
+        name,
+        globalName: name,
+        type: 'app',
+        publicPath: '/',
+        ssrPublicPath: '/bundles/',
+        serviceBaseUrl: `${origin}/_modern/mf/service/`,
+        buildInfo: { buildVersion: 'css-build-1', buildName: name },
+        remoteEntry: { name: 'vmok-remote-entry.js', path: '', type: 'global' },
+        ssrRemoteEntry: {
+          name: 'remoteEntry.js',
+          path: '',
+          type: 'commonjs-module',
+        },
+      },
+      exposes: [
+        {
+          id: `${name}:App`,
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: 'App',
+          assets: {
+            js: { sync: ['static/js/App.js'], async: [] },
+            css: { sync: ['static/css/App.hash.css'], async: [] },
+          },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+
+    const postPayload = JSON.stringify({
+      protocol,
+      request: {
+        instanceId: 'css-inst',
+        identifierPrefix: 'css-p-',
+        moduleName: `${name}/App`,
+        url: 'https://host.example/',
+        props: {},
+      },
+    });
+
+    // 1. Verify Node Service Producer (`createBridgeServiceMiddleware`)
+    const nodeApp = new Hono<ServerEnv>();
+    const nodeMiddleware = createBridgeServiceMiddleware({
+      path: '/_modern/mf/service/App',
+      module: `${name}/App`,
+      manifest: { url: `${origin}/mf-manifest.json`, data: manifest },
+    });
+    nodeApp.post('/_modern/mf/service/App', nodeMiddleware);
+    try {
+      const nodeRes = await nodeApp.request(
+        new Request(`${origin}/_modern/mf/service/App`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: postPayload,
+        }),
+      );
+      expect(nodeRes.status).toBe(200);
+      const [nodeMetaLine] = (await nodeRes.text()).trim().split('\n');
+      const nodeMeta = JSON.parse(nodeMetaLine);
+      expect(nodeMeta.stylesheets).toEqual([
+        `${origin}/static/css/App.hash.css`,
+      ]);
+    } finally {
+      await nodeMiddleware.dispose();
+    }
+
+    // 2. Verify Static / Edge Service Producer (`createStaticBridgeServiceProvider`)
+    const edgeProvider = createStaticBridgeServiceProvider({
+      manifest,
+      providers: {
+        './App': () => ({
+          render: () => {},
+          destroy: () => {},
+          renderStream: async () => ({
+            stream: new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('<div>edge</div>'));
+                controller.close();
+              },
+            }),
+            snapshot: Promise.resolve({}),
+            abort() {},
+          }),
+        }),
+      },
+    });
+    const edgeRes = await edgeProvider.fetch(
+      new Request(`${origin}/_modern/mf/service/App`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: postPayload,
+      }),
+    );
+    expect(edgeRes.status).toBe(200);
+    const [edgeMetaLine] = (await edgeRes.text()).trim().split('\n');
+    const edgeMeta = JSON.parse(edgeMetaLine);
+    expect(edgeMeta.stylesheets).toEqual([`${origin}/static/css/App.hash.css`]);
+  });
 });
