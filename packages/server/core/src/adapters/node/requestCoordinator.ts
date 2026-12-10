@@ -479,8 +479,21 @@ export function createSSRRequestCoordinator(
           };
           // Disconnect settles only transport ownership. Registered producer work
           // still holds the lease until its own cancellation/completion handshake.
+          let cancelling: Promise<void> | undefined;
+          const cancelReader = (reason: unknown) => {
+            if (!cancelling) {
+              let cancelPromise: Promise<unknown>;
+              try {
+                cancelPromise = reader.cancel(reason);
+              } catch (error) {
+                cancelPromise = Promise.reject(error);
+              }
+              cancelling = Promise.resolve(cancelPromise).then(finish, finish);
+            }
+            return cancelling;
+          };
           const abort = () => {
-            void reader.cancel(request.signal.reason).then(finish, finish);
+            void cancelReader(request.signal.reason);
           };
           request.signal.addEventListener('abort', abort, { once: true });
           if (request.signal.aborted) abort();
@@ -491,19 +504,15 @@ export function createSSRRequestCoordinator(
                   const chunk = await reader.read();
                   if (chunk.done) {
                     controller.close();
-                    finish();
+                    if (!cancelling) finish();
                   } else controller.enqueue(chunk.value);
                 } catch (error) {
                   controller.error(error);
-                  finish();
+                  if (!cancelling) finish();
                 }
               },
               async cancel(reason) {
-                try {
-                  await reader.cancel(reason);
-                } finally {
-                  finish();
-                }
+                await cancelReader(reason);
               },
             },
             { highWaterMark: 0 },

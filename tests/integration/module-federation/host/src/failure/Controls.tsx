@@ -1,13 +1,14 @@
-import { Checkbox, Select, SelectItem } from '../components/ui/controls';
 export const renderFailures = [
   ['network', 'Remote network failure'],
   ['server', 'Server rendering failure'],
   ['render', 'Component code failure'],
 ] as const;
+
 export const dataFailures = [
   ['data', 'Weather API unavailable'],
   ['invalid', 'Invalid weather response'],
 ] as const;
+
 export function FailureControls({
   enabled,
   kind,
@@ -22,24 +23,25 @@ export function FailureControls({
   return (
     <div className="failure-controls">
       <label>
-        <Checkbox
+        <input
+          type="checkbox"
           aria-label="Simulate failure"
           checked={enabled}
-          onCheckedChange={checked => onChange(checked, kind)}
+          onChange={event => onChange(event.target.checked, kind)}
         />{' '}
         Simulate failure
       </label>
-      <Select
+      <select
         aria-label="Failure scenario"
         value={kind}
-        onValueChange={value => onChange(enabled, value)}
+        onChange={event => onChange(enabled, event.target.value)}
       >
         {options.map(([value, label]) => (
-          <SelectItem key={value} value={value}>
+          <option key={value} value={value}>
             {label}
-          </SelectItem>
+          </option>
         ))}
-      </Select>
+      </select>
     </div>
   );
 }

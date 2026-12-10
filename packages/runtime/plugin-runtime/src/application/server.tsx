@@ -10,6 +10,8 @@ import {
 } from '../core/react/scopeDefinition';
 import { wrapRuntimeContextProvider } from '../core/react/wrapper';
 import { createRequestHandler } from '../core/server/requestHandler';
+import { normalizeMemoryRouterConfig } from '../router/runtime/memory';
+import type { MemoryRouterConfig } from '../router/runtime/types';
 import { serializeErrors } from '../router/runtime/utils';
 import { ApplicationShell } from './ApplicationShell';
 import { APPLICATION_SNAPSHOT_PROTOCOL } from './constants';
@@ -27,7 +29,7 @@ export interface RenderApplicationOptions {
   work?: RequestHandlerOptions['work'];
   identifierPrefix: string;
   definition: ScopedRootDefinition;
-  memoryRoute?: { entryPath?: string };
+  memoryRoute?: Exclude<MemoryRouterConfig, boolean>;
   /** Already wrapped by Modern createRoot; do not wrap the component again. */
   element?: React.ReactElement;
   basename?: string;
@@ -69,14 +71,21 @@ export async function renderApplication(
   }
   const signal = options.signal || request.signal;
   signal.throwIfAborted();
-  if (options.memoryRoute) {
+  const normalizedMemory = normalizeMemoryRouterConfig(
+    options.memoryRoute,
+    '/',
+    options.basename,
+  );
+  if (normalizedMemory) {
     request = new Request(
-      new URL(options.memoryRoute.entryPath || '/', request.url),
+      new URL(normalizedMemory.activePath || '/', request.url),
       request,
     );
   }
   if (options.signal) request = new Request(request, { signal });
-  const basename = options.memoryRoute ? '/' : options.basename || '/';
+  const basename = normalizedMemory
+    ? normalizedMemory.basename || '/'
+    : options.basename || '/';
   const props = options.props || {};
   let result: ApplicationStream | undefined;
   const prepared = createScopeRuntime(options.definition, {
@@ -84,6 +93,9 @@ export async function renderApplication(
     basename,
     initialUrl: request.url,
     memory: Boolean(options.memoryRoute),
+    context: options.memoryRoute
+      ? { _internalMemoryRoute: options.memoryRoute }
+      : undefined,
     mountId: options.mountId,
     consumer: options.consumer,
     observeRouteCommits: true,

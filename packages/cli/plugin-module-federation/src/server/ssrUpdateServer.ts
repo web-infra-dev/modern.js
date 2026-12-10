@@ -15,8 +15,10 @@ import {
   type SSRUpdateReceipt,
 } from './ssrUpdate';
 import type { RemoteCheckOptions } from './remoteUpdate';
-import { createSSRUpdateOwner } from './ssrUpdateOwner';
-import { anyAbortSignal } from '../ssr-runtime/devManifestWait';
+import {
+  createSSRUpdateOwner,
+  releaseSSRUpdateOwner,
+} from './ssrUpdateOwner';
 import { createMFSSRLogger } from './ssrLogger';
 
 const key = Symbol.for('modern-js.mf.ssr.update-manager');
@@ -118,7 +120,7 @@ export function createSSRUpdateServerPlugin(
         const withSignal = (input: RemoteCheckOptions = {}) => ({
           ...input,
           signal: input.signal
-            ? anyAbortSignal([input.signal, lifetime.signal])
+            ? AbortSignal.any([input.signal, lifetime.signal])
             : lifetime.signal,
         });
         const run = <T>(operation: () => T): T =>
@@ -262,7 +264,14 @@ export function createSSRUpdateServerPlugin(
         };
         context.ssrApplication = resourceOptions;
         context.onServerClose ||= [];
-        context.onServerClose.push(() => manager?.close());
+        context.onServerClose.push(() => {
+          if (manager) return manager.close();
+          closed = true;
+          ssrLog.dispose();
+          lifetime.abort(new Error('SSR update manager is closed'));
+          registry().applications.delete(owner.id);
+          releaseSSRUpdateOwner(owner);
+        });
         api.updateServerContext({
           ssrApplication: resourceOptions,
           onServerClose: context.onServerClose,

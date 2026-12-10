@@ -119,3 +119,37 @@ it('keeps explicit dependencies before use plugins across repeated order queries
   expect(order()).toEqual(['second', 'first', 'used', 'consumer']);
   expect(order()).toEqual(['second', 'first', 'used', 'consumer']);
 });
+
+it('satisfies topological pre/post constraints across randomized DAGs', () => {
+  let seed = 0x12345678;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  for (let round = 0; round < 100; round++) {
+    const count = 6;
+    const names = Array.from({ length: count }, (_, i) => `p_${i}`);
+    const dagPlugins = names.map((name, i) => {
+      const pre: string[] = [];
+      const post: string[] = [];
+      for (let j = 0; j < count; j++) {
+        if (j < i && rand() < 0.3) pre.push(names[j]);
+        if (j > i && rand() < 0.3) post.push(names[j]);
+      }
+      return { name, ...(pre.length ? { pre } : {}), ...(post.length ? { post } : {}) };
+    });
+    const manager = createPluginManager();
+    manager.addPlugins(dagPlugins);
+    const ordered = manager.getPlugins().map(p => p.name);
+    expect(ordered).toHaveLength(count);
+    for (const p of dagPlugins) {
+      const idx = ordered.indexOf(p.name);
+      for (const before of p.pre || []) {
+        expect(ordered.indexOf(before)).toBeLessThan(idx);
+      }
+      for (const after of p.post || []) {
+        expect(ordered.indexOf(after)).toBeGreaterThan(idx);
+      }
+    }
+  }
+});

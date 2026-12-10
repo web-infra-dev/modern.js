@@ -90,38 +90,23 @@ function targetKey(target: RemoteUpdateTarget) {
     }),
   );
 }
+
 function aborted(signal?: AbortSignal) {
   signal?.throwIfAborted();
 }
-export async function readRemoteManifest(
-  target: RemoteUpdateTarget,
-  options: RemoteCheckOptions = {},
-): Promise<Manifest> {
-  aborted(options.signal);
-  if (target.manifest) {
-    manifestFingerprint(target.manifest, target.entry);
-    return target.manifest;
-  }
-  // Candidate reads never enter the runtime snapshot loader or its cache.
-  const response = await fetch(target.entry, {
-    signal: options.signal,
-    ...(options.revalidate ? { cache: 'no-store' as const } : {}),
-  });
-  if (!response.ok)
-    throw new Error(
-      `Remote manifest returned HTTP ${response.status}: ${target.entry}`,
-    );
-  const manifest = await response.json();
-  aborted(options.signal);
+
+function validateManifest(manifest: unknown, entry: string): Manifest {
   if (!isRawManifest(manifest))
-    throw new TypeError(`Invalid remote manifest: ${target.entry}`);
-  // Validate the shape while the candidate is still unpublished.
-  manifestFingerprint(manifest, target.entry);
+    throw new TypeError(`Invalid remote manifest: ${entry}`);
+  manifestFingerprint(manifest, entry);
   return manifest;
 }
 
 /** Conditional candidates are service-local and never populate MF runtime caches. */
-export function createRemoteManifestReader({ waitForDevReady = false } = {}) {
+export function createRemoteManifestReader({
+  waitForDevReady = false,
+  useCache = true,
+} = {}) {
   const cache = new Map<
     string,
     { manifest: Manifest; etag?: string; modified?: string }
@@ -131,26 +116,29 @@ export function createRemoteManifestReader({ waitForDevReady = false } = {}) {
     options: RemoteCheckOptions = {},
   ): Promise<Manifest> => {
     aborted(options.signal);
-    if (target.manifest) {
-      manifestFingerprint(target.manifest, target.entry);
-      return target.manifest;
-    }
-    const previous = cache.get(target.entry);
+    if (target.manifest) return validateManifest(target.manifest, target.entry);
+    const previous = useCache ? cache.get(target.entry) : undefined;
     const headers = new Headers();
     if (waitForDevReady) headers.set(DEV_MANIFEST_WAIT_HEADER, '1');
     if (previous?.etag) headers.set('If-None-Match', previous.etag);
     else if (previous?.modified)
       headers.set('If-Modified-Since', previous.modified);
     const maxAttempts = waitForDevReady ? 3 : 1;
-    const trackTiming = isMFSSRDebugEnabled() || isMFSSRVerboseDebugEnabled();
-    const started = trackTiming ? performance.now() : 0;
+    const started =
+      isMFSSRDebugEnabled() || isMFSSRVerboseDebugEnabled()
+        ? performance.now()
+        : 0;
     let response!: Response;
     let manifest: unknown;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       response = await fetch(target.entry, {
-        headers,
+        ...(useCache || waitForDevReady ? { headers } : {}),
         signal: options.signal,
-        cache: 'no-cache',
+        ...(useCache
+          ? { cache: 'no-cache' as const }
+          : options.revalidate
+            ? { cache: 'no-store' as const }
+            : {}),
       });
       if (response.status === 304 && previous) {
         debugMFSSRVerbose('manifest-fetch', () => ({
@@ -174,7 +162,9 @@ export function createRemoteManifestReader({ waitForDevReady = false } = {}) {
             : undefined,
         }));
         throw new (
-          response.status === 503 ? RemoteManifestUnavailableError : Error
+          response.status === 503 && useCache
+            ? RemoteManifestUnavailableError
+            : Error
         )(`Remote manifest returned HTTP ${response.status}: ${target.entry}`);
       }
       try {
@@ -204,22 +194,31 @@ export function createRemoteManifestReader({ waitForDevReady = false } = {}) {
       }
     }
     aborted(options.signal);
-    if (!isRawManifest(manifest))
-      throw new TypeError(`Invalid remote manifest: ${target.entry}`);
-    manifestFingerprint(manifest, target.entry);
+    const valid = validateManifest(manifest, target.entry);
     debugMFSSRVerbose('manifest-fetch', () => ({
       remote: target.name,
       status: response.status,
-      buildVersion: extractTargetVersion({ manifest }),
+      buildVersion: extractTargetVersion({ manifest: valid }),
       durationMs: started ? Math.round(performance.now() - started) : undefined,
     }));
-    cache.set(target.entry, {
-      manifest,
-      etag: response.headers.get('etag') || undefined,
-      modified: response.headers.get('last-modified') || undefined,
-    });
-    return manifest;
+    if (useCache) {
+      cache.set(target.entry, {
+        manifest: valid,
+        etag: response.headers.get('etag') || undefined,
+        modified: response.headers.get('last-modified') || undefined,
+      });
+    }
+    return valid;
   };
+}
+
+const uncachedManifestReader = createRemoteManifestReader({ useCache: false });
+
+export function readRemoteManifest(
+  target: RemoteUpdateTarget,
+  options: RemoteCheckOptions = {},
+): Promise<Manifest> {
+  return uncachedManifestReader(target, options);
 }
 
 function normalizeBaselineSnapshot(
@@ -273,6 +272,7 @@ export function createRemoteUpdateController<
     mutationStarted: boolean;
     timingsMs: Record<string, number>;
     error: unknown;
+    mode?: 'dev' | 'prod' | 'global';
   }): void;
 }) {
   type Operation = {
@@ -304,6 +304,7 @@ export function createRemoteUpdateController<
     throw new TypeError(
       'maxPendingUpdates must be a non-negative safe integer',
     );
+
   function stateFor(application: A) {
     let state = applications.get(application);
     if (!state) {
@@ -317,6 +318,7 @@ export function createRemoteUpdateController<
     }
     return state;
   }
+
   function capture(targets: RemoteUpdateTarget[]) {
     if (!targets.length)
       throw new TypeError(
@@ -358,6 +360,7 @@ export function createRemoteUpdateController<
       );
     return captured;
   }
+
   function applied(state: State, target: RemoteUpdateTarget) {
     let current = state.applied.get(target.name);
     if (!current) {
@@ -380,6 +383,7 @@ export function createRemoteUpdateController<
     }
     return current;
   }
+
   function registrationChanged(
     current: RemoteUpdateTarget,
     target: RemoteUpdateTarget,
@@ -391,14 +395,24 @@ export function createRemoteUpdateController<
         JSON.stringify(stable(current.client))
     )
       return true;
-    if (
+    return (
       (target.type !== undefined && target.type !== current.type) ||
       (target.entryGlobalName !== undefined &&
         target.entryGlobalName !== current.entryGlobalName)
-    )
-      return true;
-    return false;
+    );
   }
+
+  function dependenciesChanged(
+    current: RemoteUpdateTarget,
+    target: RemoteUpdateTarget,
+  ) {
+    return (
+      target.dependencies !== undefined &&
+      JSON.stringify(stable(current.dependencies || [])) !==
+        JSON.stringify(stable(target.dependencies))
+    );
+  }
+
   function changeReason(
     current: RemoteUpdateTarget,
     target: RemoteUpdateTarget,
@@ -410,22 +424,7 @@ export function createRemoteUpdateController<
     if (nextFp && (!currentFp || currentFp !== nextFp)) return 'version';
     return undefined;
   }
-  function targetChanged(
-    current: RemoteUpdateTarget,
-    target: RemoteUpdateTarget,
-  ) {
-    return Boolean(changeReason(current, target));
-  }
-  function dependenciesChanged(
-    current: RemoteUpdateTarget,
-    target: RemoteUpdateTarget,
-  ) {
-    return (
-      target.dependencies !== undefined &&
-      JSON.stringify(stable(current.dependencies || [])) !==
-        JSON.stringify(stable(target.dependencies))
-    );
-  }
+
   function mergeAppliedTarget(
     previous: RemoteUpdateTarget,
     next: RemoteUpdateTarget,
@@ -437,6 +436,7 @@ export function createRemoteUpdateController<
       delete merged.manifest;
     return merged;
   }
+
   async function changed(
     state: State,
     target: RemoteUpdateTarget,
@@ -449,11 +449,13 @@ export function createRemoteUpdateController<
       !target.moduleInfo &&
       /\.json(?:[?#]|$)/.test(target.entry)
     ) {
-      const manifest = await readRemoteManifest(target, input);
-      target.manifest = structuredClone(manifest);
+      target.manifest = structuredClone(
+        await readRemoteManifest(target, input),
+      );
     }
-    return targetChanged(applied(state, target), target);
+    return Boolean(changeReason(applied(state, target), target));
   }
+
   async function shouldUpdateRemote(
     application: A,
     target: RemoteUpdateTarget,
@@ -462,19 +464,18 @@ export function createRemoteUpdateController<
     const [captured] = capture([target]);
     const state = stateFor(application);
     aborted(input.signal);
-    const reportCheck = (changed: boolean, reason: string) => {
-      const emit = changed ? debugMFSSR : debugMFSSRVerbose;
-      emit('check-remote', () => {
+    const reportCheck = (isChanged: boolean, reason: string) => {
+      (isChanged ? debugMFSSR : debugMFSSRVerbose)('check-remote', () => {
         const current = applied(state, captured);
         return {
           remote: captured.name,
-          changed,
+          changed: isChanged,
           reason,
           fromVer: extractTargetVersion(current),
           toVer: extractTargetVersion(captured),
         };
       });
-      return changed;
+      return isChanged;
     };
     if (application.status?.phase === 'unavailable')
       return reportCheck(true, 'unavailable');
@@ -492,8 +493,6 @@ export function createRemoteUpdateController<
       return reportCheck(true, 'pending-intent');
     await changed(state, captured, input);
     aborted(input.signal);
-    // Both publication and accepted intent can change while reading a candidate.
-    // Recheck them together without another await or another manifest fetch.
     if (application.status?.phase === 'unavailable')
       return reportCheck(true, 'unavailable');
     const reason = changeReason(applied(state, captured), captured);
@@ -507,21 +506,38 @@ export function createRemoteUpdateController<
     const finalCapturedFp = candidateFingerprint(captured);
     const intentDiffers = Boolean(
       latestIntent &&
-      (registrationChanged(latestIntent, captured) ||
-        dependenciesChanged(latestIntent, captured) ||
-        !latestIntentFp ||
-        !finalCapturedFp ||
-        latestIntentFp !== finalCapturedFp),
+        (registrationChanged(latestIntent, captured) ||
+          dependenciesChanged(latestIntent, captured) ||
+          !latestIntentFp ||
+          !finalCapturedFp ||
+          latestIntentFp !== finalCapturedFp),
     );
     return reportCheck(
       intentDiffers,
       intentDiffers ? 'pending-intent' : 'unchanged',
     );
   }
-  function submit(
+
+  const receipt = (operation: Operation): RemoteUpdateReceipt => ({
+    operationId: operation.operationId,
+    revision: operation.revision,
+    phase: operation.phase === 'failed' ? 'scheduled' : operation.phase,
+  });
+
+  function enqueueOperation(
     application: A,
-    targets: RemoteUpdateTarget[],
-    input: RemoteUpdateOptions = {},
+    state: State,
+    captured: RemoteUpdateTarget[],
+    fingerprint: string,
+    input: RemoteUpdateOptions,
+    idPrefix: string | undefined,
+    mode: 'dev' | 'prod' | 'global' | undefined,
+    runTask: (ctx: {
+      operation: Operation;
+      advanceStage: (stage: string) => void;
+      onMutation: () => void;
+      setLogTargets: (targets: RemoteUpdateTarget[]) => void;
+    }) => Promise<{ result?: R; changed: boolean }>,
   ): Promise<any> | RemoteUpdateReceipt {
     const reportReject = (
       error: unknown,
@@ -531,7 +547,7 @@ export function createRemoteUpdateController<
     ) => {
       if (input.signal?.aborted) {
         debugMFSSR('update-aborted', () => ({
-          remotes: failedTargets.map(target => target.name).filter(Boolean),
+          remotes: failedTargets.map(t => t.name).filter(Boolean),
           stage: 'queue',
           op: operationId,
         }));
@@ -547,58 +563,24 @@ export function createRemoteUpdateController<
         mutationStarted: false,
         timingsMs: {},
         error,
+        mode,
       });
     };
-    let captured: RemoteUpdateTarget[], state: State;
-    try {
-      if (!input.defer) application.assertUpdateAllowed?.();
-      if (input.defer && !application.defer)
-        throw new Error(
-          'Modern SSR application does not support deferred updates',
-        );
-      captured = capture(targets);
-      aborted(input.signal);
-      state = stateFor(application);
-      // Capture the published baseline before a pending mutation can alter runtime registrations.
-      for (const target of captured) applied(state, target);
-    } catch (error) {
-      reportReject(error, Array.isArray(targets) ? targets : []);
-      if (input.defer) throw error;
-      return Promise.reject(error);
-    }
-    const fingerprint = captured.map(targetKey).join('\n');
-    const previous = state.pending.get(captured[0].name);
-    const receipt = (operation: Operation): RemoteUpdateReceipt => ({
-      operationId: operation.operationId,
-      revision: operation.revision,
-      phase: operation.phase === 'failed' ? 'scheduled' : operation.phase,
-    });
-    // Dedupe only the latest intent for EVERY remote. A -> B -> A must enqueue A.
-    if (
-      previous?.fingerprint === fingerprint &&
-      // Same-URL notifications without a snapshot do not identify a release.
-      // Reading them later may discover B -> A, so they cannot be deduplicated
-      // synchronously with an earlier unknown candidate.
-      captured.every(
-        target =>
-          Boolean(target.manifest || target.moduleInfo) ||
-          target.entry !== applied(state, target).entry,
-      ) &&
-      captured.every(target => state.pending.get(target.name) === previous)
-    )
-      return input.defer ? receipt(previous) : previous.promise;
+
     if (state.pendingCount >= capacity) {
       const error = new Error('SSR update queue is full');
       reportReject(error, captured);
       if (input.defer) throw error;
       return Promise.reject(error);
     }
+
     const revision = input.revision ?? ++sequence;
+    const opSeq = ++sequence;
     const operation: Operation = {
       fingerprint,
       targets: captured,
-      names: captured.map(target => target.name),
-      operationId: `${revision}:${++sequence}`,
+      names: captured.map(t => t.name),
+      operationId: idPrefix ? `${idPrefix}:${revision}:${opSeq}` : `${revision}:${opSeq}`,
       revision,
       phase: input.defer ? 'scheduled' : 'pending',
       stage: input.defer ? 'after-response' : 'queue',
@@ -607,6 +589,7 @@ export function createRemoteUpdateController<
       promise: undefined as any,
       appliedRevision: state.appliedRevision,
     };
+
     const predecessor = state.queue;
     const started = performance.now();
     let stageStarted = started;
@@ -617,6 +600,7 @@ export function createRemoteUpdateController<
       stageStarted = now;
       operation.stage = nextStage;
     };
+
     let executing = false;
     let activeTargetsForLog: RemoteUpdateTarget[] = captured;
     const execute = async () => {
@@ -625,23 +609,191 @@ export function createRemoteUpdateController<
       executing = true;
       operation.phase = 'pending';
       advanceStage('check');
-      const candidates: RemoteUpdateTarget[] = [];
-      for (const target of captured) {
-        const needsUpdate = await changed(state, target, input);
-        // URL changes are a fast check, but snapshot evidence is captured before publication.
-        if (
-          needsUpdate &&
-          !target.manifest &&
-          !target.moduleInfo &&
-          /\.json(?:[?#]|$)/.test(target.entry)
-        )
-          target.manifest = await readRemoteManifest(target, input);
-        if (needsUpdate) candidates.push(target);
+      const outcome = await runTask({
+        operation,
+        advanceStage,
+        onMutation: () => {
+          operation.mutationStarted = true;
+        },
+        setLogTargets: targets => {
+          activeTargetsForLog = targets;
+        },
+      });
+      if (outcome.changed) state.appliedRevision = revision;
+      operation.phase = 'applied';
+      advanceStage('applied');
+      operation.timingsMs.total = performance.now() - started;
+      operation.appliedRevision = state.appliedRevision;
+      if (outcome.result !== undefined) {
+        options.onApplied?.({
+          application,
+          targets: activeTargetsForLog,
+          result: outcome.result,
+          operationId: operation.operationId,
+          revision,
+          trigger: input.trigger,
+          timingsMs: { ...operation.timingsMs },
+        });
       }
+      return {
+        ...outcome.result,
+        changed: outcome.changed,
+        revision,
+        appliedRevision: state.appliedRevision,
+        operationId: operation.operationId,
+        timingsMs: { ...operation.timingsMs },
+      };
+    };
+
+    let execution: Promise<any>;
+    try {
+      execution = input.defer
+        ? application.defer!(execute).completed
+        : Promise.resolve().then(execute);
+    } catch (error) {
+      reportReject(error, captured, operation.operationId, revision);
+      if (input.defer) throw error;
+      return Promise.reject(error);
+    }
+
+    const accepted = new Promise<any>((resolve, reject) => {
+      const cancel = () => {
+        if (!executing) reject(input.signal!.reason);
+      };
+      input.signal?.addEventListener('abort', cancel, { once: true });
+      if (input.signal?.aborted) cancel();
+      execution
+        .then(resolve, reject)
+        .finally(() => input.signal?.removeEventListener('abort', cancel));
+    });
+
+    operation.promise = accepted
+      .catch(error => {
+        const failedStage = operation.stage;
+        advanceStage('failed');
+        operation.phase = 'failed';
+        operation.error = error;
+        operation.timingsMs.total = performance.now() - started;
+        if (input.signal?.aborted) {
+          debugMFSSR('update-aborted', () => ({
+            remotes: activeTargetsForLog.map(t => t.name),
+            stage: failedStage,
+            op: operation.operationId,
+          }));
+        } else {
+          options.onError?.({
+            application,
+            targets: activeTargetsForLog,
+            operationId: operation.operationId,
+            revision,
+            trigger: input.trigger,
+            failedStage,
+            mutationStarted: operation.mutationStarted,
+            timingsMs: { ...operation.timingsMs },
+            error,
+            mode,
+          });
+        }
+        throw error;
+      })
+      .finally(() => {
+        state.pendingCount--;
+        for (const name of operation.names)
+          if (state.pending.get(name) === operation) state.pending.delete(name);
+      });
+
+    state.pendingCount++;
+    state.queue = Promise.all([predecessor, operation.promise.catch(() => {})]);
+    state.latest = operation;
+    for (const target of captured) state.pending.set(target.name, operation);
+    if (input.defer) {
+      void operation.promise.catch(() => {});
+      return receipt(operation);
+    }
+    return operation.promise;
+  }
+
+  function submit(
+    application: A,
+    targets: RemoteUpdateTarget[],
+    input: RemoteUpdateOptions = {},
+  ): Promise<any> | RemoteUpdateReceipt {
+    let captured: RemoteUpdateTarget[];
+    let state: State;
+    try {
+      if (!input.defer) application.assertUpdateAllowed?.();
+      if (input.defer && !application.defer)
+        throw new Error(
+          'Modern SSR application does not support deferred updates',
+        );
+      captured = capture(targets);
       aborted(input.signal);
-      const recovering = application.status?.phase === 'unavailable';
-      let result: R | undefined;
-      if (candidates.length || recovering) {
+      state = stateFor(application);
+      for (const target of captured) applied(state, target);
+    } catch (error) {
+      const failedTargets = Array.isArray(targets) ? targets : [];
+      if (input.signal?.aborted) {
+        debugMFSSR('update-aborted', () => ({
+          remotes: failedTargets.map(t => t.name).filter(Boolean),
+          stage: 'queue',
+          op: 'enqueue',
+        }));
+      } else {
+        options.onError?.({
+          application,
+          targets: failedTargets,
+          operationId: 'enqueue',
+          revision: input.revision ?? 0,
+          trigger: input.trigger,
+          failedStage: 'queue',
+          mutationStarted: false,
+          timingsMs: {},
+          error,
+        });
+      }
+      if (input.defer) throw error;
+      return Promise.reject(error);
+    }
+
+    const fingerprint = captured.map(targetKey).join('\n');
+    const previous = state.pending.get(captured[0].name);
+    if (
+      previous?.fingerprint === fingerprint &&
+      captured.every(
+        target =>
+          Boolean(target.manifest || target.moduleInfo) ||
+          target.entry !== applied(state, target).entry,
+      ) &&
+      captured.every(target => state.pending.get(target.name) === previous)
+    )
+      return input.defer ? receipt(previous) : previous.promise;
+
+    return enqueueOperation(
+      application,
+      state,
+      captured,
+      fingerprint,
+      input,
+      undefined,
+      undefined,
+      async ({ operation, advanceStage, onMutation, setLogTargets }) => {
+        const candidates: RemoteUpdateTarget[] = [];
+        for (const target of captured) {
+          const needsUpdate = await changed(state, target, input);
+          if (
+            needsUpdate &&
+            !target.manifest &&
+            !target.moduleInfo &&
+            /\.json(?:[?#]|$)/.test(target.entry)
+          )
+            target.manifest = await readRemoteManifest(target, input);
+          if (needsUpdate) candidates.push(target);
+        }
+        aborted(input.signal);
+        const recovering = application.status?.phase === 'unavailable';
+        if (!candidates.length && !recovering) {
+          return { changed: false };
+        }
         const previousTargets = new Map<string, RemoteUpdateTarget>();
         const activeTargets = (recovering ? captured : candidates).map(
           target => {
@@ -661,18 +813,16 @@ export function createRemoteUpdateController<
             return target;
           },
         );
-        activeTargetsForLog = activeTargets;
-        result = await options.apply(
+        setLogTargets(activeTargets);
+        const result = await options.apply(
           application,
           activeTargets,
-          () => {
-            operation.mutationStarted = true;
-          },
+          onMutation,
           advanceStage,
           {
             application,
             operationId: operation.operationId,
-            revision,
+            revision: operation.revision,
             trigger: input.trigger,
             previousTargets,
           },
@@ -682,96 +832,41 @@ export function createRemoteUpdateController<
             target.name,
             mergeAppliedTarget(applied(state, target), target),
           );
-        state.appliedRevision = revision;
-      }
-      operation.phase = 'applied';
-      advanceStage('applied');
-      operation.timingsMs.total = performance.now() - started;
-      operation.appliedRevision = state.appliedRevision;
-      if (result !== undefined) {
-        options.onApplied?.({
-          application,
-          targets: activeTargetsForLog,
-          result,
-          operationId: operation.operationId,
-          revision,
-          trigger: input.trigger,
-          timingsMs: { ...operation.timingsMs },
-        });
-      }
-      return {
-        ...result,
-        changed: Boolean(candidates.length || recovering),
-        revision,
-        appliedRevision: state.appliedRevision,
-        operationId: operation.operationId,
-        timingsMs: { ...operation.timingsMs },
-      };
-    };
-    // defer() can reject synchronously (capacity/request contract). Do not change accepted intent until it succeeds.
-    let execution: Promise<any>;
+        return { result, changed: true };
+      },
+    );
+  }
+
+  function submitCustom(
+    application: A,
+    pendingTargets: RemoteUpdateTarget[],
+    input: RemoteUpdateOptions,
+    runTask: Parameters<typeof enqueueOperation>[7],
+  ): Promise<any> | RemoteUpdateReceipt {
     try {
-      execution = input.defer
-        ? application.defer!(execute).completed
-        : Promise.resolve().then(execute);
+      if (!input.defer) application.assertUpdateAllowed?.();
+      if (input.defer && !application.defer)
+        throw new Error(
+          'Modern SSR application does not support deferred updates',
+        );
+      aborted(input.signal);
     } catch (error) {
-      reportReject(error, captured, operation.operationId, revision);
       if (input.defer) throw error;
       return Promise.reject(error);
     }
-    const accepted = new Promise<any>((resolve, reject) => {
-      const cancel = () => {
-        if (!executing) reject(input.signal!.reason);
-      };
-      input.signal?.addEventListener('abort', cancel, { once: true });
-      if (input.signal?.aborted) cancel();
-      execution
-        .then(resolve, reject)
-        .finally(() => input.signal?.removeEventListener('abort', cancel));
-    });
-    operation.promise = accepted
-      .catch(error => {
-        const failedStage = operation.stage;
-        advanceStage('failed');
-        operation.phase = 'failed';
-        operation.error = error;
-        operation.timingsMs.total = performance.now() - started;
-        if (input.signal?.aborted) {
-          debugMFSSR('update-aborted', () => ({
-            remotes: activeTargetsForLog.map(target => target.name),
-            stage: failedStage,
-            op: operation.operationId,
-          }));
-        } else {
-          options.onError?.({
-            application,
-            targets: activeTargetsForLog,
-            operationId: operation.operationId,
-            revision,
-            trigger: input.trigger,
-            failedStage,
-            mutationStarted: operation.mutationStarted,
-            timingsMs: { ...operation.timingsMs },
-            error,
-          });
-        }
-        throw error;
-      })
-      .finally(() => {
-        state.pendingCount--;
-        for (const name of operation.names)
-          if (state.pending.get(name) === operation) state.pending.delete(name);
-      });
-    state.pendingCount++;
-    state.queue = Promise.all([predecessor, operation.promise.catch(() => {})]);
-    state.latest = operation;
-    for (const target of captured) state.pending.set(target.name, operation);
-    if (input.defer) {
-      void operation.promise.catch(() => {});
-      return receipt(operation);
-    }
-    return operation.promise;
+    const state = stateFor(application);
+    return enqueueOperation(
+      application,
+      state,
+      pendingTargets,
+      `global:${sequence + 1}`,
+      input,
+      'global',
+      'global',
+      runTask,
+    );
   }
+
   return {
     shouldUpdateRemote,
     async shouldUpdateRemotes(
@@ -784,6 +879,7 @@ export function createRemoteUpdateController<
       return false;
     },
     updateRemotes: submit,
+    submitCustom,
     recordApplied(application: A, targets: RemoteUpdateTarget[]) {
       const state = stateFor(application);
       for (const target of targets) {
@@ -800,75 +896,6 @@ export function createRemoteUpdateController<
       const state = applications.get(application);
       const canonical = options.resolve(name)?.name || name;
       return state?.applied.get(canonical);
-    },
-    /** Serialize the compatibility adapter through the same publication queue. */
-    runExternal<T = R>(
-      application: A,
-      targets: RemoteUpdateTarget[],
-      operation: () => Promise<T>,
-      schedule?: (execute: () => Promise<T>) => Promise<T>,
-    ): Promise<T> {
-      const state = stateFor(application);
-      if (state.pendingCount >= capacity) {
-        const error = new Error('SSR update queue is full');
-        if (schedule) throw error;
-        return Promise.reject(error);
-      }
-      const captured = targets.map(target => ({
-        ...target,
-        name: options.resolve(target.name)?.name || target.name,
-      }));
-      const pending: Operation = {
-        fingerprint: `external:${++sequence}`,
-        targets: captured,
-        names: captured.map(target => target.name),
-        operationId: `external:${sequence}`,
-        revision: sequence,
-        phase: 'pending',
-        stage: 'queue',
-        mutationStarted: false,
-        timingsMs: {},
-        promise: undefined as any,
-      };
-      const predecessor = state.queue;
-      const execute = () => predecessor.then(operation);
-      // Accept deferred scheduling before publishing this pending intent. A
-      // rejected request/capacity admission must leave the prior queue intact.
-      const execution = schedule ? schedule(execute) : execute();
-      pending.promise = execution
-        .then(result => {
-          // Adopt the target at its actual publication boundary, never by revision.
-          for (const target of captured) {
-            const {
-              manifest: _oldManifest,
-              moduleInfo: _oldInfo,
-              ...previous
-            } = state.applied.get(target.name) ||
-            options.resolve(target.name) ||
-            target;
-            const fromBaseline =
-              !target.manifest && !target.moduleInfo
-                ? normalizeBaselineSnapshot(options.baseline(target))
-                : {};
-            state.applied.set(
-              target.name,
-              mergeAppliedTarget(previous, {
-                ...target,
-                ...fromBaseline,
-              }),
-            );
-          }
-          return result;
-        })
-        .finally(() => {
-          state.pendingCount--;
-          for (const name of pending.names)
-            if (state.pending.get(name) === pending) state.pending.delete(name);
-        });
-      state.pendingCount++;
-      for (const name of pending.names) state.pending.set(name, pending);
-      state.queue = pending.promise.catch(() => {});
-      return pending.promise;
     },
     async whenIdle(application: A) {
       await applications.get(application)?.queue;

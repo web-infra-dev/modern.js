@@ -31,6 +31,7 @@ async function run(
   config: string,
   options: {
     mf?: boolean | string;
+    mfFilename?: string;
     dependencies?: boolean;
     command?: 'inspect' | 'build';
     esm?: boolean;
@@ -89,7 +90,7 @@ async function run(
   );
   if (options.mf)
     await writeFile(
-      path.join(directory, 'module-federation.config.ts'),
+      path.join(directory, options.mfFilename || 'module-federation.config.ts'),
       typeof options.mf === 'string'
         ? options.mf
         : 'export default { name: "activation_test", dts: false };',
@@ -152,8 +153,12 @@ describe('CLI built-in MF activation', () => {
     expect(result.code, result.output).not.toBe(0);
     expect(result.output).toContain('Install @module-federation/enhanced');
   });
-  it('automatically enables the default config and accepts explicit inline options', async () => {
+  it('automatically enables default config files (.ts/.mjs), accepts inline options, and rejects misplaced top-level container keys', async () => {
     expect((await run('', { mf: true })).code).toBe(0);
+    expect(
+      (await run('', { mf: true, mfFilename: 'module-federation.config.mjs' }))
+        .code,
+    ).toBe(0);
     expect(
       (
         await run(
@@ -161,25 +166,40 @@ describe('CLI built-in MF activation', () => {
         )
       ).code,
     ).toBe(0);
+    const misplaced = await run(
+      'moduleFederation: { name: "bad", exposes: {} } as any,',
+      { mf: true },
+    );
+    expect(misplaced.code).not.toBe(0);
+    expect(misplaced.output).toContain(
+      'must be placed under "moduleFederation.config"',
+    );
   });
-  it('rejects both plugin registration orders, including nested usePlugins', async () => {
+  it('auto-yields to the legacy plugin when moduleFederation is omitted and stays silent with explicit false', async () => {
+    const yielded = await run('plugins: [appTools(), legacy()],', { mf: true });
+    expect(yielded.code, yielded.output).toBe(0);
+    expect(yielded.output).toContain('yielding to the legacy plugin');
+
+    const explicitFalse = await run(
+      'plugins: [appTools(), legacy()], moduleFederation: false,',
+      { mf: true },
+    );
+    expect(explicitFalse.code, explicitFalse.output).toBe(0);
+    expect(explicitFalse.output).not.toContain('yielding to the legacy plugin');
+  });
+  it('rejects explicit moduleFederation alongside legacy plugin in all registration orders', async () => {
     for (const plugins of [
       '[appTools(), legacy()]',
       '[legacy(), appTools()]',
       '[appTools(), { name: "wrapper", usePlugins: [legacy()] }]',
     ]) {
-      const result = await run(`plugins: ${plugins},`, { mf: true });
+      const result = await run(`plugins: ${plugins}, moduleFederation: {},`, {
+        mf: true,
+      });
       expect(result.code).not.toBe(0);
       expect(result.output).toContain('cannot be enabled together');
       expect(result.output).toContain('moduleFederation: false');
     }
-  });
-  it('keeps the legacy plugin working with explicit false', async () => {
-    const result = await run(
-      'plugins: [appTools(), legacy()], moduleFederation: false,',
-      { mf: true },
-    );
-    expect(result.code, result.output).toBe(0);
   });
   it('builds usable remote declarations with DTS enabled and a custom output root', async () => {
     const result = await run(
@@ -199,10 +219,13 @@ describe('CLI built-in MF activation', () => {
     ).toBeGreaterThan(0);
   });
 
-  it('reports simultaneous integration before evaluating the legacy config', async () => {
-    const result = await run('plugins: [legacy(), appTools()],', {
-      mf: 'throw new Error("LEGACY_CONFIG_EVALUATED")',
-    });
+  it('reports explicit simultaneous integration before evaluating the legacy config', async () => {
+    const result = await run(
+      'plugins: [legacy(), appTools()], moduleFederation: {},',
+      {
+        mf: 'throw new Error("LEGACY_CONFIG_EVALUATED")',
+      },
+    );
     expect(result.code).not.toBe(0);
     expect(result.output).toContain('cannot be enabled together');
     expect(result.output).not.toContain('LEGACY_CONFIG_EVALUATED');

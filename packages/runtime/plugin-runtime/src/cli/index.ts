@@ -7,6 +7,7 @@ import { builderPluginAlias } from './alias';
 import { generateCode } from './code';
 import { ENTRY_BOOTSTRAP_FILE_NAME, ENTRY_POINT_FILE_NAME } from './constants';
 import { isRuntimeEntry } from './entry';
+import { isModuleFederationActive } from './federation/active';
 import { ssrPlugin } from './ssr';
 
 export { isRuntimeEntry } from './entry';
@@ -64,10 +65,24 @@ export const runtimePlugin = (params?: {
     /* Therefore, aliases cannot be set directly in the config.
     */
     api.onPrepare(() => {
-      const { builder, entrypoints, internalDirectory, metaName } =
-        api.getAppContext();
+      const {
+        appDirectory,
+        builder,
+        entrypoints,
+        internalDirectory,
+        metaName,
+      } = api.getAppContext();
+      const enableFederation = isModuleFederationActive(
+        api.getNormalizedConfig().moduleFederation,
+        appDirectory,
+      );
       builder?.addPlugins([
-        builderPluginAlias({ entrypoints, internalDirectory, metaName }),
+        builderPluginAlias({
+          entrypoints,
+          internalDirectory,
+          metaName,
+          enableFederation,
+        }),
       ]);
     });
 

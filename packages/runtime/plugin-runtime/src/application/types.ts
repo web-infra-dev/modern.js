@@ -1,5 +1,6 @@
 import type { BridgeNavigation } from '@module-federation/bridge-react/base';
 import type { RouterSSRData } from '../core/types';
+import type { MemoryRouterConfig } from '../router/runtime/types';
 import type { APPLICATION_SNAPSHOT_PROTOCOL } from './constants';
 
 /** Serializable state for one independently rendered Modern application. */
@@ -11,7 +12,7 @@ export interface ApplicationSnapshot {
   identifierPrefix: string;
   url: string;
   basename: string;
-  memoryRoute?: { entryPath?: string };
+  memoryRoute?: Exclude<MemoryRouterConfig, boolean>;
   props: Record<string, unknown>;
   mountId?: string;
   consumer?: {
@@ -50,7 +51,7 @@ export interface ApplicationOptions {
   identifierPrefix?: string;
   props?: Record<string, unknown>;
   signal?: AbortSignal;
-  memoryRoute?: { entryPath?: string };
+  memoryRoute?: Exclude<MemoryRouterConfig, boolean>;
   navigation?: BridgeNavigation;
   onRecoverableError?: (error: unknown) => void;
   mountId?: string;

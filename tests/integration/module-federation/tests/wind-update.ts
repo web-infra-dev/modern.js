@@ -21,7 +21,7 @@ export async function verifyNestedWindUpdate(
       expected => {
         const frames = [
           ...document.querySelectorAll<HTMLIFrameElement>(
-            '.comparison-panel iframe',
+            'iframe[data-testid="ssr-frame"]',
           ),
         ];
         return (

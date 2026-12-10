@@ -95,21 +95,37 @@ export const connectMid2HonoMid = (handler: ConnectMiddleware): Middleware => {
       };
       res.once('finish', finish);
       res.once('close', finish);
+      const advance = (error?: unknown) => {
+        if (settled || enteredNext) return;
+        enteredNext = true;
+        detach();
+        if (error) settle(error);
+        else
+          Promise.resolve()
+            .then(next)
+            .then(() => settle(), settle);
+      };
+      const autoAdvanceIfIdle = () => {
+        if (
+          handler.length < 3 &&
+          !settled &&
+          !enteredNext &&
+          !res.writableEnded &&
+          !res.destroyed &&
+          !res.headersSent &&
+          res.writableLength === 0
+        ) {
+          advance();
+        }
+      };
       try {
-        const result = handler(req, res, error => {
-          if (settled || enteredNext) return;
-          enteredNext = true;
-          detach();
-          if (error) settle(error);
-          else
-            Promise.resolve()
-              .then(next)
-              .then(() => settle(), settle);
-        }) as unknown;
+        const result = handler(req, res, advance) as unknown;
         if (result && typeof (result as Promise<unknown>).then === 'function') {
           const producer = Promise.resolve(result);
           const observed = context.get('ssrWork')?.track(producer) || producer;
-          void observed.catch(settle);
+          void observed.then(autoAdvanceIfIdle, settle);
+        } else {
+          autoAdvanceIfIdle();
         }
       } catch (error) {
         settle(error);

@@ -14,11 +14,7 @@ import {
   SSRPublicPathPlugin,
   type StatsAssetResource,
 } from '@module-federation/rsbuild-plugin/utils';
-import {
-  ManifestFileName,
-  StatsFileName,
-  simpleJoinRemoteEntry,
-} from '@module-federation/sdk';
+import { getManifestFileName } from '@module-federation/sdk';
 import type { moduleFederationPlugin } from '@module-federation/sdk';
 import {
   isEdgeWorkerOnlyConfig,
@@ -52,37 +48,9 @@ export function setEnv() {
 
 export const CHAIN_MF_PLUGIN_ID = 'plugin-module-federation-server';
 
-function getManifestAssetFileNames(
+const getManifestAssetFileNames = (
   manifestOption?: moduleFederationPlugin.ModuleFederationPluginOptions['manifest'],
-): AssetFileNames {
-  if (!manifestOption) {
-    return {
-      statsFileName: StatsFileName,
-      manifestFileName: ManifestFileName,
-    };
-  }
-
-  const JSON_EXT = '.json';
-  const filePath =
-    typeof manifestOption === 'boolean' ? '' : manifestOption.filePath || '';
-  const baseFileName =
-    typeof manifestOption === 'boolean' ? '' : manifestOption.fileName || '';
-  const ensureExt = (name: string) =>
-    name.endsWith(JSON_EXT) ? name : `${name}${JSON_EXT}`;
-  const withSuffix = (name: string, suffix: string) =>
-    name.replace(JSON_EXT, `${suffix}${JSON_EXT}`);
-  const manifestFileName = baseFileName
-    ? ensureExt(baseFileName)
-    : ManifestFileName;
-  const statsFileName = baseFileName
-    ? withSuffix(manifestFileName, '-stats')
-    : StatsFileName;
-
-  return {
-    statsFileName: simpleJoinRemoteEntry(filePath, statsFileName),
-    manifestFileName: simpleJoinRemoteEntry(filePath, manifestFileName),
-  };
-}
+): AssetFileNames => getManifestFileName(manifestOption);
 
 type ModifyBundlerConfiguration = Parameters<ModifyRspackConfigFn>[0];
 type ModifyBundlerUtils = Parameters<ModifyRspackConfigFn>[1];

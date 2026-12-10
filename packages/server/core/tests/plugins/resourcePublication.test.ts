@@ -431,3 +431,29 @@ it('can retry resource initialization after an invalid first candidate', async (
   expect(current.application.status.phase).toBe('serving');
   await current.server.close();
 });
+
+it('forwards previousPhase into requestedScope callbacks across unavailable recovery', async () => {
+  let failValidation = false;
+  const current = await fixture(false, {
+    validate: () => {
+      if (failValidation) throw new Error('broken candidate');
+    },
+  });
+  failValidation = true;
+  await expect(
+    current.application.update(async () => {}, ['a']),
+  ).rejects.toThrow('broken candidate');
+  expect(current.application.status.phase).toBe('unavailable');
+  failValidation = false;
+  const observedPhases: string[] = [];
+  await current.application.update(
+    async () => {},
+    previousPhase => {
+      observedPhases.push(previousPhase);
+      return previousPhase === 'unavailable' ? undefined : ['a'];
+    },
+  );
+  expect(observedPhases).toEqual(['unavailable']);
+  expect(current.application.status.phase).toBe('serving');
+  await current.server.close();
+});

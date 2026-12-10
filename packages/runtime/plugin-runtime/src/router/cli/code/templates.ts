@@ -22,6 +22,7 @@ import {
   slash,
 } from '@modern-js/utils';
 import { APP_INIT_EXPORTED, TEMP_LOADERS_DIR } from '../constants';
+import { isModuleFederationActive } from '../../../cli/federation/active';
 import {
   getPathWithoutExt,
   getServerLoadersFile,
@@ -595,11 +596,19 @@ export function ssrLoaderCombinedModule(
       entryName,
     );
 
-    const combinedModule = `export * from "${slash(
-      serverLoaderRuntime,
-    )}"; export * from "${slash(serverLoadersFile)}"`;
-
     const mf = config.moduleFederation;
+    const mfEnabled = isModuleFederationActive(mf, appContext.appDirectory);
+    const markDynamicFlag = mfEnabled
+      ? 'if (Array.isArray(routes)) Object.defineProperty(routes, "__mfDynamicChildLayouts", { value: true, configurable: true });'
+      : '';
+    const combinedModule = mfEnabled
+      ? `import { routes } from "${slash(serverLoadersFile)}"; ${markDynamicFlag} export * from "${slash(
+          serverLoaderRuntime,
+        )}"; export * from "${slash(serverLoadersFile)}";`
+      : `export * from "${slash(
+          serverLoaderRuntime,
+        )}"; export * from "${slash(serverLoadersFile)}"`;
+
     const reloadableSSR =
       typeof mf === 'object' &&
       typeof mf.ssr === 'object' &&
@@ -614,7 +623,11 @@ export function ssrLoaderCombinedModule(
         import("${slash(serverLoaderRuntime)}"),
         import("${slash(serverLoadersFile)}")
       ]);
-
+      ${
+        mfEnabled
+          ? 'if (Array.isArray(moduleB.routes)) Object.defineProperty(moduleB.routes, "__mfDynamicChildLayouts", { value: true, configurable: true });'
+          : ''
+      }
       return {
         ...moduleA,
         ...moduleB

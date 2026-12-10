@@ -2,13 +2,14 @@ import {
   UNSAFE_NavigationContext,
   UNSAFE_RouteContext,
 } from '@modern-js/runtime-utils/router';
-import type {
-  CreateReactRemoteOptions,
-  ReactRemoteComponent,
-  ReactRemoteProps,
+import {
+  ReactRemote as CoreReactRemote,
+  type CreateReactRemoteOptions,
+  type ReactRemoteComponent,
+  type ReactRemoteProps,
 } from '@module-federation/bridge-react/base';
 import { getInstance, loadRemote } from '@module-federation/enhanced/runtime';
-import { useContext, useMemo } from 'react';
+import React, { useContext, useMemo } from 'react';
 import { addBasename, normalizeBasename } from './location';
 
 export type ModernReactRemoteByIdProps<
@@ -31,16 +32,17 @@ export type ModernReactRemoteInputProps =
   | ModernReactRemoteByIdProps;
 
 function resolveDefaultFederationInstance() {
-  const local = getInstance();
-  if (local) return local;
-  const instances = (
-    globalThis as {
-      __FEDERATION__?: {
-        __INSTANCES__?: Array<ReturnType<typeof getInstance>>;
-      };
-    }
-  ).__FEDERATION__?.__INSTANCES__;
-  return instances?.[0] ?? null;
+  return (
+    getInstance() ||
+    (
+      globalThis as {
+        __FEDERATION__?: {
+          __INSTANCES__?: Array<ReturnType<typeof getInstance>>;
+        };
+      }
+    ).__FEDERATION__?.__INSTANCES__?.[0] ||
+    null
+  );
 }
 
 export function useResolvedModernRemoteProps(
@@ -62,16 +64,14 @@ export function useResolvedModernRemoteProps(
     );
   }, [id, rawRemote, activeInstance]);
 
-  return useMemo(() => {
-    const { id: _id, ...rest } = input as ModernReactRemoteInputProps & {
-      id?: string;
-    };
-    return {
-      ...rest,
-      ...(activeInstance ? { instance: activeInstance } : {}),
-      remote: resolvedRemote,
-    } as ReactRemoteProps;
-  }, [input, resolvedRemote, activeInstance]);
+  const { id: _id, ...rest } = input as ModernReactRemoteInputProps & {
+    id?: string;
+  };
+  return {
+    ...rest,
+    ...(activeInstance ? { instance: activeInstance } : {}),
+    remote: resolvedRemote,
+  } as ReactRemoteProps;
 }
 
 /** Infer the local route boundary rather than the deepest match or splat. */
@@ -90,4 +90,19 @@ export function useMountBasename(explicit: string | undefined, infer: boolean) {
 
 export function useRemoteBasename(explicit?: string) {
   return useMountBasename(explicit, true)!;
+}
+
+export function ServerRoutedRemote({
+  inferBasename = false,
+  ...options
+}: ReactRemoteProps & { inferBasename?: boolean }) {
+  const basename = useMountBasename(options.basename, inferBasename);
+  return React.createElement(
+    CoreReactRemote as React.ComponentType<ReactRemoteProps>,
+    {
+      key: basename,
+      ...options,
+      basename,
+    },
+  );
 }

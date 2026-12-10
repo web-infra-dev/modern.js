@@ -1,30 +1,15 @@
-import { access } from 'fs/promises';
 import path from 'node:path';
+import type { MiddlewareHandler } from '@modern-js/server-runtime';
 import { SERVER_BUNDLE_DIRECTORY } from '@modern-js/utils';
 import { fileCache } from './fileCache';
-import type { MiddlewareHandler } from '@modern-js/server-runtime';
 
-const pathExists = async (filepath: string): Promise<boolean> => {
-  try {
-    await access(filepath);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-// Remove domain name from assetPrefix if it exists
-// and remove trailing slash if it exists, if the url is a single slash, return it as empty string
 const removeHost = (url: string): string => {
   try {
-    // Extract pathname
     const hasProtocol = url.includes('://');
     const hasDomain = hasProtocol || url.startsWith('//');
-    const pathname = hasDomain
+    return hasDomain
       ? new URL(hasProtocol ? url : `http:${url}`).pathname
       : url;
-
-    return pathname;
   } catch {
     return url;
   }
@@ -49,28 +34,20 @@ const createStaticMiddleware = (options: {
 
   return async (c, next) => {
     const pathname = c.req.path;
-
-    // We only handle js file for performance
-    if (path.extname(pathname) !== '.js') {
+    if (
+      path.extname(pathname) !== '.js' ||
+      !pathname.startsWith(`${prefixWithBundle}/`)
+    ) {
       return next();
     }
-
-    // Only serve JavaScript below the configured server output prefix.
-    if (!pathname.startsWith(`${prefixWithBundle}/`)) {
-      return next();
-    }
-
-    const pathnameWithoutPrefix = pathname.replace(prefixWithBundle, '');
-    const filepath = path.resolve(root, `.${pathnameWithoutPrefix}`);
+    const filepath = path.resolve(
+      root,
+      `.${pathname.slice(prefixWithBundle.length)}`,
+    );
     if (!filepath.startsWith(`${root}${path.sep}`)) return next();
-    if (!(await pathExists(filepath))) {
-      return next();
-    }
 
     const fileResult = await fileCache.getFile(filepath);
-    if (!fileResult) {
-      return next();
-    }
+    if (!fileResult) return next();
 
     c.header('Content-Type', 'application/javascript');
     c.header('Content-Length', String(Buffer.byteLength(fileResult.content)));
@@ -80,9 +57,7 @@ const createStaticMiddleware = (options: {
 
 const createCorsMiddleware = (): MiddlewareHandler => {
   return async (c, next) => {
-    const pathname = c.req.path;
-    // If the request is only for a static file
-    if (path.extname(pathname)) {
+    if (path.extname(c.req.path)) {
       c.header('Access-Control-Allow-Origin', '*');
       c.header(
         'Access-Control-Allow-Methods',

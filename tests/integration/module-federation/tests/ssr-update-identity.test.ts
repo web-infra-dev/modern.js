@@ -1,14 +1,16 @@
 import { test, beforeAll, afterAll } from '@rstest/core';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { packageRequire, packageAudit } from './ssr-update/packages.mjs';
-import { buildProductionFixture } from './ssr-update/production-fixture.mjs';
+import {
+  buildProductionFixture,
+  startAssetServer,
+  startHostProdServer,
+} from './ssr-update/production-fixture.mjs';
 import { updatePorts } from './ssr-update/ports.mjs';
+
 const state = globalThis as any;
 const previousNodeEnv = process.env.NODE_ENV;
 beforeAll(() => {
@@ -21,20 +23,14 @@ afterAll(() => {
 
 const deferred = () => {
   let resolve!: () => void;
-  const promise = new Promise<void>(done => (resolve = done));
+  const promise = new Promise<void>(done => {
+    resolve = done;
+  });
   return { promise, resolve };
 };
-async function close(server) {
-  if (!server?.listening) return;
-  server.closeAllConnections();
-  await new Promise<void>((resolve, reject) =>
-    server.close(error => (error ? reject(error) : resolve())),
-  );
-}
 
 test('applications own their provider build identities through updates and disposal', async () => {
   const ports = await updatePorts();
-  const { createProdServer } = packageRequire('@modern-js/prod-server');
   const { createSSRUpdateServerPlugin } = packageRequire(
     '@modern-js/plugin-module-federation/ssr-update',
   );
@@ -43,38 +39,20 @@ test('applications own their provider build identities through updates and dispo
     '@module-federation/node/lifecycle',
   );
   const root = await fs.mkdtemp(path.join(tmpdir(), 'mf-identity-'));
-  console.log('Identity fixture', root);
   const apps: any[] = [];
   const held = deferred();
   const entered = deferred();
   let pendingRequest: any;
-  const asset = http.createServer(async (request, response) => {
-    try {
-      const pathname = new URL(request.url, 'http://asset.invalid').pathname;
-      const file = path.resolve(root, 'releases', `.${pathname}`);
-      if (!file.startsWith(path.join(root, 'releases') + path.sep))
-        throw Error();
-      response.setHeader(
-        'Content-Type',
-        file.endsWith('.json') ? 'application/json' : 'application/javascript',
-      );
-      response.end(await fs.readFile(file));
-    } catch {
-      response.statusCode = 404;
-      response.end('Missing asset');
-    }
-  });
+  const asset = await startAssetServer({ root, port: ports.assets });
   try {
-    asset.listen(ports.assets, '127.0.0.1');
-    await once(asset, 'listening');
-    const assetURL = `http://127.0.0.1:${(asset.address() as AddressInfo).port}`;
+    const assetURL = asset.url;
     await buildProductionFixture({
       root,
       assetURL,
       identity: true,
       formalAPI: true,
     });
-    const target = version => ({
+    const target = (version: string) => ({
       name: 'remote',
       entry: `${assetURL}/${version}/mf-manifest.json`,
     });
@@ -86,62 +64,32 @@ test('applications own their provider build identities through updates and dispo
       apps.push(app);
       const plugin = createSSRUpdateServerPlugin({
         name,
-        remotes: [{ ...target(version), name: 'r6_remote', alias: 'remote' }],
+        remotes: [
+          {
+            ...target(String(version)),
+            name: 'r6_remote',
+            alias: 'remote',
+          },
+        ],
         application: { requestTimeoutMs: 5000, drainTimeoutMs: 5000 },
-        onReady(manager) {
+        onReady(manager: any) {
           app.manager = manager;
         },
       });
-      app.server = await createProdServer({
-        pwd: path.join(root, directory, 'dist'),
-        serverConfigPath: path.join(root, 'missing-config'),
-        config: {
-          server: { ssr: true },
-          output: {},
-          source: {},
-          tools: {},
-          html: {},
-          bff: {},
-          dev: {},
-          security: {},
-        },
-        appContext: { apiDirectory: '', lambdaDirectory: '' },
-        routes: JSON.parse(
-          await fs.readFile(
-            path.join(root, directory, 'dist/route.json'),
-            'utf8',
-          ),
-        ).routes,
+      const started = await startHostProdServer({
+        root,
+        directory: String(directory),
+        port: Number(port),
         plugins: [plugin],
       });
-      app.server.listen(Number(port), '127.0.0.1');
-      await once(app.server, 'listening');
-      assert.equal(app.server.address().port, Number(port));
-      app.url = `http://127.0.0.1:${app.server.address().port}`;
+      assert.equal(started.address.port, Number(port));
+      app.hostServer = started;
+      app.url = started.url;
     }
     const [a, b] = apps;
-    const readPage = async (app, version) => {
+    const readPage = async (app: any, version: string) => {
       const response = await fetch(app.url);
       const html = await response.text();
-      await fs.writeFile(
-        path.join(root, `${app.directory}-${version}.html`),
-        html,
-      );
-      await fs.writeFile(
-        path.join(root, 'instances.json'),
-        JSON.stringify(
-          state.__FEDERATION__.__INSTANCES__.map(instance => ({
-            name: instance.name,
-            id: instance.options.id,
-            remotes: instance.options.remotes,
-            modules: [...instance.moduleCache.values()].map(
-              module => module.remoteInfo,
-            ),
-          })),
-          null,
-          2,
-        ),
-      );
       assert.equal(response.status, 200, html);
       assert.match(html, new RegExp(`id="remote-counter"[^>]*>${version}:`));
       return html;
@@ -152,7 +100,7 @@ test('applications own their provider build identities through updates and dispo
     const ownerKey = Symbol.for('modern-js.mf.ssr.runtime-owner');
     for (const app of apps) {
       const runtime = instances().find(
-        instance =>
+        (instance: any) =>
           instance.name === app.name &&
           instance.moduleCache.get('r6_remote')?.remoteInfo.version ===
             target(app.version).entry,
@@ -163,9 +111,9 @@ test('applications own their provider build identities through updates and dispo
       );
       app.owner = runtime[ownerKey];
     }
-    const host = app =>
+    const host = (app: any) =>
       instances().find(
-        instance =>
+        (instance: any) =>
           instance[ownerKey] === app.owner &&
           instance.moduleCache.has('r6_remote'),
       );
@@ -184,8 +132,8 @@ test('applications own their provider build identities through updates and dispo
       'v2',
     );
     const originalBModule = originalB.moduleCache.get('r6_remote');
-    const providerFor = host => {
-      const module = host.moduleCache.get('r6_remote');
+    const providerFor = (h: any) => {
+      const module = h.moduleCache.get('r6_remote');
       return helpers.global.getRemoteFederationInstance(
         module.remoteInfo,
         instances(),
@@ -213,8 +161,8 @@ test('applications own their provider build identities through updates and dispo
       await shouldUpdateRemote(target('v1'), { application: b.name }),
       true,
     );
-    const selections = [];
-    state.__r6Loader = async request => {
+    const selections: boolean[] = [];
+    state.__r6Loader = async (request: Request) => {
       if (request.headers.get('x-check-owner') === '1')
         selections.push(await shouldUpdateRemote(target('v1')));
       if (request.headers.get('x-hold-owner') === 'b') {
@@ -260,13 +208,13 @@ test('applications own their provider build identities through updates and dispo
       instances().includes(providers[1]),
       'Leaving a shared provider retired the runtime still owned by B',
     );
-    await close(a.server);
+    await a.hostServer.close();
     await a.manager.close();
     assert.equal(host(b), originalB, 'Closing A retired B runtime');
     await readPage(b, 'v2');
     await b.manager.updateRemotes([target('v1')]);
     await readPage(b, 'v1');
-    await close(b.server);
+    await b.hostServer.close();
     await b.manager.close();
     for (const provider of providers)
       assert.ok(
@@ -274,7 +222,7 @@ test('applications own their provider build identities through updates and dispo
         `Provider never disposed after both owners closed: ${provider.options.id}`,
       );
     assert.deepEqual(
-      instances().filter(instance =>
+      instances().filter((instance: any) =>
         ['r6_host', 'r6_host_b', 'r6_remote'].includes(instance.name),
       ),
       [],
@@ -300,32 +248,22 @@ test('applications own their provider build identities through updates and dispo
         {},
         'Closed fixture application retained a remote version selection',
       );
-    const result = {
-      passed: true,
-      packages: packageAudit(),
-      differentHostsUseDistinctProviderBuilds: true,
-      requestOwnersSelectTheirOwnManager: selections,
-      independentPendingRequestAndCacheSurvived: true,
-      sharedProviderSurvivedSiblingSwitchingAway: true,
-      remainingApplicationUpdatedAfterSiblingClosed: true,
-      allProviderDisposalsCompleted: true,
-    };
     await fs.writeFile(
       path.join(root, 'result.json'),
-      JSON.stringify(result, null, 2),
+      JSON.stringify({ passed: true, packages: packageAudit() }, null, 2),
     );
-    console.log('Identity isolation passed:', path.join(root, 'result.json'));
   } finally {
     held.resolve();
     await pendingRequest
-      ?.then(response => response.body?.cancel())
+      ?.then((response: Response) => response.body?.cancel())
       .catch(() => {});
     delete state.__r6Loader;
     delete state.__r6FormalMF;
     for (const app of apps) {
-      await close(app.server);
+      await app.hostServer?.close();
       await app.manager?.close();
     }
-    await close(asset);
+    await asset.close();
+    await fs.rm(root, { recursive: true, force: true });
   }
 }, 600000);

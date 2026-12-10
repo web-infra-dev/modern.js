@@ -364,17 +364,17 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     if (topology) assertScopeTopology(modifiedRoutes, topology);
 
     if (scope) scope.hash = !supportHtml5History;
-    const router = scope?.memory
+    const router = normalizedMemory
       ? createMemoryRouter(modifiedRoutes, {
-          initialEntries: [scope.initialUrl],
+          basename: _basename,
+          initialEntries: normalizedMemory.initialEntries,
+          initialIndex: normalizedMemory.initialIndex,
           hydrationData,
           patchRoutesOnNavigation: scope?.patchRoutesOnNavigation,
         })
-      : normalizedMemory
+      : scope?.memory
         ? createMemoryRouter(modifiedRoutes, {
-            basename: _basename,
-            initialEntries: normalizedMemory.initialEntries,
-            initialIndex: normalizedMemory.initialIndex,
+            initialEntries: [scope.initialUrl],
             hydrationData,
             patchRoutesOnNavigation: scope?.patchRoutesOnNavigation,
           })

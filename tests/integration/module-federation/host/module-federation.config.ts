@@ -1,5 +1,6 @@
 import { createModuleFederationConfig } from '@module-federation/enhanced';
 import { origin, shared } from '../ports';
+
 export default createModuleFederationConfig({
   name: 'lab_host',
   dts: false,
@@ -7,7 +8,6 @@ export default createModuleFederationConfig({
     process.env.MF_LAB_SSR_SCOPE === 'entries'
       ? []
       : [
-          require.resolve('./src/plugins/inspect.tsx'),
           require.resolve('./src/plugins/recovery.ts'),
           ...(process.env.MF_LAB_UPDATES === 'service'
             ? [
@@ -24,7 +24,8 @@ export default createModuleFederationConfig({
         ? `lab_provider@${origin('api', 4303)}/service-deployment/mf-manifest.json`
         : `lab_provider@${origin('provider', 4301)}/static/mf-manifest.json`,
     ...(process.env.MF_LAB_UPDATES === 'bridge' ||
-    process.env.MF_LAB_UPDATES === 'service'
+    process.env.MF_LAB_UPDATES === 'service' ||
+    process.env.MF_LAB_NO_NESTED === '1'
       ? {}
       : {
           nested: `lab_nested@${origin('nested', 4302)}/static/mf-manifest.json`,

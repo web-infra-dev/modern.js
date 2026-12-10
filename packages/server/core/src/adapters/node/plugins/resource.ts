@@ -616,10 +616,10 @@ export const injectResourcePlugin = (
             update(
               invalidate,
               requestedScope &&
-                (() => {
+                (previousPhase => {
                   const entries =
                     typeof requestedScope === 'function'
-                      ? requestedScope()
+                      ? requestedScope(previousPhase)
                       : requestedScope;
                   // Preserve coordinator validation of invalid scopes. Shared host
                   // metadata changes require draining every entry before invalidation.
