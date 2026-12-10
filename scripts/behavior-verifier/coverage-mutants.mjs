@@ -11,73 +11,26 @@ function bump(events, offset, delta) {
   events.set(offset, (events.get(offset) ?? 0) + delta);
 }
 
-const PACKAGE_PATTERN =
-  /^(?:@[a-z0-9._-]+\/(?:[a-z0-9._-]+|\*)|[a-z0-9._-]+)$/i;
-
-function loadDefaultMutationPackages() {
-  const packages = JSON.parse(
-    readFileSync(new URL('./mutation-packages.json', import.meta.url), 'utf8'),
-  );
-  if (
-    !Array.isArray(packages) ||
-    !packages.every(pkg => typeof pkg === 'string' && PACKAGE_PATTERN.test(pkg))
-  ) {
-    throw new Error('Invalid scripts/behavior-verifier/mutation-packages.json');
-  }
-  return packages;
-}
-
-const DEFAULT_MUTATION_PACKAGES = loadDefaultMutationPackages();
-
-function matchesPackage(name, pattern) {
-  return pattern.endsWith('/*')
-    ? name.startsWith(pattern.slice(0, -1))
-    : name === pattern;
-}
-
-function inMutationScope(repoRoot, file, mutationPackages = []) {
+function inMutationScope(repoRoot, file) {
   if (!/\.[cm]?jsx?$/.test(file)) return false;
-  const resolvedRoot = path.resolve(repoRoot);
-  if (!file.startsWith(resolvedRoot + path.sep)) return false;
-  const packagesDir = path.join(resolvedRoot, 'packages');
-  if (file.startsWith(packagesDir + path.sep)) {
-    const relative = path.relative(packagesDir, file);
-    if (
-      !/(?:^|[/\\])(?:node_modules|__tests__|tests?)(?:[/\\])|\.(?:test|spec)\.[^.]+$/.test(
-        relative,
-      )
-    )
-      return true;
-  }
-  const marker = `${path.sep}node_modules${path.sep}`;
-  const idx = file.lastIndexOf(marker);
-  if (idx === -1) return false;
-  const after = file.slice(idx + marker.length);
-  const parts = after.split(path.sep);
-  const pkg = parts[0]?.startsWith('@')
-    ? parts[1]
-      ? `${parts[0]}/${parts[1]}`
-      : ''
-    : (parts[0] ?? '');
-  if (!pkg) return false;
-  const scopes = [...DEFAULT_MUTATION_PACKAGES, ...mutationPackages];
-  if (!scopes.some(pattern => matchesPackage(pkg, pattern))) return false;
-  const insidePkg = parts.slice(parts[0].startsWith('@') ? 2 : 1).join('/');
-  return !/(?:^|\/)(?:__tests__|tests?)\/|\.(?:test|spec)\.[^.]+$/.test(
-    insidePkg,
+  const packagesDir = path.join(path.resolve(repoRoot), 'packages');
+  if (!file.startsWith(packagesDir + path.sep)) return false;
+  const relative = path.relative(packagesDir, file);
+  return !/(?:^|[/\\])(?:node_modules|__tests__|tests?)(?:[/\\])|\.(?:test|spec)\.[^.]+$/.test(
+    relative,
   );
 }
 
 // Within one V8 script the innermost range wins. Across workers/processes
 // counts add. A positive sum also preserves the union of executed ranges.
-function collect(dir, repoRoot, mutationPackages) {
+function collect(dir, repoRoot) {
   const files = new Map();
   for (const name of readdirSync(dir).filter(name => name.endsWith('.json'))) {
     const { result } = JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
     for (const { url, functions } of result) {
       if (!url.startsWith('file:')) continue;
       const file = fileURLToPath(url);
-      if (!inMutationScope(repoRoot, file, mutationPackages)) continue;
+      if (!inMutationScope(repoRoot, file)) continue;
       const events = files.get(file) ?? new Map();
       files.set(file, events);
       const stack = [];
@@ -130,11 +83,11 @@ function contains(ranges, node) {
   );
 }
 
-export function discoverMutants(repoRoot, onDir, offDir, mutationPackages) {
-  const on = collect(onDir, repoRoot, mutationPackages);
-  const off = collect(offDir, repoRoot, mutationPackages);
+export function discoverMutants(repoRoot, onDir, offDir) {
+  const on = collect(onDir, repoRoot);
+  const off = collect(offDir, repoRoot);
   const files = [...on.keys()];
-  const candidates = discover(repoRoot, files, file => {
+  const candidates = discover(repoRoot, files, 'node', file => {
     const onOnlyRanges = difference(on.get(file), off.get(file));
     const offOnlyRanges = difference(off.get(file), on.get(file));
     if (!onOnlyRanges.length && !offOnlyRanges.length) return;
@@ -146,7 +99,7 @@ export function discoverMutants(repoRoot, onDir, offDir, mutationPackages) {
     };
   });
   if (candidates.length) return candidates;
-  return discover(repoRoot, files, file => {
+  return discover(repoRoot, files, 'node', file => {
     const changed = difference(on.get(file), off.get(file), true);
     if (changed.length) return { onOnly: node => contains(changed, node) };
   });
@@ -167,23 +120,24 @@ function lineStarts(source) {
 
 // Sample the innermost V8 range at each mapped generated column. Both V8
 // and source maps count UTF-16 code units, including for non-ASCII bundles.
-function browserPoints(repoRoot, entries, mutationPackages) {
+function browserPoints(repoRoot, entries) {
   const files = new Map();
   for (const { text, map, rawScriptCoverage } of entries) {
+    const entryFiles = new Map();
     const trace = new TraceMap(map);
     const sources = trace.resolvedSources.map((name, index) => {
       const file = name.startsWith('file:')
         ? fileURLToPath(name)
         : path.resolve(repoRoot, name);
-      if (!inMutationScope(repoRoot, file, mutationPackages)) return;
+      if (!inMutationScope(repoRoot, file)) return;
       const content = readFileSync(file, 'utf8');
       if (
         map.sourcesContent?.[index] != null &&
         map.sourcesContent[index] !== content
       )
         return;
-      if (!files.has(file)) files.set(file, new Map());
-      return { starts: lineStarts(content), points: files.get(file) };
+      if (!entryFiles.has(file)) entryFiles.set(file, new Map());
+      return { starts: lineStarts(content), points: entryFiles.get(file) };
     });
     if (!sources.some(Boolean)) continue;
     const ranges = rawScriptCoverage.functions
@@ -209,35 +163,53 @@ function browserPoints(repoRoot, entries, mutationPackages) {
         const original = src.starts[origLine] + origColumn;
         src.points.set(
           original,
-          src.points.get(original) || (stack.at(-1)?.count ?? 0) > 0,
+          Math.max(src.points.get(original) ?? 0, stack.at(-1)?.count ?? 0),
         );
       }
+    }
+    // Duplicate mappings within a script describe the same execution. Separate
+    // script instances (including reloads and other pages) contribute counts.
+    for (const [file, points] of entryFiles) {
+      const total = files.get(file) ?? new Map();
+      for (const [offset, count] of points) bump(total, offset, count);
+      files.set(file, total);
     }
   }
   return files;
 }
 
-export function discoverBrowserMutants(
-  repoRoot,
-  onEntries,
-  offEntries,
-  mutationPackages,
-) {
-  const on = browserPoints(repoRoot, onEntries, mutationPackages);
-  const off = browserPoints(repoRoot, offEntries, mutationPackages);
-  return discover(repoRoot, [...on.keys()], file => {
+export function discoverBrowserMutants(repoRoot, onEntries, offEntries) {
+  const on = browserPoints(repoRoot, onEntries);
+  const off = browserPoints(repoRoot, offEntries);
+  const files = [...on.keys()];
+  const candidates = discover(repoRoot, files, 'browser', file => {
     const a = on.get(file);
     const b = off.get(file);
-    if (!b || ![...a].some(([i, ran]) => b.has(i) && ran !== b.get(i))) return;
+    if (!b) return;
+    const offsets = [...new Set([...a.keys(), ...b.keys()])];
+    const ran = (points, i) => (points.get(i) ?? 0) > 0;
+    if (!offsets.some(i => ran(a, i) !== ran(b, i))) return;
     return {
-      onOnly: n => a.get(n.start) === true && b.get(n.start) === false,
-      offOnly: n => b.get(n.start) === true && a.get(n.start) === false,
-      ranOn: n => a.get(n.start) === true,
+      onOnly: n => ran(a, n.start) && !ran(b, n.start),
+      offOnly: n => ran(b, n.start) && !ran(a, n.start),
+      ranOn: n => ran(a, n.start),
     };
+  });
+  if (candidates.length) return candidates;
+  return discover(repoRoot, files, 'browser', file => {
+    const a = on.get(file);
+    const b = off.get(file);
+    if (!b) return;
+    const countDiff = i => {
+      const count = a.get(i) ?? 0;
+      return count > 0 && count !== (b.get(i) ?? 0);
+    };
+    if ([...a.keys()].some(countDiff))
+      return { onOnly: n => countDiff(n.start) };
   });
 }
 
-function discover(repoRoot, files, coverage) {
+function discover(repoRoot, files, targetRuntime, coverage) {
   const candidates = new Map();
   const parsed = [];
   for (const filePath of files.sort()) {
@@ -275,6 +247,7 @@ function discover(repoRoot, files, coverage) {
       if (before !== after) {
         candidates.set(id, {
           id,
+          targetRuntime,
           operator,
           filePath,
           start,
@@ -349,6 +322,7 @@ function discover(repoRoot, files, coverage) {
         if (before !== 'void 0') {
           candidates.set(id, {
             id,
+            targetRuntime,
             operator: 'SkipStatement',
             filePath,
             start,

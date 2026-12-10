@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   cpSync,
   existsSync,
@@ -34,6 +34,11 @@ const preload = new URL('./mutator-preload.mjs', import.meta.url).href;
 const coveragePreload = new URL('./coverage-preload.mjs', import.meta.url).href;
 const read = file => readFileSync(file, 'utf8');
 const remove = file => rmSync(file, { recursive: true, force: true });
+const mutationTimeouts = {
+  BEHAVIOR_MUTATION_DEFAULT_TIMEOUT_MS: '5000',
+  BEHAVIOR_MUTATION_NAVIGATION_TIMEOUT_MS: '15000',
+  BEHAVIOR_MUTATION_CLOSE_TIMEOUT_MS: '3000',
+};
 
 function loadBehaviors(markdown) {
   const cells = line =>
@@ -92,6 +97,26 @@ function mutationEnv(spec) {
   };
 }
 
+async function stopTestProcesses(child, timedOut) {
+  if (!child.pid) return;
+  if (process.platform === 'win32') {
+    if (timedOut) child.kill('SIGKILL');
+    return;
+  }
+  // Give coverage-preload time to flush V8 data before escalating.
+  try {
+    process.kill(-child.pid, 'SIGTERM');
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      await delay(50);
+      process.kill(-child.pid, 0);
+    }
+    process.kill(-child.pid, 'SIGKILL');
+  } catch (error) {
+    if (error.code !== 'ESRCH' && error.code !== 'EPERM') throw error;
+  }
+}
+
 async function runTest(
   testRoot,
   testFile,
@@ -102,34 +127,53 @@ async function runTest(
   const args = ['run', testFile, '--retry', '0', '--reporter', 'default'];
   if (testNamePattern) args.push('--testNamePattern', testNamePattern);
   if (bail) args.push('--bail', '1');
-  const result = spawnSync(path.join(repo, 'node_modules/.bin/rstest'), args, {
-    timeout: 120_000,
+  const child = spawn(path.join(repo, 'node_modules/.bin/rstest'), args, {
     detached: process.platform !== 'win32',
     cwd: testRoot,
     env: {
       ...process.env,
       LAYER3_MUTATION_SPEC: undefined,
+      BEHAVIOR_MUTATION_DEFAULT_TIMEOUT_MS: undefined,
+      BEHAVIOR_MUTATION_NAVIGATION_TIMEOUT_MS: undefined,
+      BEHAVIOR_MUTATION_CLOSE_TIMEOUT_MS: undefined,
       ...env,
       NO_COLOR: '1',
     },
-    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  // afterAll can finish once tree-kill sends the signal, before V8 finishes writing.
-  if (process.platform !== 'win32' && result.pid) {
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8').on('data', chunk => (stdout += chunk));
+  child.stderr.setEncoding('utf8').on('data', chunk => (stderr += chunk));
+  const closed = new Promise(resolve => child.once('close', resolve));
+  let timer;
+  let timedOut = false;
+  let status;
+  try {
+    status = await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', resolve);
+      timer = setTimeout(() => {
+        timedOut = true;
+        reject(new Error(`rstest timed out after 120000 ms: ${testFile}`));
+      }, 120_000);
+    });
+  } finally {
+    clearTimeout(timer);
+    // Descendants can hold the pipes open after rstest exits. Signal them first.
+    await stopTestProcesses(child, timedOut);
+    // A descendant outside our process group may still hold an inherited FD.
+    const drainTimer = setTimeout(() => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }, 2000);
     try {
-      process.kill(-result.pid, 'SIGTERM');
-      const deadline = Date.now() + 2000;
-      while (Date.now() < deadline) {
-        await delay(50);
-        process.kill(-result.pid, 0);
-      }
-      process.kill(-result.pid, 'SIGKILL');
-    } catch (error) {
-      if (error.code !== 'ESRCH' && error.code !== 'EPERM') throw error;
+      await closed;
+    } finally {
+      clearTimeout(drainTimer);
     }
   }
-  if (result.error) throw result.error;
-  const output = result.stdout + result.stderr;
+  const output = stdout + stderr;
   // A runner/configuration failure with no executed tests cannot kill a mutant.
   const summary = output.match(/^\s*Tests\s+(.+)$/m)?.[1] ?? '';
   const fileSummary = output.match(/^\s*Test Files\s+(.+)$/m)?.[1] ?? '';
@@ -142,7 +186,7 @@ async function runTest(
       ? failedFiles
       : 0);
   assert.ok(
-    (result.status === 0 && passed > 0) || (result.status === 1 && failed > 0),
+    (status === 0 && passed > 0) || (status === 1 && failed > 0),
     output,
   );
   return { passed, failed, output };
@@ -285,6 +329,11 @@ function isSafeRelativePath(file) {
 function validateBinding(binding) {
   const { control, matrix = [], runtime = 'node' } = binding;
   assert.ok(['node', 'browser'].includes(runtime), 'Unknown runtime');
+  assert.equal(
+    binding.visits,
+    undefined,
+    'visits is not supported. Use control.on/off for routeDiff only',
+  );
   if (binding.configFile !== undefined) {
     assert.ok(isSafeRelativePath(binding.configFile), 'Invalid configFile');
   }
@@ -317,34 +366,22 @@ function validateBinding(binding) {
   if (control.type === 'removeFile') {
     assert.ok(isSafeRelativePath(control.file), 'Invalid removeFile path');
   }
-  if (
-    control.type === 'routeDiff' ||
-    (runtime === 'browser' &&
-      ['configReplace', 'removeFile'].includes(control.type))
-  ) {
-    const visits = control.type === 'routeDiff' ? control : binding.visits;
+  if (control.type === 'routeDiff') {
     assert.ok(
       runtime === 'browser' &&
         ['on', 'off'].every(
           mode =>
-            typeof visits?.[mode] === 'string' && visits[mode].startsWith('/'),
+            typeof control[mode] === 'string' && control[mode].startsWith('/'),
         ),
       'Expected browser ON/OFF paths',
     );
-    if (control.type === 'routeDiff')
-      assert.notEqual(visits.on, visits.off, 'Expected different routes');
+    assert.notEqual(control.on, control.off, 'Expected different routes');
   }
-  if (binding.mutationPackages !== undefined) {
-    assert.ok(
-      Array.isArray(binding.mutationPackages) &&
-        binding.mutationPackages.every(
-          pkg =>
-            typeof pkg === 'string' &&
-            /^(?:@[a-z0-9._-]+\/(?:[a-z0-9._-]+|\*)|[a-z0-9._-]+)$/i.test(pkg),
-        ),
-      'Invalid mutationPackages',
-    );
-  }
+  assert.equal(
+    binding.mutationPackages,
+    undefined,
+    'mutationPackages is not supported. Gate 4 only mutates repository packages/',
+  );
   for (const patterns of [
     binding.ignoreUrls ?? [],
     binding.allowErrors ?? [],
@@ -424,24 +461,57 @@ function checkControlBuild(dir, { testFile, control }) {
   }
 }
 
+async function runMutant(slot, mutant, index, runtime) {
+  resetApp(slot.app, slot.snapshot);
+  const markerFile = path.join(slot.temp, `mutant-${index}.hits`);
+  const { failed } = await runTest(
+    slot.testRoot,
+    slot.target,
+    {
+      ...mutationEnv({
+        ...mutant,
+        targetRuntime: mutant.targetRuntime ?? runtime,
+        markerFile,
+      }),
+      ...mutationTimeouts,
+    },
+    slot.testNamePattern,
+    true,
+  );
+  assert.ok(existsSync(markerFile), `Mutation did not load: ${mutant.id}`);
+  const hitCount = statSync(markerFile).size;
+  assert.ok(hitCount > 0, `Missing mutation hit: ${mutant.id}`);
+  return {
+    mutantId: mutant.id,
+    operator: mutant.operator,
+    targetFile: path.relative(repo, mutant.filePath),
+    line: mutant.line,
+    before: mutant.before,
+    after: mutant.after,
+    hitCount,
+    status: failed ? 'killed' : 'survived',
+  };
+}
+
 async function mutationGate(
-  { temp, app, snapshot, options, testRoot, target, testNamePattern },
+  ctx,
   binding,
   setMode,
   mutantsReport,
   survivedReport,
+  concurrency,
 ) {
+  const { temp, app, snapshot, options, testRoot, target, testNamePattern } =
+    ctx;
   const browser = binding.runtime === 'browser';
   const entries = {};
   for (const mode of ['on', 'off']) {
     resetApp(app, snapshot);
     setMode(mode);
-    if (browser) {
+    if (binding.control.type === 'routeDiff') {
       entries[mode] = await capture(
         app,
-        (binding.control.type === 'routeDiff'
-          ? binding.control
-          : binding.visits)[mode],
+        binding.control[mode],
         mutationEnv({ targetRuntime: 'browser' }),
         options,
       );
@@ -449,75 +519,84 @@ async function mutationGate(
     }
     const dir = path.join(temp, mode);
     mkdirSync(dir);
+    const env = browser
+      ? {
+          ...mutationEnv({ targetRuntime: 'browser' }),
+          BEHAVIOR_BROWSER_COVERAGE_DIR: dir,
+        }
+      : { NODE_V8_COVERAGE: dir, NODE_OPTIONS: `--import=${coveragePreload}` };
     try {
       const { failed, output } = await runTest(
         testRoot,
         target,
-        { NODE_V8_COVERAGE: dir, NODE_OPTIONS: `--import=${coveragePreload}` },
+        env,
         testNamePattern,
         false,
       );
       if (mode === 'on') assert.equal(failed, 0, output);
     } finally {
-      if (mode === 'off') checkControlBuild(dir, binding);
+      if (!browser && mode === 'off') checkControlBuild(dir, binding);
+    }
+    if (browser) {
+      entries[mode] = readdirSync(dir)
+        .filter(name => name.endsWith('.json'))
+        .flatMap(name => JSON.parse(read(path.join(dir, name))));
+      if (!entries[mode].length) {
+        throw gateError('MUTATION_RUN_FAILED', {
+          testFile: binding.testFile,
+          mode,
+          message: `No browser coverage was flushed in ${mode.toUpperCase()} mode. Ensure the test closes Puppeteer pages/browser in finally or afterAll.`,
+        });
+      }
     }
   }
   resetApp(app, snapshot);
   const mutants = browser
-    ? discoverBrowserMutants(
-        repo,
-        entries.on,
-        entries.off,
-        binding.mutationPackages,
-      )
-    : discoverMutants(
-        repo,
-        path.join(temp, 'on'),
-        path.join(temp, 'off'),
-        binding.mutationPackages,
-      );
+    ? discoverBrowserMutants(repo, entries.on, entries.off)
+    : discoverMutants(repo, path.join(temp, 'on'), path.join(temp, 'off'));
+  const workerCount = Math.min(concurrency, mutants.length);
+  const slots = workerCount ? [ctx] : [];
+  for (let slot = 1; slot < workerCount; slot++) {
+    const workerDir = path.join(temp, `worker-${slot}`);
+    mkdirSync(workerDir);
+    slots.push(await prepare(workerDir, binding));
+  }
+
+  const results = [];
+  let nextIndex = 0;
+  let firstError = null;
+  await Promise.all(
+    slots.map(async slot => {
+      try {
+        while (!firstError && nextIndex < mutants.length) {
+          const index = nextIndex++;
+          results[index] = await runMutant(
+            slot,
+            mutants[index],
+            index,
+            binding.runtime,
+          );
+        }
+      } catch (error) {
+        firstError ??= error;
+      }
+    }),
+  );
+  if (firstError) throw firstError;
+
   const killed = new Set();
-  for (const [index, mutant] of mutants.entries()) {
-    resetApp(app, snapshot);
-    const markerFile = path.join(temp, `mutant-${index}.hits`);
-    const { failed } = await runTest(
-      testRoot,
-      target,
-      mutationEnv({ ...mutant, targetRuntime: binding.runtime, markerFile }),
-      testNamePattern,
-      true,
-    );
-    assert.ok(existsSync(markerFile), `Mutation did not load: ${mutant.id}`);
-    const hitCount = statSync(markerFile).size;
-    assert.ok(hitCount > 0, `Missing mutation hit: ${mutant.id}`);
-    const { id: mutantId, operator, filePath, line, before, after } = mutant;
-    const targetFile = path.relative(repo, filePath);
-    const status = failed ? 'killed' : 'survived';
-    mutantsReport.push({
-      mutantId,
-      operator,
-      targetFile,
-      line,
-      before,
-      after,
-      hitCount,
-      status,
-    });
-    if (failed) {
-      killed.add(mutant.id);
+  for (const result of results) {
+    mutantsReport.push(result);
+    const { status, ...evidence } = result;
+    if (status === 'killed') {
+      killed.add(result.mutantId);
       continue;
     }
     survivedReport.push({
       gate: 'gate4-auto-mutation',
       code: 'MUTANT_SURVIVED',
       evidence: {
-        mutantId,
-        operator,
-        targetFile,
-        line,
-        before,
-        after,
-        hitCount,
+        ...evidence,
         observed: `${binding.testFile} passed`,
       },
     });
@@ -573,7 +652,7 @@ const gates = [
   ['gate5-matrix', 'Matrix', 'MATRIX_VARIANT_FAILED'],
 ];
 
-async function verify(temp, title, { must, mustNot }, binding) {
+async function verify(temp, title, { must, mustNot }, binding, concurrency) {
   const started = performance.now();
   const gateResults = [];
   const mutants = [];
@@ -617,7 +696,14 @@ async function verify(temp, title, { must, mustNot }, binding) {
     else
       record(
         'PASS',
-        await mutationGate(ctx, binding, setMode, mutants, survivedMutants),
+        await mutationGate(
+          ctx,
+          binding,
+          setMode,
+          mutants,
+          survivedMutants,
+          concurrency,
+        ),
       );
     if (binding.matrix?.length) {
       resetApp(ctx.app, ctx.snapshot);
@@ -724,7 +810,9 @@ Result: ${result.ok ? 'VERIFIED' : 'FAILED'} (${(result.durationMs / 1000).toFix
 function parseCliArgs(argv) {
   let behavior = '';
   let format = 'json';
-  const usage = 'Usage: verify.mjs [--behavior substring] [--format json|text]';
+  let concurrency = 3;
+  const usage =
+    'Usage: verify.mjs [--behavior substring] [--format json|text] [--concurrency N]';
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--behavior') {
@@ -739,16 +827,28 @@ function parseCliArgs(argv) {
     } else if (arg.startsWith('--format=')) {
       format = arg.slice('--format='.length);
       assert.ok(['json', 'text'].includes(format), usage);
+    } else if (arg === '--concurrency' || arg.startsWith('--concurrency=')) {
+      const value =
+        arg === '--concurrency'
+          ? argv[++i]
+          : arg.slice('--concurrency='.length);
+      concurrency = Number(value);
+      assert.ok(
+        /^\d+$/.test(value) &&
+          Number.isSafeInteger(concurrency) &&
+          concurrency >= 1,
+        usage,
+      );
     } else {
       assert.fail(usage);
     }
   }
-  return { behavior, format };
+  return { behavior, format, concurrency };
 }
 
 let outputFormat = 'json';
 try {
-  const { behavior, format } = parseCliArgs(process.argv.slice(2));
+  const { behavior, format, concurrency } = parseCliArgs(process.argv.slice(2));
   outputFormat = format;
   const behaviors = loadBehaviors(
     read(new URL('./behaviors.md', import.meta.url)),
@@ -776,6 +876,7 @@ try {
         title,
         behaviors.get(title),
         bindings[title],
+        concurrency,
       );
       results.push(result);
       if (format === 'text') console.log(formatTextReport(result));

@@ -19,10 +19,6 @@
     "fixtureRoot": "tests/integration/runtime-plugin",
     "appDir": "tests/integration/runtime-plugin/fixtures/runtime-custom-config-plugin",
     "testFile": "tests/integration/runtime-plugin/tests/config.test.ts",
-    "visits": {
-      "on": "/test",
-      "off": "/"
-    },
     "control": {
       "type": "configReplace",
       "file": "src/plugins/config.tsx",
@@ -86,8 +82,8 @@
     "configFile": "modern-rem.config.ts",
     "control": {
       "type": "configReplace",
-      "from": "inlineRuntime: false",
-      "to": "inlineRuntime: true"
+      "from": "convertToRem: {\n      inlineRuntime: false,\n    },",
+      "to": "convertToRem: true,"
     },
     "matrix": [
       {
