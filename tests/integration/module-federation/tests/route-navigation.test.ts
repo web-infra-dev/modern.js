@@ -829,7 +829,7 @@ describeLab(
       ).not.toBeNull();
     });
   },
-  { basename: '/admin' },
+  { basename: '/admin', nested: false },
 );
 
 describeLab(
@@ -958,7 +958,12 @@ describeLab(
       },
     );
   },
-  { basename: '/admin', clientLayoutLoaders: true, initialRouteNoSSR: true },
+  {
+    basename: '/admin',
+    clientLayoutLoaders: true,
+    initialRouteNoSSR: true,
+    nested: false,
+  },
 );
 
 for (const hash of [false, true])
@@ -1041,6 +1046,7 @@ for (const hash of [false, true])
       hash,
       initialRouteNoSSR: true,
       conditionalClientRedirect: true,
+      nested: false,
     },
   );
 
@@ -1095,5 +1101,5 @@ for (const documentBase of [undefined, '/'])
         );
       });
     },
-    { basename: '/admin', hash: true, documentBase },
+    { basename: '/admin', hash: true, documentBase, nested: false },
   );

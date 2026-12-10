@@ -1,12 +1,102 @@
+import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import path from 'node:path';
 import getPort from 'get-port';
 import treeKill from 'tree-kill';
+import { testRequire } from './packages.mjs';
 
-// CI allocates ephemeral listeners. Supervised local runs use exactly the
-// assigned ports, including the federation broker's current fixed port.
+export const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+export async function eventually(
+  label,
+  predicate,
+  { timeout = 90000, onPoll } = {},
+) {
+  const deadline = Date.now() + timeout;
+  let last;
+  while (Date.now() < deadline) {
+    onPoll?.();
+    try {
+      const value = await predicate();
+      if (value) return value;
+    } catch (error) {
+      last = error;
+    }
+    await pause(100);
+  }
+  throw new Error(
+    `Timed out: ${label}${last ? `\n${last.stack || last}` : ''}`,
+  );
+}
+
+export function extractBridgeFrames(html) {
+  return [
+    ...html.matchAll(
+      /window\.__MF_BRIDGE_SSR__\.accept\.apply\(window\.__MF_BRIDGE_SSR__,(\[[\s\S]*?\])\)<\/script>/g,
+    ),
+  ].map(match => JSON.parse(match[1])[1]);
+}
+
+export function spawnModern({
+  appTools,
+  root,
+  app,
+  command = 'dev',
+  extraEnv = {},
+  prefix = `${app}:${command}`,
+  onExit,
+}) {
+  const child = spawn(
+    process.execPath,
+    [path.join(appTools, 'bin/modern.js'), command],
+    {
+      cwd: path.join(root, app),
+      env: {
+        ...process.env,
+        NODE_ENV: command === 'dev' ? 'development' : 'production',
+        MODERN_MF_AUTO_CORS: '1',
+        NO_COLOR: '1',
+        MODERN_SERVER_LOG_LEVEL: 'warn',
+        ...extraEnv,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  const record = { name: app, app, command, child, log: '' };
+  const onData = chunk => {
+    record.log += chunk;
+    if (process.env.MF_LAB_VERBOSE)
+      process.stdout.write(`[${prefix}] ${chunk}`);
+  };
+  child.stdout.on('data', onData);
+  child.stderr.on('data', onData);
+  child.on('error', error => {
+    record.error = error;
+    onExit?.(error);
+  });
+  child.on('exit', code => {
+    onExit?.(null, code, record);
+  });
+  return record;
+}
+
+export async function launchDevBrowser(root) {
+  return testRequire('puppeteer').launch({
+    headless: true,
+    executablePath: process.env.PUPPETEER_EXECUTABLE_PATH,
+    userDataDir: path.join(root, 'browser-profile'),
+    args: ['--no-sandbox', '--disable-setuid-sandbox'],
+  });
+}
+
+export async function closeHttpServer(server) {
+  if (!server?.listening) return;
+  server.closeAllConnections();
+  await new Promise(resolve => server.close(resolve));
+}
+
 export async function allocateDevPorts({
   gateway = false,
   nested = false,

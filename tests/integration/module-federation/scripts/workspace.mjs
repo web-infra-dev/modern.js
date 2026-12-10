@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 // Link packages individually so node_modules/.cache remains local to each copy.
 async function linkDependencies(source, target) {
   await mkdir(target, { recursive: true });
@@ -37,14 +38,16 @@ export async function createWorkspace(options = {}) {
     '.modern-js',
     '.rsbuild',
   ]);
+  const apps =
+    options.nested === false || ['bridge', 'service'].includes(options.updates)
+      ? ['host', 'provider']
+      : ['host', 'provider', 'nested', 'library'];
   try {
     await linkDependencies(
       path.resolve(source, '../../../node_modules'),
       path.join(workspace, 'node_modules'),
     );
-    for (const name of ['bridge', 'service'].includes(options.updates)
-      ? ['host', 'provider']
-      : ['host', 'provider', 'nested', 'library']) {
+    for (const name of apps) {
       await cp(path.join(source, name), path.join(workspace, name), {
         recursive: true,
         filter: filename => !excluded.has(path.basename(filename)),
@@ -53,16 +56,6 @@ export async function createWorkspace(options = {}) {
         path.join(source, name, 'node_modules'),
         path.join(workspace, name, 'node_modules'),
       );
-    }
-    if (!['bridge', 'service'].includes(options.updates)) {
-      await cp(
-        path.join(source, 'consumer'),
-        path.join(workspace, 'consumer'),
-        {
-          recursive: true,
-          filter: filename => !excluded.has(path.basename(filename)),
-        },
-      ).catch(() => {});
     }
     if (options.service) {
       for (const name of ['service-ssr', 'service-csr']) {

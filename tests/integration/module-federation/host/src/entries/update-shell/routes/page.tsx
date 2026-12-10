@@ -1,1 +1,1 @@
-export { default } from '../../../components/Comparison';
+export { default } from '../../../routes/page';

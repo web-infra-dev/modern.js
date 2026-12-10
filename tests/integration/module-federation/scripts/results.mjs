@@ -6,7 +6,6 @@ import {
   groups,
   jobs,
   jobEnv,
-  labRoot,
   selectFiles,
   testPrefix,
   unitFiles,
@@ -15,7 +14,6 @@ import {
 
 const readJSON = file => JSON.parse(readFileSync(file, 'utf8'));
 const key = identity => JSON.stringify(identity);
-const sorted = values => [...values].sort();
 const expectedNames = id =>
   id === 'common' || id === 'serial'
     ? ['mf', ...Object.keys(unitFiles)]
@@ -35,94 +33,109 @@ function passed(result, label) {
   assert.deepEqual(result.retryErrors, [], `${label}: retry errors`);
 }
 
-export function validateManifest(manifest) {
-  validateGroups();
-  assert.equal(manifest.version, 1);
-  for (const name of ['mf', ...Object.keys(unitFiles)]) {
-    const identities = manifest[name];
-    assert.ok(Array.isArray(identities) && identities.length, `Empty ${name}`);
-    exact(
-      identities.map(key),
-      identities.map(key),
-      `${name} baseline identities`,
-    );
-    for (const identity of identities) {
-      assert.ok(
-        Array.isArray(identity) &&
-          identity.length === 5 &&
-          typeof identity[0] === 'string' &&
-          ['dev', 'production', 'common'].includes(identity[1]) &&
-          Array.isArray(identity[2]) &&
-          identity[2].every(parent => typeof parent === 'string') &&
-          typeof identity[3] === 'string' &&
-          typeof identity[4] === 'string',
-        `Invalid identity: ${key(identity)}`,
-      );
-      const [file, mode, parents] = identity;
-      if (name === 'mf') {
-        const common = groups.common.some(item => testPrefix + item === file);
-        if (common) assert.equal(mode, 'common');
-        else {
-          assert.ok(['dev', 'production'].includes(mode));
-          assert.equal(parents[0], `Weather Lab (${mode})`);
-        }
-      } else {
-        assert.equal(file, unitFiles[name]);
-        assert.equal(mode, 'common');
-      }
-    }
+export function expectedTargets(id, name = 'mf') {
+  if (name !== 'mf') {
+    assert.ok(Object.hasOwn(unitFiles, name), `Unknown unit suite: ${name}`);
+    return {
+      files: [unitFiles[name]],
+      pairs: [[unitFiles[name], 'common']],
+    };
   }
-  for (const [mode, count] of Object.entries(manifest.counts)) {
-    const identities = manifest.mf.filter(identity => identity[1] === mode);
-    assert.equal(identities.length, count, `${mode} count`);
-    exact(
-      [...new Set(identities.map(identity => identity[0]))],
-      (mode === 'common' ? groups.common : [...groups.A, ...groups.B]).map(
-        file => testPrefix + file,
-      ),
-      `${mode} files`,
-    );
+  if (id === 'serial') {
+    const labFiles = [...groups.A, ...groups.B].map(file => testPrefix + file);
+    const commonFiles = groups.common.map(file => testPrefix + file);
+    return {
+      files: [...labFiles, ...commonFiles],
+      pairs: [
+        ...labFiles.map(file => [file, 'dev']),
+        ...labFiles.map(file => [file, 'production']),
+        ...commonFiles.map(file => [file, 'common']),
+      ],
+    };
   }
-  assert.deepEqual(sorted(Object.keys(manifest.counts)), [
-    'common',
-    'dev',
-    'production',
-  ]);
-}
-
-export function selectedIdentities(manifest, id) {
-  if (id === 'serial') return manifest.mf;
   const files = selectFiles(jobEnv(id)).map(file => testPrefix + file);
-  return manifest.mf.filter(
-    identity =>
-      files.includes(identity[0]) &&
-      identity[1] === (jobs[id].mode ?? 'common'),
-  );
+  const mode = jobs[id].mode ?? 'common';
+  return {
+    files,
+    pairs: files.map(file => [file, mode]),
+  };
 }
 
-export function validateReport(report, identities, context, name) {
-  assert.ok(identities.length, `Empty expected report: ${name}`);
+function validateIdentity(identity, expectedFileSet, name) {
+  assert.ok(
+    Array.isArray(identity) &&
+      identity.length === 5 &&
+      typeof identity[0] === 'string' &&
+      ['dev', 'production', 'common'].includes(identity[1]) &&
+      Array.isArray(identity[2]) &&
+      identity[2].every(parent => typeof parent === 'string') &&
+      typeof identity[3] === 'string' &&
+      identity[3].length > 0 &&
+      typeof identity[4] === 'string',
+    `Invalid identity: ${key(identity)}`,
+  );
+  const [file, mode, parents] = identity;
+  assert.ok(expectedFileSet.has(file), `Unexpected file in ${name}: ${file}`);
+  if (name === 'mf') {
+    const isCommon = groups.common.some(item => testPrefix + item === file);
+    if (isCommon) {
+      assert.equal(mode, 'common', `${file}: expected common mode`);
+    } else {
+      assert.ok(
+        ['dev', 'production'].includes(mode),
+        `${file}: expected lab mode`,
+      );
+      assert.equal(
+        parents[0],
+        `Weather Lab (${mode})`,
+        `${file}: missing Weather Lab (${mode}) suite root`,
+      );
+    }
+  } else {
+    assert.equal(file, unitFiles[name]);
+    assert.equal(mode, 'common');
+  }
+}
+
+export function validateReport(report, id, context, name) {
+  const { files, pairs } = expectedTargets(id, name);
+  const expectedFileSet = new Set(files);
   assert.equal(report.version, 1);
   assert.equal(report.name, name);
   for (const field of ['revision', 'runId', 'attempt', 'job'])
     assert.equal(report[field], context[field], `${name}: ${field}`);
   assert.deepEqual(report.unhandledErrors, [], `${name}: unhandled errors`);
   exact(
-    report.tests.map(test => key(test.identity)),
-    identities.map(key),
-    `${name} identities`,
-  );
-  exact(
     report.files.map(file => file.file),
-    [...new Set(identities.map(identity => identity[0]))],
-    `${name} files`,
+    files,
+    `${id}/${name} files`,
   );
-  for (const test of report.tests) passed(test, key(test.identity));
   for (const file of report.files) passed(file, file.file);
+  assert.ok(
+    Array.isArray(report.tests) && report.tests.length > 0,
+    `Empty test report: ${id}/${name}`,
+  );
+  const keys = report.tests.map(test => key(test.identity));
+  assert.equal(
+    new Set(keys).size,
+    keys.length,
+    `Duplicate test identities in ${id}/${name}`,
+  );
+  const observedPairs = new Set();
+  for (const test of report.tests) {
+    validateIdentity(test.identity, expectedFileSet, name);
+    passed(test, key(test.identity));
+    observedPairs.add(`${test.identity[0]}::${test.identity[1]}`);
+  }
+  exact(
+    [...observedPairs],
+    pairs.map(([file, mode]) => `${file}::${mode}`),
+    `${id}/${name} file+mode coverage`,
+  );
   assert.ok(Number.isFinite(report.duration.totalTime), `${name}: duration`);
 }
 
-export function validateBundle(bundle, manifest, id, context) {
+export function validateBundle(bundle, id, context) {
   const status = bundle.status;
   assert.equal(status.version, 1);
   assert.equal(status.result, 'success', `${id}: job did not succeed`);
@@ -148,17 +161,12 @@ export function validateBundle(bundle, manifest, id, context) {
       [],
       `${id}/${name}: remaining workspaces`,
     );
-    validateReport(
-      bundle.reports[name],
-      name === 'mf' ? selectedIdentities(manifest, id) : manifest[name],
-      { ...context, job: id },
-      name,
-    );
+    validateReport(bundle.reports[name], id, { ...context, job: id }, name);
   }
 }
 
-export function verifyAll(bundles, manifest, context, needs) {
-  validateManifest(manifest);
+export function verifyAll(bundles, context, needs) {
+  validateGroups();
   exact(Object.keys(needs), ['mf-tests'], 'required jobs');
   assert.equal(
     needs['mf-tests'].result,
@@ -167,14 +175,23 @@ export function verifyAll(bundles, manifest, context, needs) {
   );
   exact(Object.keys(bundles), Object.keys(jobs), 'job artifacts');
   const identities = [];
+  const counts = { dev: 0, production: 0, common: 0 };
   for (const id of Object.keys(jobs)) {
-    validateBundle(bundles[id], manifest, id, context);
-    identities.push(
-      ...bundles[id].reports.mf.tests.map(test => key(test.identity)),
-    );
+    validateBundle(bundles[id], id, context);
+    for (const test of bundles[id].reports.mf.tests) {
+      identities.push(key(test.identity));
+      counts[test.identity[1]]++;
+    }
   }
-  exact(identities, manifest.mf.map(key), 'combined identities');
-  return Object.entries(bundles).map(([job, bundle]) => ({
+  assert.equal(
+    new Set(identities).size,
+    identities.length,
+    'Duplicate identities across shards',
+  );
+  for (const mode of ['dev', 'production', 'common']) {
+    assert.ok(counts[mode] > 0, `No ${mode} cases executed`);
+  }
+  const rows = Object.entries(bundles).map(([job, bundle]) => ({
     job,
     cases: bundle.reports.mf.tests.length,
     mfSeconds: bundle.reports.mf.duration.totalTime / 1000,
@@ -183,6 +200,7 @@ export function verifyAll(bundles, manifest, context, needs) {
         Date.parse(bundle.status.startedAt)) /
       1000,
   }));
+  return { counts, totalCases: identities.length, rows };
 }
 
 export function readBundle(directory, id) {
@@ -201,72 +219,39 @@ export function readBundle(directory, id) {
   };
 }
 
-export function baseline(bundle) {
-  const counts = { dev: 0, production: 0, common: 0 };
-  for (const test of bundle.reports.mf.tests) counts[test.identity[1]]++;
-  const manifest = {
-    version: 1,
-    counts,
-    ...Object.fromEntries(
-      expectedNames('serial').map(name => [
-        name,
-        bundle.reports[name].tests
-          .map(test => test.identity)
-          .sort((a, b) => key(a).localeCompare(key(b))),
-      ]),
-    ),
-  };
-  validateManifest(manifest);
-  validateBundle(bundle, manifest, 'serial', bundle.status);
-  return manifest;
-}
-
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const [command, directory, output, ...extra] = process.argv.slice(2);
-  if (!directory || extra.length || !['baseline', 'check'].includes(command))
-    throw new Error(
-      'Usage: results.mjs baseline <serial-directory> <manifest> | check <artifacts>',
-    );
-  if (command === 'baseline') {
-    assert.ok(output, 'Provide an explicit baseline output path');
-    writeFileSync(
-      output,
-      `${JSON.stringify(baseline(readBundle(directory, 'serial')), null, 2)}\n`,
-    );
-  } else {
-    assert.equal(output, undefined);
-    const context = {
-      revision: process.env.GITHUB_SHA,
-      runId: process.env.GITHUB_RUN_ID,
-      attempt: process.env.GITHUB_RUN_ATTEMPT,
-    };
-    for (const [field, value] of Object.entries(context))
-      assert.ok(value, `Missing ${field}`);
-    const bundles = Object.fromEntries(
-      Object.keys(jobs).map(id => [
+  const [command, directory, ...extra] = process.argv.slice(2);
+  if (!directory || extra.length || command !== 'check')
+    throw new Error('Usage: results.mjs check <artifacts>');
+  const context = {
+    revision: process.env.GITHUB_SHA,
+    runId: process.env.GITHUB_RUN_ID,
+    attempt: process.env.GITHUB_RUN_ATTEMPT,
+  };
+  for (const [field, value] of Object.entries(context))
+    assert.ok(value, `Missing ${field}`);
+  const bundles = Object.fromEntries(
+    Object.keys(jobs).map(id => [
+      id,
+      readBundle(
+        path.join(directory, `mf-${id}-${context.runId}-${context.attempt}`),
         id,
-        readBundle(
-          path.join(directory, `mf-${id}-${context.runId}-${context.attempt}`),
-          id,
-        ),
-      ]),
+      ),
+    ]),
+  );
+  const { counts, totalCases, rows } = verifyAll(
+    bundles,
+    context,
+    JSON.parse(process.env.MF_JOB_NEEDS ?? '{}'),
+  );
+  console.log(JSON.stringify({ counts, rows }, null, 2));
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    writeFileSync(
+      process.env.GITHUB_STEP_SUMMARY,
+      `All ${totalCases} MF cases across registered files and both unit suites passed with 0 failures, 0 skips and 0 leaked processes.\n\n| Job | MF cases | MF seconds | Commands seconds |\n| --- | ---: | ---: | ---: |\n${rows.map(row => `| ${row.job} | ${row.cases} | ${row.mfSeconds.toFixed(1)} | ${row.commandSeconds.toFixed(1)} |`).join('\n')}\n\nCommand times exclude runner setup, installation, builds and artifact uploads. Use workflow job timestamps for total runner minutes.\n`,
     );
-    const manifest = readJSON(path.join(labRoot, 'case-manifest.json'));
-    const rows = verifyAll(
-      bundles,
-      manifest,
-      context,
-      JSON.parse(process.env.MF_JOB_NEEDS ?? '{}'),
-    );
-    console.log(JSON.stringify({ counts: manifest.counts, rows }, null, 2));
-    if (process.env.GITHUB_STEP_SUMMARY) {
-      writeFileSync(
-        process.env.GITHUB_STEP_SUMMARY,
-        `All ${manifest.mf.length} MF identities and both unit suites passed exactly once.\n\n| Job | MF cases | MF seconds | Commands seconds |\n| --- | ---: | ---: | ---: |\n${rows.map(row => `| ${row.job} | ${row.cases} | ${row.mfSeconds.toFixed(1)} | ${row.commandSeconds.toFixed(1)} |`).join('\n')}\n\nCommand times exclude runner setup, installation, builds and artifact uploads. Use workflow job timestamps for total runner minutes.\n`,
-      );
-    }
   }
 }

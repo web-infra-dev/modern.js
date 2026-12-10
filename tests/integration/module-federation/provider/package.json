@@ -13,8 +13,7 @@
     "i18next": "25.10.10",
     "react-i18next": "15.7.4",
     "@module-federation/enhanced": "0.0.0-feat-enhanced-runtime-unification-20261209033612",
-    "@module-federation/bridge-react": "0.0.0-feat-enhanced-runtime-unification-20261209033612",
-    "echarts": "6.0.0"
+    "@module-federation/bridge-react": "0.0.0-feat-enhanced-runtime-unification-20261209033612"
   },
   "devDependencies": {
     "typescript": "^5",

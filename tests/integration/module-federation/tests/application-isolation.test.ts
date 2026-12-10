@@ -287,5 +287,5 @@ describeLab(
       ).toBe('host detail:render');
     });
   },
-  { applicationIsolation: true },
+  { applicationIsolation: true, nested: false },
 );

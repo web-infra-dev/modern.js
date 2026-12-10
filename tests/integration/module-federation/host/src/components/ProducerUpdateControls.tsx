@@ -1,13 +1,9 @@
-import { Select, SelectItem, Button } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
-import './ProducerUpdateControls.css';
-import { UpdateResult } from './UpdateResult';
-import { LabIcon } from './LabIcon';
-import { UpdateRequestControls } from './UpdateRequestControls';
 
+type Scenario = 'ordinary' | 'bridge' | 'service';
 type UpdateState = {
   mode: 'dev' | 'production';
-  scenario: 'ordinary' | 'bridge' | 'service';
+  scenario: Scenario;
   selectedVersion: string;
   versions: { version: string; url: string }[];
   pending?: boolean;
@@ -17,9 +13,25 @@ type MemorySample = {
   pid: number;
   heapUsed: number;
   rss: number;
-  external: number;
-  arrayBuffers: number;
-  gcExposed: boolean;
+};
+type Entry = { entry: string; runtime: number; modules: (number | null)[] };
+type Observation = {
+  pid: number;
+  operation?: {
+    version: string;
+    completed: boolean;
+    held: boolean;
+    before: Entry[];
+    after?: Entry[];
+    result?: { mode: string };
+    error?: string;
+  };
+};
+type Frame = {
+  id: number;
+  url: string;
+  policy: string;
+  status?: number;
 };
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -27,35 +39,33 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   if (!response.ok) throw new Error(await response.text());
   return response.json();
 }
-const megabytes = (bytes: number) => (bytes / 1024 / 1024).toFixed(2);
 
 export function ProducerUpdateControls({
   scenario,
   onUpdate,
   verifyURL,
 }: {
-  scenario: UpdateState['scenario'];
+  scenario: Scenario;
   onUpdate?: () => void;
   verifyURL?: string;
 }) {
   const [state, setState] = useState<UpdateState>();
   const [selected, setSelected] = useState('v1');
   const [busy, setBusy] = useState(false);
-  const [repeating, setRepeating] = useState(false);
   const [delayMs, setDelayMs] = useState(0);
   const [error, setError] = useState('');
   const [samples, setSamples] = useState<MemorySample[]>([]);
-  const [baseline, setBaseline] = useState<MemorySample[]>([]);
-  const [rounds, setRounds] = useState(10);
-  const [history, setHistory] = useState<
-    { version: string; samples: MemorySample[] }[]
-  >([]);
+  const [rounds, setRounds] = useState(4);
   const [progress, setProgress] = useState('');
-  const stop = useRef(false);
+  const [observation, setObservation] = useState<Observation>();
+  const [reqOpen, setReqOpen] = useState(false);
+  const [policy, setPolicy] = useState('wait');
+  const [frames, setFrames] = useState<Frame[]>([]);
+  const nextId = useRef(0);
   const pending = useRef(new Set<AbortController>());
+
   useEffect(
     () => () => {
-      stop.current = true;
       pending.current.forEach(controller => controller.abort());
       pending.current.clear();
     },
@@ -69,8 +79,39 @@ export function ProducerUpdateControls({
         setState(next);
         setSelected(next.selectedVersion);
       })
-      .catch(error => setError(String(error)));
+      .catch(err => setError(String(err)));
   }, [scenario]);
+
+  const opPending = Boolean(
+    observation?.operation && !observation.operation.completed,
+  );
+  useEffect(() => {
+    if (!process.env.MF_LAB_UPDATES || state?.mode !== 'production') return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function poll() {
+      try {
+        const next = await request<Observation>('/_lab/update/lab/status');
+        if (!stopped) {
+          setObservation(next);
+          if (
+            busy ||
+            reqOpen ||
+            (next.operation && !next.operation.completed)
+          ) {
+            timer = setTimeout(poll, 200);
+          }
+        }
+      } catch {
+        if (!stopped && (busy || reqOpen)) timer = setTimeout(poll, 250);
+      }
+    }
+    void poll();
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [state?.mode, busy, reqOpen, opPending]);
 
   async function replace(version: string) {
     const controller = new AbortController();
@@ -93,11 +134,12 @@ export function ProducerUpdateControls({
         });
         for (;;) {
           signal.throwIfAborted();
-          const status = await request<{
-            operation?: { completed: boolean; error?: string };
-          }>('/_lab/update/lab/status', { signal });
+          const status = await request<Observation>('/_lab/update/lab/status', {
+            signal,
+          });
+          setObservation(status);
           if (status.operation?.completed) {
-            if (status.operation.error) throw Error(status.operation.error);
+            if (status.operation.error) throw new Error(status.operation.error);
             break;
           }
           await new Promise(resolve => setTimeout(resolve, 100));
@@ -113,50 +155,42 @@ export function ProducerUpdateControls({
       pending.current.delete(controller);
     }
   }
-  async function update() {
+
+  async function applyUpdate() {
     setBusy(true);
     setError('');
     try {
       await replace(selected);
-      // Request fresh SSR only after after-response work has published the
-      // target. Preserve the document URL, including Service result-cache keys.
       if (onUpdate) {
         onUpdate();
         setBusy(false);
-      } else if (
-        document
-          .querySelector('[data-testid="update-request-lab"]')
-          ?.hasAttribute('open')
-      ) {
+      } else if (reqOpen) {
         setBusy(false);
-      } else window.location.reload();
-    } catch (error) {
-      setError(String(error));
+      } else {
+        window.location.reload();
+      }
+    } catch (err) {
+      setError(String(err));
       setBusy(false);
     }
   }
 
-  async function capture() {
+  async function captureMemory() {
     const result = await request<{ samples: MemorySample[] }>(
       `/_lab/update/memory?gc=1&scenario=${scenario}`,
     );
     setSamples(result.samples);
-    return result.samples;
   }
+
   async function repeat() {
     if (!Number.isSafeInteger(rounds) || rounds < 1 || rounds > 100) return;
     setBusy(true);
     setError('');
-    stop.current = false;
-    setRepeating(true);
-    setHistory([]);
     try {
-      setBaseline(await capture());
-      // The held-update controls can also change this runtime. Read its real
-      // selection instead of counting a stale dropdown's no-op as a switch.
+      await captureMemory();
       const check = await request<UpdateState>('/_lab/update/state?version=v1');
       let current = check.pending ? 'v2' : 'v1';
-      for (let index = 0; index < rounds && !stop.current; index++) {
+      for (let index = 0; index < rounds; index++) {
         const version = current === 'v1' ? 'v2' : 'v1';
         setProgress(`${index + 1} / ${rounds} · ${version}`);
         await replace(version);
@@ -165,149 +199,231 @@ export function ProducerUpdateControls({
         });
         const html = await response.text();
         if (!response.ok || !html.includes(`${version}:initial`))
-          throw Error(
+          throw new Error(
             `Round ${index + 1} did not return ${version} SSR output`,
           );
-        const measured = await capture();
-        setHistory(previous => [...previous, { version, samples: measured }]);
+        await captureMemory();
         current = version;
       }
       onUpdate?.();
-      setProgress(
-        stop.current
-          ? 'Stopped after the current round'
-          : 'Switches, SSR checks and GC completed',
-      );
-    } catch (error) {
-      setError(String(error));
+      setProgress('Switches, SSR checks and GC completed');
+    } catch (err) {
+      setError(String(err));
     } finally {
       setBusy(false);
-      setRepeating(false);
     }
   }
 
-  async function sampleMemory() {
-    setError('');
-    try {
-      const measured = await capture();
-      if (!baseline.length) setBaseline(measured);
-    } catch (error) {
-      setError(String(error));
-    }
+  function addFrame() {
+    const url = new URL(
+      scenario === 'ordinary'
+        ? '/weather?render=ssr&data=local'
+        : `/${scenario === 'bridge' ? 'bridge-ssr' : 'service'}/forecast/today`,
+      location.origin,
+    );
+    url.searchParams.set('__labPolicy', policy);
+    url.searchParams.set('labFrame', '1');
+    url.searchParams.set('__labRequest', String(++nextId.current));
+    if (scenario === 'ordinary' && process.env.MF_LAB_SSR_SCOPE === 'entries')
+      url.searchParams.set('static', '1');
+    setFrames(prev => [...prev, { id: nextId.current, url: url.href, policy }]);
   }
 
   if (!process.env.MF_LAB_UPDATES) return null;
+  const op = observation?.operation;
+  const badgeState = op?.result
+    ? 'applied'
+    : op?.completed
+      ? 'failed'
+      : op?.held
+        ? 'paused'
+        : 'updating';
+
   return (
-    <section className="producer-update-controls" aria-label="Producer updates">
-      {state?.mode === 'production' ? (
+    <section aria-label="Producer updates">
+      {state?.mode === 'production' && (
         <>
-          <div className="updates-controls">
-            <label>
-              Producer version{' '}
-              <Select
-                data-testid="update-select"
-                value={selected}
-                onValueChange={value => setSelected(value)}
-                disabled={busy}
-              >
-                {state.versions.map(({ version }) => (
-                  <SelectItem key={version} value={version}>
-                    {version}
-                  </SelectItem>
-                ))}
-              </Select>
-            </label>
-            <label>
-              Delay
-              <Select
-                data-testid="update-delay"
-                value={delayMs}
-                disabled={busy}
-                onValueChange={value => setDelayMs(Number(value))}
-              >
-                <SelectItem value="0">No delay</SelectItem>
-                <SelectItem value="1000">1 s</SelectItem>
-                <SelectItem value="3000">3 s</SelectItem>
-                <SelectItem value="5000">5 s</SelectItem>
-                <SelectItem value="-1">Manual resume</SelectItem>
-              </Select>
-            </label>
-            <Button
-              className="lab-icon-button"
+          <div>
+            <select
+              data-testid="update-select"
+              value={selected}
+              disabled={busy}
+              onChange={event => setSelected(event.target.value)}
+            >
+              {state.versions.map(({ version }) => (
+                <option key={version} value={version}>
+                  {version}
+                </option>
+              ))}
+            </select>
+            <select
+              data-testid="update-delay"
+              value={String(delayMs)}
+              disabled={busy}
+              onChange={event => setDelayMs(Number(event.target.value))}
+            >
+              <option value="0">0</option>
+              <option value="1000">1000</option>
+              <option value="3000">3000</option>
+              <option value="5000">5000</option>
+              <option value="-1">-1</option>
+            </select>
+            <button
+              type="button"
               data-testid="update-apply"
-              onClick={update}
               disabled={busy}
+              onClick={applyUpdate}
             >
-              <LabIcon name="refresh" />
-              {busy ? 'Updating' : 'Update'}
-            </Button>
-            <Button
-              title="GC & memory sample"
-              className="lab-icon-button"
+              Update
+            </button>
+            <button
+              type="button"
               data-testid="update-memory"
-              onClick={sampleMemory}
+              onClick={() =>
+                captureMemory().catch(err => setError(String(err)))
+              }
             >
-              <LabIcon name="memory" /> GC
-            </Button>
-            <Button
-              disabled={busy}
-              onClick={async () => {
-                try {
-                  setBaseline(await capture());
-                  setHistory([]);
-                } catch (error) {
-                  setError(String(error));
-                }
-              }}
-            >
-              <LabIcon name="memory" /> Baseline
-            </Button>
+              GC
+            </button>
           </div>
           {verifyURL && (
-            <div className="updates-controls lab-repeat-controls">
-              <label>
-                Switch count{' '}
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  value={rounds}
-                  disabled={busy}
-                  onChange={event => setRounds(Number(event.target.value))}
-                />
-              </label>
-              <Button
+            <div className="lab-repeat-controls">
+              <input
+                type="number"
+                min="1"
+                max="100"
+                value={rounds}
+                disabled={busy}
+                onChange={event => setRounds(Number(event.target.value))}
+              />
+              <button
+                type="button"
                 data-testid="update-repeat"
-                disabled={
-                  busy ||
-                  delayMs === -1 ||
-                  !Number.isSafeInteger(rounds) ||
-                  rounds < 1 ||
-                  rounds > 100
-                }
+                disabled={busy || delayMs === -1}
                 onClick={repeat}
               >
-                <LabIcon name="play" /> Run switches
-              </Button>
-              {repeating && (
-                <Button
-                  onClick={() => {
-                    stop.current = true;
-                  }}
-                >
-                  <LabIcon name="stop" /> Stop
-                </Button>
-              )}
+                Run switches
+              </button>
               <span role="status" data-testid="update-progress">
                 {progress}
               </span>
             </div>
           )}
-          <UpdateResult active={busy || repeating} />
-          <UpdateRequestControls scenario={scenario} />
+          {op && (
+            <div data-testid="update-evidence">
+              <strong
+                className={`lab-result-badge is-${badgeState}`}
+                data-testid="update-mode"
+                data-state={badgeState}
+              >
+                {op.result
+                  ? op.result.mode === 'entries'
+                    ? 'Partial update'
+                    : 'Application update'
+                  : op.completed
+                    ? 'Update failed'
+                    : op.held
+                      ? 'Paused'
+                      : 'Updating'}
+              </strong>
+              {!op.completed && op.held && (
+                <button
+                  type="button"
+                  data-testid="request-release"
+                  onClick={() =>
+                    void fetch('/_lab/update/lab/release', { method: 'POST' })
+                  }
+                >
+                  Resume
+                </button>
+              )}
+              {op.after && (
+                <table data-testid="update-entry-diff">
+                  <tbody>
+                    {op.after.map(after => {
+                      const before = op.before.find(
+                        item => item.entry === after.entry,
+                      );
+                      const changed =
+                        before?.runtime !== after.runtime ||
+                        JSON.stringify(before?.modules) !==
+                          JSON.stringify(after.modules);
+                      return (
+                        <tr
+                          key={after.entry}
+                          data-entry={after.entry}
+                          data-changed={changed}
+                        >
+                          <td>{after.entry}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+          <details
+            data-testid="update-request-lab"
+            onToggle={event => setReqOpen(event.currentTarget.open)}
+          >
+            <summary>Requests during updates</summary>
+            {reqOpen && (
+              <>
+                <select
+                  data-testid="request-policy"
+                  value={policy}
+                  onChange={event => setPolicy(event.target.value)}
+                >
+                  <option value="wait">wait</option>
+                  <option value="csr">csr</option>
+                  <option value="reject">reject</option>
+                </select>
+                <button
+                  type="button"
+                  data-testid="request-add"
+                  onClick={addFrame}
+                >
+                  Request
+                </button>
+                <p
+                  data-testid="request-state"
+                  data-held={Boolean(op?.held && opPending)}
+                >
+                  {opPending ? (op?.held ? 'Paused' : 'Updating') : 'Ready'}
+                </p>
+                {frames.map(frame => (
+                  <section
+                    key={frame.id}
+                    data-testid="request-frame"
+                    data-policy={frame.policy}
+                    data-status={frame.status || 'pending'}
+                  >
+                    <iframe
+                      title={`Update request ${frame.id}`}
+                      src={frame.url}
+                      onLoad={event => {
+                        const target = event.currentTarget.contentWindow;
+                        if (!target || target.location.href === 'about:blank')
+                          return;
+                        const nav = target.performance.getEntriesByType(
+                          'navigation',
+                        )[0] as PerformanceNavigationTiming;
+                        setFrames(prev =>
+                          prev.map(item =>
+                            item.id === frame.id
+                              ? { ...item, status: nav.responseStatus }
+                              : item,
+                          ),
+                        );
+                      }}
+                    />
+                  </section>
+                ))}
+              </>
+            )}
+          </details>
         </>
-      ) : (
-        <p>Dev · Version & memory tests use Build + serve</p>
       )}
       {error && (
         <p role="alert" data-testid="update-error">
@@ -315,91 +431,16 @@ export function ProducerUpdateControls({
         </p>
       )}
       {samples.length > 0 && (
-        <>
-          <div className="lab-memory-scroll">
-            <table data-testid="update-memory-table">
-              <thead>
-                <tr>
-                  <th>Process</th>
-                  <th>PID</th>
-                  <th>Heap MiB</th>
-                  <th>RSS MiB</th>
-                  <th>External MiB</th>
-                  <th>Buffers MiB</th>
-                  <th>Δ Heap MiB</th>
-                  <th>Δ RSS MiB</th>
-                </tr>
-              </thead>
-              <tbody>
-                {samples.map(sample => (
-                  <tr key={sample.role}>
-                    <th>{sample.role}</th>
-                    <td>{sample.pid}</td>
-                    <td>{megabytes(sample.heapUsed)}</td>
-                    <td>{megabytes(sample.rss)}</td>
-                    <td>{megabytes(sample.external)}</td>
-                    <td>{megabytes(sample.arrayBuffers)}</td>
-                    <td>
-                      {baseline.find(value => value.role === sample.role)
-                        ?.pid === sample.pid
-                        ? megabytes(
-                            sample.heapUsed -
-                              baseline.find(
-                                value => value.role === sample.role,
-                              )!.heapUsed,
-                          )
-                        : 'PID changed'}
-                    </td>
-                    <td>
-                      {baseline.find(value => value.role === sample.role)
-                        ?.pid === sample.pid
-                        ? megabytes(
-                            sample.rss -
-                              baseline.find(
-                                value => value.role === sample.role,
-                              )!.rss,
-                          )
-                        : 'PID changed'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {history.length > 0 && (
-            <details>
-              <summary>GC samples（{history.length}）</summary>
-              <div className="lab-memory-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Round</th>
-                      <th>Version</th>
-                      <th>Process</th>
-                      <th>PID</th>
-                      <th>Heap MiB</th>
-                      <th>RSS MiB</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {history.flatMap((round, index) =>
-                      round.samples.map(sample => (
-                        <tr key={`${index}:${sample.role}`}>
-                          <td>{index + 1}</td>
-                          <td>{round.version}</td>
-                          <td>{sample.role}</td>
-                          <td>{sample.pid}</td>
-                          <td>{megabytes(sample.heapUsed)}</td>
-                          <td>{megabytes(sample.rss)}</td>
-                        </tr>
-                      )),
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          )}
-        </>
+        <table data-testid="update-memory-table">
+          <tbody>
+            {samples.map(sample => (
+              <tr key={sample.role}>
+                <th>{sample.role}</th>
+                <td>{sample.pid}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </section>
   );

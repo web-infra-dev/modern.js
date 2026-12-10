@@ -58,3 +58,10 @@ playground/
 .claude/settings.local.json
 .agents/runs/
 .specify/
+
+# Module Federation & performance artifacts
+**/@mf-types/**
+**/.mf/**
+*.heapsnapshot
+tests/performance/**/results*.json
+tests/performance/**/*.csv

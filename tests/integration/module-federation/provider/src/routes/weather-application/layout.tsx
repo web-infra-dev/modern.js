@@ -10,11 +10,6 @@ import type { WeatherData } from '../../weather-ui';
 import { WeatherContext } from './state';
 import { UpdateVersion } from '../../update-version';
 import '../../weather-scene.css';
-import './weather-application.css';
-
-// The station snapshot lives for the mounted application, independently of
-// detail query changes. Each detail owns its own deferred request.
-// export const shouldRevalidate = () => false;
 
 export default function WeatherLayout() {
   const { label = 'Hangzhou' } = useOutletContext<{ label?: string }>();
@@ -54,62 +49,39 @@ export default function WeatherLayout() {
         setAngle,
       }}
     >
-      {pathname.endsWith('/report') ? (
-        <Outlet />
-      ) : (
-        <section
-          className="weather-scene weather-application"
-          data-testid="weather-application"
-        >
-          <div className="sky-cloud cloud-one" />
-          <div className="sky-cloud cloud-two" />
-          <div className="weather-app-layout">
-            <header className="weather-app-header">
-              <div>
-                <p>MY WEATHER / HANGZHOU</p>
-                <h1>{label}</h1>
-                <UpdateVersion />
-                <span>Partly cloudy · A little room to slow down.</span>
-              </div>
-              <span>
-                Local sample forecast
-                <br />
-                30.18° N · 120.15° E
-              </span>
-            </header>
-            <nav className="weather-app-nav" aria-label="Weather pages">
-              <NavLink
-                to="overview"
-                className={({ isActive }) =>
-                  isActive || current === 'Overview' ? 'active' : undefined
-                }
-              >
-                Overview
-              </NavLink>
-              <NavLink to="forecast">5-day forecast</NavLink>
-              <NavLink to="favorites">
-                Favorites{' '}
-                <span data-testid="favorite-count">
-                  {favorites.length + Number(saved)}
-                </span>
-              </NavLink>
-            </nav>
-            <div
-              className="weather-app-breadcrumb"
-              data-testid="weather-page-label"
+      <section
+        className="weather-scene weather-application"
+        data-testid="weather-application"
+      >
+        <div className="weather-app-layout">
+          <header className="weather-app-header">
+            <p>MY WEATHER / HANGZHOU</p>
+            <h1>{label}</h1>
+            <UpdateVersion />
+          </header>
+          <nav className="weather-app-nav" aria-label="Weather pages">
+            <NavLink
+              to="overview"
+              className={({ isActive }) =>
+                isActive || current === 'Overview' ? 'active' : undefined
+              }
             >
-              {current}
-            </div>
-            <main>
-              <Outlet />
-            </main>
-            <footer className="weather-app-footer">
-              Your selections stay with you as you explore. Reconnecting starts
-              a new visit.
-            </footer>
-          </div>
-        </section>
-      )}
+              Overview
+            </NavLink>
+            <NavLink to="forecast">5-day forecast</NavLink>
+            <NavLink to="favorites">
+              Favorites{' '}
+              <span data-testid="favorite-count">
+                {favorites.length + Number(saved)}
+              </span>
+            </NavLink>
+          </nav>
+          <div data-testid="weather-page-label">{current}</div>
+          <main>
+            <Outlet />
+          </main>
+        </div>
+      </section>
     </WeatherContext.Provider>
   );
 }
