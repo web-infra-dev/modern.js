@@ -167,6 +167,17 @@ describe('test dev and build', () => {
       ).toBe(true);
     });
 
+    test('should compile Document without minification or source maps', async () => {
+      const htmlWithDoc = fs.readFileSync(
+        path.join(appDir, 'dist', 'html/sub/index.html'),
+        'utf-8',
+      );
+      expect(htmlWithDoc).toContain(
+        '<meta name="document-name-probe" content="DocumentNameProbe"',
+      );
+      expect(existsSync('document/_sub.html.js.map')).toBe(false);
+    });
+
     test('should render alias content in sub html', async () => {
       const htmlWithDoc = fs.readFileSync(
         path.join(appDir, 'dist', 'html', 'sub', 'index.html'),

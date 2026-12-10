@@ -293,6 +293,38 @@ const configureChildCompiler = (
   } else {
     child.options.optimization = { minimize: false };
   }
+  removeInheritedOutputPlugins(child);
+};
+
+/**
+ * Minimizer and source map plugins the child compiler inherits from the parent.
+ * Rspack registers them when the parent compiler is created and copies them
+ * into every child compiler, so setting `optimization.minimize` and `devtool`
+ * on the child alone does not turn them off.
+ */
+const INHERITED_OUTPUT_PLUGINS = new Set([
+  'SwcJsMinimizerRspackPlugin',
+  'LightningCssMinimizerRspackPlugin',
+  'SourceMapDevToolPlugin',
+  'EvalSourceMapDevToolPlugin',
+  'EvalDevToolModulePlugin',
+]);
+
+const removeInheritedOutputPlugins = (child: Compiler) => {
+  // The child owns this array; removing entries does not affect the parent.
+  const builtinPlugins = (
+    child as unknown as {
+      __internal__builtinPlugins?: Array<{ name?: string }>;
+    }
+  ).__internal__builtinPlugins;
+  if (!Array.isArray(builtinPlugins)) {
+    return;
+  }
+  for (let i = builtinPlugins.length - 1; i >= 0; i--) {
+    if (INHERITED_OUTPUT_PLUGINS.has(String(builtinPlugins[i]?.name))) {
+      builtinPlugins.splice(i, 1);
+    }
+  }
 };
 
 const applyExternalsPlugin = (child: Compiler, compiler: Compiler) => {

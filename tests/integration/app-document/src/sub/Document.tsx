@@ -13,6 +13,11 @@ import {
 // biome-ignore lint/style/useImportType: <explanation>
 import React, { useContext } from 'react';
 
+// Rendered by its function name to show the Document bundle is not minified.
+function DocumentNameProbe(): null {
+  return null;
+}
+
 export default function Document(): React.ReactElement {
   const {
     config: { output: htmlConfig },
@@ -37,6 +42,7 @@ export default function Document(): React.ReactElement {
         {/* comment should be render to html by Comment.comment */}
         <Comment comment="!== COMMENT BY APP in inline ==" />
         <link href="/ababad" />
+        <meta name="document-name-probe" content={DocumentNameProbe.name} />
         <script
           dangerouslySetInnerHTML={{
             __html: `window.b = 22`,
