@@ -85,6 +85,7 @@ async function runConfigPluginSetup(options: {
     }),
     config: (cb: () => any) => configCallbacks.push(cb),
     modifyBundlerChain: (cb: (chain: any) => void) => chainCallbacks.push(cb),
+    _internalRuntimePlugins: rs.fn(),
     _internalServerPlugins: (cb: any) => serverPlugins.push(cb),
   } as any);
 
@@ -612,5 +613,231 @@ describe('Edge / webworker Service mode & Bridge metadata options', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
+  it('injects inline <head> prefetch bootstrap only on CSR Hosts, escapes XSS, and prefetches matched configured & discovered Service routes', async () => {
+    // 1. SSR Host does NOT inject CSR early prefetch script tag
+    const ssrHost = await runConfigPluginSetup({
+      originPluginOptions: {
+        config: {
+          name: 'ssr_host',
+          remotes: {
+            orders: 'vmok_orders@https://cdn.test/vmok-manifest.json',
+          },
+        },
+        servicePrefetch: {
+          routes: [{ route: '/orders/*', module: 'orders/App' }],
+        },
+      },
+      modernConfig: { server: { ssr: true } },
+    });
+    expect(ssrHost.configCallbacks[0]().html).toBeUndefined();
+
+    // 2. CSR Host with servicePrefetch: false disables injection
+    const optedOutCsr = await runConfigPluginSetup({
+      originPluginOptions: {
+        config: {
+          name: 'csr_opted_out',
+          remotes: {
+            orders: 'vmok_orders@https://cdn.test/vmok-manifest.json',
+          },
+        },
+        servicePrefetch: false,
+      },
+    });
+    expect(optedOutCsr.configCallbacks[0]().html).toBeUndefined();
+
+    // 3. CSR Host injects inline <head> bootstrap without leaking private serviceHeaders
+    const csrHost = await runConfigPluginSetup({
+      originPluginOptions: {
+        config: {
+          name: 'csr_host',
+          remotes: {
+            orders: 'vmok_orders@https://cdn.test/orders/vmok-manifest.json',
+          },
+        },
+        services: {
+          '*': {
+            headers: { 'x-app': 'csr-shell' },
+            serviceHeaders: { authorization: 'server-private-secret' },
+          },
+          'orders/App': {
+            direct: true,
+            credentials: 'include',
+            headers: { 'x-tenant': 'acme' },
+          },
+        },
+        servicePrefetch: {
+          ttlMs: 12000,
+          routes: [
+            {
+              route: '/orders/*',
+              module: 'orders/App',
+              inferBasename: true,
+              props: { unsafe: '</script><script>evil()</script>' },
+            },
+          ],
+        },
+      },
+    });
+
+    const csrReturnedConfig = csrHost.configCallbacks[0]();
+    const tags = csrReturnedConfig.html?.tags;
+    expect(tags).toHaveLength(1);
+    expect(tags[0]).toMatchObject({
+      tag: 'script',
+      head: true,
+      append: true,
+      attrs: { 'data-mf-service-prefetch': '' },
+    });
+    const scriptSource: string = tags[0].children;
+    expect(scriptSource).not.toContain('server-private-secret');
+    expect(scriptSource).not.toContain('</script>');
+
+    // Execute the actual inline <head> script against a simulated browser window!
+    const fetchCalls: Array<{ url: string; init: RequestInit }> = [];
+    const mockWin: Record<string, any> = {
+      location: new URL('https://csr-host.example/orders/detail/42?tab=items'),
+      fetch: rs.fn(async (url: string, init: RequestInit) => {
+        fetchCalls.push({ url, init });
+        return new Response('', { status: 200 });
+      }),
+      __FEDERATION__: {
+        moduleInfo: {
+          'vmok_orders:https://cdn.test/orders/vmok-manifest.json': {
+            serviceBaseUrl:
+              'https://orders.service.example/_modern/mf/service/',
+            modules: [
+              {
+                moduleName: 'App',
+                modulePath: './App',
+                render: 'bridge',
+                servicePath: 'App',
+              },
+            ],
+          },
+        },
+      },
+      document: {
+        readyState: 'interactive',
+        querySelector: () => ({ nonce: 'csp-nonce-1' }),
+      },
+    };
+
+    new Function('window', scriptSource)(mockWin);
+
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0].url).toBe(
+      'https://orders.service.example/_modern/mf/service/App',
+    );
+    expect(fetchCalls[0].init.credentials).toBe('include');
+    expect(fetchCalls[0].init.headers).toMatchObject({
+      'x-app': 'csr-shell',
+      'x-tenant': 'acme',
+      'content-type': 'application/json',
+      accept: 'application/x-ndjson',
+    });
+    const sentBody = JSON.parse(fetchCalls[0].init.body as string);
+    expect(sentBody).toMatchObject({
+      protocol: 'module-federation/bridge-ssr/producer/v1',
+      request: {
+        moduleName: 'orders/App',
+        url: 'https://csr-host.example/orders/detail/42?tab=items',
+        basename: '/orders',
+        nonce: 'csp-nonce-1',
+        props: { unsafe: '</script><script>evil()</script>' },
+      },
+    });
+    expect(mockWin.__MF_BRIDGE_PREFETCH__).toHaveLength(1);
+    clearTimeout(mockWin.__MF_BRIDGE_PREFETCH__[0].timer);
+
+    // 4. Auto-identifies Service App routes from HTML-injected __MODERN_DISCOVERY_DATA__
+    // while skipping non-Service remote routes, and supports deferred readystatechange!
+    const autoDiscoveryCsr = await runConfigPluginSetup({
+      originPluginOptions: {
+        config: { name: 'discovery_csr_host' },
+        discovery: true,
+      },
+    });
+    const autoScript: string =
+      autoDiscoveryCsr.configCallbacks[0]().html.tags[0].children;
+    const listeners: Record<string, () => void> = {};
+    const autoFetchCalls: Array<{ url: string; init: RequestInit }> = [];
+    const deferredWin: Record<string, any> = {
+      location: new URL('https://csr-host.example/billing/invoices'),
+      fetch: rs.fn(async (url: string, init: RequestInit) => {
+        autoFetchCalls.push({ url, init });
+        return new Response('', { status: 200 });
+      }),
+      document: {
+        readyState: 'loading',
+        addEventListener: (evt: string, cb: () => void) => {
+          listeners[evt] = cb;
+        },
+        removeEventListener: rs.fn(),
+        querySelector: () => null,
+        getElementById: () => null,
+      },
+    };
+
+    // Snapshot not injected yet when <head> tag executes
+    new Function('window', autoScript)(deferredWin);
+    expect(autoFetchCalls).toHaveLength(0);
+
+    // Gateway injects snapshot + discovery routes at end of <body> before interactive
+    deferredWin.__MODERN_DISCOVERY_DATA__ = {
+      version: 1,
+      mounts: {
+        root: {
+          routes: [
+            {
+              route: '/billing/*',
+              moduleName: 'billing_remote',
+              expose: './App',
+              versionOrUrl: '1.0.0',
+            },
+            {
+              route: '/legacy/*',
+              moduleName: 'legacy_remote',
+              expose: './Widget',
+              versionOrUrl: '1.0.0',
+            },
+          ],
+        },
+      },
+    };
+    deferredWin.__FEDERATION__ = {
+      moduleInfo: {
+        'billing_remote:1.0.0': {
+          serviceBaseUrl: 'https://billing.example/_modern/mf/service/',
+          modules: [
+            {
+              moduleName: 'App',
+              modulePath: './App',
+              render: 'bridge',
+              servicePath: 'App',
+            },
+          ],
+        },
+        'legacy_remote:1.0.0': {
+          modules: [{ moduleName: 'Widget', modulePath: './Widget' }],
+        },
+      },
+    };
+    deferredWin.document.readyState = 'interactive';
+    listeners.readystatechange?.();
+
+    expect(autoFetchCalls).toHaveLength(1);
+    expect(autoFetchCalls[0].url).toBe(
+      'https://csr-host.example/_modern/mf/service/billing_remote%2FApp',
+    );
+    const autoBody = JSON.parse(autoFetchCalls[0].init.body as string);
+    expect(autoBody.request).toMatchObject({
+      moduleName: 'billing_remote/App',
+      basename: '/billing',
+    });
+    clearTimeout(deferredWin.__MF_BRIDGE_PREFETCH__[0].timer);
   });
 });

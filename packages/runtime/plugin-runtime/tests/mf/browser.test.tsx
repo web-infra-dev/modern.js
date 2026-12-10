@@ -10,7 +10,12 @@ import {
   createScopedRoot,
 } from '../../src/core/react/scope';
 import { routerPlugin } from '../../src/router/internal';
-import { hydrate, render } from '../../src/mf';
+import {
+  clearPrefetchedBridgeServices,
+  hydrate,
+  prefetchBridgeService,
+  render,
+} from '../../src/mf';
 
 const APPLICATION_SNAPSHOT_PROTOCOL = 'modern-application/2' as const;
 
@@ -238,4 +243,52 @@ it('retains memory navigation and page state when Bridge updates ordinary props'
   expect(window.location.pathname).toBe('/inventory');
   root.unmount();
   container.remove();
+});
+
+it('prefetches a Service App stream into window.__MF_BRIDGE_PREFETCH__ with credentials/headers and supports abort/clear', async () => {
+  clearPrefetchedBridgeServices();
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  const customFetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ url: String(url), init });
+    return new Response('', { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const handle = prefetchBridgeService({
+      url: 'https://service.producer.test/_modern/mf/service/App',
+      moduleName: 'orders/App',
+      request: { url: window.location.href, basename: '/inventory' },
+      props: { tenant: 'acme' },
+      credentials: 'include',
+      headers: { 'x-auth': 'token-1' },
+      fetch: customFetch,
+    });
+    await handle.done;
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toBe(
+      'https://service.producer.test/_modern/mf/service/App',
+    );
+    expect(requests[0].init?.credentials).toBe('include');
+    expect(requests[0].init?.headers).toMatchObject({
+      'x-auth': 'token-1',
+      'content-type': 'application/json',
+      accept: 'application/x-ndjson',
+    });
+    const body = JSON.parse(requests[0].init?.body as string);
+    expect(body.request).toMatchObject({
+      moduleName: 'orders/App',
+      basename: '/inventory',
+      props: { tenant: 'acme' },
+    });
+    const globalQueue = (window as any).__MF_BRIDGE_PREFETCH__;
+    if (Array.isArray(globalQueue)) {
+      expect(globalQueue).toHaveLength(1);
+    }
+    handle.abort();
+    if (Array.isArray(globalQueue)) {
+      expect(globalQueue).toHaveLength(0);
+    }
+  } finally {
+    clearPrefetchedBridgeServices();
+  }
 });

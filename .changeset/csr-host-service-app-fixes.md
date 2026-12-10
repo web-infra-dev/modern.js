@@ -1,5 +1,6 @@
 ---
 '@modern-js/plugin-module-federation': patch
+'@modern-js/runtime': patch
 ---
 
-fix(plugin-module-federation): resolve Service stream `meta.stylesheets` against client `publicPath` instead of `ssrPublicPath`, and forward browser-safe `credentials`/`headers` Service policies
+feat(mf): add early CSR `<head>` & `preEntry` Service App route prefetching (`servicePrefetch` / `prefetchBridgeService`), resolve `meta.stylesheets` via client `publicPath`, and forward browser direct auth policies

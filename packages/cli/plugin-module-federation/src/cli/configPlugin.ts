@@ -44,6 +44,10 @@ import { serviceProviderBasePaths } from '../serviceProvider';
 import { configureServiceRuntimePlugins } from './serviceRuntimePlugins';
 import { createDevManifestPublication } from './devManifest';
 import {
+  type BrowserSerializedServicePolicy,
+  createServicePrefetchBootstrapScript,
+} from './servicePrefetchBootstrap';
+import {
   resolveDiscoveryOptions,
   writeDiscoveryRuntimePlugin,
 } from './discovery';
@@ -732,7 +736,31 @@ export const moduleFederationConfigPlugin = (
         return { plugins };
       });
     }
-    if (remotes.length || Object.keys(services).length || discovery.enabled) {
+    const rawServicePrefetch = userConfig.originPluginOptions.servicePrefetch;
+    const browserServices: Record<string, BrowserSerializedServicePolicy> =
+      Object.fromEntries(
+        Object.entries(services).map(([id, policy]) => [
+          id,
+          {
+            ...(policy.timeoutMs !== undefined
+              ? { timeoutMs: policy.timeoutMs }
+              : {}),
+            ...(policy.direct !== undefined ? { direct: policy.direct } : {}),
+            ...(policy.credentials !== undefined
+              ? { credentials: policy.credentials }
+              : {}),
+            ...(policy.headers !== undefined
+              ? { headers: policy.headers }
+              : {}),
+          },
+        ]),
+      );
+    if (
+      remotes.length ||
+      Object.keys(services).length ||
+      discovery.enabled ||
+      Boolean(rawServicePrefetch)
+    ) {
       const runtimePlugins = isEdgeWorkerOnly
         ? undefined
         : configureServiceRuntimePlugins(api, mfConfig.runtimePlugins);
@@ -751,25 +779,7 @@ export const moduleFederationConfigPlugin = (
           require.resolve('@module-federation/bridge-react/service-runtime-plugin'),
           {
             ingressPath: SERVICE_INGRESS_PREFIX,
-            services: Object.fromEntries(
-              Object.entries(services).map(([id, policy]) => [
-                id,
-                {
-                  ...(policy.timeoutMs !== undefined
-                    ? { timeoutMs: policy.timeoutMs }
-                    : {}),
-                  ...(policy.direct !== undefined
-                    ? { direct: policy.direct }
-                    : {}),
-                  ...(policy.credentials !== undefined
-                    ? { credentials: policy.credentials }
-                    : {}),
-                  ...(policy.headers !== undefined
-                    ? { headers: policy.headers }
-                    : {}),
-                },
-              ]),
-            ),
+            services: browserServices,
           },
         ],
         csrConfig.runtimePlugins,
@@ -1007,6 +1017,42 @@ export const moduleFederationConfigPlugin = (
         }
       }
 
+      const prefetchOpts =
+        typeof rawServicePrefetch === 'object' && rawServicePrefetch !== null
+          ? rawServicePrefetch
+          : undefined;
+      const shouldInjectServicePrefetch =
+        !enableSSR &&
+        rawServicePrefetch !== false &&
+        prefetchOpts?.enabled !== false &&
+        (Boolean(rawServicePrefetch) ||
+          remotes.length > 0 ||
+          Object.keys(services).length > 0 ||
+          discovery.enabled);
+      const servicePrefetchTag = shouldInjectServicePrefetch
+        ? {
+            tag: 'script',
+            head: true,
+            append: true,
+            attrs: { 'data-mf-service-prefetch': '' },
+            children: createServicePrefetchBootstrapScript({
+              ingressPath: SERVICE_INGRESS_PREFIX,
+              ...(prefetchOpts?.ttlMs !== undefined
+                ? { ttlMs: prefetchOpts.ttlMs }
+                : {}),
+              ...(prefetchOpts?.routerBasename !== undefined
+                ? { routerBasename: prefetchOpts.routerBasename }
+                : {}),
+              remotes: remotes.map(remote => ({
+                name: remote.name,
+                ...(remote.alias ? { alias: remote.alias } : {}),
+              })),
+              services: browserServices,
+              routes: prefetchOpts?.routes || [],
+            }),
+          }
+        : undefined;
+
       return {
         ...(fallbackModernRuntimeMf
           ? {
@@ -1014,6 +1060,13 @@ export const moduleFederationConfigPlugin = (
                 alias: {
                   [`@${currentMetaName}/runtime/mf$`]: fallbackModernRuntimeMf,
                 },
+              },
+            }
+          : {}),
+        ...(servicePrefetchTag
+          ? {
+              html: {
+                tags: [servicePrefetchTag],
               },
             }
           : {}),

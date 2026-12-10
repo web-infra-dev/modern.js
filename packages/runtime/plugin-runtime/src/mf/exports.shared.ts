@@ -12,6 +12,13 @@ export type {
 } from '@module-federation/bridge-react/base';
 
 export { shouldUpdateRemote, updateRemotes } from './update';
+export {
+  prefetchBridgeService,
+  clearPrefetchedBridgeServices,
+  type BridgeServicePrefetchRequest,
+  type BridgeServicePrefetchOptions,
+  type BridgeServicePrefetchHandle,
+} from './servicePrefetch';
 export type {
   RemoteUpdateTarget,
   RemoteUpdateOptions,
