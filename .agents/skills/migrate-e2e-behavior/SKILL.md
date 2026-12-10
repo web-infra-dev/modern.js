@@ -16,7 +16,7 @@ metadata:
 1. **选定目标（卡点 1：集成普查）**
    若用户尚未指定目录或测试文件，先运行：
    ```bash
-   node scripts/behavior-verifier/preflight.mjs --scan-integration --format text
+   node scripts/behavior-verifier/preflight.mjs --scan-integration
    ```
    优先从尚未绑定的 `ready` 或 `supportedEdge` 目录中选定目标，避免盲选 `redlineE2eFix` 中的多应用联动目录。
 
@@ -42,14 +42,14 @@ metadata:
    ```
    以 `--help` 输出为唯一契约来源，为当前行为补充绑定（键名与 `behaviors.md` 行为标题逐字一致），随后立即运行 Gate 0 预检：
    ```bash
-   node scripts/behavior-verifier/preflight.mjs --behavior "<行为标题>" --format text
+   node scripts/behavior-verifier/preflight.mjs --behavior "<行为标题>"
    ```
    Gate 0 通过后再进入完整验证。
 
 6. **阅读验证规范并完成形式化验证闭环（卡点 3：5 门禁验证）**
    先阅读 [scripts/behavior-verifier/README.md](../../../scripts/behavior-verifier/README.md)，再运行完整形式化验证：
    ```bash
-   node scripts/behavior-verifier/verify.mjs --behavior "<行为标题>" --format text
+   node scripts/behavior-verifier/verify.mjs --behavior "<行为标题>"
    ```
    浏览器用例或机器资源紧张时可追加 `--concurrency 1`。
    - **过关标准**：Gate 1–5 全部通过（静态规则无红线、ON 通过、OFF 可构建且失败、至少杀死 1 个已执行的变异、矩阵变体通过），不得以单跑 `rstest` 通过代替。

@@ -17,13 +17,60 @@ function matcher(pattern) {
 const ignore = ignoreUrls.map(matcher);
 const allow = allowErrors.map(matcher);
 
+function observePageErrors(page, record, append) {
+  if (page.browser().protocol !== 'cdp') {
+    page.on('pageerror', error => record('pageErrors', String(error)));
+    return;
+  }
+  // Reuse the sessions that feed Puppeteer's pageerror, including workers.
+  // A second Runtime.enable could replay exceptions from before observation.
+  const observed = new WeakSet();
+  function observeTarget(target) {
+    const { client } = target;
+    if (observed.has(client)) return;
+    observed.add(client);
+    const session = randomUUID();
+    client.on('Runtime.exceptionThrown', ({ exceptionDetails: details }) => {
+      const message = String(puppeteer.createClientError(details));
+      if (!/^Uncaught \(in promise\)(?:\s|$)/.test(details.text)) {
+        record('pageErrors', message);
+        return;
+      }
+      // Read the preview without calling getters or handling the promise.
+      const reason =
+        details.exception?.preview?.properties.find(
+          p => p.name === 'message' && p.type === 'string',
+        )?.value ?? message;
+      record('pageErrors', message, {
+        rejectionId: `${session}:${details.exceptionId}`,
+        reason,
+        url: target.url(),
+      });
+    });
+    client.on('Runtime.exceptionRevoked', ({ exceptionId }) => {
+      append({
+        kind: 'rejectionHandled',
+        rejectionId: `${session}:${exceptionId}`,
+      });
+    });
+  }
+  observeTarget(page.mainFrame());
+  page.on('framenavigated', frame => {
+    if (frame === page.mainFrame()) observeTarget(frame);
+  });
+  page.on('workercreated', observeTarget);
+  for (const worker of page.workers()) observeTarget(worker);
+}
+
 function observe(page, file) {
-  function record(kind, message) {
+  const append = event => appendFileSync(file, JSON.stringify(event) + '\n');
+  function record(kind, message, extra) {
+    // Match the original guard message, not diagnostic text.
     if (!allow.some(matches => matches(message))) {
-      appendFileSync(file, JSON.stringify({ kind, message }) + '\n');
+      append({ kind, message, ...extra });
     }
   }
-  page.on('pageerror', error => record('pageErrors', String(error)));
+  observePageErrors(page, record, append);
   page.on('response', response => {
     const url = response.url();
     if (

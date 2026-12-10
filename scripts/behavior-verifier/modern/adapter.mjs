@@ -11,10 +11,11 @@ import {
   discoverMutants,
   discoverBrowserMutants,
 } from '../core/coverage-mutants.mjs';
-import { readHitCount } from '../core/mutation-runtime.mjs';
+import { readHitCount, realPath } from '../core/mutation-runtime.mjs';
 import { gateError } from '../core/pipeline.mjs';
 import { capture } from './browser-coverage.mjs';
 import { checkControlBuild } from './builder-hook.mjs';
+import { collectBundled } from './node-coverage.mjs';
 import { runTest } from './runner.mjs';
 import { inspectTest, appendConfig } from './static-rules.mjs';
 import {
@@ -174,12 +175,34 @@ export function validateBinding(binding) {
   );
 }
 
-const packages = path.join(repo, 'packages') + path.sep;
+const packages = realPath(path.join(repo, 'packages')) + path.sep;
 function inScope(file) {
+  file = realPath(file);
   if (!/\.[cm]?jsx?$/.test(file) || !file.startsWith(packages)) return false;
   return !/(?:^|[/\\])(?:node_modules|__tests__|tests?)(?:[/\\])|\.(?:test|spec)\.[^.]+$/.test(
     path.relative(packages, file),
   );
+}
+
+export function readSafetyEvidence(file) {
+  const events = read(file)
+    .split('\n')
+    .filter(Boolean)
+    .map(line => JSON.parse(line));
+  const handled = new Set(
+    events.filter(e => e.kind === 'rejectionHandled').map(e => e.rejectionId),
+  );
+  const evidence = { pageErrors: [], failedRequests: [], hydrationErrors: [] };
+  for (const { kind, message, rejectionId, reason, url } of events) {
+    if (kind === 'rejectionHandled') continue;
+    // A revocation annotates the original violation. It never removes it.
+    evidence[kind].push(
+      rejectionId
+        ? `unhandledrejection: ${reason}（${handled.has(rejectionId) ? '随后已处理' : '截至观察结束仍未处理'}） @ ${url}`
+        : message,
+    );
+  }
+  return evidence;
 }
 
 export class ModernHostAdapter {
@@ -209,15 +232,7 @@ export class ModernHostAdapter {
       { BEHAVIOR_SAFETY_FILE: safetyFile },
       ctx.testNamePattern,
     );
-    const evidence = {
-      pageErrors: [],
-      failedRequests: [],
-      hydrationErrors: [],
-    };
-    for (const line of read(safetyFile).split('\n').filter(Boolean)) {
-      const { kind, message } = JSON.parse(line);
-      evidence[kind].push(message);
-    }
+    const evidence = readSafetyEvidence(safetyFile);
     if (failed || Object.values(evidence).some(list => list.length)) {
       throw gateError(
         variant
@@ -259,18 +274,12 @@ export class ModernHostAdapter {
             BEHAVIOR_BROWSER_COVERAGE_DIR: dir,
           }
         : {
+            ...mutationEnv({ targetRuntime: 'node' }),
             NODE_V8_COVERAGE: dir,
-            NODE_OPTIONS: [
-              process.env.NODE_OPTIONS,
-              `--import=${coveragePreload}`,
-            ]
-              .filter(Boolean)
-              .join(' '),
           };
-      if (mode === 'off') {
-        env.BEHAVIOR_BUILD_LOG_DIR = dir;
-        if (browser) env.NODE_OPTIONS += ` --import=${coveragePreload}`;
-      }
+      if (!browser || mode === 'off')
+        env.NODE_OPTIONS += ` --import=${coveragePreload}`;
+      if (mode === 'off') env.BEHAVIOR_BUILD_LOG_DIR = dir;
       try {
         if (control.type === 'routeDiff') {
           entries[mode] = await capture(
@@ -301,12 +310,19 @@ export class ModernHostAdapter {
             mode,
             message: `No browser coverage was flushed in ${mode.toUpperCase()} mode. Ensure the test closes Puppeteer pages/browser in finally or afterAll.`,
           });
+      } else {
+        // The next reset/build may replace the bundle at exactly the same path.
+        entries[mode] = collectBundled(dir, ctx, inScope);
       }
     }
     const scope = { rootDir: repo, inScope };
     return browser
       ? discoverBrowserMutants(entries.on, entries.off, scope)
-      : discoverMutants(path.join(temp, 'on'), path.join(temp, 'off'), scope);
+      : discoverMutants(path.join(temp, 'on'), path.join(temp, 'off'), {
+          ...scope,
+          bundledOn: entries.on,
+          bundledOff: entries.off,
+        });
   }
 
   async runMutant(slot, binding, mutant, index) {

@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it } from '@rstest/core';
 import { readHitCount, wrapMutation } from '../core/mutation-runtime.mjs';
+import { readSafetyEvidence } from './adapter.mjs';
 import { browserOptions } from './browser-coverage.mjs';
 import { repo } from './workspace.mjs';
 
@@ -59,6 +60,24 @@ async function withBrowser(mode, fn) {
     } else if (pathname === '/button.map') {
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify(map));
+    } else if (pathname.startsWith('/rejections/')) {
+      // Run as a same-origin document script, not a DevTools evaluation.
+      res.setHeader('Content-Type', 'text/html');
+      res.end(`<!doctype html><script>
+        Promise.reject(Error('caught')).catch(() => {});
+        const microtask = Promise.reject(Error('caught in microtask'));
+        queueMicrotask(() => microtask.catch(() => {}));
+        Promise.reject(Error('allowed-error'));
+        Promise.reject(Error('error-reason'));
+        Promise.reject({ message: 'object-reason' });
+        const late = Promise.reject({ message: 'late-reason' });
+        addEventListener('unhandledrejection', e => {
+          if (e.promise !== late) return;
+          if (location.pathname.endsWith('/late')) setTimeout(() => late.catch(() => {}), 150);
+          else window.observed = true;
+        });
+        addEventListener('rejectionhandled', e => { if (e.promise === late) window.observed = true });
+      </script>`);
     } else if (pathname.startsWith('/status/')) {
       res.statusCode = Number(pathname.split('/')[2]);
       res.end();
@@ -191,6 +210,35 @@ probe(
         );
       }
     }),
+);
+probe('reports each global rejection once, even if later handled', async () =>
+  withBrowser('safety', async ({ browser, origin, safety, close }) => {
+    const paths = ['/rejections/open', '/rejections/late'];
+    await Promise.all(
+      paths.map(async pathname => {
+        const page = await browser.newPage();
+        await page.goto(origin + pathname);
+        await page.waitForFunction(() => window.observed === true);
+        await page.close();
+      }),
+    );
+    await close();
+    const { pageErrors } = readSafetyEvidence(safety);
+    expect(pageErrors).toHaveLength(6);
+    for (const pathname of paths) {
+      const open = `（截至观察结束仍未处理） @ ${origin}${pathname}`;
+      expect(pageErrors.filter(error => error.endsWith(open))).toContainEqual(
+        expect.stringMatching(
+          /^unhandledrejection: (?:Error: )?error-reason（/,
+        ),
+      );
+      expect(pageErrors).toContain(`unhandledrejection: object-reason${open}`);
+      const status = pathname.endsWith('/late')
+        ? `（随后已处理） @ ${origin}${pathname}`
+        : open;
+      expect(pageErrors).toContain(`unhandledrejection: late-reason${status}`);
+    }
+  }),
 );
 probe.each(['page', 'browser'])(
   'flushes mapped coverage of a real button click on %s close',

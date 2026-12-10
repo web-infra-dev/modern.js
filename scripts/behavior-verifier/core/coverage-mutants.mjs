@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { realPath } from './mutation-runtime.mjs';
 
 const { parseSync, types } = createRequire(
   new URL('../../../package.json', import.meta.url),
@@ -11,34 +12,38 @@ function bump(events, offset, delta) {
   events.set(offset, (events.get(offset) ?? 0) + delta);
 }
 
-// Within one V8 script the innermost range wins. Across workers/processes
-// counts add. A positive sum also preserves the union of executed ranges.
-function collect(dir, inScope) {
-  const files = new Map();
+export function* readScriptCoverage(dir) {
   for (const name of readdirSync(dir).filter(name => name.endsWith('.json'))) {
     const { result } = JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
-    for (const { url, functions } of result) {
-      if (!url.startsWith('file:')) continue;
-      const file = fileURLToPath(url);
-      if (!inScope(file)) continue;
-      const events = files.get(file) ?? new Map();
-      files.set(file, events);
-      const stack = [];
-      const ranges = functions
-        .flatMap(fn => fn.ranges)
-        .sort(
-          (a, b) => a.startOffset - b.startOffset || b.endOffset - a.endOffset,
-        );
-      for (const range of ranges) {
-        while (stack.length && stack.at(-1).endOffset <= range.startOffset)
-          stack.pop();
-        const delta = range.count - (stack.at(-1)?.count ?? 0);
-        if (delta) {
-          bump(events, range.startOffset, delta);
-          bump(events, range.endOffset, -delta);
-        }
-        stack.push(range);
+    yield* result;
+  }
+}
+
+// Within one V8 script the innermost range wins. Across workers/processes
+// counts add. A positive sum also preserves the union of executed ranges.
+function collect(dir, scopedPath) {
+  const files = new Map();
+  for (const { url, functions } of readScriptCoverage(dir)) {
+    if (!url.startsWith('file:')) continue;
+    const file = scopedPath(fileURLToPath(url));
+    if (!file) continue;
+    const events = files.get(file) ?? new Map();
+    files.set(file, events);
+    const stack = [];
+    const ranges = functions
+      .flatMap(fn => fn.ranges)
+      .sort(
+        (a, b) => a.startOffset - b.startOffset || b.endOffset - a.endOffset,
+      );
+    for (const range of ranges) {
+      while (stack.length && stack.at(-1).endOffset <= range.startOffset)
+        stack.pop();
+      const delta = range.count - (stack.at(-1)?.count ?? 0);
+      if (delta) {
+        bump(events, range.startOffset, delta);
+        bump(events, range.endOffset, -delta);
       }
+      stack.push(range);
     }
   }
   return files;
@@ -73,26 +78,16 @@ function contains(ranges, node) {
   );
 }
 
-export function discoverMutants(onDir, offDir, { rootDir, inScope }) {
-  const on = collect(onDir, inScope);
-  const off = collect(offDir, inScope);
-  const files = [...on.keys()];
-  const candidates = discover(rootDir, files, 'node', file => {
-    const onOnlyRanges = difference(on.get(file), off.get(file));
-    const offOnlyRanges = difference(off.get(file), on.get(file));
-    if (!onOnlyRanges.length && !offOnlyRanges.length) return;
-    const onRanRanges = difference(on.get(file));
-    return {
-      onOnly: node => contains(onOnlyRanges, node),
-      offOnly: node => contains(offOnlyRanges, node),
-      ranOn: node => contains(onRanRanges, node),
-    };
-  });
-  if (candidates.length) return candidates;
-  return discover(rootDir, files, 'node', file => {
-    const changed = difference(on.get(file), off.get(file), true);
-    if (changed.length) return { onOnly: node => contains(changed, node) };
-  });
+function directDiff(on, off, compareCounts) {
+  const positive = difference(on, off, compareCounts);
+  const negative = compareCounts ? [] : difference(off, on);
+  let executed;
+  return {
+    changed: positive.length || negative.length,
+    onOnly: node => contains(positive, node),
+    offOnly: node => contains(negative, node),
+    ranOn: node => contains((executed ??= difference(on)), node),
+  };
 }
 
 const { TraceMap, decodedMappings } = createRequire(
@@ -110,16 +105,18 @@ function lineStarts(source) {
 
 // Sample the innermost V8 range at each mapped generated column. Both V8
 // and source maps count UTF-16 code units, including for non-ASCII bundles.
-function browserPoints(entries, rootDir, inScope) {
+function mappedPoints(entries, rootDir, scopedPath) {
   const files = new Map();
-  for (const { text, map, rawScriptCoverage } of entries) {
+  for (const { text, map, mapPath, rawScriptCoverage } of entries) {
     const entryFiles = new Map();
-    const trace = new TraceMap(map);
+    const trace = new TraceMap(map, mapPath);
     const sources = trace.resolvedSources.map((name, index) => {
-      const file = name.startsWith('file:')
-        ? fileURLToPath(name)
-        : path.resolve(rootDir, name);
-      if (!inScope(file)) return;
+      const file = scopedPath(
+        name.startsWith('file:')
+          ? fileURLToPath(name)
+          : path.resolve(rootDir, name),
+      );
+      if (!file) return;
       const content = readFileSync(file, 'utf8');
       if (
         map.sourcesContent?.[index] != null &&
@@ -186,7 +183,7 @@ function entryEnd(node) {
   return end;
 }
 
-function browserLookup(a, b = new Map()) {
+function mappedDiff(a = new Map(), b = new Map(), compareCounts) {
   const offsets = [...new Set([...a.keys(), ...b.keys()])].sort(
     (x, y) => x - y,
   );
@@ -204,37 +201,81 @@ function browserLookup(a, b = new Map()) {
   }
   const on = i => a.get(i) ?? 0;
   const off = i => b.get(i) ?? 0;
-  return { offsets, atEntry, on, off };
+  const positive = i =>
+    on(i) > 0 && (compareCounts ? on(i) !== off(i) : off(i) === 0);
+  const negative = i => !compareCounts && off(i) > 0 && on(i) === 0;
+  return {
+    changed: offsets.some(i => positive(i) || negative(i)),
+    onOnly: node => positive(atEntry(node)),
+    offOnly: node => negative(atEntry(node)),
+    ranOn: node => on(atEntry(node)) > 0,
+  };
 }
 
-export function discoverBrowserMutants(
-  onEntries,
-  offEntries,
-  { rootDir, inScope },
+function mappedCoverage(on, off, rootDir, scopedPath) {
+  return {
+    on: mappedPoints(on, rootDir, scopedPath),
+    off: mappedPoints(off, rootDir, scopedPath),
+    diff: mappedDiff,
+  };
+}
+
+export function discoverMutants(
+  onDir,
+  offDir,
+  { rootDir, inScope, bundledOn = [], bundledOff = [] },
 ) {
-  const on = browserPoints(onEntries, rootDir, inScope);
-  const off = browserPoints(offEntries, rootDir, inScope);
-  const files = [...on.keys()];
-  const lookups = new Map(
-    files.map(file => [file, browserLookup(on.get(file), off.get(file))]),
-  );
-  const candidates = discover(rootDir, files, 'browser', file => {
-    const { offsets, atEntry, on, off } = lookups.get(file);
-    const onOnly = i => on(i) > 0 && off(i) === 0;
-    const offOnly = i => off(i) > 0 && on(i) === 0;
-    if (!offsets.some(i => onOnly(i) || offOnly(i))) return;
-    return {
-      onOnly: n => onOnly(atEntry(n)),
-      offOnly: n => offOnly(atEntry(n)),
-      ranOn: n => on(atEntry(n)) > 0,
-    };
-  });
-  if (candidates.length) return candidates;
-  return discover(rootDir, files, 'browser', file => {
-    const { offsets, atEntry, on, off } = lookups.get(file);
-    const countDiff = i => on(i) > 0 && on(i) !== off(i);
-    if (offsets.some(countDiff)) return { onOnly: n => countDiff(atEntry(n)) };
-  });
+  // Keep direct-only paths/IDs unchanged. When joining sources, key both
+  // channels by physical path so a linked module is parsed and emitted once.
+  const normalize =
+    bundledOn.length || bundledOff.length ? realPath : file => file;
+  const paths = new Map();
+  function scopedPath(file) {
+    if (!paths.has(file)) {
+      const resolved = normalize(file);
+      paths.set(file, inScope(resolved) && resolved);
+    }
+    return paths.get(file);
+  }
+  return discoverCoverage(normalize(rootDir), 'node', [
+    {
+      on: collect(onDir, scopedPath),
+      off: collect(offDir, scopedPath),
+      diff: directDiff,
+    },
+    mappedCoverage(bundledOn, bundledOff, rootDir, scopedPath),
+  ]);
+}
+
+export function discoverBrowserMutants(on, off, { rootDir, inScope }) {
+  return discoverCoverage(rootDir, 'browser', [
+    mappedCoverage(on, off, rootDir, file => inScope(file) && file),
+  ]);
+}
+
+function discoverCoverage(rootDir, runtime, channels) {
+  const files = [...new Set(channels.flatMap(({ on }) => [...on.keys()]))];
+  function pass(compareCounts) {
+    return discover(rootDir, files, runtime, file => {
+      const diffs = channels
+        .filter(({ on, off }) => on.has(file) || off.has(file))
+        .map(({ on, off, diff }) =>
+          diff(on.get(file), off.get(file), compareCounts),
+        );
+      if (!diffs.some(d => d.changed)) return;
+      // Either execution path can identify a branch in the same original AST.
+      const onOnly = n => diffs.some(d => d.onOnly(n));
+      if (compareCounts) return { onOnly };
+      if (diffs.length === 1) return diffs[0];
+      return {
+        onOnly,
+        offOnly: n => diffs.some(d => d.offOnly(n)),
+        ranOn: n => diffs.some(d => d.ranOn(n)),
+      };
+    });
+  }
+  const candidates = pass(false);
+  return candidates.length ? candidates : pass(true);
 }
 
 function discover(rootDir, files, targetRuntime, coverage) {

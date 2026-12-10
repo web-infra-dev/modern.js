@@ -13,7 +13,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, it } from '@rstest/core';
-import { readHitCount } from '../core/mutation-runtime.mjs';
+import { discoverMutants } from '../core/coverage-mutants.mjs';
+import { readHitCount, realPath } from '../core/mutation-runtime.mjs';
+import { collectBundled } from './node-coverage.mjs';
 import { preflightBindings } from './preflight.mjs';
 import { runTest } from './runner.mjs';
 import { repo, resetApp, snapshotApp } from './workspace.mjs';
@@ -161,6 +163,88 @@ it.each(['cjs', 'mjs'])(
       }
     }),
 );
+it('discovers a Node-bundled branch and records execution only in the rebuilt bundle', async () =>
+  temporary(async dir => {
+    const file = path.join(realPath(dir), 'subject.js');
+    writeFileSync(
+      file,
+      `if (process.argv[2] === 'on') console.log('enabled');`,
+    );
+    const builder = path.join(repo, 'packages/cli/builder/dist');
+    // Start without source maps. Discovery and mutation must both arrive through
+    // the builder hook, not a direct import of the subject or the verifier plugin.
+    writeFileSync(
+      path.join(dir, 'build.mjs'),
+      `
+      const { createRspackBuilder } = await import(process.argv[2]);
+      const builder = await createRspackBuilder({ config: {
+        output: { disableTsChecker: true, disableSvgr: true, sourceMap: false, minify: false, filenameHash: false },
+        performance: { buildCache: false },
+        environments: { server: { source: { entry: { entry: './subject.js' } }, output: { target: 'node' } } },
+      } });
+      await builder.build();
+    `,
+    );
+    const run = async (args, spec, env = {}) => {
+      const res = await probe(dir, 'mutator-preload.mjs', args, {
+        LAYER3_MUTATION_SPEC: JSON.stringify(spec),
+        ...env,
+      });
+      expect(res.code, res.output).toBe(0);
+      return res.output;
+    };
+    const build = (name, spec) =>
+      run(['build.mjs', pathToFileURL(path.join(builder, name)).href], spec);
+    const spec = { targetRuntime: 'node' };
+    const bundle = 'dist/bundles/entry.js';
+    const entries = {};
+    const inScope = f => f === file;
+    await build('cjs/createBuilder.js', spec);
+    for (const mode of ['on', 'off']) {
+      const coverage = path.join(dir, mode);
+      const output = await run([bundle, mode], spec, {
+        NODE_V8_COVERAGE: coverage,
+      });
+      expect(output.includes('enabled')).toBe(mode === 'on');
+      entries[mode] = collectBundled(
+        coverage,
+        { app: dir, testRoot: dir },
+        inScope,
+      );
+      expect(entries[mode]).toHaveLength(1);
+    }
+    rmSync(path.join(dir, 'dist'), { recursive: true });
+    const mutants = discoverMutants(
+      path.join(dir, 'on'),
+      path.join(dir, 'off'),
+      {
+        rootDir: dir,
+        inScope,
+        bundledOn: entries.on,
+        bundledOff: entries.off,
+      },
+    );
+    expect(mutants).toMatchObject([
+      {
+        operator: 'FlipCondition',
+        targetRuntime: 'node',
+        filePath: file,
+        after: 'false',
+      },
+    ]);
+    const [mutant] = mutants;
+    const markerFile = path.join(dir, 'hits');
+    const mutation = {
+      ...mutant,
+      markerFile,
+      loadedFile: path.join(dir, 'loaded'),
+    };
+    await build('esm-node/createBuilder.mjs', mutation);
+    expect(existsSync(mutation.loadedFile)).toBe(true);
+    expect(readHitCount(markerFile, mutant.id)).toBe(0);
+    expect(await run([bundle, 'on'], mutation)).not.toContain('enabled');
+    expect(readHitCount(markerFile, mutant.id)).toBe(1);
+  }));
 it('restores a clean app snapshot without copying outputs or retaining custom module caches', async () =>
   temporary(dir => {
     const app = path.join(dir, 'app');

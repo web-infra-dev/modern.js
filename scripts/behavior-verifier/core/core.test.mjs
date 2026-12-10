@@ -1,4 +1,10 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -45,7 +51,42 @@ function temporary(fn) {
     rmSync(root, { recursive: true, force: true });
   }
 }
-function nodeDiff(source, on, off, predicate = () => true) {
+function scriptCoverage(file, source, counts) {
+  const ranges = counts.map(([text, count]) => ({
+    startOffset: source.indexOf(text),
+    endOffset: source.indexOf(text) + text.length,
+    count,
+  }));
+  return { url: pathToFileURL(file).href, functions: [{ ranges }] };
+}
+function mappedEntry(file, source, counts) {
+  const text = '/* generated */' + source;
+  return {
+    text,
+    map: {
+      version: 3,
+      names: [],
+      sources: [file],
+      sourcesContent: [source],
+      mappings: [
+        counts.map(([part]) => [
+          text.indexOf(part),
+          0,
+          0,
+          source.indexOf(part),
+        ]),
+      ],
+    },
+    rawScriptCoverage: scriptCoverage('bundle.js', text, counts),
+  };
+}
+function nodeDiff(
+  source,
+  on,
+  off,
+  predicate = () => true,
+  bundles = () => ({}),
+) {
   return temporary(rootDir => {
     const file = path.join(rootDir, 'input.js');
     writeFileSync(file, source);
@@ -54,22 +95,15 @@ function nodeDiff(source, on, off, predicate = () => true) {
       ['off', off],
     ]) {
       mkdirSync(path.join(rootDir, mode));
-      const ranges = counts.map(([text, count]) => ({
-        startOffset: source.indexOf(text),
-        endOffset: source.indexOf(text) + text.length,
-        count,
-      }));
       writeFileSync(
         path.join(rootDir, mode, 'v8.json'),
-        JSON.stringify({
-          result: [{ url: pathToFileURL(file).href, functions: [{ ranges }] }],
-        }),
+        JSON.stringify({ result: [scriptCoverage(file, source, counts)] }),
       );
     }
     return discoverMutants(
       path.join(rootDir, 'on'),
       path.join(rootDir, 'off'),
-      { rootDir, inScope: predicate },
+      { rootDir, inScope: predicate, ...bundles(rootDir, file) },
     );
   });
 }
@@ -113,6 +147,67 @@ it('targets the right-hand && evaluation, falling back to skipping a call only w
     { operator: 'SkipStatement', before: 'second()', statementBoundary: true },
   ]);
 });
+it.each([
+  ['onOnly', 1, 0, 'false'],
+  ['offOnly', 0, 1, 'true'],
+])(
+  'prefers a mapped %s branch over direct statement and count fallbacks',
+  (_kind, on, off, after) => {
+    const noise = 'touch(); if (unrelated) count();';
+    const src = 'if (feature) deliver();';
+    const entry = count =>
+      mappedEntry('mapped.js', src, [
+        ['feature', 1],
+        ['deliver()', count],
+      ]);
+    const candidates = nodeDiff(
+      noise,
+      [
+        ['touch()', 1],
+        ['count()', 2],
+      ],
+      [['count()', 1]],
+      undefined,
+      root => {
+        writeFileSync(path.join(root, 'mapped.js'), src);
+        return { bundledOn: [entry(on)], bundledOff: [entry(off)] };
+      },
+    );
+    expect(candidates).toMatchObject([
+      {
+        operator: 'FlipCondition',
+        before: 'feature',
+        after,
+        targetRuntime: 'node',
+      },
+    ]);
+  },
+);
+it.each([0, 1])(
+  'merges direct and mapped predicates without duplicate IDs (OFF count %i)',
+  off => {
+    const src = 'if (a) one(); if (b) two(); if (c) three();';
+    const counts = (calls, count) => calls.map(call => [call, count]);
+    const direct = ['one()', 'two()'];
+    const mapped = ['two()', 'three()'];
+    const candidates = nodeDiff(
+      src,
+      counts(direct, 2),
+      counts(direct, off),
+      file => path.basename(file) === 'input.js',
+      (root, file) => {
+        const alias = path.join(root, 'linked.js');
+        symlinkSync(file, alias);
+        return {
+          bundledOn: [mappedEntry(alias, src, counts(mapped, 2))],
+          bundledOff: [mappedEntry(alias, src, counts(mapped, off))],
+        };
+      },
+    );
+    expect(candidates.map(m => m.before)).toEqual(['a', 'b', 'c']);
+    expect(new Set(candidates.map(m => m.id)).size).toBe(3);
+  },
+);
 it('attributes a browser point inside an ON-only source to the inner branch, not its enclosing conditional', () =>
   temporary(rootDir => {
     const text = 'if (outer) { if (inner) perform(); }';

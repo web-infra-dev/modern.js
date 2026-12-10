@@ -16,7 +16,8 @@ export function mutate(source, file) {
 }
 
 export function transformModule(source, file) {
-  if (spec?.targetRuntime !== 'browser') return mutate(source, file);
+  if (spec?.targetRuntime !== 'browser' && targetsFile(file))
+    return mutate(source, file);
   return targetsBuilder(file) ? instrumentBuilder(source, file) : source;
 }
 
@@ -25,9 +26,8 @@ export async function load(url, context, nextLoad) {
   if (result.format !== 'module' || !url.startsWith('file:')) return result;
   const file = fileURLToPath(url);
   if (
-    !(spec?.targetRuntime === 'browser'
-      ? targetsBuilder(file)
-      : targetsFile(file))
+    !targetsBuilder(file) &&
+    !(spec?.targetRuntime !== 'browser' && targetsFile(file))
   )
     return result;
   return {

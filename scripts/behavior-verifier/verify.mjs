@@ -39,7 +39,9 @@ Bindings Schema (bindings.json)
   safety   Omit when unused. Each supplied field must be a non-empty array of
            non-empty strings. ignoreUrls ignores HTTP errors by URL (/favicon.ico
            is ignored by default). allowErrors matches a page error, hydration
-           error or "<status> <url>". Use a substring or /regex/flags.
+           error or "<status> <url>". Use a substring or /regex/flags. For page
+           errors, matching uses the original Puppeteer message, not the extra
+           rejection diagnostics shown in the receipt.
   matrix   Array of { name, configAppend } variants with unique names. Each
            configAppend is a property fragment merged into the default-exported
            config object or the object returned by its config function.
@@ -55,6 +57,8 @@ Gates, Output & Failure Codes
   Gate 0  Preflight      Check bindings and isolation without starting the app.
   Gate 1  Anti-Cheat     Reject forbidden test markers and use of internals.
   Gate 2  Baseline (ON)  Run the isolated test with browser error guards.
+                         Chromium reports unhandled promise rejections with their reason
+                         and observed handling status. A later handler does not undo a failure.
   Gate 3  Control (OFF)  Require the OFF test to fail (skip for routeDiff or none).
   Gate 4  Auto-Mutation  Mutate ON/OFF coverage differences. Require at least one kill.
   Gate 5  Matrix         Rerun the guarded baseline for each configured variant.

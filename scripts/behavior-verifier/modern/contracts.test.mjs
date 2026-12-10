@@ -10,15 +10,18 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseSync } from '@babel/core';
-import { expect, it } from '@rstest/core';
+import { expect, it, rs } from '@rstest/core';
 import { loadBehaviors, selectBehaviors } from '../core/behaviors.mjs';
 import { validateBinding } from './adapter.mjs';
+import builderPlugin from './browser-builder-plugin.mjs';
 import {
   checkControlBuild,
   instrumentBuilder,
   targetsBuilder,
 } from './builder-hook.mjs';
+import { collectBundled } from './node-coverage.mjs';
 import {
   preflightBindings,
   scanIntegrationCompatibility,
@@ -241,6 +244,121 @@ it.each([
     key === 'safety' ? /Omit safety/ : key === 'unknown' ? /Unknown/ : /Legacy/,
   );
 });
+it('snapshots local bundle maps once per mode, using the last comment or a sibling map', () =>
+  temporary(root => {
+    const app = path.join(root, 'app');
+    const testRoot = path.join(root, 'tests');
+    const coverage = path.join(root, 'coverage');
+    for (const dir of [app, path.join(app, 'node_modules'), testRoot, coverage])
+      mkdirSync(dir);
+    const map = {
+      version: 3,
+      names: [],
+      sources: ['subject.js'],
+      mappings: 'AAAA',
+    };
+    const json = JSON.stringify(map);
+    const inline = `data:application/json;charset=utf-8;base64,${Buffer.from(json).toString('base64')}`;
+    const result = [];
+    function script(dir, name, text) {
+      const file = path.join(dir, name);
+      writeFileSync(file, text);
+      result.push({ url: pathToFileURL(file).href, functions: [] });
+    }
+    script(
+      app,
+      'inline.js',
+      `//# sourceMappingURL=missing\n//@ sourceMappingURL=${inline}`,
+    );
+    result.push(result[0]); // Another V8 chunk for the very same bundle.
+    script(
+      testRoot,
+      'hidden.js',
+      'const example = "//# sourceMappingURL=missing";',
+    );
+    writeFileSync(path.join(testRoot, 'hidden.js.map'), json);
+    script(app, 'explicit.js', '//# sourceMappingURL=custom%20name.map');
+    writeFileSync(path.join(app, 'custom name.map'), json);
+    script(
+      app,
+      'bad.js',
+      '//# sourceMappingURL=data:application/json;base64,broken',
+    );
+    script(
+      path.join(app, 'node_modules'),
+      'dep.js',
+      `//# sourceMappingURL=${inline}`,
+    );
+    script(root, 'outside.js', `//# sourceMappingURL=${inline}`);
+    script(app, 'direct.js', `//# sourceMappingURL=${inline}`);
+    writeFileSync(path.join(coverage, 'v8.json'), JSON.stringify({ result }));
+    const collect = () =>
+      collectBundled(coverage, { app, testRoot }, file =>
+        file.endsWith('/direct.js'),
+      );
+    const entries = collect();
+    expect(entries.map(e => e.rawScriptCoverage.url)).toEqual(
+      result.slice(0, 4).map(s => s.url),
+    );
+    for (const entry of entries) expect(entry.map).toEqual(map);
+    expect(entries[0].map).toBe(entries[1].map);
+    writeFileSync(path.join(app, 'inline.js'), 'rebuilt without a map');
+    expect(collect()).toHaveLength(2);
+    expect(entries[0].text).toContain(inline);
+  }));
+it.each([false, true])(
+  'only hooks Node targets in Node mode (mutation: %s)',
+  mutation => {
+    const file = path.join(verifier, 'verify.mjs');
+    rs.stubEnv(
+      'LAYER3_MUTATION_SPEC',
+      JSON.stringify({
+        targetRuntime: 'node',
+        ...(mutation && { filePath: file }),
+      }),
+    );
+    try {
+      let configure;
+      builderPlugin.setup({
+        modifyRspackConfig({ handler }) {
+          configure = handler;
+        },
+      });
+      const web = { target: ['web', 'es2022'], cache: true, devtool: false };
+      configure(web, { target: 'web' });
+      expect(web).toEqual({
+        target: ['web', 'es2022'],
+        cache: true,
+        devtool: false,
+      });
+      for (const [target, utils] of [
+        ['node'],
+        [['es2022', 'async-node']],
+        [undefined, { target: 'node' }],
+      ]) {
+        const config = { target, devtool: false };
+        configure(config, utils);
+        expect(config.cache).toBe(false);
+        if (mutation) {
+          expect(config.devtool).toBe(false);
+          const [rule] = config.module.rules;
+          expect(rule.enforce).toBe('pre');
+          expect(rule.test(file)).toBe(true);
+          expect(rule.test(file + '.other')).toBe(false);
+        } else {
+          expect(config.devtool).toBe('source-map');
+          expect(
+            config.output.devtoolModuleFilenameTemplate({
+              absoluteResourcePath: file,
+            }),
+          ).toBe(file);
+        }
+      }
+    } finally {
+      rs.unstubAllEnvs();
+    }
+  },
+);
 it.each([
   'cjs/createBuilder.js',
   'esm-node/createBuilder.mjs',
