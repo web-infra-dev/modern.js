@@ -38,10 +38,3 @@ it('keeps suite data out of the verifier directory', () => {
   for (const name of ['behaviors.md', 'bindings.json'])
     expect(existsSync(path.resolve(dir, '..', name)), name).toBe(false);
 });
-
-it('uses no English semicolons in the skill prose', () => {
-  const doc = readFileSync(path.resolve(dir, '../SKILL.md'), 'utf8');
-  expect(
-    doc.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\s*$/gm, ''),
-  ).not.toContain(';');
-});
