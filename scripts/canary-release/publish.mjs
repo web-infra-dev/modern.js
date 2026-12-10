@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -505,7 +505,7 @@ export async function confirmFromRegistry(
 // lookup that fails stops the job instead of guessing.
 export async function missingFromRegistry(
   packages,
-  { request = (...args) => fetch(...args), log = () => {} } = {},
+  { request = (...args) => fetch(...args) } = {},
 ) {
   const missing = [];
   for (const pkg of packages) {
