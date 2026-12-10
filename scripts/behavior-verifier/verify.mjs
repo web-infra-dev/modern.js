@@ -69,9 +69,18 @@ function loadBehaviors(markdown) {
   return behaviors;
 }
 
-function clean(app) {
-  remove(path.join(app, 'dist'));
+function resetApp(app, snapshot) {
   remove(path.join(app, 'node_modules/.modern-js'));
+  remove(path.join(app, 'node_modules/.cache'));
+  for (const entry of readdirSync(app)) {
+    if (entry === 'node_modules') continue;
+    remove(path.join(app, entry));
+  }
+  for (const entry of readdirSync(snapshot)) {
+    cpSync(path.join(snapshot, entry), path.join(app, entry), {
+      recursive: true,
+    });
+  }
 }
 
 function mutationEnv(spec) {
@@ -116,7 +125,7 @@ async function runTest(
       }
       process.kill(-result.pid, 'SIGKILL');
     } catch (error) {
-      if (error.code !== 'ESRCH') throw error;
+      if (error.code !== 'ESRCH' && error.code !== 'EPERM') throw error;
     }
   }
   if (result.error) throw result.error;
@@ -245,9 +254,18 @@ async function prepare(temp, binding) {
     remove(localPuppeteer);
     symlinkSync(shim, localPuppeteer, 'dir');
   }
+  const snapshot = path.join(temp, 'app-snapshot');
+  mkdirSync(snapshot);
+  for (const entry of readdirSync(app)) {
+    if (entry === 'node_modules' || entry === 'dist') continue;
+    cpSync(path.join(app, entry), path.join(snapshot, entry), {
+      recursive: true,
+    });
+  }
   return {
     temp,
     app,
+    snapshot,
     testRoot,
     target: path.relative(tests, testFile),
     testNamePattern: binding.testNamePattern,
@@ -407,7 +425,7 @@ function checkControlBuild(dir, { testFile, control }) {
 }
 
 async function mutationGate(
-  { temp, app, options, testRoot, target, testNamePattern },
+  { temp, app, snapshot, options, testRoot, target, testNamePattern },
   binding,
   setMode,
   mutantsReport,
@@ -416,7 +434,7 @@ async function mutationGate(
   const browser = binding.runtime === 'browser';
   const entries = {};
   for (const mode of ['on', 'off']) {
-    clean(app);
+    resetApp(app, snapshot);
     setMode(mode);
     if (browser) {
       entries[mode] = await capture(
@@ -444,7 +462,7 @@ async function mutationGate(
       if (mode === 'off') checkControlBuild(dir, binding);
     }
   }
-  setMode('on');
+  resetApp(app, snapshot);
   const mutants = browser
     ? discoverBrowserMutants(
         repo,
@@ -460,7 +478,7 @@ async function mutationGate(
       );
   const killed = new Set();
   for (const [index, mutant] of mutants.entries()) {
-    clean(app);
+    resetApp(app, snapshot);
     const markerFile = path.join(temp, `mutant-${index}.hits`);
     const { failed } = await runTest(
       testRoot,
@@ -578,13 +596,13 @@ async function verify(temp, title, { must, mustNot }, binding) {
       throw gateError(violations[0].code, { testFile, violations });
     record('PASS', '0 internal coupling, 0 .skip, 0 mocks');
     const ctx = await prepare(temp, binding);
-    clean(ctx.app);
+    resetApp(ctx.app, ctx.snapshot);
     record('PASS', await guardedRun(ctx));
     const configFile = binding.configFile ?? 'modern.config.ts';
     const setMode = switchControl(ctx.app, control, configFile);
     if (control.type === 'configReplace' || control.type === 'removeFile') {
+      resetApp(ctx.app, ctx.snapshot);
       setMode('off');
-      clean(ctx.app);
       const { failed } = await runTest(
         ctx.testRoot,
         ctx.target,
@@ -593,7 +611,7 @@ async function verify(temp, title, { must, mustNot }, binding) {
       );
       if (!failed) throw gateError('CONTROL_OFF_PASSED', { testFile, control });
       record('PASS', `${failed} failed as expected`);
-      setMode('on');
+      resetApp(ctx.app, ctx.snapshot);
     } else record('SKIP', control.type);
     if (control.type === 'none') record('SKIP', control.type);
     else
@@ -602,12 +620,13 @@ async function verify(temp, title, { must, mustNot }, binding) {
         await mutationGate(ctx, binding, setMode, mutants, survivedMutants),
       );
     if (binding.matrix?.length) {
+      resetApp(ctx.app, ctx.snapshot);
       const config = path.join(ctx.app, configFile);
       const original = read(config);
       for (const entry of binding.matrix) {
         variant = entry.name;
+        resetApp(ctx.app, ctx.snapshot);
         writeFileSync(config, appendConfig(original, entry.configAppend));
-        clean(ctx.app);
         await guardedRun(ctx, variant);
       }
       record(
