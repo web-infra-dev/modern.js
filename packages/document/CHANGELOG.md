@@ -1,5 +1,11 @@
 # @modern-js/main-doc
 
+## 3.16.0
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.16.0
+
 ## 3.15.0
 
 ### Patch Changes
