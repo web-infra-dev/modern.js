@@ -82,6 +82,35 @@ export function resolveServiceAssetPrefix(
   return new URL(prefix, origin).href;
 }
 
+export function resolveServiceExposeStylesheets(
+  snapshot: ModuleInfo | undefined,
+  expose: string,
+): string[] {
+  if (!snapshot || !('modules' in snapshot) || !Array.isArray(snapshot.modules))
+    return [];
+  const normalize = (value: string | undefined) =>
+    !value || value === '.' || value === './'
+      ? '.'
+      : value.replace(/^\.\//, '');
+  const normalized = normalize(expose);
+  const metadata = snapshot.modules.find(
+    item =>
+      item.modulePath === expose ||
+      normalize(item.modulePath) === normalized ||
+      normalize(item.moduleName) === normalized,
+  );
+  if (!metadata?.assets?.css?.sync?.length) return [];
+  // `meta.stylesheets` is consumed by the browser `<head>`, so always resolve
+  // against client `publicPath` rather than server-only `ssrPublicPath`.
+  const browserSnapshot =
+    'ssrPublicPath' in snapshot
+      ? { ...snapshot, ssrPublicPath: undefined }
+      : snapshot;
+  return metadata.assets.css.sync.map(asset =>
+    getResourceUrl(browserSnapshot, asset),
+  );
+}
+
 export function attachProducerRscAssetPrefix<T extends object>(
   info: T,
   snapshot: ModuleInfo | undefined,
@@ -324,17 +353,10 @@ export function createStaticBridgeServiceProvider(
           `Static Service provider is missing compiled expose '${route.expose}' for route '${route.path}'.`,
         );
       }
-      const metadata =
-        'modules' in snapshot
-          ? snapshot.modules.find(
-              item =>
-                item.modulePath === route.expose ||
-                item.moduleName === route.expose.replace(/^\.\//, ''),
-            )
-          : undefined;
-      const stylesheets = metadata
-        ? metadata.assets.css.sync.map(asset => getResourceUrl(snapshot, asset))
-        : [];
+      const stylesheets = resolveServiceExposeStylesheets(
+        snapshot,
+        route.expose,
+      );
 
       const handler = createBridgeServiceHandler({
         buildVersion,

@@ -10,7 +10,12 @@ import {
   createScopedRoot,
 } from '../../src/core/react/scope';
 import { routerPlugin } from '../../src/router/internal';
-import { hydrate, render } from '../../src/mf';
+import {
+  clearPrefetchedBridgeServices,
+  hydrate,
+  prefetchBridgeService,
+  render,
+} from '../../src/mf';
 
 const APPLICATION_SNAPSHOT_PROTOCOL = 'modern-application/2' as const;
 
@@ -238,4 +243,77 @@ it('retains memory navigation and page state when Bridge updates ordinary props'
   expect(window.location.pathname).toBe('/inventory');
   root.unmount();
   container.remove();
+});
+
+it('prefetches a Service App NDJSON stream with credentials/headers and cleans up on abort', async () => {
+  clearPrefetchedBridgeServices();
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  const encoder = new TextEncoder();
+  const customFetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ url: String(url), init });
+    const parsed = JSON.parse(String(init?.body));
+    const frames = [
+      {
+        type: 'meta',
+        protocol: 'module-federation/bridge-ssr/producer/v1',
+        buildVersion: 'prefetch-build-1',
+        identifierPrefix: parsed.request.identifierPrefix,
+        hydration: 'progressive',
+      },
+      { type: 'html', html: '<div>prefetched</div>' },
+      { type: 'ready', snapshot: { ok: true } },
+      { type: 'done' },
+    ];
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              `${frames.map(frame => JSON.stringify(frame)).join('\n')}\n`,
+            ),
+          );
+          controller.close();
+        },
+      }),
+      {
+        status: 200,
+        headers: { 'content-type': 'application/x-ndjson' },
+      },
+    );
+  }) as typeof fetch;
+
+  try {
+    const handle = prefetchBridgeService({
+      url: 'https://service.producer.test/_modern/mf/service/App',
+      moduleName: 'orders/App',
+      request: { url: window.location.href, basename: '/inventory' },
+      props: { tenant: 'acme' },
+      credentials: 'include',
+      headers: { 'x-auth': 'token-1' },
+      fetch: customFetch,
+    });
+    await handle.done;
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toBe(
+      'https://service.producer.test/_modern/mf/service/App',
+    );
+    expect(requests[0].init?.credentials).toBe('include');
+    expect(requests[0].init?.headers).toMatchObject({
+      'x-auth': 'token-1',
+      'content-type': 'application/json',
+      accept: 'application/x-ndjson',
+    });
+    const body = JSON.parse(requests[0].init?.body as string);
+    expect(body.request).toMatchObject({
+      moduleName: 'orders/App',
+      basename: '/inventory',
+      props: { tenant: 'acme' },
+    });
+    expect(window.__MF_BRIDGE_SSR__?.get(handle.sessionId)).toBeDefined();
+    handle.abort();
+    expect(window.__MF_BRIDGE_SSR__?.get(handle.sessionId)).toBeUndefined();
+  } finally {
+    clearPrefetchedBridgeServices();
+    delete window.__MF_BRIDGE_SSR__;
+  }
 });

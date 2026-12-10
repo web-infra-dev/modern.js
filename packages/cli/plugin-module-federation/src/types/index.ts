@@ -13,9 +13,47 @@ export type ModernBridgeServicePolicy = BridgeServicePolicy & {
    * @default false
    */
   direct?: boolean;
+  /**
+   * Browser Fetch credentials mode (for example `'include'` for cross-origin cookie authentication).
+   */
+  credentials?: RequestCredentials;
+  /**
+   * Browser-safe HTTP transport headers attached to browser Service requests.
+   * Keep server-only secrets in `serviceHeaders` instead.
+   */
+  headers?: Record<string, string>;
 };
 
 export type ModernBridgeServices = Record<string, ModernBridgeServicePolicy>;
+
+export interface ServicePrefetchRouteConfig {
+  /** Route pattern matched against `location.pathname` (for example `'/orders/*'`, `'/orders/:id'`, `'/orders'`, `'/'`). */
+  route: string;
+  /** Target MF module ID (`'<remoteNameOrAlias>/<expose>'` or `'<remoteNameOrAlias>'` for root `'.'`). */
+  module: string;
+  /**
+   * Explicit router basename sent to the Service Producer (`false` omits basename).
+   * When omitted, `basename` stays `undefined` unless `inferBasename: true` is set.
+   */
+  basename?: string | false;
+  /** Infer `basename` from the matched route prefix (matching `createModernReactRemote` / Discovery routes). @default false */
+  inferBasename?: boolean;
+  /** Optional JSON-serializable initial business props. */
+  props?: Record<string, unknown>;
+  /** Optional explicit Service endpoint URL override when `window.__FEDERATION__.moduleInfo` is not pre-injected in HTML. */
+  url?: string;
+}
+
+export interface ServicePrefetchOptions {
+  /** Enable early CSR Service App SSR prefetching in HTML `<head>`. @default true */
+  enabled?: boolean;
+  /** Short-lived unclaimed prefetch TTL in milliseconds. @default 15000 */
+  ttlMs?: number;
+  /** Host router basename prefix stripped before matching route patterns (defaults to `'/'`). */
+  routerBasename?: string;
+  /** Explicit route-to-Service-App mappings. Also auto-discovers Service routes from HTML-injected `__MODERN_DISCOVERY_DATA__` / `__MF_SERVICE_ROUTES__`. */
+  routes?: ServicePrefetchRouteConfig[];
+}
 import type { SSRApplicationOptions } from '@modern-js/server-core/node';
 import type { ServiceProviderOptions } from '../serviceProvider';
 
@@ -23,8 +61,10 @@ export type DiscoveryStrategy = 'matched-then-idle' | 'on-demand' | 'eager';
 
 export type DiscoverySnapshotAssetsMode = SnapshotAssetsMode;
 
-export interface DiscoverySnapshotOptions
-  extends Pick<ProjectModuleInfoOptions, 'assetsMode' | 'includeShared'> {}
+export interface DiscoverySnapshotOptions extends Pick<
+  ProjectModuleInfoOptions,
+  'assetsMode' | 'includeShared'
+> {}
 
 export interface DiscoveryOptions {
   /** Path to the runtime discovery resolver module (e.g. './src/discovery.ts'). */
@@ -63,6 +103,13 @@ export interface PluginOptions {
   serviceOrigin?: string;
   /** Optional Host request policies. Service addresses come from the Snapshot. */
   services?: ModernBridgeServices;
+  /**
+   * Early CSR Service App streaming SSR prefetch configuration.
+   * When enabled on a CSR Host, injects a lightweight `<head>` bootstrap that matches
+   * `location.pathname` against configured or discovered Service App routes and fires
+   * the streaming Service `POST` in parallel with Host JS download and initialization.
+   */
+  servicePrefetch?: boolean | ServicePrefetchOptions;
   config?: moduleFederationPlugin.ModuleFederationPluginOptions;
   configPath?: string;
   /**
