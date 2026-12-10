@@ -1,10 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmdirSync,
-  writeFileSync,
-} from 'node:fs';
+import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,28 +9,8 @@ export function mutate(source, filePath) {
   const { start, end, before, after, markerFile } = spec;
   if (source.slice(start, end) !== before)
     throw new Error(`Stale mutation at ${filePath}:${start}`);
-  const lock = markerFile + '.lock';
-  const deadline = Date.now() + 5000;
-  for (;;) {
-    try {
-      mkdirSync(lock);
-      break;
-    } catch (error) {
-      if (error.code !== 'EEXIST' || Date.now() >= deadline) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
-  }
-  try {
-    const previous = existsSync(markerFile)
-      ? JSON.parse(readFileSync(markerFile, 'utf8')).hitCount
-      : 0;
-    writeFileSync(
-      markerFile,
-      JSON.stringify({ hitCount: previous + 1, filePath }),
-    );
-  } finally {
-    rmdirSync(lock);
-  }
+  // One O_APPEND byte per load. Concurrent or interrupted loaders need no lock.
+  appendFileSync(markerFile, '1');
   return source.slice(0, start) + after + source.slice(end);
 }
 

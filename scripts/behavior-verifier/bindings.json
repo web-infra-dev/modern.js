@@ -44,5 +44,56 @@
         "configAppend": "source: { enableAsyncEntry: true }"
       }
     ]
+  },
+  "自定义入口 HTML 文档模板（`Document.tsx`）": {
+    "runtime": "node",
+    "appDir": "tests/integration/app-document",
+    "testFile": "tests/integration/app-document/tests/index.test.ts",
+    "testNamePattern": "^Document\\.tsx ",
+    "control": {
+      "type": "removeFile",
+      "file": "src/sub/Document.tsx"
+    },
+    "matrix": [
+      {
+        "name": "async-entry",
+        "configAppend": "source: { enableAsyncEntry: true }"
+      }
+    ]
+  },
+  "CLI 插件按入口注入 HTML 片段（`api.modifyHtmlPartials`）": {
+    "runtime": "node",
+    "appDir": "tests/integration/app-document",
+    "testFile": "tests/integration/app-document/tests/index.test.ts",
+    "testNamePattern": "^modifyHtmlPartials ",
+    "control": {
+      "type": "configReplace",
+      "from": "plugins: [tmpTest()],",
+      "to": "plugins: [],"
+    },
+    "matrix": [
+      {
+        "name": "external-route-manifests",
+        "configAppend": "output: { disableInlineRouteManifests: true }"
+      }
+    ]
+  },
+  "外链方式注入 Rem 适配运行时（`output.convertToRem`）": {
+    "runtime": "node",
+    "appDir": "tests/integration/app-document",
+    "testFile": "tests/integration/app-document/tests/index.test.ts",
+    "testNamePattern": "^convertToRem ",
+    "configFile": "modern-rem.config.ts",
+    "control": {
+      "type": "configReplace",
+      "from": "inlineRuntime: false",
+      "to": "inlineRuntime: true"
+    },
+    "matrix": [
+      {
+        "name": "minify-disabled",
+        "configAppend": "output: { minify: false }"
+      }
+    ]
   }
 }

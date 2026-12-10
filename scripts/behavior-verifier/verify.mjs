@@ -9,13 +9,16 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { inspectTest, appendConfig } from './static-gate.mjs';
 import { browserOptions, capture } from './browser-coverage.mjs';
 import {
@@ -26,11 +29,9 @@ import {
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const tests = path.join(repo, 'tests');
 const require = createRequire(path.join(tests, 'package.json'));
-const {
-  createIsolatedTestApp,
-  modernBuild,
-} = require('./utils/modernTestUtils');
+const { createIsolatedTestApp } = require('./utils/modernTestUtils');
 const preload = new URL('./mutator-preload.mjs', import.meta.url).href;
+const coveragePreload = new URL('./coverage-preload.mjs', import.meta.url).href;
 const read = file => readFileSync(file, 'utf8');
 const remove = file => rmSync(file, { recursive: true, force: true });
 
@@ -82,21 +83,37 @@ function mutationEnv(spec) {
   };
 }
 
-function runTest(testRoot, testFile, env = {}) {
-  const result = spawnSync(
-    path.join(repo, 'node_modules/.bin/rstest'),
-    ['run', testFile, '--retry', '0', '--reporter', 'default'],
-    {
-      timeout: 120_000,
-      detached: process.platform !== 'win32',
-      cwd: testRoot,
-      env: { ...process.env, ...env, NO_COLOR: '1' },
-      encoding: 'utf8',
+async function runTest(
+  testRoot,
+  testFile,
+  env = {},
+  testNamePattern,
+  bail = false,
+) {
+  const args = ['run', testFile, '--retry', '0', '--reporter', 'default'];
+  if (testNamePattern) args.push('--testNamePattern', testNamePattern);
+  if (bail) args.push('--bail', '1');
+  const result = spawnSync(path.join(repo, 'node_modules/.bin/rstest'), args, {
+    timeout: 120_000,
+    detached: process.platform !== 'win32',
+    cwd: testRoot,
+    env: {
+      ...process.env,
+      LAYER3_MUTATION_SPEC: undefined,
+      ...env,
+      NO_COLOR: '1',
     },
-  );
-  // A failed fixture assertion can bypass its server/browser teardown.
+    encoding: 'utf8',
+  });
+  // afterAll can finish once tree-kill sends the signal, before V8 finishes writing.
   if (process.platform !== 'win32' && result.pid) {
     try {
+      process.kill(-result.pid, 'SIGTERM');
+      const deadline = Date.now() + 2000;
+      while (Date.now() < deadline) {
+        await delay(50);
+        process.kill(-result.pid, 0);
+      }
       process.kill(-result.pid, 'SIGKILL');
     } catch (error) {
       if (error.code !== 'ESRCH') throw error;
@@ -105,8 +122,16 @@ function runTest(testRoot, testFile, env = {}) {
   if (result.error) throw result.error;
   const output = result.stdout + result.stderr;
   // A runner/configuration failure with no executed tests cannot kill a mutant.
-  const passed = Number(output.match(/Tests\s+(\d+) passed/)?.[1] ?? 0);
-  const failed = Number(output.match(/Tests\s+(\d+) failed/)?.[1] ?? 0);
+  const summary = output.match(/^\s*Tests\s+(.+)$/m)?.[1] ?? '';
+  const fileSummary = output.match(/^\s*Test Files\s+(.+)$/m)?.[1] ?? '';
+  const passed = Number(summary.match(/\b(\d+)\s+passed\b/)?.[1] ?? 0);
+  const failedTests = Number(summary.match(/\b(\d+)\s+failed\b/)?.[1] ?? 0);
+  const failedFiles = Number(fileSummary.match(/\b(\d+)\s+failed\b/)?.[1] ?? 0);
+  const failed =
+    failedTests ||
+    (failedFiles && output.includes('Summary of all failing tests:')
+      ? failedFiles
+      : 0);
   assert.ok(
     (result.status === 0 && passed > 0) || (result.status === 1 && failed > 0),
     output,
@@ -225,26 +250,44 @@ async function prepare(temp, binding) {
     app,
     testRoot,
     target: path.relative(tests, testFile),
+    testNamePattern: binding.testNamePattern,
     options,
   };
+}
+
+function isSafeRelativePath(file) {
+  return (
+    typeof file === 'string' &&
+    file.length > 0 &&
+    !path.isAbsolute(file) &&
+    !file.split(/[/\\]/).includes('..')
+  );
 }
 
 function validateBinding(binding) {
   const { control, matrix = [], runtime = 'node' } = binding;
   assert.ok(['node', 'browser'].includes(runtime), 'Unknown runtime');
+  if (binding.configFile !== undefined) {
+    assert.ok(isSafeRelativePath(binding.configFile), 'Invalid configFile');
+  }
+  if (binding.testNamePattern !== undefined) {
+    assert.ok(
+      typeof binding.testNamePattern === 'string' &&
+        binding.testNamePattern.length > 0,
+      'Invalid testNamePattern',
+    );
+    new RegExp(binding.testNamePattern);
+  }
   assert.ok(
-    ['configReplace', 'routeDiff', 'none'].includes(control?.type),
+    ['configReplace', 'removeFile', 'routeDiff', 'none'].includes(
+      control?.type,
+    ),
     'Unknown control type',
   );
   if (control.type === 'configReplace') {
-    const controlFile = control.file ?? 'modern.config.ts';
-    assert.ok(
-      typeof controlFile === 'string' &&
-        controlFile.length > 0 &&
-        !path.isAbsolute(controlFile) &&
-        !controlFile.split(/[/\\]/).includes('..'),
-      'Invalid control file path',
-    );
+    const controlFile =
+      control.file ?? binding.configFile ?? 'modern.config.ts';
+    assert.ok(isSafeRelativePath(controlFile), 'Invalid control file path');
     assert.ok(
       typeof control.from === 'string' &&
         control.from &&
@@ -253,9 +296,13 @@ function validateBinding(binding) {
       'Invalid control replacement',
     );
   }
+  if (control.type === 'removeFile') {
+    assert.ok(isSafeRelativePath(control.file), 'Invalid removeFile path');
+  }
   if (
     control.type === 'routeDiff' ||
-    (runtime === 'browser' && control.type === 'configReplace')
+    (runtime === 'browser' &&
+      ['configReplace', 'removeFile'].includes(control.type))
   ) {
     const visits = control.type === 'routeDiff' ? control : binding.visits;
     assert.ok(
@@ -268,6 +315,17 @@ function validateBinding(binding) {
     );
     if (control.type === 'routeDiff')
       assert.notEqual(visits.on, visits.off, 'Expected different routes');
+  }
+  if (binding.mutationPackages !== undefined) {
+    assert.ok(
+      Array.isArray(binding.mutationPackages) &&
+        binding.mutationPackages.every(
+          pkg =>
+            typeof pkg === 'string' &&
+            /^(?:@[a-z0-9._-]+\/(?:[a-z0-9._-]+|\*)|[a-z0-9._-]+)$/i.test(pkg),
+        ),
+      'Invalid mutationPackages',
+    );
   }
   for (const patterns of [
     binding.ignoreUrls ?? [],
@@ -297,9 +355,18 @@ function validateBinding(binding) {
   );
 }
 
-function switchControl(app, control) {
+function switchControl(app, control, configFile = 'modern.config.ts') {
+  if (control.type === 'removeFile') {
+    const file = path.join(app, control.file);
+    assert.ok(existsSync(file), `Missing control file: ${control.file}`);
+    const backup = readFileSync(file);
+    return mode => {
+      if (mode === 'on') writeFileSync(file, backup);
+      else remove(file);
+    };
+  }
   if (control.type !== 'configReplace') return () => {};
-  const file = path.join(app, control.file ?? 'modern.config.ts');
+  const file = path.join(app, control.file ?? configFile);
   const original = read(file);
   assert.ok(
     original.split(control.from).length === 2,
@@ -314,10 +381,37 @@ function switchControl(app, control) {
     );
 }
 
+function checkControlBuild(dir, { testFile, control }) {
+  for (const name of readdirSync(dir).sort()) {
+    if (!/^modern-(build|dev)-\d+\.log$/.test(name)) continue;
+    const lines = stripVTControlCharacters(read(path.join(dir, name)))
+      .split(/\r?\n/)
+      .map(line => line.trim());
+    const failure = lines.find(
+      line =>
+        /^error\s+(?:build failed in\b|build errors?:|(?:typescript )?compilation failed\b)/i.test(
+          line,
+        ) ||
+        /^(?:error\s+)?compile errors?\b/i.test(line) ||
+        /^modern build exited with code [1-9]\d*$/.test(line),
+    );
+    if (failure) {
+      const detail = lines.find(line => /^[×✖]\s+\S/.test(line));
+      throw gateError('CONTROL_OFF_UNBUILDABLE', {
+        testFile,
+        control,
+        message: [failure, detail].filter(Boolean).join('\n').slice(0, 600),
+      });
+    }
+  }
+}
+
 async function mutationGate(
-  { temp, app, options, testRoot, target },
+  { temp, app, options, testRoot, target, testNamePattern },
   binding,
   setMode,
+  mutantsReport,
+  survivedReport,
 ) {
   const browser = binding.runtime === 'browser';
   const entries = {};
@@ -335,56 +429,80 @@ async function mutationGate(
       );
       continue;
     }
-    const result = await modernBuild(app, [], {
-      env: { NODE_V8_COVERAGE: path.join(temp, mode) },
-      rejectOnCompileError: false,
-    });
-    assert.equal(result.code, 0, result.stderr || result.stdout);
+    const dir = path.join(temp, mode);
+    mkdirSync(dir);
+    try {
+      const { failed, output } = await runTest(
+        testRoot,
+        target,
+        { NODE_V8_COVERAGE: dir, NODE_OPTIONS: `--import=${coveragePreload}` },
+        testNamePattern,
+        false,
+      );
+      if (mode === 'on') assert.equal(failed, 0, output);
+    } finally {
+      if (mode === 'off') checkControlBuild(dir, binding);
+    }
   }
   setMode('on');
   const mutants = browser
-    ? discoverBrowserMutants(repo, entries.on, entries.off)
-    : discoverMutants(repo, path.join(temp, 'on'), path.join(temp, 'off'));
+    ? discoverBrowserMutants(
+        repo,
+        entries.on,
+        entries.off,
+        binding.mutationPackages,
+      )
+    : discoverMutants(
+        repo,
+        path.join(temp, 'on'),
+        path.join(temp, 'off'),
+        binding.mutationPackages,
+      );
   const killed = new Set();
-  const survived = [];
-  const markerFile = path.join(temp, 'marker.json');
-  for (const mutant of mutants) {
+  for (const [index, mutant] of mutants.entries()) {
     clean(app);
-    remove(markerFile);
-    const { failed } = runTest(
+    const markerFile = path.join(temp, `mutant-${index}.hits`);
+    const { failed } = await runTest(
       testRoot,
       target,
       mutationEnv({ ...mutant, targetRuntime: binding.runtime, markerFile }),
+      testNamePattern,
+      true,
     );
     assert.ok(existsSync(markerFile), `Mutation did not load: ${mutant.id}`);
-    const marker = JSON.parse(read(markerFile));
-    assert.equal(marker.filePath, mutant.filePath);
-    assert.ok(marker.hitCount > 0, `Missing mutation hit: ${mutant.id}`);
-    console.log(
-      `${mutant.id} — hitCount=${marker.hitCount}, ${failed ? 'killed' : 'survived'}`,
-    );
+    const hitCount = statSync(markerFile).size;
+    assert.ok(hitCount > 0, `Missing mutation hit: ${mutant.id}`);
+    const { id: mutantId, operator, filePath, line, before, after } = mutant;
+    const targetFile = path.relative(repo, filePath);
+    const status = failed ? 'killed' : 'survived';
+    mutantsReport.push({
+      mutantId,
+      operator,
+      targetFile,
+      line,
+      before,
+      after,
+      hitCount,
+      status,
+    });
     if (failed) {
       killed.add(mutant.id);
       continue;
     }
-    survived.push(mutant);
-    const { id: mutantId, operator, filePath, line, before, after } = mutant;
-    console.log(
-      JSON.stringify({
-        ok: false,
-        gate: 'gate4-auto-mutation',
-        code: 'MUTANT_SURVIVED',
-        evidence: {
-          mutantId,
-          operator,
-          targetFile: path.relative(repo, filePath),
-          line,
-          before,
-          after,
-          observed: `${binding.testFile} passed`,
-        },
-      }),
-    );
+    survivedReport.push({
+      gate: 'gate4-auto-mutation',
+      code: 'MUTANT_SURVIVED',
+      evidence: {
+        mutantId,
+        operator,
+        targetFile,
+        line,
+        before,
+        after,
+        hitCount,
+        observed: `${binding.testFile} passed`,
+      },
+    });
   }
   assert.ok(
     killed.size > 0,
@@ -393,19 +511,24 @@ async function mutationGate(
       total: mutants.length,
     }),
   );
-  return `${killed.size}/${mutants.length} killed (survived: ${survived.length})`;
+  return `${killed.size}/${mutants.length} killed (survived: ${survivedReport.length})`;
 }
 
 function gateError(code, evidence) {
   return Object.assign(new Error(code), { gateCode: code, evidence });
 }
 
-function guardedRun(ctx, variant) {
+async function guardedRun(ctx, variant) {
   const safetyFile = path.join(ctx.temp, 'safety.json');
   writeFileSync(safetyFile, '');
-  const { failed, passed, output } = runTest(ctx.testRoot, ctx.target, {
-    BEHAVIOR_SAFETY_FILE: safetyFile,
-  });
+  const { failed, passed, output } = await runTest(
+    ctx.testRoot,
+    ctx.target,
+    {
+      BEHAVIOR_SAFETY_FILE: safetyFile,
+    },
+    ctx.testNamePattern,
+  );
   const evidence = { pageErrors: [], failedRequests: [], hydrationErrors: [] };
   for (const line of read(safetyFile).split('\n').filter(Boolean)) {
     const { kind, message } = JSON.parse(line);
@@ -434,13 +557,14 @@ const gates = [
 
 async function verify(temp, title, { must, mustNot }, binding) {
   const started = performance.now();
-  const rows = [];
+  const gateResults = [];
+  const mutants = [];
+  const survivedMutants = [];
   let variant;
+  let failure = null;
   const record = (status, detail) => {
-    const index = rows.length;
-    rows.push(
-      `  [${status}] Gate ${index + 1} ${gates[index][1].padEnd(14)} — ${detail}`,
-    );
+    const [gate, label] = gates[gateResults.length];
+    gateResults.push({ gate, label, status, detail });
   };
   let ok = false;
   try {
@@ -455,26 +579,36 @@ async function verify(temp, title, { must, mustNot }, binding) {
     record('PASS', '0 internal coupling, 0 .skip, 0 mocks');
     const ctx = await prepare(temp, binding);
     clean(ctx.app);
-    record('PASS', guardedRun(ctx));
-    const setMode = switchControl(ctx.app, control);
-    if (control.type === 'configReplace') {
+    record('PASS', await guardedRun(ctx));
+    const configFile = binding.configFile ?? 'modern.config.ts';
+    const setMode = switchControl(ctx.app, control, configFile);
+    if (control.type === 'configReplace' || control.type === 'removeFile') {
       setMode('off');
       clean(ctx.app);
-      const { failed } = runTest(ctx.testRoot, ctx.target);
+      const { failed } = await runTest(
+        ctx.testRoot,
+        ctx.target,
+        {},
+        ctx.testNamePattern,
+      );
       if (!failed) throw gateError('CONTROL_OFF_PASSED', { testFile, control });
       record('PASS', `${failed} failed as expected`);
       setMode('on');
     } else record('SKIP', control.type);
     if (control.type === 'none') record('SKIP', control.type);
-    else record('PASS', await mutationGate(ctx, binding, setMode));
+    else
+      record(
+        'PASS',
+        await mutationGate(ctx, binding, setMode, mutants, survivedMutants),
+      );
     if (binding.matrix?.length) {
-      const config = path.join(ctx.app, 'modern.config.ts');
+      const config = path.join(ctx.app, configFile);
       const original = read(config);
       for (const entry of binding.matrix) {
         variant = entry.name;
         writeFileSync(config, appendConfig(original, entry.configAppend));
         clean(ctx.app);
-        guardedRun(ctx, variant);
+        await guardedRun(ctx, variant);
       }
       record(
         'PASS',
@@ -483,66 +617,172 @@ async function verify(temp, title, { must, mustNot }, binding) {
     } else record('SKIP', 'none configured');
     ok = true;
   } catch (error) {
-    const [gate, , fallback] = gates[rows.length];
+    const [gate, , fallback] = gates[gateResults.length];
     const code = error.gateCode ?? fallback;
-    console.error(
-      JSON.stringify({
-        ok: false,
-        gate,
-        code,
-        evidence: error.evidence ?? {
-          testFile: binding.testFile,
-          variant,
-          message: error.message,
-        },
-      }),
-    );
+    failure = {
+      gate,
+      code,
+      evidence: error.evidence ?? {
+        testFile: binding.testFile,
+        variant,
+        message: error.message,
+      },
+    };
     record('FAIL', code);
     process.exitCode = 1;
-  } finally {
-    console.log(`Verification Receipt — ${title}
-  Must:    ${must}
-  MustNot: ${mustNot}（+ 全局零异常/零4xx5xx/零Hydration守卫）
-  Test:    ${binding.testFile}
+  }
+  return {
+    behavior: title,
+    must,
+    mustNot,
+    testFile: binding.testFile,
+    ok,
+    durationMs: Math.round(performance.now() - started),
+    gates: gateResults,
+    mutants,
+    survivedMutants,
+    failure,
+  };
+}
+
+function formatTextReport(result) {
+  const lines = [];
+  for (const m of result.mutants) {
+    lines.push(`${m.mutantId} — hitCount=${m.hitCount}, ${m.status}`);
+    if (m.status === 'survived') {
+      lines.push(
+        `  survived at ${m.targetFile}:${m.line} [${m.operator}]: ${m.before} => ${m.after}`,
+      );
+    }
+  }
+  if (result.failure) {
+    const { gate, code, evidence } = result.failure;
+    lines.push(`Failure: [${gate}] ${code}`);
+    if (evidence?.violations?.length) {
+      for (const v of evidence.violations) {
+        lines.push(`  line ${v.line}: ${v.code} (${v.rule})`);
+      }
+    }
+    if (evidence?.pageErrors?.length) {
+      lines.push(`  pageErrors: ${evidence.pageErrors.join(' | ')}`);
+    }
+    if (evidence?.failedRequests?.length) {
+      lines.push(`  failedRequests: ${evidence.failedRequests.join(' | ')}`);
+    }
+    if (evidence?.hydrationErrors?.length) {
+      lines.push(`  hydrationErrors: ${evidence.hydrationErrors.join(' | ')}`);
+    }
+    if (evidence?.variant) {
+      lines.push(`  variant: ${evidence.variant}`);
+    }
+    if (typeof evidence?.total === 'number') {
+      lines.push(`  candidates: ${evidence.total}`);
+    }
+    if (evidence?.message) {
+      lines.push(`  message: ${evidence.message}`);
+    }
+    if (evidence?.output) {
+      lines.push(evidence.output.trimEnd());
+    }
+  }
+  const rows = result.gates.map(
+    (g, index) =>
+      `  [${g.status}] Gate ${index + 1} ${g.label.padEnd(14)} — ${g.detail}`,
+  );
+  lines.push(
+    `Verification Receipt — ${result.behavior}
+  Must:    ${result.must}
+  MustNot: ${result.mustNot}（+ 全局零异常/零4xx5xx/零Hydration守卫）
+  Test:    ${result.testFile}
 
 ${rows.join('\n')}
 
-Result: ${ok ? 'VERIFIED' : 'FAILED'} (${((performance.now() - started) / 1000).toFixed(1)}s)`);
-  }
+Result: ${result.ok ? 'VERIFIED' : 'FAILED'} (${(result.durationMs / 1000).toFixed(1)}s)`,
+  );
+  return lines.join('\n');
 }
 
-const behaviors = loadBehaviors(
-  read(new URL('./behaviors.md', import.meta.url)),
-);
-const bindings = Object.entries(
-  JSON.parse(read(new URL('./bindings.json', import.meta.url))),
-);
-assert.ok(bindings.length, 'No behavior bindings');
-for (const [title] of bindings)
-  assert.ok(
-    behaviors.has(title),
-    `Behavior missing from behaviors.md: ${title}`,
+function parseCliArgs(argv) {
+  let behavior = '';
+  let format = 'json';
+  const usage = 'Usage: verify.mjs [--behavior substring] [--format json|text]';
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--behavior') {
+      behavior = argv[++i] ?? '';
+      assert.ok(behavior, usage);
+    } else if (arg.startsWith('--behavior=')) {
+      behavior = arg.slice('--behavior='.length);
+      assert.ok(behavior, usage);
+    } else if (arg === '--format') {
+      format = argv[++i] ?? '';
+      assert.ok(['json', 'text'].includes(format), usage);
+    } else if (arg.startsWith('--format=')) {
+      format = arg.slice('--format='.length);
+      assert.ok(['json', 'text'].includes(format), usage);
+    } else {
+      assert.fail(usage);
+    }
+  }
+  return { behavior, format };
+}
+
+let outputFormat = 'json';
+try {
+  const { behavior, format } = parseCliArgs(process.argv.slice(2));
+  outputFormat = format;
+  const behaviors = loadBehaviors(
+    read(new URL('./behaviors.md', import.meta.url)),
   );
-for (const title of behaviors.keys())
-  assert.ok(
-    bindings.some(([key]) => key === title),
-    `Missing binding: ${title}`,
+  const bindings = JSON.parse(
+    read(new URL('./bindings.json', import.meta.url)),
   );
-const args = process.argv.slice(2);
-assert.ok(
-  !args.length || (args.length === 2 && args[0] === '--behavior' && args[1]),
-  'Usage: verify.mjs [--behavior substring]',
-);
-const selected = bindings.filter(([title]) => title.includes(args[1] ?? ''));
-assert.ok(selected.length, 'No matching behavior');
-for (const [title, binding] of selected) {
-  const temp = mkdtempSync(path.join(tmpdir(), 'behavior-verifier-'));
-  try {
-    await verify(temp, title, behaviors.get(title), binding);
-  } catch (error) {
-    console.error(error);
-    process.exitCode = 1;
-  } finally {
-    remove(temp);
+  for (const title of Object.keys(bindings))
+    assert.ok(
+      behaviors.has(title),
+      `Behavior missing from behaviors.md: ${title}`,
+    );
+  const selected = [...behaviors.keys()].filter(title =>
+    title.includes(behavior),
+  );
+  assert.ok(selected.length, 'No matching behavior');
+  for (const title of selected)
+    assert.ok(Object.hasOwn(bindings, title), `Missing binding: ${title}`);
+  const results = [];
+  for (const title of selected) {
+    const temp = mkdtempSync(path.join(tmpdir(), 'behavior-verifier-'));
+    try {
+      const result = await verify(
+        temp,
+        title,
+        behaviors.get(title),
+        bindings[title],
+      );
+      results.push(result);
+      if (format === 'text') console.log(formatTextReport(result));
+    } finally {
+      remove(temp);
+    }
+  }
+  if (format === 'json') {
+    console.log(
+      JSON.stringify({
+        ok: results.every(r => r.ok),
+        results,
+      }),
+    );
+  }
+} catch (error) {
+  process.exitCode = 1;
+  if (outputFormat === 'json') {
+    console.log(
+      JSON.stringify({
+        ok: false,
+        error: error.message,
+        results: [],
+      }),
+    );
+  } else {
+    console.error(error.message);
   }
 }

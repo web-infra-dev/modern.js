@@ -94,29 +94,70 @@ export function inspectTest(testFile, source) {
   return violations;
 }
 
+function propKey(prop) {
+  if (prop.type !== 'ObjectProperty' || prop.computed) return;
+  return prop.key.type === 'Identifier'
+    ? prop.key.name
+    : prop.key.type === 'StringLiteral'
+      ? prop.key.value
+      : undefined;
+}
+
 export function appendConfig(source, fragment) {
   const declaration = parse(source).program.body.find(
     n => n.type === 'ExportDefaultDeclaration',
   )?.declaration;
-  const object =
+  const root =
     declaration?.type === 'CallExpression'
       ? declaration.arguments[0]
       : declaration;
   assert.equal(
-    object?.type,
+    root?.type,
     'ObjectExpression',
     'Expected an exported config object',
   );
-  const last = object.properties.at(-1);
-  const comma = last && object.extra?.trailingComma === undefined ? ',' : '';
-  const offset = object.end - 1;
-  const result =
-    source.slice(0, offset) +
-    comma +
-    '\n' +
-    fragment +
-    '\n' +
-    source.slice(offset);
+  const patchSource = `({${fragment}})`;
+  const patch = parse(patchSource).program.body[0]?.expression;
+  assert.equal(
+    patch?.type,
+    'ObjectExpression',
+    'Expected a config property fragment',
+  );
+  const insertions = [];
+  function merge(target, addition) {
+    const existing = new Map();
+    for (const prop of target.properties) {
+      const key = propKey(prop);
+      if (key !== undefined) existing.set(key, prop);
+    }
+    const added = [];
+    for (const prop of addition.properties) {
+      const key = propKey(prop);
+      const match = key !== undefined ? existing.get(key) : undefined;
+      if (
+        match?.value.type === 'ObjectExpression' &&
+        prop.value.type === 'ObjectExpression'
+      ) {
+        merge(match.value, prop.value);
+      } else {
+        added.push(patchSource.slice(prop.start, prop.end));
+      }
+    }
+    if (!added.length) return;
+    const last = target.properties.at(-1);
+    const comma = last && target.extra?.trailingComma === undefined ? ',' : '';
+    insertions.push({
+      offset: target.end - 1,
+      text: `${comma}\n${added.join(',\n')}\n`,
+    });
+  }
+  merge(root, patch);
+  let result = source;
+  for (const { offset, text } of insertions.sort(
+    (a, b) => b.offset - a.offset,
+  )) {
+    result = result.slice(0, offset) + text + result.slice(offset);
+  }
   parse(result);
   return result;
 }
