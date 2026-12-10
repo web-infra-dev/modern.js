@@ -3,7 +3,7 @@
 本目录存放开发 Modern.js 仓库时使用的 Skills：
 
 - [dependency-audit](dependency-audit/SKILL.md)：依赖健康检查。
-- [migrate-e2e-behavior](migrate-e2e-behavior/SKILL.md)：按行为契约与 5 门禁形式化验证改造既有 E2E 测试（仅手动触发）。
+- [migrate-e2e-behavior](migrate-e2e-behavior/SKILL.md)：改造既有 E2E 测试，让测试能发现用户可见行为的回归（仅手动触发）。
 
 本目录的 Skill 在 frontmatter 中设置 `metadata.internal: true`，避免出现在 `skills` CLI 的默认安装列表中。
 

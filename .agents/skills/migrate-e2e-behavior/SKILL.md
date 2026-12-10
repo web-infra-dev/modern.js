@@ -1,6 +1,6 @@
 ---
 name: migrate-e2e-behavior
-description: 引导维护者将仓库既有 tests/integration E2E 测试改造为带行为表、绑定配置与 5 门禁形式化验证的行为测试。仅在用户显式调用 /migrate-e2e-behavior 或明确要求按该流程改造既有 E2E 测试时使用，不得在常规开发、普通单测或日常排查中自动触发。
+description: 帮助维护者改造仓库既有 tests/integration E2E 测试，让测试能发现用户可见行为的回归。仅在用户显式调用 /migrate-e2e-behavior 或明确要求按该流程改造既有 E2E 测试时使用，不得在常规开发、普通单测或日常排查中自动触发。
 disable-model-invocation: true
 user-invocable: true
 metadata:
@@ -9,11 +9,11 @@ metadata:
 
 # migrate-e2e-behavior
 
-面向 Modern.js 仓库维护者，将现有 `tests/integration/*` E2E 测试改造为可由 `scripts/behavior-verifier` 做 5 门禁形式化验证的行为测试。
+先与维护者确认用户应该观察到什么，再用 `scripts/behavior-verifier` 检查现有 E2E 测试能否在该行为失效时报错。
 
 ## 执行流程
 
-1. **选定目标（卡点 1：集成普查）**
+1. **选定目标**
    若用户尚未指定目录或测试文件，先运行：
    ```bash
    node scripts/behavior-verifier/preflight.mjs --scan-integration
@@ -32,28 +32,30 @@ metadata:
 
    **防跑偏要求**：必须从用户可见契约反推四列表，不得把老测试已有的弱断言或内部实现细节直接翻译进表格，务必补齐「绝不能出现的」反向约束。
 
-4. **人工确认（硬停顿）**
+4. **等待人工确认**
    将候选四列表展示给用户并**停下等待确认**。在用户明确确认前，不得修改 `tests/behaviors/behaviors.md`、`tests/behaviors/bindings.json` 或 `tests/integration/*`。用户确认（或删改）定稿后，将行为行追加到 `tests/behaviors/behaviors.md`。
 
-5. **逐条编写绑定并过 Gate 0（卡点 2：契约与预检）**
-   对已确认的行为**逐条推进**，一次只聚焦一条行为直到验证通过，避免多条并行改坏后难以归因。编写 `tests/behaviors/bindings.json` 前，先运行：
+5. **逐条编写并预检绑定**
+   一次只处理一条已确认的行为。编写 `tests/behaviors/bindings.json` 前，先运行：
    ```bash
    node scripts/behavior-verifier/verify.mjs --help
    ```
-   以 `--help` 输出为唯一契约来源，为当前行为补充绑定（键名与 `behaviors.md` 行为标题逐字一致），随后立即运行 Gate 0 预检：
+   以 `--help` 输出为唯一契约来源，为当前行为补充绑定（键名与 `behaviors.md` 行为标题逐字一致），然后运行预检：
    ```bash
    node scripts/behavior-verifier/preflight.mjs --behavior "<行为标题>"
    ```
-   Gate 0 通过后再进入完整验证。
+   预检通过后再运行完整验证。
 
-6. **阅读验证规范并完成形式化验证闭环（卡点 3：5 门禁验证）**
-   先阅读 [scripts/behavior-verifier/README.md](../../../scripts/behavior-verifier/README.md)，再运行完整形式化验证：
+6. **验证当前行为**
+   先阅读[验证器使用与排查指南](../../../scripts/behavior-verifier/README.md)，再运行：
    ```bash
    node scripts/behavior-verifier/verify.mjs --behavior "<行为标题>"
    ```
    浏览器用例或机器资源紧张时可追加 `--concurrency 1`。
-   - **过关标准**：Gate 1–5 全部通过（静态规则无红线、ON 通过、OFF 可构建且失败、至少杀死 1 个已执行的变异、矩阵变体通过），不得以单跑 `rstest` 通过代替。
-   - **失败分诊与修复**：严格按 `scripts/behavior-verifier/README.md` 从回执中首个失败门禁入手，区分该修正 `bindings.json`（如细粒度开关、负向测试最小 `safety` 例外）还是改造 `tests/integration/<dir>` 测试代码（消除静态红线、补齐触发路径、补强用户可见断言）。修复后重跑直至全绿，再推进下一条行为。
+
+   启用目标能力时测试应通过。只关闭该能力时，应用应仍能构建，但行为断言应失败。测试还须检出至少一个实际执行到的变异，并通过验证器的静态检查和配置矩阵检查。
+
+   若验证失败，从回执中的第一处失败入手，按指南修正绑定或测试并重跑。**只有 `verify.mjs` 完整通过才能处理下一条行为**，不能用单跑 `rstest` 通过代替。
 
 ## 止损红线
 
