@@ -4,16 +4,13 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(
-  new URL('../../tests/package.json', import.meta.url),
+  new URL('../../../tests/package.json', import.meta.url),
 );
 const puppeteer = require('puppeteer');
 const { launchOptions, killApp, getPort } = require('./utils/modernTestUtils');
 
-const SILENT_MAC_FLAGS = [
-  '--disable-crash-reporter',
-  '--disable-breakpad',
-  '--single-process',
-];
+// With --single-process, pages share a V8 isolate: stopping coverage on one drains it for all.
+const SILENT_MAC_FLAGS = ['--disable-crash-reporter', '--disable-breakpad'];
 
 export async function browserOptions() {
   if (process.platform === 'darwin') {
@@ -35,7 +32,7 @@ export async function capture(app, visit, env, options) {
   const port = await getPort();
   const cli = fileURLToPath(
     new URL(
-      '../../tests/node_modules/@modern-js/app-tools/bin/modern.js',
+      '../../../tests/node_modules/@modern-js/app-tools/bin/modern.js',
       import.meta.url,
     ),
   );

@@ -4,33 +4,23 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const { parseSync, types } = createRequire(
-  new URL('../../package.json', import.meta.url),
+  new URL('../../../package.json', import.meta.url),
 )('@babel/core');
 
 function bump(events, offset, delta) {
   events.set(offset, (events.get(offset) ?? 0) + delta);
 }
 
-function inMutationScope(repoRoot, file) {
-  if (!/\.[cm]?jsx?$/.test(file)) return false;
-  const packagesDir = path.join(path.resolve(repoRoot), 'packages');
-  if (!file.startsWith(packagesDir + path.sep)) return false;
-  const relative = path.relative(packagesDir, file);
-  return !/(?:^|[/\\])(?:node_modules|__tests__|tests?)(?:[/\\])|\.(?:test|spec)\.[^.]+$/.test(
-    relative,
-  );
-}
-
 // Within one V8 script the innermost range wins. Across workers/processes
 // counts add. A positive sum also preserves the union of executed ranges.
-function collect(dir, repoRoot) {
+function collect(dir, inScope) {
   const files = new Map();
   for (const name of readdirSync(dir).filter(name => name.endsWith('.json'))) {
     const { result } = JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
     for (const { url, functions } of result) {
       if (!url.startsWith('file:')) continue;
       const file = fileURLToPath(url);
-      if (!inMutationScope(repoRoot, file)) continue;
+      if (!inScope(file)) continue;
       const events = files.get(file) ?? new Map();
       files.set(file, events);
       const stack = [];
@@ -83,11 +73,11 @@ function contains(ranges, node) {
   );
 }
 
-export function discoverMutants(repoRoot, onDir, offDir) {
-  const on = collect(onDir, repoRoot);
-  const off = collect(offDir, repoRoot);
+export function discoverMutants(onDir, offDir, { rootDir, inScope }) {
+  const on = collect(onDir, inScope);
+  const off = collect(offDir, inScope);
   const files = [...on.keys()];
-  const candidates = discover(repoRoot, files, 'node', file => {
+  const candidates = discover(rootDir, files, 'node', file => {
     const onOnlyRanges = difference(on.get(file), off.get(file));
     const offOnlyRanges = difference(off.get(file), on.get(file));
     if (!onOnlyRanges.length && !offOnlyRanges.length) return;
@@ -99,14 +89,14 @@ export function discoverMutants(repoRoot, onDir, offDir) {
     };
   });
   if (candidates.length) return candidates;
-  return discover(repoRoot, files, 'node', file => {
+  return discover(rootDir, files, 'node', file => {
     const changed = difference(on.get(file), off.get(file), true);
     if (changed.length) return { onOnly: node => contains(changed, node) };
   });
 }
 
 const { TraceMap, decodedMappings } = createRequire(
-  createRequire(new URL('../../package.json', import.meta.url)).resolve(
+  createRequire(new URL('../../../package.json', import.meta.url)).resolve(
     '@babel/core',
   ),
 )('@jridgewell/trace-mapping');
@@ -120,7 +110,7 @@ function lineStarts(source) {
 
 // Sample the innermost V8 range at each mapped generated column. Both V8
 // and source maps count UTF-16 code units, including for non-ASCII bundles.
-function browserPoints(repoRoot, entries) {
+function browserPoints(entries, rootDir, inScope) {
   const files = new Map();
   for (const { text, map, rawScriptCoverage } of entries) {
     const entryFiles = new Map();
@@ -128,8 +118,8 @@ function browserPoints(repoRoot, entries) {
     const sources = trace.resolvedSources.map((name, index) => {
       const file = name.startsWith('file:')
         ? fileURLToPath(name)
-        : path.resolve(repoRoot, name);
-      if (!inMutationScope(repoRoot, file)) return;
+        : path.resolve(rootDir, name);
+      if (!inScope(file)) return;
       const content = readFileSync(file, 'utf8');
       if (
         map.sourcesContent?.[index] != null &&
@@ -178,40 +168,79 @@ function browserPoints(repoRoot, entries) {
   return files;
 }
 
-export function discoverBrowserMutants(repoRoot, onEntries, offEntries) {
-  const on = browserPoints(repoRoot, onEntries);
-  const off = browserPoints(repoRoot, offEntries);
+// Prefer the exact start, otherwise the first mapped point (even a zero)
+// in the entry expression/first statement. Never search for a later hit or
+// cross from a conditional's test into one of its arms to infer entry.
+function entryEnd(node) {
+  let end = node.end;
+  types.traverseFast(node, child => {
+    if (child.start >= end) return types.traverseFast.skip;
+    if (types.isBlockStatement(child) && child.body.length)
+      end = Math.min(end, child.body[0].end);
+    else if (types.isIfStatement(child) || types.isConditionalExpression(child))
+      end = Math.min(end, child.test.end);
+    else if (types.isLogicalExpression(child))
+      end = Math.min(end, child.left.end);
+    else if (types.isFunction(child)) end = Math.min(end, child.body.start);
+  });
+  return end;
+}
+
+function browserLookup(a, b = new Map()) {
+  const offsets = [...new Set([...a.keys(), ...b.keys()])].sort(
+    (x, y) => x - y,
+  );
+  function atEntry(node) {
+    if (a.has(node.start) || b.has(node.start)) return node.start;
+    let lo = 0;
+    let hi = offsets.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (offsets[mid] < node.start) lo = mid + 1;
+      else hi = mid;
+    }
+    const offset = offsets[lo];
+    if (offset < node.end && offset < entryEnd(node)) return offset;
+  }
+  const on = i => a.get(i) ?? 0;
+  const off = i => b.get(i) ?? 0;
+  return { offsets, atEntry, on, off };
+}
+
+export function discoverBrowserMutants(
+  onEntries,
+  offEntries,
+  { rootDir, inScope },
+) {
+  const on = browserPoints(onEntries, rootDir, inScope);
+  const off = browserPoints(offEntries, rootDir, inScope);
   const files = [...on.keys()];
-  const candidates = discover(repoRoot, files, 'browser', file => {
-    const a = on.get(file);
-    const b = off.get(file);
-    if (!b) return;
-    const offsets = [...new Set([...a.keys(), ...b.keys()])];
-    const ran = (points, i) => (points.get(i) ?? 0) > 0;
-    if (!offsets.some(i => ran(a, i) !== ran(b, i))) return;
+  const lookups = new Map(
+    files.map(file => [file, browserLookup(on.get(file), off.get(file))]),
+  );
+  const candidates = discover(rootDir, files, 'browser', file => {
+    const { offsets, atEntry, on, off } = lookups.get(file);
+    const onOnly = i => on(i) > 0 && off(i) === 0;
+    const offOnly = i => off(i) > 0 && on(i) === 0;
+    if (!offsets.some(i => onOnly(i) || offOnly(i))) return;
     return {
-      onOnly: n => ran(a, n.start) && !ran(b, n.start),
-      offOnly: n => ran(b, n.start) && !ran(a, n.start),
-      ranOn: n => ran(a, n.start),
+      onOnly: n => onOnly(atEntry(n)),
+      offOnly: n => offOnly(atEntry(n)),
+      ranOn: n => on(atEntry(n)) > 0,
     };
   });
   if (candidates.length) return candidates;
-  return discover(repoRoot, files, 'browser', file => {
-    const a = on.get(file);
-    const b = off.get(file);
-    if (!b) return;
-    const countDiff = i => {
-      const count = a.get(i) ?? 0;
-      return count > 0 && count !== (b.get(i) ?? 0);
-    };
-    if ([...a.keys()].some(countDiff))
-      return { onOnly: n => countDiff(n.start) };
+  return discover(rootDir, files, 'browser', file => {
+    const { offsets, atEntry, on, off } = lookups.get(file);
+    const countDiff = i => on(i) > 0 && on(i) !== off(i);
+    if (offsets.some(countDiff)) return { onOnly: n => countDiff(atEntry(n)) };
   });
 }
 
-function discover(repoRoot, files, targetRuntime, coverage) {
+function discover(rootDir, files, targetRuntime, coverage) {
   const candidates = new Map();
   const parsed = [];
+  const statementBoundaries = new Set();
   for (const filePath of files.sort()) {
     const diff = coverage(filePath);
     if (!diff) continue;
@@ -243,7 +272,7 @@ function discover(repoRoot, files, targetRuntime, coverage) {
       const before = slice(target);
       const variant =
         operator === 'FlipCondition' ? `${operator}=${after}` : operator;
-      const id = `${path.relative(repoRoot, filePath)}:${start}-${end}:${variant}`;
+      const id = `${path.relative(rootDir, filePath)}:${start}-${end}:${variant}`;
       if (before !== after) {
         candidates.set(id, {
           id,
@@ -260,6 +289,16 @@ function discover(repoRoot, files, targetRuntime, coverage) {
       }
     }
     types.traverseFast(ast, node => {
+      // A leading '(' can continue the previous statement across an ASI
+      // boundary. Only prefix a semicolon inside a statement list, never
+      // between an unbraced if/loop/label and its body.
+      const statements = types.isSwitchCase(node) ? node.consequent : node.body;
+      if (Array.isArray(statements)) {
+        for (const stmt of statements) {
+          if (types.isExpressionStatement(stmt))
+            statementBoundaries.add(`${filePath}:${stmt.start}`);
+        }
+      }
       if (types.isIfStatement(node) || types.isConditionalExpression(node)) {
         for (const branch of ['consequent', 'alternate']) {
           const other =
@@ -300,14 +339,19 @@ function discover(repoRoot, files, targetRuntime, coverage) {
         diff.offOnly?.(node.right)
       ) {
         emit('FallbackOnly', node, expression(node.right), true);
-      } else if (entered(node)) {
-        if (types.isAwaitExpression(node))
-          emit('RemoveAwait', node, expression(node.argument));
-        if (
-          types.isLogicalExpression(node) &&
-          ['||', '??'].includes(node.operator)
-        )
-          emit('FallbackOnly', node, expression(node.right));
+      } else if (
+        types.isLogicalExpression(node, { operator: '&&' }) &&
+        entered(node.right)
+      ) {
+        emit('ShortCircuitFalse', node, 'false');
+      } else if (types.isAwaitExpression(node) && entered(node)) {
+        emit('RemoveAwait', node, expression(node.argument));
+      } else if (
+        types.isLogicalExpression(node) &&
+        ['||', '??'].includes(node.operator) &&
+        entered(node)
+      ) {
+        emit('FallbackOnly', node, expression(node.right));
       }
     });
   }
@@ -318,7 +362,7 @@ function discover(repoRoot, files, targetRuntime, coverage) {
       function emitSkip(target) {
         const { start, end } = target;
         const before = slice(target);
-        const id = `${path.relative(repoRoot, filePath)}:${start}-${end}:SkipStatement`;
+        const id = `${path.relative(rootDir, filePath)}:${start}-${end}:SkipStatement`;
         if (before !== 'void 0') {
           candidates.set(id, {
             id,
@@ -349,6 +393,10 @@ function discover(repoRoot, files, targetRuntime, coverage) {
         }
       });
     }
+  }
+  for (const mutant of candidates.values()) {
+    if (statementBoundaries.has(`${mutant.filePath}:${mutant.start}`))
+      mutant.statementBoundary = true;
   }
   return [...candidates.values()];
 }
