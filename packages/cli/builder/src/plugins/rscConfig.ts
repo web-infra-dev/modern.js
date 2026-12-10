@@ -81,16 +81,9 @@ export function pluginRscConfig(
       };
 
       const isRscServerEnv = (
-        target: unknown,
+        _target: unknown,
         envName: string | undefined,
-      ): boolean =>
-        target === 'node' ||
-        target === 'web-worker' ||
-        target === 'webworker' ||
-        envName === 'server' ||
-        envName === SERVICE_WORKER_ENVIRONMENT_NAME ||
-        envName === 'serviceWorker' ||
-        envName === serverEnvironment;
+      ): boolean => envName === serverEnvironment;
 
       // Add 'use server-entry' directive to route components
       // Match:
@@ -155,13 +148,29 @@ export function pluginRscConfig(
                 clientEdgeTarget,
               );
             } else if (rsdRspackDir) {
+              const serverEdgeTarget = path.join(
+                rsdRspackDir,
+                'server.edge.js',
+              );
+              const clientEdgeTarget = path.join(
+                rsdRspackDir,
+                'client.edge.js',
+              );
               chain.resolve.alias.set(
                 'react-server-dom-rspack/server$',
-                path.join(rsdRspackDir, 'server.edge.js'),
+                serverEdgeTarget,
+              );
+              chain.resolve.alias.set(
+                'react-server-dom-rspack/server.node$',
+                serverEdgeTarget,
               );
               chain.resolve.alias.set(
                 'react-server-dom-rspack/client$',
-                path.join(rsdRspackDir, 'client.edge.js'),
+                clientEdgeTarget,
+              );
+              chain.resolve.alias.set(
+                'react-server-dom-rspack/client.node$',
+                clientEdgeTarget,
               );
             }
             // Pattern 1: Match route files in routes directory (conventional routing)

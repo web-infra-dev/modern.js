@@ -18,6 +18,7 @@ import {
   createMountWindow,
 } from '../mf/navigation';
 import { wrapRuntimeContextProvider } from '../core/react/wrapper';
+import { normalizeMemoryRouterConfig } from '../router/runtime/memory';
 import { ApplicationShell } from './ApplicationShell';
 import { restoreApplicationData } from './data';
 import { APPLICATION_SNAPSHOT_PROTOCOL } from './constants';
@@ -194,13 +195,22 @@ export function createApplication(
     let resumeLocation = () => {};
     props = options.props || {};
     shellMarker = snapshot?.shellMarker;
+    const defaultUrlPath = `${url.pathname}${url.search}${url.hash}`;
+    const normalizedMemory = normalizeMemoryRouterConfig(
+      options.memoryRoute,
+      defaultUrlPath,
+      options.basename,
+    );
     const instance: PreparedScope = createScopeRuntime(config.definition, {
       isBrowser: true,
-      basename: options.memoryRoute ? '/' : options.basename || '/',
-      initialUrl:
-        options.memoryRoute?.entryPath ??
-        `${url.pathname}${url.search}${url.hash}`,
+      basename: normalizedMemory
+        ? normalizedMemory.basename || '/'
+        : options.basename || '/',
+      initialUrl: normalizedMemory?.activePath ?? defaultUrlPath,
       memory: Boolean(options.memoryRoute),
+      context: options.memoryRoute
+        ? { _internalMemoryRoute: options.memoryRoute }
+        : undefined,
       mountId: options.mountId ?? snapshot?.mountId,
       consumer: options.consumer ?? snapshot?.consumer,
       plugins: options.plugins,

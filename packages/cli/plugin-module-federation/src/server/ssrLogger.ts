@@ -9,188 +9,6 @@ export interface MFSSRLogger {
   error?(...args: unknown[]): void;
 }
 
-interface MFSSRLogOptions {
-  mode?: 'dev' | 'prod' | 'global';
-  logger?: MFSSRLogger | false;
-}
-
-export const mfSSRDebug = createDebugger('mf-ssr');
-export const mfSSRVerboseDebug = createDebugger('mf-ssr:verbose');
-
-export function isMFSSRDebugEnabled(): boolean {
-  return Boolean(mfSSRDebug.enabled);
-}
-
-export function isMFSSRVerboseDebugEnabled(): boolean {
-  return Boolean(mfSSRVerboseDebug.enabled);
-}
-
-const LOG_LEVEL_RANK: Record<string, number> = {
-  silent: 0,
-  error: 1,
-  warn: 2,
-  info: 3,
-  verbose: 4,
-};
-
-function shouldLogInMode(
-  level: MFSSRLogLevel,
-  mode?: 'dev' | 'prod' | 'global',
-): boolean {
-  if (mode === 'dev') return true;
-  const configured = process.env.MODERN_SERVER_LOG_LEVEL?.toLowerCase();
-  if (!configured) return true;
-  const rank = LOG_LEVEL_RANK[configured];
-  if (rank === undefined) return true;
-  return LOG_LEVEL_RANK[level] <= rank;
-}
-
-function resolveLogger(custom?: MFSSRLogger | false): MFSSRLogger | undefined {
-  if (custom === false) return undefined;
-  return custom ?? defaultLogger;
-}
-
-const MAX_VALUE_LENGTH = 400;
-
-function sanitizeString(value: string): string | undefined {
-  const singleLine = value.replace(/\r?\n+/g, ' ').trim();
-  if (!singleLine) return undefined;
-  const truncated =
-    singleLine.length > MAX_VALUE_LENGTH
-      ? `${singleLine.slice(0, MAX_VALUE_LENGTH - 3)}...`
-      : singleLine;
-  if (/[\s="\\]/.test(truncated)) {
-    return `"${truncated.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-  }
-  return truncated;
-}
-
-function formatFieldValue(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return undefined;
-    return String(value);
-  }
-  if (typeof value === 'string') {
-    return sanitizeString(value);
-  }
-  if (Array.isArray(value)) {
-    const items = value
-      .map(item =>
-        item === undefined || item === null ? '' : String(item).trim(),
-      )
-      .filter(Boolean);
-    if (!items.length) return undefined;
-    return sanitizeString(items.join(','));
-  }
-  if (value instanceof Error) {
-    return sanitizeString(value.message || value.name || 'Error');
-  }
-  return sanitizeString(String(value));
-}
-
-function formatLogFields(fields?: Record<string, unknown>): string {
-  if (!fields) return '';
-  const parts: string[] = [];
-  for (const [key, raw] of Object.entries(fields)) {
-    const formatted = formatFieldValue(raw);
-    if (formatted !== undefined) {
-      parts.push(`${key}=${formatted}`);
-    }
-  }
-  return parts.join(' ');
-}
-
-function formatTimings(timingsMs?: Record<string, number>): string | undefined {
-  if (!timingsMs) return undefined;
-  const parts: string[] = [];
-  for (const [stage, value] of Object.entries(timingsMs)) {
-    if (stage === 'total' || !Number.isFinite(value)) continue;
-    const ms = Math.round(value);
-    if (ms > 0) parts.push(`${stage}:${ms}`);
-  }
-  return parts.length ? parts.join(',') : undefined;
-}
-
-export function extractTargetVersion(target?: {
-  manifest?: unknown;
-  moduleInfo?: unknown;
-}): string | undefined {
-  const fromManifest = (target?.manifest as any)?.metaData?.buildInfo
-    ?.buildVersion;
-  if (typeof fromManifest === 'string' && fromManifest) return fromManifest;
-  const fromModuleInfo = (target?.moduleInfo as any)?.buildVersion;
-  if (typeof fromModuleInfo === 'string' && fromModuleInfo) {
-    return fromModuleInfo;
-  }
-  return undefined;
-}
-
-function formatRemoteTransitions(
-  remotes: Array<{
-    name: string;
-    fromVersion?: string;
-    toVersion?: string;
-    note?: string;
-  }>,
-): string {
-  return remotes
-    .map(({ name, fromVersion, toVersion, note }) => {
-      if (fromVersion && toVersion && fromVersion !== toVersion) {
-        return `${name} (${fromVersion}->${toVersion})`;
-      }
-      if (toVersion) return `${name} (${toVersion})`;
-      if (note) return `${name} (${note})`;
-      return name;
-    })
-    .join(', ');
-}
-
-function formatErrorMessage(error: unknown): string {
-  if (error instanceof AggregateError && error.errors?.length) {
-    const inner = error.errors
-      .map(item => (item instanceof Error ? item.message : String(item)))
-      .filter(Boolean)
-      .join('; ');
-    return inner ? `${error.message}: ${inner}` : error.message;
-  }
-  if (error instanceof Error) return error.message || error.name;
-  return String(error);
-}
-
-function logMFSSR(
-  level: MFSSRLogLevel,
-  event: string,
-  fields?: Record<string, unknown>,
-  headline?: string,
-  options?: MFSSRLogOptions,
-): void {
-  if (!shouldLogInMode(level, options?.mode)) return;
-  const target = resolveLogger(options?.logger);
-  if (!target?.[level]) return;
-  const formattedFields = formatLogFields(fields);
-  const head = headline ? `[MF SSR] ${event} ${headline}` : `[MF SSR] ${event}`;
-  const line = formattedFields ? `${head} ${formattedFields}` : head;
-  target[level]!(line);
-}
-
-function logMFSSRError(
-  event: string,
-  fields: Record<string, unknown> | undefined,
-  error: unknown,
-  options?: MFSSRLogOptions,
-): void {
-  if (!shouldLogInMode('error', options?.mode)) return;
-  const target = resolveLogger(options?.logger);
-  if (!target?.error) return;
-  const formattedFields = formatLogFields(fields);
-  const line = formattedFields
-    ? `[MF SSR] ${event} ${formattedFields}`
-    : `[MF SSR] ${event}`;
-  target.error(line, error);
-}
-
 export interface MFSSRScopedLoggerOptions {
   app?: string;
   mode?: 'dev' | 'prod';
@@ -256,85 +74,84 @@ export interface MFSSRScopedLogger {
   dispose(): void;
 }
 
-interface WindowedThrottle<T> {
-  record(key: string, payload: T): void;
-  flush(): void;
-  clear(): void;
+export const mfSSRDebug = createDebugger('mf-ssr');
+export const mfSSRVerboseDebug = createDebugger('mf-ssr:verbose');
+export const isMFSSRDebugEnabled = (): boolean => Boolean(mfSSRDebug.enabled);
+export const isMFSSRVerboseDebugEnabled = (): boolean =>
+  Boolean(mfSSRVerboseDebug.enabled);
+
+const LOG_RANK: Record<string, number> = {
+  silent: 0,
+  error: 1,
+  warn: 2,
+  info: 3,
+  verbose: 4,
+};
+
+function sanitize(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === 'boolean') return raw ? 'true' : 'false';
+  if (typeof raw === 'number')
+    return Number.isFinite(raw) ? String(raw) : undefined;
+  const text = Array.isArray(raw)
+    ? raw
+        .map(v => (v == null ? '' : String(v).trim()))
+        .filter(Boolean)
+        .join(',')
+    : raw instanceof Error
+      ? raw.message || raw.name || 'Error'
+      : String(raw);
+  const single = text.replace(/\r?\n+/g, ' ').trim();
+  if (!single) return undefined;
+  const cut = single.length > 400 ? `${single.slice(0, 397)}...` : single;
+  return /[\s="\\]/.test(cut)
+    ? `"${cut.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+    : cut;
 }
 
-function createWindowedThrottle<T>(options: {
-  windowMs: number;
-  onEmit: (payload: T, suppressed: number) => void;
-  autoFlush?: boolean;
-}): WindowedThrottle<T> {
-  const windows = new Map<
-    string,
-    { lastLoggedAt: number; suppressed: number; latest: T }
-  >();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+function formatLogFields(fields?: Record<string, unknown>): string {
+  if (!fields) return '';
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(fields)) {
+    const formatted = sanitize(v);
+    if (formatted !== undefined) parts.push(`${k}=${formatted}`);
+  }
+  return parts.join(' ');
+}
 
-  const clearTimer = () => {
-    if (timer) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
-  };
+function formatTimings(timingsMs?: Record<string, number>): string | undefined {
+  if (!timingsMs) return undefined;
+  const parts = Object.entries(timingsMs)
+    .filter(([k, v]) => k !== 'total' && Number.isFinite(v) && Math.round(v) > 0)
+    .map(([k, v]) => `${k}:${Math.round(v)}`);
+  return parts.length ? parts.join(',') : undefined;
+}
 
-  const flushInternal = (force: boolean) => {
-    clearTimer();
-    const now = Date.now();
-    let hasActive = false;
-    for (const [key, state] of windows) {
-      if (state.suppressed > 0) {
-        const { latest, suppressed } = state;
-        windows.delete(key);
-        options.onEmit(latest, suppressed);
-      } else if (force || now - state.lastLoggedAt >= options.windowMs) {
-        windows.delete(key);
-      } else {
-        hasActive = true;
-      }
-    }
-    if (!force && options.autoFlush && hasActive) {
-      scheduleFlush();
-    }
-  };
+export function extractTargetVersion(target?: {
+  manifest?: unknown;
+  moduleInfo?: unknown;
+}): string | undefined {
+  const v =
+    (target?.manifest as any)?.metaData?.buildInfo?.buildVersion ||
+    (target?.moduleInfo as any)?.buildVersion;
+  return typeof v === 'string' && v ? v : undefined;
+}
 
-  const scheduleFlush = () => {
-    if (timer) return;
-    timer = setTimeout(() => {
-      timer = undefined;
-      flushInternal(false);
-    }, options.windowMs);
-    timer.unref?.();
-  };
-
+function createThrottle(windowMs = 5_000) {
+  const windows = new Map<string, { at: number; suppressed: number }>();
   return {
-    record(key: string, payload: T) {
+    check(key: string): number | null {
       const now = Date.now();
-      const existing = windows.get(key);
-      if (existing && now - existing.lastLoggedAt < options.windowMs) {
-        existing.suppressed++;
-        existing.latest = payload;
-        if (options.autoFlush) scheduleFlush();
-        return;
+      const prev = windows.get(key);
+      if (prev && now - prev.at < windowMs) {
+        prev.suppressed++;
+        return null;
       }
-      const suppressed = existing?.suppressed || 0;
-      windows.set(key, {
-        lastLoggedAt: now,
-        suppressed: 0,
-        latest: payload,
-      });
-      if (options.autoFlush) scheduleFlush();
-      options.onEmit(payload, suppressed);
+      const suppressed = prev?.suppressed || 0;
+      windows.set(key, { at: now, suppressed: 0 });
+      return suppressed;
     },
-    flush() {
-      flushInternal(true);
-    },
-    clear() {
-      clearTimer();
-      windows.clear();
-    },
+    clear: () => windows.clear(),
   };
 }
 
@@ -342,32 +159,52 @@ export function createMFSSRLogger(
   options: MFSSRScopedLoggerOptions = {},
 ): MFSSRScopedLogger {
   const { app, mode: defaultMode = 'prod', logger } = options;
-  let admissionThrottle:
-    | WindowedThrottle<Extract<SSRCoordinatorEvent, { type: 'admission' }>>
-    | undefined;
-  let manifest503Throttle: WindowedThrottle<MFSSRManifest503Info> | undefined;
+  const sink = logger === false ? undefined : (logger ?? defaultLogger);
+  const admission = createThrottle();
+  const manifest = createThrottle();
 
-  const withApp = (
+  const emit = (
+    level: MFSSRLogLevel,
+    event: string,
     fields?: Record<string, unknown>,
-  ): Record<string, unknown> | undefined => {
-    if (!app) return fields;
-    if (!fields) return { app };
-    return 'app' in fields ? fields : { app, ...fields };
+    headline?: string,
+    mode: 'dev' | 'prod' | 'global' = defaultMode,
+    err?: unknown,
+  ) => {
+    if (mode !== 'dev') {
+      const cfg = process.env.MODERN_SERVER_LOG_LEVEL?.toLowerCase();
+      if (cfg && LOG_RANK[cfg] !== undefined && LOG_RANK[level] > LOG_RANK[cfg])
+        return;
+    }
+    if (!sink?.[level]) return;
+    const withApp = app && fields && !('app' in fields) ? { app, ...fields } : app && !fields ? { app } : fields;
+    const kv = formatLogFields(withApp);
+    const head = headline ? `[MF SSR] ${event} ${headline}` : `[MF SSR] ${event}`;
+    const line = kv ? `${head} ${kv}` : head;
+    if (level === 'error' && err !== undefined) sink.error!(line, err);
+    else sink[level]!(line);
   };
 
   return {
     updateStart(info) {
       const mode = info.mode ?? defaultMode;
-      logMFSSR(
+      const headline = info.remotes
+        .map(({ name, fromVersion, toVersion, note }) =>
+          fromVersion && toVersion && fromVersion !== toVersion
+            ? `${name} (${fromVersion}->${toVersion})`
+            : toVersion
+              ? `${name} (${toVersion})`
+              : note
+                ? `${name} (${note})`
+                : name,
+        )
+        .join(', ');
+      emit(
         'info',
         'Updating',
-        withApp({
-          mode,
-          trigger: info.trigger || 'api',
-          op: info.operationId,
-        }),
-        formatRemoteTransitions(info.remotes) || undefined,
-        { mode, logger },
+        { mode, trigger: info.trigger || 'api', op: info.operationId },
+        headline || undefined,
+        mode,
       );
     },
     updateReady(info) {
@@ -378,13 +215,10 @@ export function createMFSSRLogger(
           : info.planMode === 'snapshot'
             ? 'snapshot'
             : 'full';
-      const headline = info.remotes.length
-        ? info.remotes.join(', ')
-        : undefined;
-      logMFSSR(
+      emit(
         'info',
         'Ready',
-        withApp({
+        {
           mode,
           scope,
           entries: scope === 'partial' ? info.entries : undefined,
@@ -396,30 +230,31 @@ export function createMFSSRLogger(
               : undefined,
           timings: formatTimings(info.timingsMs),
           op: info.operationId,
-        }),
-        headline,
-        { mode, logger },
+        },
+        info.remotes.length ? info.remotes.join(', ') : undefined,
+        mode,
       );
     },
     updateFallback(info) {
-      logMFSSR(
-        'warn',
-        'Fallback',
-        withApp({
-          scope: 'partial->full',
-          remotes: info.remotes,
-          reason: formatErrorMessage(info.error),
-          op: info.operationId,
-        }),
-        undefined,
-        { mode: defaultMode, logger },
-      );
+      const reason =
+        info.error instanceof AggregateError && info.error.errors?.length
+          ? `${info.error.message}: ${info.error.errors.map(e => (e instanceof Error ? e.message : String(e))).filter(Boolean).join('; ')}`
+          : info.error instanceof Error
+            ? info.error.message || info.error.name
+            : String(info.error);
+      emit('warn', 'Fallback', {
+        scope: 'partial->full',
+        remotes: info.remotes,
+        reason,
+        op: info.operationId,
+      });
     },
     updateFailed(info) {
       const mode = info.mode ?? defaultMode;
-      logMFSSRError(
+      emit(
+        'error',
         'Failed',
-        withApp({
+        {
           remotes: info.remotes,
           mode,
           stage: info.stage,
@@ -430,9 +265,10 @@ export function createMFSSRLogger(
               ? Math.round(info.timingsMs.total)
               : undefined,
           op: info.operationId,
-        }),
+        },
+        undefined,
+        mode,
         info.error,
-        { mode, logger },
       );
     },
     updateAborted(info) {
@@ -444,60 +280,36 @@ export function createMFSSRLogger(
     },
     coordinatorEvent(event) {
       if (event.type === 'admission') {
+        const base = {
+          decision: event.decision,
+          reason: event.reason,
+          phase: event.phase,
+          gen: event.generation,
+          entry: event.entryName,
+          waitedMs: Math.round(event.waitedMs),
+          active: event.activeRequests,
+          pending: event.pendingRequests,
+        };
         if (event.decision === 'csr' && event.reason === 'updating') {
-          debugMFSSRVerbose('admission', () => ({
-            app,
-            decision: event.decision,
-            reason: event.reason,
-            phase: event.phase,
-            gen: event.generation,
-            entry: event.entryName,
-            waitedMs: Math.round(event.waitedMs),
-            active: event.activeRequests,
-            pending: event.pendingRequests,
-          }));
+          debugMFSSRVerbose('admission', () => ({ app, ...base }));
           return;
         }
-        admissionThrottle ||= createWindowedThrottle({
-          windowMs: 5_000,
-          autoFlush: true,
-          onEmit: (e, suppressed) => {
-            logMFSSR(
-              'warn',
-              'Admission',
-              withApp({
-                decision: e.decision,
-                reason: e.reason,
-                phase: e.phase,
-                gen: e.generation,
-                entry: e.entryName,
-                waitedMs: Math.round(e.waitedMs),
-                active: e.activeRequests,
-                pending: e.pendingRequests,
-                suppressed: suppressed > 0 ? suppressed : undefined,
-              }),
-              undefined,
-              { mode: defaultMode, logger },
-            );
-          },
-        });
-        admissionThrottle.record(
+        const suppressed = admission.check(
           `${event.phase}|${event.decision}|${event.reason}`,
-          event,
         );
+        if (suppressed !== null) {
+          emit('warn', 'Admission', {
+            ...base,
+            suppressed: suppressed > 0 ? suppressed : undefined,
+          });
+        }
       } else if (event.type === 'drain-timeout') {
-        logMFSSR(
-          'warn',
-          'Drain timeout',
-          withApp({
-            drainTimeoutMs: event.drainTimeoutMs,
-            active: event.activeRequests,
-            scope: event.closedScope ?? 'all',
-            gen: event.generation,
-          }),
-          undefined,
-          { mode: defaultMode, logger },
-        );
+        emit('warn', 'Drain timeout', {
+          drainTimeoutMs: event.drainTimeoutMs,
+          active: event.activeRequests,
+          scope: event.closedScope ?? 'all',
+          gen: event.generation,
+        });
       }
     },
     manifest503(info) {
@@ -511,38 +323,24 @@ export function createMFSSRLogger(
         }));
         return;
       }
-      manifest503Throttle ||= createWindowedThrottle({
-        windowMs: 5_000,
-        onEmit: (item, suppressed) => {
-          logMFSSR(
-            'warn',
-            'Manifest 503',
-            withApp({
-              path: item.path,
-              reason: item.reason,
-              waitedMs:
-                item.waitedMs !== undefined
-                  ? Math.round(item.waitedMs)
-                  : undefined,
-              buildReady: item.buildReady,
-              ssrReady: item.ssrReady,
-              waitHeader: item.waitHeader ? 1 : 0,
-              suppressed: suppressed > 0 ? suppressed : undefined,
-            }),
-            undefined,
-            { mode: defaultMode, logger },
-          );
-        },
-      });
-      manifest503Throttle.record(`${info.path}|${info.reason}`, info);
+      const suppressed = manifest.check(`${info.path}|${info.reason}`);
+      if (suppressed !== null) {
+        emit('warn', 'Manifest 503', {
+          path: info.path,
+          reason: info.reason,
+          waitedMs:
+            info.waitedMs !== undefined ? Math.round(info.waitedMs) : undefined,
+          buildReady: info.buildReady,
+          ssrReady: info.ssrReady,
+          waitHeader: info.waitHeader ? 1 : 0,
+          suppressed: suppressed > 0 ? suppressed : undefined,
+        });
+      }
     },
-    clearManifest503() {
-      manifest503Throttle?.clear();
-    },
+    clearManifest503: () => manifest.clear(),
     dispose() {
-      admissionThrottle?.flush();
-      admissionThrottle?.clear();
-      manifest503Throttle?.clear();
+      admission.clear();
+      manifest.clear();
     },
   };
 }
@@ -552,9 +350,8 @@ export function debugMFSSR(
   fields?: Record<string, unknown> | (() => Record<string, unknown>),
 ): void {
   if (!mfSSRDebug.enabled) return;
-  const resolved = typeof fields === 'function' ? fields() : fields;
-  const formattedFields = formatLogFields(resolved);
-  mfSSRDebug(formattedFields ? `${event} ${formattedFields}` : event);
+  const kv = formatLogFields(typeof fields === 'function' ? fields() : fields);
+  mfSSRDebug(kv ? `${event} ${kv}` : event);
 }
 
 export function debugMFSSRVerbose(
@@ -562,7 +359,6 @@ export function debugMFSSRVerbose(
   fields?: Record<string, unknown> | (() => Record<string, unknown>),
 ): void {
   if (!mfSSRVerboseDebug.enabled) return;
-  const resolved = typeof fields === 'function' ? fields() : fields;
-  const formattedFields = formatLogFields(resolved);
-  mfSSRVerboseDebug(formattedFields ? `${event} ${formattedFields}` : event);
+  const kv = formatLogFields(typeof fields === 'function' ? fields() : fields);
+  mfSSRVerboseDebug(kv ? `${event} ${kv}` : event);
 }

@@ -18,7 +18,11 @@ import {
   prepareRscServiceExposes,
   sanitizeRscSharedConfig,
 } from './rscServiceExposes';
-import { applyAutoShared, resolveSharedRequiredVersions } from './sharedConfig';
+import {
+  applyAutoShared,
+  createPackageVersionResolver,
+  resolveSharedRequiredVersions,
+} from './sharedConfig';
 import {
   moduleFederationPlugin,
   encodeName,
@@ -171,35 +175,56 @@ const injectRuntimePlugins = (
   }
 };
 
+const initBaseMFConfig = (
+  mfConfig: moduleFederationPlugin.ModuleFederationPluginOptions,
+): RuntimePluginEntry[] => {
+  mfConfig.bridge ||= {};
+  mfConfig.bridge.enableBridgeRouter ??= false;
+  if (mfConfig.remoteType === undefined) {
+    mfConfig.remoteType = 'script';
+  }
+  if (!mfConfig.name) {
+    throw new Error(`${PLUGIN_IDENTIFIER} mfConfig.name can not be empty!`);
+  }
+  mfConfig.shareStrategy ??= 'loaded-first';
+  return [...(mfConfig.runtimePlugins || [])] as RuntimePluginEntry[];
+};
+
+const toEagerWorkerShared = (
+  shared: moduleFederationPlugin.Shared | undefined,
+): moduleFederationPlugin.Shared | undefined => {
+  if (!shared) return shared;
+  const toEagerEntry = (cfg: unknown) =>
+    typeof cfg === 'string'
+      ? { requiredVersion: cfg, eager: true }
+      : cfg && typeof cfg === 'object' && !Array.isArray(cfg)
+        ? { ...(cfg as Record<string, unknown>), eager: true }
+        : cfg;
+  if (Array.isArray(shared)) {
+    return shared.map(item => {
+      if (typeof item === 'string') return { [item]: { eager: true } };
+      if (item && typeof item === 'object') {
+        return Object.fromEntries(
+          Object.entries(item).map(([k, v]) => [k, toEagerEntry(v)]),
+        );
+      }
+      return item;
+    }) as moduleFederationPlugin.Shared;
+  }
+  return Object.fromEntries(
+    Object.entries(shared).map(([pkg, cfg]) => [pkg, toEagerEntry(cfg)]),
+  ) as moduleFederationPlugin.Shared;
+};
+
 export const patchMFConfig = (
   mfConfig: moduleFederationPlugin.ModuleFederationPluginOptions,
   isServer: boolean,
 ) => {
   addDataFetchExposes(mfConfig.exposes, isServer);
-
-  // Modern owns router integration. Direct Bridge imports must not activate
-  // the engine's package-presence heuristic and its default React Router v6 alias.
-  mfConfig.bridge ||= {};
-  mfConfig.bridge.enableBridgeRouter ??= false;
-
-  if (mfConfig.remoteType === undefined) {
-    mfConfig.remoteType = 'script';
-  }
-
-  if (!mfConfig.name) {
-    throw new Error(`${PLUGIN_IDENTIFIER} mfConfig.name can not be empty!`);
-  }
-
-  const runtimePlugins = [
-    ...(mfConfig.runtimePlugins || []),
-  ] as RuntimePluginEntry[];
-
-  mfConfig.shareStrategy ??= 'loaded-first';
+  const runtimePlugins = initBaseMFConfig(mfConfig);
 
   if (isServer) {
     injectRuntimePlugins(resolveNodeRuntimePlugin(), runtimePlugins);
-    // Expose capability is discovered at runtime. Diagnose an unbound Service
-    // before entry loading, while leaving ordinary exposes on their usual path.
     injectRuntimePlugins(
       [resolveInternalPlugin('../server/serviceRuntimePlugin'), {}],
       runtimePlugins,
@@ -207,20 +232,11 @@ export const patchMFConfig = (
     if (isDev()) {
       injectRuntimePlugins(resolveNodeRecordRemoteHashPlugin(), runtimePlugins);
     }
-
-    if (!mfConfig.library) {
-      mfConfig.library = {
-        type: 'commonjs-module',
-        name: mfConfig.name,
-      };
-    } else {
-      if (!mfConfig.library.type) {
-        mfConfig.library.type = 'commonjs-module';
-      }
-      if (!mfConfig.library.name) {
-        mfConfig.library.name = mfConfig.name;
-      }
-    }
+    mfConfig.library = {
+      ...mfConfig.library,
+      type: mfConfig.library?.type || 'commonjs-module',
+      name: mfConfig.library?.name || mfConfig.name,
+    };
   }
 
   mfConfig.runtimePlugins = runtimePlugins;
@@ -247,23 +263,7 @@ export const patchMFConfig = (
 export const patchWorkerMFConfig = (
   mfConfig: moduleFederationPlugin.ModuleFederationPluginOptions,
 ) => {
-  mfConfig.bridge ||= {};
-  mfConfig.bridge.enableBridgeRouter ??= false;
-
-  if (mfConfig.remoteType === undefined) {
-    mfConfig.remoteType = 'script';
-  }
-
-  if (!mfConfig.name) {
-    throw new Error(`${PLUGIN_IDENTIFIER} mfConfig.name can not be empty!`);
-  }
-
-  const runtimePlugins = [
-    ...(mfConfig.runtimePlugins || []),
-  ] as RuntimePluginEntry[];
-
-  mfConfig.shareStrategy ??= 'loaded-first';
-
+  const runtimePlugins = initBaseMFConfig(mfConfig);
   injectRuntimePlugins(
     [
       resolveUniversalInternalPlugin('../server/edgeServiceRuntimePlugin'),
@@ -271,24 +271,10 @@ export const patchWorkerMFConfig = (
     ],
     runtimePlugins,
   );
-
   mfConfig.runtimePlugins = runtimePlugins;
-  // Edge / webworker Service mode never emits ssrRemoteEntry.js or forces commonjs-module.
-  // Because output.asyncChunks = false keeps Worker bundles single-file, mark shared entries
-  // eager on workerConfig only (leaving browser csrConfig untouched) so the MF runtime
-  // initializes cleanly without RUNTIME-006 or duplicate browser React.
   delete mfConfig.exposes;
   delete mfConfig.library;
-  if (mfConfig.shared && !Array.isArray(mfConfig.shared)) {
-    const eagerShared: Record<string, any> = {};
-    for (const [pkg, cfg] of Object.entries(mfConfig.shared)) {
-      eagerShared[pkg] =
-        typeof cfg === 'string'
-          ? { requiredVersion: cfg, eager: true }
-          : { ...(cfg as Record<string, unknown>), eager: true };
-    }
-    mfConfig.shared = eagerShared;
-  }
+  mfConfig.shared = toEagerWorkerShared(mfConfig.shared);
   mfConfig.manifest = false;
   if (
     mfConfig.experiments?.externalRuntime ||
@@ -534,36 +520,27 @@ export const moduleFederationConfigPlugin = (
     const csrConfig = userConfig.csrConfig || cloneConfig(mfConfig);
     const ssrConfig = userConfig.ssrConfig || cloneConfig(mfConfig);
     const workerConfig = userConfig.workerConfig || cloneConfig(mfConfig);
+    const resolveVersion = appDirectory
+      ? createPackageVersionResolver(appDirectory)
+      : undefined;
     const autoShared = userConfig.originPluginOptions.autoShared;
     if (autoShared) {
-      csrConfig.shared = applyAutoShared(
-        csrConfig.shared,
-        autoShared,
-        appDirectory,
-      );
-      ssrConfig.shared = applyAutoShared(
-        ssrConfig.shared,
-        autoShared,
-        appDirectory,
-      );
-      workerConfig.shared = applyAutoShared(
-        workerConfig.shared,
-        autoShared,
-        appDirectory,
-      );
+      for (const cfg of [csrConfig, ssrConfig, workerConfig]) {
+        cfg.shared = applyAutoShared(
+          cfg.shared,
+          autoShared,
+          appDirectory,
+          resolveVersion,
+        );
+      }
     } else if (appDirectory && !isRscEnabled) {
-      csrConfig.shared = resolveSharedRequiredVersions(
-        csrConfig.shared,
-        appDirectory,
-      );
-      ssrConfig.shared = resolveSharedRequiredVersions(
-        ssrConfig.shared,
-        appDirectory,
-      );
-      workerConfig.shared = resolveSharedRequiredVersions(
-        workerConfig.shared,
-        appDirectory,
-      );
+      for (const cfg of [csrConfig, ssrConfig, workerConfig]) {
+        cfg.shared = resolveSharedRequiredVersions(
+          cfg.shared,
+          appDirectory,
+          resolveVersion,
+        );
+      }
     }
     const services = userConfig.originPluginOptions.services || {};
     const remotes = serviceRemotes(mfConfig.remotes);
@@ -579,42 +556,36 @@ export const moduleFederationConfigPlugin = (
       Object.keys(services).length > 0 ||
       discovery.enabled,
     );
-    if (preparedRscExposes) {
-      csrConfig.exposes = preparedRscExposes.csrExposes;
-      ssrConfig.exposes = preparedRscExposes.ssrExposes;
-      userConfig.rscServiceExposeKeys = preparedRscExposes.rscExposeKeys;
-      userConfig.rscServerAnchorPath = preparedRscExposes.serverAnchorPath;
+    if (preparedRscExposes || isRscEnabled) {
+      if (preparedRscExposes) {
+        csrConfig.exposes = preparedRscExposes.csrExposes;
+        ssrConfig.exposes = preparedRscExposes.ssrExposes;
+        userConfig.rscServiceExposeKeys = preparedRscExposes.rscExposeKeys;
+        userConfig.rscServerAnchorPath = preparedRscExposes.serverAnchorPath;
+      }
       csrConfig.shared = sanitizeRscSharedConfig(csrConfig.shared, {
         appDirectory,
-        ensureReactPair: true,
+        ensureReactPair: Boolean(preparedRscExposes) || isRscConsumerHost,
+        resolveVersion,
       });
-      ssrConfig.shared = sanitizeRscSharedConfig(ssrConfig.shared, {
-        appDirectory,
-        isServerOrWorker: true,
-      });
-      workerConfig.shared = sanitizeRscSharedConfig(workerConfig.shared, {
-        appDirectory,
-        isServerOrWorker: true,
-      });
-    } else if (isRscEnabled) {
-      csrConfig.shared = sanitizeRscSharedConfig(csrConfig.shared, {
-        appDirectory,
-        ensureReactPair: isRscConsumerHost,
-      });
-      ssrConfig.shared = sanitizeRscSharedConfig(ssrConfig.shared, {
-        appDirectory,
-        isServerOrWorker: true,
-      });
-      workerConfig.shared = sanitizeRscSharedConfig(workerConfig.shared, {
-        appDirectory,
-        isServerOrWorker: true,
-      });
+      for (const cfg of [ssrConfig, workerConfig]) {
+        cfg.shared = sanitizeRscSharedConfig(cfg.shared, {
+          appDirectory,
+          isServerOrWorker: true,
+          resolveVersion,
+        });
+      }
     }
     if (
       !isEdgeWorkerOnly &&
       typeof userConfig.originPluginOptions.ssr === 'object' &&
       userConfig.originPluginOptions.ssr.cacheUpdates
     ) {
+      if (csrConfig.manifest === false || ssrConfig.manifest === false) {
+        throw new Error(
+          '[Modern.js Module Federation] moduleFederation.ssr.cacheUpdates requires manifest generation and cannot be combined with manifest: false.',
+        );
+      }
       ssrConfig.runtimePlugins ||= [];
       injectRuntimePlugins(
         resolveInternalPlugin('./mfRuntimePlugins/ssr-ownership'),
@@ -767,30 +738,36 @@ export const moduleFederationConfigPlugin = (
         : configureServiceRuntimePlugins(api, mfConfig.runtimePlugins);
       userConfig.waitForServiceRuntimePlugins = runtimePlugins?.waitForBuild;
       ssrConfig.runtimePlugins ||= [];
-      ssrConfig.runtimePlugins.push([
-        resolveInternalPlugin('../server/serviceRuntimePlugin'),
-        { name: ssrConfig.name },
-      ]);
+      injectRuntimePlugins(
+        [
+          resolveInternalPlugin('../server/serviceRuntimePlugin'),
+          { name: ssrConfig.name },
+        ],
+        ssrConfig.runtimePlugins,
+      );
       csrConfig.runtimePlugins ||= [];
-      csrConfig.runtimePlugins.push([
-        require.resolve('@module-federation/bridge-react/service-runtime-plugin'),
-        {
-          ingressPath: SERVICE_INGRESS_PREFIX,
-          services: Object.fromEntries(
-            Object.entries(services).map(([id, policy]) => [
-              id,
-              {
-                ...(policy.timeoutMs !== undefined
-                  ? { timeoutMs: policy.timeoutMs }
-                  : {}),
-                ...(policy.direct !== undefined
-                  ? { direct: policy.direct }
-                  : {}),
-              },
-            ]),
-          ),
-        },
-      ]);
+      injectRuntimePlugins(
+        [
+          require.resolve('@module-federation/bridge-react/service-runtime-plugin'),
+          {
+            ingressPath: SERVICE_INGRESS_PREFIX,
+            services: Object.fromEntries(
+              Object.entries(services).map(([id, policy]) => [
+                id,
+                {
+                  ...(policy.timeoutMs !== undefined
+                    ? { timeoutMs: policy.timeoutMs }
+                    : {}),
+                  ...(policy.direct !== undefined
+                    ? { direct: policy.direct }
+                    : {}),
+                },
+              ]),
+            ),
+          },
+        ],
+        csrConfig.runtimePlugins,
+      );
       if (!isEdgeWorkerOnly) {
         api._internalServerPlugins(({ plugins }) => {
           plugins.push({
@@ -1001,13 +978,39 @@ export const moduleFederationConfigPlugin = (
           }
         : undefined;
 
+      const currentMetaName = api.getAppContext().metaName;
+      let hasMetaRuntimeMf = currentMetaName === 'modern-js';
+      if (!hasMetaRuntimeMf) {
+        try {
+          require.resolve(`@${currentMetaName}/runtime/package.json`, {
+            paths: [appDirectory],
+          });
+          hasMetaRuntimeMf = true;
+        } catch {
+          hasMetaRuntimeMf = false;
+        }
+      }
+      let fallbackModernRuntimeMf: string | undefined;
+      if (!hasMetaRuntimeMf) {
+        try {
+          fallbackModernRuntimeMf = require.resolve('@modern-js/runtime/mf', {
+            paths: [appDirectory, __dirname],
+          });
+        } catch {
+          fallbackModernRuntimeMf = '@modern-js/runtime/mf';
+        }
+      }
+
       return {
-        resolve: {
-          alias: {
-            [`@${api.getAppContext().metaName}/runtime/mf$`]:
-              '@modern-js/runtime/mf',
-          },
-        },
+        ...(fallbackModernRuntimeMf
+          ? {
+              resolve: {
+                alias: {
+                  [`@${currentMetaName}/runtime/mf$`]: fallbackModernRuntimeMf,
+                },
+              },
+            }
+          : {}),
         tools: {
           devServer: {
             headers: corsHeaders,

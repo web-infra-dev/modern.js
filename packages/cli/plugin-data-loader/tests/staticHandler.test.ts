@@ -208,4 +208,43 @@ describe('static handler cache', () => {
     expect((await res.json()).id).toBe('2');
     expect(createStaticHandler).toHaveBeenCalledTimes(2);
   });
+
+  it('keeps strict 404 on unmatched layout loader URLs for non-MF apps while allowing MF-marked dynamic child layouts', async () => {
+    const makeLayoutRoutes = () => [
+      {
+        path: '/parent',
+        id: 'parent/layout',
+        type: 'nested' as const,
+        loader: () => ({ shell: 'ok' }),
+        children: [
+          {
+            path: 'known',
+            id: 'parent/known/page',
+            type: 'nested' as const,
+            loader: () => ({ leaf: true }),
+          },
+        ],
+      },
+    ];
+
+    const nonMfRoutes = makeLayoutRoutes();
+    const nonMfRes = await request(
+      nonMfRoutes,
+      '/three/parent/unmatched-subpath',
+      'parent/layout',
+    );
+    expect(nonMfRes.status).toBe(404);
+
+    const mfRoutes = makeLayoutRoutes();
+    Object.defineProperty(mfRoutes, '__mfDynamicChildLayouts', {
+      value: true,
+    });
+    const mfRes = await request(
+      mfRoutes,
+      '/three/parent/unmatched-subpath',
+      'parent/layout',
+    );
+    expect(mfRes.status).toBe(200);
+    expect(await mfRes.json()).toEqual({ shell: 'ok' });
+  });
 });

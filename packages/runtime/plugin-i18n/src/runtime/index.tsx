@@ -120,9 +120,6 @@ export const i18nPlugin = (options: I18nPluginOptions): RuntimePlugin => ({
         typeof userInitOptions?.backend?.sdk === 'function' ||
         (mergedBackend?.sdk && typeof mergedBackend.sdk === 'function');
       const configureInstance = (instance: I18nInstance) => {
-        if (initReactI18next) {
-          instance.use(initReactI18next);
-        }
         if (i18nextDetector) {
           useI18nextLanguageDetector(instance);
         }
