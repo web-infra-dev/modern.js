@@ -3,6 +3,7 @@ import path from 'path';
 import type { InternalPlugins } from '@modern-js/types';
 import { fs, json5 } from '../../compiled';
 import { isDepExists } from '../is';
+import { logger } from '../logger';
 import { canUsePnpm, canUseYarn } from '../package';
 import { tryResolve } from '../require';
 
@@ -100,6 +101,8 @@ export interface TsConfigWithExtends {
    * declares `paths`. Undefined when neither is declared.
    */
   pathsBaseDir?: string;
+  /** Directory of the nearest file that declares `paths`. */
+  pathsDir?: string;
 }
 
 const TSCONFIG_EXTENDS_CANDIDATES = (spec: string) => [
@@ -139,6 +142,37 @@ export const resolveTsConfigExtends = (
   }
   return undefined;
 };
+
+const CONFIG_DIR = '${configDir}';
+
+/**
+ * Replace TypeScript's `${configDir}` template (TS 5.5+) with the directory
+ * of the config the project is loaded from, as tsc does, so the values stay
+ * right when another config (such as the server build's) extends it.
+ */
+export const substituteConfigDir = <T>(value: T, configDir: string): T => {
+  if (typeof value === 'string') {
+    return (
+      value.startsWith(CONFIG_DIR)
+        ? path.join(configDir, value.slice(CONFIG_DIR.length))
+        : value
+    ) as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map(item => substituteConfigDir(item, configDir)) as T;
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        substituteConfigDir(item, configDir),
+      ]),
+    ) as T;
+  }
+  return value;
+};
+
+const warnedExtends = new Set<string>();
 
 /**
  * Read a tsconfig file and apply its `extends` chain (string or array).
@@ -182,6 +216,15 @@ export const readTsConfigWithExtends = (
       }
       const parentFile = resolveTsConfigExtends(spec, dir);
       if (!parentFile) {
+        // tsc fails on this (TS6053); here the parent's options are lost, so
+        // say so instead of silently compiling with different options.
+        const key = `${file}\0${spec}`;
+        if (!warnedExtends.has(key)) {
+          warnedExtends.add(key);
+          logger.warn(
+            `Cannot resolve "extends": "${spec}" in ${file}; its compiler options are ignored.`,
+          );
+        }
         continue;
       }
       const parent = load(parentFile);
@@ -197,7 +240,10 @@ export const readTsConfigWithExtends = (
       }
     }
 
-    const own: Record<string, any> = raw.compilerOptions || {};
+    const own: Record<string, any> = substituteConfigDir(
+      raw.compilerOptions || {},
+      path.dirname(entry),
+    );
     merged.compilerOptions = { ...merged.compilerOptions, ...own };
     if (typeof own.baseUrl === 'string') {
       merged.baseUrl = path.resolve(dir, own.baseUrl);
@@ -220,5 +266,6 @@ export const readTsConfigWithExtends = (
     compilerOptions: layer.compilerOptions,
     baseUrl: layer.baseUrl,
     pathsBaseDir: layer.baseUrl ?? layer.pathsDir,
+    pathsDir: layer.pathsDir,
   };
 };

@@ -301,7 +301,11 @@ describe('server compile', () => {
         noEmit: false,
       });
       expect(config.compilerOptions.ignoreDeprecations).toBeUndefined();
-      expect(config.include).toEqual([]);
+      // No `include` in the tsconfig: its default `**/*` keeps ambient
+      // declarations in the program.
+      expect(config.include).toEqual([
+        `${appDir.replace(/\\/g, '/')}/**/*.d.ts`,
+      ]);
       expect(config.files).toEqual([
         path.join(appDir, 'api/index.ts').replace(/\\/g, '/'),
       ]);
