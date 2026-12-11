@@ -43,24 +43,24 @@ If you encounter the following error message during dependency installation, it 
 ```bash
 The engine "node" is incompatible with this module.
 
-Expected version ">=20.19.5". Got "16.20.1"
+Expected version "^22.18.0 || >=24.3.0". Got "16.20.1"
 ```
 
-Modern.js requires Node.js version >= 20.19.5. We strongly recommend using the latest LTS version (such as [Node.js 22 LTS](https://nodejs.org/)) for the best experience.
+Modern.js requires Node.js version >= 22.18.0. We strongly recommend using the latest LTS version (such as [Node.js 26 LTS](https://nodejs.org/)) for the best experience.
 
 If the Node.js version of the current environment is lower than the above requirement, you can use tools such as [nvm](https://github.com/nvm-sh/nvm) or [fnm](https://github.com/Schniz/fnm) to switch versions.
 
 Here is an example of using nvm:
 
 ```bash
-# Install Node.js 22 LTS
-nvm install 22 --lts
+# Install Node.js 26 LTS
+nvm install 26 --lts
 
-# Switch to Node.js 22
-nvm use 22
+# Switch to Node.js 26
+nvm use 26
 
-# Set Node.js 22 as the default version
-nvm alias default 22
+# Set Node.js 26 as the default version
+nvm alias default 26
 ```
 
 For local development environments, it is recommended to use [fnm](https://github.com/Schniz/fnm), which has better performance than nvm and has similar usage.

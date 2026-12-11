@@ -20,12 +20,12 @@ The following are some general optimization strategies, which can speed up the d
 
 In general, updating Node.js to the latest [LTS release](https://github.com/nodejs/release#release-schedule) will help improve build performance.
 
-Modern.js requires Node.js version >= 20.19.5. We strongly recommend using the latest LTS version (such as Node.js 22 LTS) for the best build performance.
+Modern.js requires Node.js version >= 22.18.0. We strongly recommend using the latest LTS version (such as Node.js 26 LTS) for the best build performance.
 
 You can switch to the latest LTS version by following these steps:
 
 ```bash
-# Install the latest LTS version (e.g., Node.js 22)
+# Install the latest LTS version (e.g., Node.js 26)
 nvm install --lts
 
 # Switch to the latest LTS version
@@ -38,21 +38,28 @@ nvm alias default lts/*
 node -v
 ```
 
-Or install Node.js 22 LTS specifically:
+Or install Node.js 26 LTS specifically:
 
 ```bash
-# Install Node.js 22 LTS
-nvm install 22 --lts
+# Install Node.js 26 LTS
+nvm install 26 --lts
 
-# Switch to Node.js 22
-nvm use 22
+# Switch to Node.js 26
+nvm use 26
 
-# Set Node.js 22 as the default version
-nvm alias default 22
+# Set Node.js 26 as the default version
+nvm alias default 26
 
 # View Node version
 node -v
 ```
+
+### Module compile cache
+
+The Modern.js CLI enables the Node.js [module compile cache](https://nodejs.org/api/module.html#module-compile-cache) automatically. It caches the compiled code of the CLI and its dependencies in the system temporary directory, so later runs of commands such as `modern dev` and `modern build` start faster. It is not enabled in CI environments (where the `CI` environment variable is set to a value other than `false`).
+
+- Set the `NODE_COMPILE_CACHE` environment variable to choose the cache directory.
+- Set `NODE_DISABLE_COMPILE_CACHE=1` to turn the cache off.
 
 ## Development optimization strategies
 
