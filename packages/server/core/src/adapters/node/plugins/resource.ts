@@ -230,22 +230,44 @@ export const injectRscManifestPlugin = (enableRsc: boolean): ServerPlugin => ({
         return;
       }
 
-      // TODO: should inject in prepare stage, not first request
+      // Production output does not change, so load the manifests once on
+      // prepare rather than on every request (a missing manifest would throw
+      // on each lookup). In production, a manifest that cannot be loaded here
+      // (missing, unreadable or invalid JSON), or that is written after this
+      // onPrepare, stays undefined until restart. A plugin that generates
+      // these files must finish writing them in its own awaited onPrepare,
+      // registered before this plugin.
+      // Outside production (development, test or an unset NODE_ENV), the
+      // manifests are still loaded on every request, so a rebuild is picked up.
+      const loadOnce = isProd();
+      const rscServerManifestPromise = loadOnce
+        ? getRscServerManifest(pwd!)
+        : undefined;
+      const rscClientManifestPromise = loadOnce
+        ? getClientManifest(pwd!)
+        : undefined;
+      const rscSSRManifestPromise = loadOnce
+        ? getRscSSRManifest(pwd!)
+        : undefined;
+
       middlewares.push({
         name: 'inject-rsc-manifest',
         handler: (async (c, next) => {
           if (!c.get('rscServerManifest')) {
-            const rscServerManifest = await getRscServerManifest(pwd!);
+            const rscServerManifest = await (rscServerManifestPromise ||
+              getRscServerManifest(pwd!));
             c.set('rscServerManifest', rscServerManifest);
           }
 
           if (!c.get('rscClientManifest')) {
-            const rscClientManifest = await getClientManifest(pwd!);
+            const rscClientManifest = await (rscClientManifestPromise ||
+              getClientManifest(pwd!));
             c.set('rscClientManifest', rscClientManifest);
           }
 
           if (!c.get('rscSSRManifest')) {
-            const rscSSRManifest = await getRscSSRManifest(pwd!);
+            const rscSSRManifest = await (rscSSRManifestPromise ||
+              getRscSSRManifest(pwd!));
             c.set('rscSSRManifest', rscSSRManifest);
           }
 
