@@ -1,0 +1,110 @@
+name: Modern.js Release Prepare
+
+# Derives a release - the version bump, the changelogs and the lockfile around
+# them - and hands the result back as a patch. It commits nothing and pushes
+# nothing: the release pipeline that asked applies the patch to its own
+# checkout, holds every changed file to the same allowlist and lockfile checks
+# it applies to a tree it derived itself, and only then creates the staging
+# branch that release-build.yml builds.
+#
+# It exists because of where the derivation ran. Re-resolving the lockfile
+# asks the registry about every dependency of the workspace, and from the
+# pipeline's own network that goes through a relay: 477 of the 678 seconds
+# the preparation of 3.16.0 took (2026-12-10). A runner here asks npm
+# directly.
+#
+# Nothing here needs an npm identity or write access, so it has neither.
+
+on:
+  push:
+    branches: ['canary-prepare/**']
+    paths: ['.release/prepare-request.json']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: modern-release-prepare-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: startsWith(github.ref, 'refs/heads/canary-prepare/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          # Changesets dates each pending changeset from the commit that added
+          # it; with the whole history here it never has to fetch more.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.21.0'
+      - name: Install pinned pnpm
+        run: npm install --global pnpm@10.13.1 --ignore-scripts
+      - name: Read the request and return to the commit it is about
+        id: request
+        run: |
+          node --input-type=module - <<'EOF'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const request = JSON.parse(fs.readFileSync('.release/prepare-request.json', 'utf8'));
+          assert.deepEqual(Object.keys(request).sort(), ['baseSha', 'channel', 'customTag', 'releaseId'], 'Unexpected request fields');
+          assert.match(request.releaseId, /^r[a-z0-9][a-z0-9-]{6,63}$/, 'Invalid releaseId');
+          assert.match(request.baseSha, /^[0-9a-f]{40}$/, 'Invalid baseSha');
+          assert.match(request.channel, /^[a-z]{1,16}$/, 'Invalid channel');
+          assert.match(request.customTag, /^([a-z][a-z0-9-]{1,30})?$/, 'Invalid customTag');
+          // The branch names the release it is for, so a request cannot be
+          // answered under another release's name.
+          assert.equal(process.env.GITHUB_REF, `refs/heads/canary-prepare/${request.releaseId}`, 'The request is on another branch');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(request).map(([key, value]) => `${key}=${value}\n`).join(''));
+          EOF
+          BASE_SHA="$(node -p "JSON.parse(require('node:fs').readFileSync('.release/prepare-request.json','utf8')).baseSha")"
+          # The request is one commit on top of the base and adds one file.
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test "$(git diff --name-only HEAD^ HEAD)" = '.release/prepare-request.json'
+          git checkout --detach "$BASE_SHA"
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - name: Install dependencies with native scripts
+        run: node scripts/canary-release/release.mjs install
+      - name: Derive the release
+        env:
+          RELEASE_ID: ${{ steps.request.outputs.releaseId }}
+          BASE_SHA: ${{ steps.request.outputs.baseSha }}
+          CHANNEL: ${{ steps.request.outputs.channel }}
+          CUSTOM_TAG: ${{ steps.request.outputs.customTag }}
+        run: |
+          if [ -n "$CUSTOM_TAG" ]; then
+            node scripts/canary-release/release.mjs prepare --release-id "$RELEASE_ID" --base-sha "$BASE_SHA" --channel "$CHANNEL" --custom-tag "$CUSTOM_TAG"
+          else
+            node scripts/canary-release/release.mjs prepare --release-id "$RELEASE_ID" --base-sha "$BASE_SHA" --channel "$CHANNEL"
+          fi
+      - name: Export what changed as a patch
+        run: |
+          # Tracked files the derivation changed or deleted, plus the plan it
+          # wrote. Its other working file stays behind, as it does when the
+          # pipeline derives a release itself.
+          git add --update -- .
+          git add --force -- .release/canary-plan.json
+          # A package released for the first time gets a changelog that did
+          # not exist before, which --update does not see.
+          git ls-files --others --exclude-standard -z -- '*/CHANGELOG.md' | xargs -0 -r git add --
+          mkdir -p "$RUNNER_TEMP/prepared"
+          git diff --cached --binary --full-index HEAD > "$RUNNER_TEMP/prepared/prepared.patch"
+          test -s "$RUNNER_TEMP/prepared/prepared.patch"
+          git diff --cached --name-status HEAD | tee "$RUNNER_TEMP/prepared/changed-files.txt" | head -n 400
+      - name: Upload the patch
+        # Verified via GitHub API: actions/upload-artifact git/ref/tags/v4.
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: canary-prepared-${{ steps.request.outputs.releaseId }}
+          path: ${{ runner.temp }}/prepared/*
+          if-no-files-found: error
+          retention-days: 14
