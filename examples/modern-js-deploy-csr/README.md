@@ -49,5 +49,5 @@ pnpm serve
 
 ## Learn More
 
-- [Modern.js Documentation](https://modernjs.dev/en)
+- [Modern.js Documentation](https://modernjs.dev)
 - [Modern.js GitHub Repository](https://github.com/web-infra-dev/modern.js)

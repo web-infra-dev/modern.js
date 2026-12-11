@@ -64,7 +64,7 @@ export const useShowcases = (): ShowcaseItem[] => {
     },
     {
       name: 'Modern.js',
-      url: 'https://modernjs.dev/en/',
+      url: 'https://modernjs.dev/',
       preview:
         'https://lf3-static.bytednsdoc.com/obj/eden-cn/zq-uylkvT/ljhwZthlaukjlkulzlp/showcase/modernjs-dev-0425.jpeg',
       type: 'doc',

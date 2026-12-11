@@ -3,7 +3,7 @@ import { RsdoctorRspackPlugin } from '@rsdoctor/rspack-plugin';
 
 const isCI = process.env.CI === 'true';
 
-// https://modernjs.dev/en/configure/app/usage
+// https://modernjs.dev/configure/app/usage
 export default defineConfig({
   tools: {
     bundlerChain: chain => {
