@@ -5,14 +5,36 @@ import { type Root, hydrateRoot as hydrateReactRoot } from 'react-dom/client';
 import { RenderLevel } from '../constants';
 import type { TRuntimeContext } from '../context/runtime';
 import { wrapRuntimeContextProvider } from '../react/wrapper';
+import { createDeferredFallbackErrorCheck } from '../../router/runtime/deferredData';
 import { WithCallback } from './withCallback';
 
 export async function hydrateWithReact(
   App: React.ReactElement,
   rootElement: HTMLElement,
 ) {
+  const deferredPending = window._ROUTER_DATA?.deferredPending;
+  if (!deferredPending) {
+    return hydrateReactRoot(rootElement, App, {
+      identifierPrefix: SSR_HYDRATION_ID_PREFIX,
+    });
+  }
+  // String SSR left the regions of deferred loader data that was not ready at their
+  // fallback (`ssr.deferredDataTimeout`); they render here once their data arrives, so the
+  // recoverable errors React reports for them are expected.
+  const isExpected = createDeferredFallbackErrorCheck(deferredPending);
   return hydrateReactRoot(rootElement, App, {
     identifierPrefix: SSR_HYDRATION_ID_PREFIX,
+    onRecoverableError: error => {
+      if (isExpected(error)) {
+        return;
+      }
+      // same as React's default
+      if (typeof window.reportError === 'function') {
+        window.reportError(error);
+      } else {
+        console.error(error);
+      }
+    },
   });
 }
 

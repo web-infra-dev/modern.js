@@ -21,6 +21,9 @@ interface CacheStruct {
 const removeTailSlash = (s: string): string => s.replace(/\/+$/, '');
 const ZERO_RENDER_LEVEL = /"renderLevel":0/;
 const NO_SSR_CACHE = /<meta\s+[^>]*name=["']no-ssr-cache["'][^>]*>/i;
+// String SSR left deferred loader data that was late to the browser (`ssr.deferredDataTimeout`):
+// the page is missing data only for this request.
+const DEFERRED_PENDING = /"deferredPending":\{/;
 
 export type CacheStatus = 'hit' | 'stale' | 'expired' | 'miss';
 
@@ -90,7 +93,8 @@ async function processCache({
         if (
           !cancelled &&
           !ZERO_RENDER_LEVEL.test(html) &&
-          !NO_SSR_CACHE.test(html)
+          !NO_SSR_CACHE.test(html) &&
+          !DEFERRED_PENDING.test(html)
         ) {
           const cache: CacheStruct = { val: html, cursor: Date.now() };
           try {
