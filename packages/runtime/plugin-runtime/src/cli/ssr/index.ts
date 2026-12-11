@@ -7,6 +7,7 @@ import type {
 import type { CLIPluginAPI } from '@modern-js/plugin';
 import type { Entrypoint } from '@modern-js/types';
 import { LOADABLE_STATS_FILE, isUseSSRBundle } from '@modern-js/utils';
+import { getResourceStagesBundleId } from '@modern-js/utils/universal';
 import type { RsbuildPlugin } from '@rsbuild/core';
 import LoadableBundlerPlugin from './loadable-bundler-plugin';
 import { resolveSSRMode } from './mode';
@@ -70,6 +71,10 @@ const ssrBuilderPlugin = (
         isUseSSRBundle(userConfig) &&
         checkUseStringSSR(userConfig, appDirectory, entrypoints);
 
+      const useResourceStages = Boolean(userConfig.performance?.resourceStages);
+      // `loadable(stagedImport.<stage>(() => import()))` in string SSR.
+      const useStagedLoadable = useLoadableComponents && useResourceStages;
+
       return mergeEnvironmentConfig(config, {
         source: {
           define: {
@@ -82,6 +87,13 @@ const ssrBuilderPlugin = (
             ),
             'process.env.MODERN_ENABLE_RSC': JSON.stringify(
               Boolean(userConfig.server?.rsc),
+            ),
+            'process.env.MODERN_RESOURCE_STAGES':
+              JSON.stringify(useResourceStages),
+            'process.env.MODERN_RESOURCE_STAGES_ID': JSON.stringify(
+              getResourceStagesBundleId(
+                appContext.packageName || appContext.appDirectory,
+              ),
             ),
           },
         },
@@ -96,15 +108,33 @@ const ssrBuilderPlugin = (
             isServerEnvironment && isUseSSRBundle(userConfig)
               ? { output: { strictModuleErrorHandling: true } }
               : undefined,
-          bundlerChain: useLoadablePlugin
-            ? chain => {
-                chain
-                  .plugin('loadable')
-                  .use(LoadableBundlerPlugin, [
-                    { filename: LOADABLE_STATS_FILE },
-                  ]);
-              }
-            : undefined,
+          bundlerChain:
+            useLoadablePlugin || useStagedLoadable
+              ? chain => {
+                  if (useLoadablePlugin) {
+                    chain
+                      .plugin('loadable')
+                      .use(LoadableBundlerPlugin, [
+                        { filename: LOADABLE_STATS_FILE },
+                      ]);
+                  }
+                  if (useStagedLoadable) {
+                    // Before the SWC loader, so the loadable SWC plugin sees
+                    // the annotation.
+                    chain.module
+                      .rule('loadable-staged-import')
+                      .test(/\.[cm]?[jt]sx?$/)
+                      .exclude.add(/[\\/]node_modules[\\/]/)
+                      .end()
+                      .enforce('pre')
+                      .use('loadable-staged-import')
+                      .loader(require.resolve('./loadableStagedImport'))
+                      .options({
+                        sources: ['@loadable/component', exportLoadablePath],
+                      });
+                  }
+                }
+              : undefined,
           swc: useLoadableComponents
             ? {
                 jsc: {

@@ -109,7 +109,7 @@ export function getSSRMode(ssrConfig?: SSRConfig): 'string' | 'stream' | false {
   return result;
 }
 
-const getLinkAttributes = (linkTag: string) => {
+export const getLinkAttributes = (linkTag: string) => {
   const attributes = new Map<string, string>();
   const attributeRegExp =
     /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;

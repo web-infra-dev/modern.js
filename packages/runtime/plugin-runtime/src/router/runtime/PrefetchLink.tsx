@@ -19,6 +19,7 @@ import type {
   TouchEventHandler,
 } from 'react';
 import { InternalRuntimeContext } from '../../core/context';
+import { asRoutePrefetch } from '../../core/resources/requestSource';
 import type { RouteAssets, RouteManifest } from './types';
 
 interface PrefetchHandlers {
@@ -147,7 +148,11 @@ async function loadRouteModule(
     await Promise.all(
       chunkIds.map(chunkId => {
         // @ts-ignore
-        return WEBPACK_CHUNK_LOAD?.(chunkId);
+        const load = () => WEBPACK_CHUNK_LOAD?.(chunkId);
+        // Recorded as a route prefetch, not a request of the application.
+        return process.env.MODERN_RESOURCE_STAGES
+          ? asRoutePrefetch(load)
+          : load();
       }),
     );
   } catch (error) {
