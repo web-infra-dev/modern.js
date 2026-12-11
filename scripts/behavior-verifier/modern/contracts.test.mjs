@@ -1,0 +1,586 @@
+import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseSync } from '@babel/core';
+import { expect, it, rs } from '@rstest/core';
+import { loadBehaviors, selectBehaviors } from '../core/behaviors.mjs';
+import { validateBinding } from './adapter.mjs';
+import builderPlugin from './browser-builder-plugin.mjs';
+import {
+  checkControlBuild,
+  instrumentBuilder,
+  targetsBuilder,
+} from './builder-hook.mjs';
+import { collectBundled } from './node-coverage.mjs';
+import {
+  preflightBindings,
+  scanIntegrationCompatibility,
+} from './preflight.mjs';
+import {
+  appendConfig,
+  configuredTempDirs,
+  inspectTest,
+} from './static-rules.mjs';
+import { resolveSuitePaths } from './suite-paths.mjs';
+import { repo } from './workspace.mjs';
+
+const read = f => readFileSync(f, 'utf8');
+const verifier = path.join(repo, 'scripts/behavior-verifier');
+const suite = path.join(repo, 'tests/behaviors');
+const bindings = JSON.parse(read(path.join(suite, 'bindings.json')));
+async function temporary(fn) {
+  const root = mkdtempSync(path.join(tmpdir(), 'verifier-contract-'));
+  try {
+    return await fn(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+it.each([
+  '{}',
+  'defineConfig({})',
+  'defineConfig()',
+  'function named() { return {} }',
+  'async function () { return {} }',
+  '() => ({})',
+  'defineConfig(async () => {return {}})',
+])('merges a matrix fragment into %s', shape => {
+  const result = appendConfig(
+    `export default ${shape}`,
+    'server: { ssr: true }',
+  );
+  expect(result).toContain('server: { ssr: true }');
+  expect(() =>
+    parseSync(result, { configFile: false, babelrc: false }),
+  ).not.toThrow();
+});
+it.each(['// inline comma ,\n', '/* trailing comma , */'])(
+  'replaces scalars in-place and preserves trailing comments: %s',
+  comment => {
+    const result = appendConfig(
+      `export default { output: { minify: true, ${comment} }, untouched: 2 }`,
+      'output: { minify: false, filenameHash: false }',
+    );
+    expect(result.match(/minify:/g)).toHaveLength(1);
+    for (const text of [
+      comment,
+      'untouched: 2',
+      'minify: false',
+      'filenameHash: false',
+    ])
+      expect(result).toContain(text);
+    expect(() =>
+      appendConfig('export default flag ? a : b', 'x: true'),
+    ).toThrow(/Cannot merge config/);
+  },
+);
+it('applies Gate 1 to imports, reads, test modifiers and mocks, not cleanups or public imports', () => {
+  const file = 'tests/integration/app/tests/index.test.ts';
+  for (const [source, rule] of [
+    [
+      "import x from '../../../../packages/demo/src'",
+      'package internal relative import',
+    ],
+    [
+      "require('../../../../packages/toolkit/utils/compiled/example')",
+      'package internal relative import',
+    ],
+    [
+      "fs.readFileSync(path.join(app, '.modern-js','x'))",
+      'temporary directory',
+    ],
+    ["test.skip.each([1])('test',fn)", 'skip'],
+    ["describe.only('suite',fn)", 'only'],
+    ["it.todo('later')", 'todo'],
+    ["rs.mock('@modern-js/runtime')", 'internal mock'],
+  ])
+    expect(inspectTest(file, source).map(v => v.rule)).toContain(rule);
+  expect(
+    inspectTest(
+      file,
+      "import '@modern-js/utils'; rm(path.join(dir,'.modern-js')); fs.rmSync('node_modules/.modern-js')",
+    ),
+  ).toEqual([]);
+});
+it('resolves literal, joined and resolved temp directories without running config', () => {
+  const app = path.join(tmpdir(), 'app');
+  expect([
+    ...configuredTempDirs(
+      `const options = [{tempDir:'a'}, {tempDir:path.join(__dirname,'b')}, {tempDir:path.resolve(__dirname,'c')}]`,
+      app,
+    ),
+  ]).toEqual(['a', 'b', 'c'].map(n => path.join(app, n)));
+});
+it('matches the real four-column table and bindings in both directions', () => {
+  const behaviors = loadBehaviors(read(path.join(suite, 'behaviors.md')));
+  expect(selectBehaviors(behaviors, bindings).length).toBe(
+    Object.keys(bindings).length,
+  );
+  for (const binding of Object.values(bindings))
+    expect(() => validateBinding(binding)).not.toThrow();
+});
+it('anchors defaults at the repository and explicit suite paths at cwd', () => {
+  const cwd = tmpdir();
+  const files = dir => ({
+    behaviors: path.join(dir, 'behaviors.md'),
+    bindings: path.join(dir, 'bindings.json'),
+  });
+  expect(resolveSuitePaths({ cwd })).toEqual(files(suite));
+  expect(resolveSuitePaths({ cwd, suite: 'custom' })).toEqual(
+    files(path.join(cwd, 'custom')),
+  );
+  expect(resolveSuitePaths({ cwd, suite })).toEqual(files(suite));
+});
+it.each(['behaviors', 'bindings'])(
+  'resolves --%s independently of the suite',
+  flag => {
+    const cwd = tmpdir();
+    const override = path.join(cwd, 'override');
+    for (const suite of [undefined, 'custom']) {
+      const options = { cwd, suite };
+      const expected = { ...resolveSuitePaths(options), [flag]: override };
+      expect(resolveSuitePaths({ ...options, [flag]: 'override' })).toEqual(
+        expected,
+      );
+      expect(resolveSuitePaths({ ...options, [flag]: override })).toEqual(
+        expected,
+      );
+    }
+  },
+);
+it.each(['suite', 'behaviors', 'bindings'])(
+  'rejects invalid --%s paths',
+  flag => {
+    for (const value of ['', '  ', null, false])
+      expect(() => resolveSuitePaths({ [flag]: value })).toThrow(`--${flag}`);
+  },
+);
+it('runs both CLIs with a custom suite, per-file overrides and repo-relative bindings', async () =>
+  temporary(cwd => {
+    const dir = path.join(cwd, 'suite');
+    mkdirSync(dir);
+    const table = path.join(dir, 'behaviors.md');
+    const binding = {
+      modern: {
+        appDir: 'tests/integration/disable-html',
+        testFile: 'tests/integration/disable-html/tests/index.test.ts',
+        testNamePattern: '^emits the client entry script',
+      },
+      control: { type: 'none' },
+    };
+    writeFileSync(
+      table,
+      [
+        '| 要验证的行为 | 必须做到的（该干什么） | 绝不能出现的（不能干什么） | 适用形态 |',
+        '| --- | --- | --- | --- |',
+        '| custom | emits JS | no HTML | build |',
+      ].join('\n'),
+    );
+    writeFileSync(
+      path.join(dir, 'bindings.json'),
+      JSON.stringify({ custom: binding }),
+    );
+    const run = (cli, ...args) =>
+      JSON.parse(
+        execFileSync(process.execPath, [path.join(verifier, cli), ...args], {
+          cwd,
+          encoding: 'utf8',
+        }),
+      );
+    for (const cli of ['verify.mjs', 'preflight.mjs']) {
+      const flags = cli === 'verify.mjs' ? ['--preflight'] : [];
+      const expected = { ok: true, checked: 1, failures: [] };
+      expect(run(cli, ...flags, '--suite', 'suite')).toEqual(expected);
+      expect(
+        run(
+          cli,
+          ...flags,
+          '--suite=unused',
+          '--behaviors',
+          table,
+          '--bindings=suite/bindings.json',
+        ),
+      ).toEqual(expected);
+    }
+    writeFileSync(path.join(cwd, 'empty.json'), '{}');
+    const scan = run(
+      'preflight.mjs',
+      '--scan-integration',
+      '--suite=suite',
+      '--bindings',
+      'empty.json',
+    );
+    expect(scan.boundCoverage).toMatchObject({
+      bound: {},
+      behaviors: 0,
+      unboundBehaviors: ['custom'],
+    });
+  }));
+it.each([
+  'appDir',
+  'testFile',
+  'fixtureRoot',
+  'configFile',
+  'testNamePattern',
+  'ignoreUrls',
+  'allowErrors',
+  'unknown',
+  'safety',
+])('rejects obsolete or empty binding field %s', key => {
+  expect(() =>
+    validateBinding({ ...Object.values(bindings)[0], [key]: {} }),
+  ).toThrow(
+    key === 'safety' ? /Omit safety/ : key === 'unknown' ? /Unknown/ : /Legacy/,
+  );
+});
+it('snapshots local bundle maps once per mode, using the last comment or a sibling map', () =>
+  temporary(root => {
+    const app = path.join(root, 'app');
+    const testRoot = path.join(root, 'tests');
+    const coverage = path.join(root, 'coverage');
+    for (const dir of [app, path.join(app, 'node_modules'), testRoot, coverage])
+      mkdirSync(dir);
+    const map = {
+      version: 3,
+      names: [],
+      sources: ['subject.js'],
+      mappings: 'AAAA',
+    };
+    const json = JSON.stringify(map);
+    const inline = `data:application/json;charset=utf-8;base64,${Buffer.from(json).toString('base64')}`;
+    const result = [];
+    function script(dir, name, text) {
+      const file = path.join(dir, name);
+      writeFileSync(file, text);
+      result.push({ url: pathToFileURL(file).href, functions: [] });
+    }
+    script(
+      app,
+      'inline.js',
+      `//# sourceMappingURL=missing\n//@ sourceMappingURL=${inline}`,
+    );
+    result.push(result[0]); // Another V8 chunk for the very same bundle.
+    script(
+      testRoot,
+      'hidden.js',
+      'const example = "//# sourceMappingURL=missing";',
+    );
+    writeFileSync(path.join(testRoot, 'hidden.js.map'), json);
+    script(app, 'explicit.js', '//# sourceMappingURL=custom%20name.map');
+    writeFileSync(path.join(app, 'custom name.map'), json);
+    script(
+      app,
+      'bad.js',
+      '//# sourceMappingURL=data:application/json;base64,broken',
+    );
+    script(
+      path.join(app, 'node_modules'),
+      'dep.js',
+      `//# sourceMappingURL=${inline}`,
+    );
+    script(root, 'outside.js', `//# sourceMappingURL=${inline}`);
+    script(app, 'direct.js', `//# sourceMappingURL=${inline}`);
+    writeFileSync(path.join(coverage, 'v8.json'), JSON.stringify({ result }));
+    const collect = () =>
+      collectBundled(coverage, { app, testRoot }, file =>
+        file.endsWith('/direct.js'),
+      );
+    const entries = collect();
+    expect(entries.map(e => e.rawScriptCoverage.url)).toEqual(
+      result.slice(0, 4).map(s => s.url),
+    );
+    for (const entry of entries) expect(entry.map).toEqual(map);
+    expect(entries[0].map).toBe(entries[1].map);
+    writeFileSync(path.join(app, 'inline.js'), 'rebuilt without a map');
+    expect(collect()).toHaveLength(2);
+    expect(entries[0].text).toContain(inline);
+  }));
+it.each([false, true])(
+  'only hooks Node targets in Node mode (mutation: %s)',
+  mutation => {
+    const file = path.join(verifier, 'verify.mjs');
+    rs.stubEnv(
+      'LAYER3_MUTATION_SPEC',
+      JSON.stringify({
+        targetRuntime: 'node',
+        ...(mutation && { filePath: file }),
+      }),
+    );
+    try {
+      let configure;
+      builderPlugin.setup({
+        modifyRspackConfig({ handler }) {
+          configure = handler;
+        },
+      });
+      const web = { target: ['web', 'es2022'], cache: true, devtool: false };
+      configure(web, { target: 'web' });
+      expect(web).toEqual({
+        target: ['web', 'es2022'],
+        cache: true,
+        devtool: false,
+      });
+      for (const [target, utils] of [
+        ['node'],
+        [['es2022', 'async-node']],
+        [undefined, { target: 'node' }],
+      ]) {
+        const config = { target, devtool: false };
+        configure(config, utils);
+        expect(config.cache).toBe(false);
+        if (mutation) {
+          expect(config.devtool).toBe(false);
+          const [rule] = config.module.rules;
+          expect(rule.enforce).toBe('pre');
+          expect(rule.test(file)).toBe(true);
+          expect(rule.test(file + '.other')).toBe(false);
+        } else {
+          expect(config.devtool).toBe('source-map');
+          expect(
+            config.output.devtoolModuleFilenameTemplate({
+              absoluteResourcePath: file,
+            }),
+          ).toBe(file);
+        }
+      }
+    } finally {
+      rs.unstubAllEnvs();
+    }
+  },
+);
+it.each([
+  'cjs/createBuilder.js',
+  'esm-node/createBuilder.mjs',
+  'esm/createBuilder.mjs',
+])('instruments exactly one anchor in the built %s in memory', name => {
+  const file = path.join(repo, 'packages/cli/builder/dist', name);
+  expect(existsSync(file)).toBe(true);
+  expect(targetsBuilder(file)).toBe(true);
+  const source = read(file);
+  const anchor = '...rsbuildConfig.plugins || []';
+  expect(source.split(anchor)).toHaveLength(2);
+  const instrumented = instrumentBuilder(source, file);
+  expect(instrumented).not.toBe(source);
+  expect(() =>
+    parseSync(instrumented, {
+      configFile: false,
+      babelrc: false,
+      sourceType: name.startsWith('cjs') ? 'script' : 'module',
+    }),
+  ).not.toThrow();
+  expect(() => instrumentBuilder(source + anchor, file)).toThrow(
+    /Cannot instrument builder/,
+  );
+});
+it.each([
+  ['build', 'modern build exited with code 1'],
+  ['dev', 'error   Compile error: unresolved entry'],
+])(
+  'distinguishes a %s compiler failure from an executed assertion',
+  async (mode, line) =>
+    temporary(dir => {
+      const file = path.join(dir, `modern-${mode}-123.log`);
+      const binding = Object.values(bindings)[0];
+      writeFileSync(file, 'ordinary test assertion failed');
+      expect(() => checkControlBuild(dir, binding)).not.toThrow();
+      writeFileSync(file, line + '\n× compiler diagnostic');
+      expect(() => checkControlBuild(dir, binding)).toThrow(
+        /CONTROL_OFF_UNBUILDABLE/,
+      );
+    }),
+);
+
+const fixture = 'tests/integration/fixture';
+const appDir = `${fixture}/fixtures/app`;
+const testFile = `${fixture}/tests/index.test.ts`;
+function sample(
+  root,
+  {
+    source,
+    pattern = '^outer inner works$',
+    control = { type: 'none' },
+    matrix,
+  } = {},
+) {
+  function write(file, text) {
+    const dest = path.join(root, file);
+    mkdirSync(path.dirname(dest), { recursive: true });
+    writeFileSync(dest, text);
+  }
+  const config = 'export default { enabled: true }';
+  write(`${appDir}/modern.config.ts`, config);
+  write(`${fixture}/shared/helper.ts`, 'export default 1');
+  write(
+    testFile,
+    source ??
+      "import value from '../shared/helper'; describe('outer',()=>describe('inner',()=>it('works',()=>value)))",
+  );
+  const binding = {
+    modern: {
+      fixtureRoot: fixture,
+      appDir,
+      testFile,
+      testNamePattern: pattern,
+    },
+    control,
+    matrix,
+  };
+  return {
+    check: listTests =>
+      preflightBindings(
+        [{ title: 'case' }],
+        { case: binding },
+        { repoRoot: root, listTests },
+      ),
+    write,
+    binding,
+  };
+}
+const unexpected = () => {
+  throw new Error('unexpected list subprocess');
+};
+it('matches full nested static names without listing even if dynamic cases coexist', async () =>
+  temporary(async root => {
+    const { check, write } = sample(root);
+    write(
+      testFile,
+      read(path.join(root, testFile)) + "\nit.each(data)('dynamic %s', fn)",
+    );
+    expect(await check(unexpected)).toEqual({
+      ok: true,
+      checked: 1,
+      failures: [],
+    });
+  }));
+it.each([
+  "it.each(rows)('%s', fn)",
+  'test(`computed ${val}`, fn)',
+  "describe(suite,()=>it('works', fn))",
+  "import {register} from '../shared/helper'; describe('outer',()=>register())",
+  "import {register} from '../shared/helper'; describe('outer', register)",
+  "const {register} = require('../shared/helper'); register()",
+])('lists only if collection can add a matching test: %s', async source =>
+  temporary(async root => {
+    const { check } = sample(root, { source });
+    const calls = [];
+    expect(
+      (
+        await check(args => {
+          calls.push(args);
+          return [{ type: 'case' }];
+        })
+      ).ok,
+    ).toBe(true);
+    expect(calls).toEqual([
+      {
+        repoRoot: path.resolve(root),
+        testFile,
+        testNamePattern: '^outer inner works$',
+      },
+    ]);
+    expect((await check(() => [])).failures[0].checks[0].code).toBe(
+      'PREFLIGHT_NO_MATCHING_TEST',
+    );
+  }),
+);
+it('reports a static non-match without listing', async () =>
+  temporary(async root => {
+    expect(
+      (await sample(root, { pattern: '^works$' }).check(unexpected)).failures[0]
+        .checks,
+    ).toMatchObject([{ code: 'PREFLIGHT_NO_MATCHING_TEST' }]);
+  }));
+it('collects control, matrix and transitive copy failures without editing configs', async () =>
+  temporary(async root => {
+    const control = { type: 'configReplace', from: 'enabled', to: 'disabled' };
+    const { check, write, binding } = sample(root, {
+      control,
+      matrix: [{ name: 'bad', configAppend: 'invalid: {' }],
+    });
+    const config = `${appDir}/modern.config.ts`;
+    const source = 'export default { enabled: "enabled" }';
+    write(config, source);
+    write(
+      `${fixture}/shared/helper.ts`,
+      "export * from '../fixtures/sibling/util'",
+    );
+    write(`${fixture}/fixtures/sibling/util.ts`, 'export {}');
+    const codes = async () =>
+      (await check(unexpected)).failures[0].checks.map(c => c.code);
+    expect(await codes()).toEqual([
+      'PREFLIGHT_ISOLATION',
+      'PREFLIGHT_CONTROL',
+      'PREFLIGHT_MATRIX',
+    ]);
+    expect(read(path.join(root, config))).toBe(source);
+    control.from = 'missing';
+    expect(await codes()).toContain('PREFLIGHT_CONTROL');
+    write(testFile, "import '../../../../packages/demo/compiled/foo'");
+    binding.control = { type: 'removeFile', file: 'absent' };
+    expect(await codes()).toEqual(
+      expect.arrayContaining([
+        'PREFLIGHT_ISOLATION',
+        'INTERNAL_COUPLING',
+        'PREFLIGHT_PATH',
+      ]),
+    );
+  }));
+it('partitions every real integration directory, reports evidence and counts each binding', () => {
+  const r = scanIntegrationCompatibility(repo, bindings);
+  const active = [...r.ready, ...r.supportedEdge, ...r.redlineE2eFix];
+  const dirs = readdirSync(path.join(repo, 'tests/integration'), {
+    withFileTypes: true,
+  })
+    .filter(e => e.isDirectory())
+    .map(e => e.name);
+  expect([...r.emptyShellDirs, ...active.map(d => d.directory)].sort()).toEqual(
+    dirs.sort(),
+  );
+  expect(r.ready.map(d => d.directory)).toContain('basic-app');
+  expect(
+    r.supportedEdge.find(d => d.directory === 'temp-dir').supportedEdge,
+  ).toEqual(
+    expect.arrayContaining([expect.objectContaining({ code: 'tempDir' })]),
+  );
+  for (const name of ['bff-corss-project', 'i18n'])
+    expect(
+      r.redlineE2eFix.find(d => d.directory === name).redlineE2eFix,
+    ).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'MULTI_APP' })]),
+    );
+  expect(active.flatMap(d => d.redlineE2eFix).map(f => f.code)).not.toContain(
+    'SCAN_FAILED',
+  );
+  expect(
+    Object.values(r.boundCoverage.bound)
+      .flat()
+      .map(b => b.behavior)
+      .sort(),
+  ).toEqual(Object.keys(bindings).sort());
+});
+it('does not mistake page close for browser teardown, or count generated tests as source', async () =>
+  temporary(root => {
+    const { write } = sample(root);
+    write('tests/integration/legacy/dist/tests/copied.test.ts', 'INVALID');
+    const launch =
+      "import p from 'puppeteer'; const b = await p.launch(); page?.close();";
+    write(testFile, launch);
+    const scan = () => scanIntegrationCompatibility(root, {});
+    expect(scan().emptyShellDirs).toEqual(['legacy']);
+    expect(scan().redlineE2eFix[0].redlineE2eFix.map(f => f.code)).toEqual([
+      'BROWSER_NOT_CLOSED',
+    ]);
+    write(testFile, launch + 'b?.close()');
+    expect(scan().redlineE2eFix).toEqual([]);
+  }));

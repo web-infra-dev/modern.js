@@ -1,0 +1,19 @@
+{
+  "关闭构建前清理输出目录（`output.cleanDistPath: false`）": {
+    "modern": {
+      "appDir": "tests/integration/clean-dist-path",
+      "testFile": "tests/integration/clean-dist-path/tests/index.test.ts"
+    },
+    "control": {
+      "type": "configReplace",
+      "from": "cleanDistPath: false",
+      "to": "cleanDistPath: true"
+    },
+    "matrix": [
+      {
+        "name": "async-entry",
+        "configAppend": "source: { enableAsyncEntry: true }"
+      }
+    ]
+  }
+}
