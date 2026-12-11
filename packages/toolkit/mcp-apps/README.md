@@ -41,7 +41,9 @@ Local card entries mount React directly through `createMcpView` without the fram
 
 `await registerUiResources(server, { request })` returns view names mapped to `ui://app/<encoded-name>`. Register tools with the official `registerAppTool` helper and put the chosen URI in `_meta.ui.resourceUri`. MF selection is injected into the resource HTML rather than tool results.
 
-`assetBase` is a public directory URL or `request`. Request mode uses the request origin, honoring a sanitized `x-forwarded-proto`. Override `assetBase` at registration for an external static origin or path prefix. Resources add their required asset, connection and base URI origins to CSP while preserving configured metadata. Other chunk/CDN origins must be declared in `csp` or `mcp-views.json`.
+`assetBase` is a public directory URL or `request`. Request mode uses the request origin, honoring sanitized `x-forwarded-host` and `x-forwarded-proto` headers (the first value in each comma-separated list). Override `assetBase` at registration for an external static origin or path prefix. Resources add their required asset, connection and base URI origins to CSP while preserving configured metadata. Other chunk/CDN origins must be declared in `csp` or `mcp-views.json`.
+
+Reverse proxies must overwrite or sanitize these forwarded headers before requests reach the MCP handler. This restores public resource URLs when the upstream Host is an internal IP, without requiring an explicit `assetBase`. Forwarded hosts do not extend the MCP endpoint Origin allowlist. Use `allowedOrigins` for additional trusted browser origins.
 
 `createFetchHandler(createServer)` returns a standard Request/Response handler. It uses the SDK's stateless HTTP serving and rejects foreign browser origins unless configured through `allowedOrigins`. Authentication and authorization belong to the surrounding middleware or server factory. `createServer` must return a fresh official `McpServer` per request. `createBffHandlers` adapts the same factory to Modern BFF's consumed request body and exports POST, GET and DELETE handlers. The stateless SDK rejects unsupported session operations.
 
@@ -149,7 +151,7 @@ and `render(signal?)` function for host-specific adapters. It also exposes a `ur
 property for use in tool metadata. Component and expose views with `http: true` use
 `/mcp-views/<encoded-view-name>`. Reading `.url` on a resource-only card throws an error. Entry views use their configured `url` path or
 absolute HTTP(S) URL. Relative paths resolve against `publicBaseUrl`, when supplied,
-or the request origin, honoring a sanitized `x-forwarded-proto`. `publicBaseUrl`
+or the request origin, honoring sanitized `x-forwarded-host` and `x-forwarded-proto` headers (the first value in each comma-separated list). `publicBaseUrl`
 must be an HTTP(S) origin without a path, query or fragment. Static `assetBase`
 may point to a CDN and is never used as the application origin. The URL resolves
 when read, so resource-only services do not need an application origin. Reading an

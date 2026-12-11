@@ -53,3 +53,19 @@ it('createBffHandlers uses the provided useContext without loading the optional 
   expect(await response.text()).toContain('ping');
   expect(useContext).toHaveBeenCalled();
 });
+
+it('does not allow a browser origin merely because it matches a forwarded host', async () => {
+  const createServer = rs.fn(factory);
+  const response = await createFetchHandler(createServer)(
+    new Request('http://100.96.5.42/api/mcp', {
+      method: 'POST',
+      headers: {
+        origin: 'https://untrusted.example',
+        'x-forwarded-host': 'untrusted.example',
+        'x-forwarded-proto': 'https',
+      },
+    }),
+  );
+  expect(response.status).toBe(403);
+  expect(createServer).not.toHaveBeenCalled();
+});
