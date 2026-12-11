@@ -106,6 +106,35 @@ describe('public SSR cache', () => {
     }
     expect(counter).toBe(3);
   });
+
+  it('does not cache HTML that leaves deferred loader data to the browser', async () => {
+    const container = new MyContainer();
+    const pages = [
+      // string SSR with `deferredDataTimeout`: one source was late for this request
+      '<script>window._ROUTER_DATA = {"loaderData":{"page":{}},"errors":null,"deferredPending":{"page":["slow"]}}</script>',
+      '<script>window._ROUTER_DATA = {"loaderData":{"page":{"slow":"x"}},"errors":null}</script>',
+    ];
+    let counter = 0;
+    const { render } = await createCachedRender(
+      { strategy, container },
+      async () => new Response(pages[Math.min(counter++, 1)]),
+    );
+    const req = new Request('http://localhost/d');
+
+    const first = await render(req);
+    expect(first.headers.get('x-render-cache')).toBe('miss');
+    expect(await first.text()).toBe(pages[0]);
+
+    const second = await render(req);
+    expect(second.headers.get('x-render-cache')).toBe('miss');
+    expect(await second.text()).toBe(pages[1]);
+    await expect.poll(() => container.has('/d')).toBe(true);
+
+    const third = await render(req);
+    expect(third.headers.get('x-render-cache')).toBe('hit');
+    expect(await third.text()).toBe(pages[1]);
+    expect(counter).toBe(2);
+  });
 });
 
 describe('public SSR cache strategy matching', () => {

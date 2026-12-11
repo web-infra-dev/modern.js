@@ -22,8 +22,14 @@ import {
   getGlobalRoutes,
 } from '../../core/context';
 import { setServerPayload } from '../../core/context/serverPayload/index.server';
+import { SSRErrors, SSRTimings } from '../../core/server/tracer';
 import DeferredDataScripts from './DeferredDataScripts.node';
-import { setDeferredPending, settleDeferredLoaderData } from './deferredData';
+import {
+  findDeferredData,
+  getDeferredDataTimeout,
+  setDeferredPending,
+  settleDeferredLoaderData,
+} from './deferredData';
 import {
   type RouterExtendsHooks,
   modifyRoutes as modifyRoutesHook,
@@ -52,6 +58,26 @@ function createRemixRequest(request: Request, overrideUrl?: string) {
     signal: request.signal,
   });
 }
+
+const warnedDeferredData = new Set<string>();
+
+// Without `ssr.deferredDataTimeout` string SSR does not wait for promises in loader data:
+// they reach the browser as empty objects. Point developers to the option.
+const warnUnawaitedDeferredData = (loaderData: Record<string, unknown>) => {
+  if (process.env.NODE_ENV === 'production') {
+    return;
+  }
+  for (const { routeId, key } of findDeferredData(loaderData)) {
+    const id = `${routeId}\0${key}`;
+    if (warnedDeferredData.has(id)) {
+      continue;
+    }
+    warnedDeferredData.add(id);
+    console.warn(
+      `[modern-js] "${key}" in the loader data of route "${routeId}" is a promise. String SSR does not wait for it and sends it to the browser as an empty object; set \`server.ssr.deferredDataTimeout\` to render it on the server and load it in the browser when it is late.`,
+    );
+  }
+};
 
 export const routerPlugin = (
   userConfig: Partial<RouterConfig> = {},
@@ -214,16 +240,36 @@ export const routerPlugin = (
           };
         }
 
-        // String SSR sends the HTML in one piece: wait for deferred loader data (within
-        // `ssr.deferredDataTimeout`) so it can be rendered, and let the browser load what
-        // is still missing for its own region.
+        // String SSR sends the HTML in one piece: with `ssr.deferredDataTimeout`, wait for
+        // deferred loader data within that time so it can be rendered, and let the browser
+        // load what is still missing for its own region.
         if (ssrMode === 'string') {
-          const pending = await settleDeferredLoaderData(
-            routerContext.loaderData as Record<string, unknown>,
-            deferredDataTimeout,
-          );
-          if (Object.keys(pending).length > 0) {
-            setDeferredPending(routerContext, pending);
+          const loaderData = routerContext.loaderData as Record<
+            string,
+            unknown
+          >;
+          const timeout = getDeferredDataTimeout(deferredDataTimeout);
+          if (timeout === undefined) {
+            warnUnawaitedDeferredData(loaderData);
+          } else if (findDeferredData(loaderData).length > 0) {
+            const endWait = time();
+            const { pending, rejected, timedOut } =
+              await settleDeferredLoaderData(loaderData, timeout);
+            const waited = endWait();
+            const { onError, onTiming } = context.ssrContext!;
+            onTiming?.(SSRTimings.DEFERRED_DATA, waited);
+            if (timedOut.length > 0) {
+              onTiming?.(SSRTimings.DEFERRED_DATA_TIMEOUT, waited);
+            }
+            for (const { routeId, key, error } of rejected) {
+              onError?.(
+                error,
+                `${SSRErrors.DEFERRED_DATA_ERROR} (route "${routeId}", key "${key}")`,
+              );
+            }
+            if (Object.keys(pending).length > 0) {
+              setDeferredPending(routerContext, pending);
+            }
           }
         }
         context.routerContext = routerContext;

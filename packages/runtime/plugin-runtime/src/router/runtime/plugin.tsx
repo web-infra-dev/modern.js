@@ -368,8 +368,13 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
 
     // Deferred loader data that string SSR did not get in time: load it for its route.
     if (hydrationData?.deferredPending) {
-      const matches =
-        matchRoutes(modifiedRoutes, window.location, _basename) || [];
+      // the location the router starts at
+      const initialPath = normalizedMemory
+        ? normalizedMemory.activePath
+        : supportHtml5History
+          ? currentBrowserPath
+          : window.location.hash.slice(1) || '/';
+      const matches = matchRoutes(modifiedRoutes, initialPath, _basename) || [];
       hydrationData = {
         ...hydrationData,
         loaderData: restoreDeferredPending(
@@ -377,7 +382,7 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
           hydrationData.deferredPending,
           modifiedRoutes,
           {
-            url: window.location.href,
+            url: new URL(initialPath, window.location.origin).href,
             params: routeId =>
               matches.find(match => match.route.id === routeId)?.params || {},
           },

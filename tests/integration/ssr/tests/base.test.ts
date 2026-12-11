@@ -238,4 +238,22 @@ describe('Traditional SSR', () => {
     expect(await text('broken')).toBe('error');
     expect(errors.join('\n')).toBe('');
   });
+
+  test('a boundary left at its fallback for another reason is still reported', async () => {
+    const lazyPage = await browser.newPage();
+    const errors: string[] = [];
+    lazyPage.on('pageerror', error => errors.push(String(error)));
+    await lazyPage.goto(
+      `http://localhost:${appPort}/deferred-lazy?no-cache=1`,
+      { waitUntil: ['networkidle0'] },
+    );
+    await lazyPage.waitForFunction(
+      () =>
+        document.getElementById('slow')?.textContent === 'slow loaded' &&
+        document.getElementById('lazy')?.textContent === 'lazy loaded',
+    );
+    // one deferred value is pending, so one of the two fallback errors is expected
+    expect(errors).toHaveLength(1);
+    await lazyPage.close();
+  });
 });
