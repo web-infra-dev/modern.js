@@ -460,8 +460,11 @@ describe('view page URLs', () => {
     value.views.remote.http = true;
     value.views['my tasks/一'] = value.views.local;
     const views = await resolve(value, {
-      request: new Request('http://app.example/api/mcp', {
-        headers: { 'x-forwarded-proto': 'https' },
+      request: new Request('http://100.96.5.42:8080/api/mcp', {
+        headers: {
+          'x-forwarded-host': 'app.example',
+          'x-forwarded-proto': 'https',
+        },
       }),
     });
     expect(views.home.url).toBe('https://app.example/home?tab=todo#today');
@@ -699,4 +702,80 @@ describe('optional card HTTP pages', () => {
     );
     await expect(resolveUiViews({ manifest: filename })).rejects.toThrow();
   });
+});
+
+it.each([
+  ['travel.example', 'https://travel.example'],
+  ['travel.example:8443, internal.example', 'https://travel.example:8443'],
+  ['[2001:db8::1]:8443', 'https://[2001:db8::1]:8443'],
+])(
+  'uses forwarded host %s for resource HTML, MF entry and CSP',
+  async (host, origin) => {
+    const session = await connect(manifest(), {
+      request: new Request('http://100.96.5.42:8080/api/mcp', {
+        headers: {
+          'x-forwarded-host': host,
+          'x-forwarded-proto': 'https, http',
+        },
+      }),
+    });
+    try {
+      const result = await session.client.readResource({
+        uri: session.uris.remote,
+      });
+      expect(result.contents[0].text).toContain(`<base href="${origin}/">`);
+      expect(result.contents[0].text).toContain(
+        `"entry":"${origin}/static/mf-manifest.json"`,
+      );
+      expect(result.contents[0]._meta).toMatchObject({
+        ui: {
+          csp: {
+            baseUriDomains: [origin],
+            connectDomains: [origin],
+            resourceDomains: [origin],
+          },
+        },
+      });
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+it('keeps an explicit asset base ahead of forwarded hosts', async () => {
+  const session = await connect(manifest(), {
+    assetBase: 'https://cdn.example/assets/',
+    request: new Request('http://100.96.5.42:8080/api/mcp', {
+      headers: { 'x-forwarded-host': 'travel.example' },
+    }),
+  });
+  try {
+    const result = await session.client.readResource({
+      uri: session.uris.remote,
+    });
+    expect(result.contents[0].text).toContain(
+      '<base href="https://cdn.example/assets/">',
+    );
+    expect(result.contents[0].text).toContain(
+      '"entry":"https://cdn.example/assets/static/mf-manifest.json"',
+    );
+  } finally {
+    await session.close();
+  }
+});
+
+it.each([
+  'user@evil.example',
+  'app.example/path',
+  'app.example?query',
+  'app.example#hash',
+  'app.example\\evil',
+])('rejects a forwarded host containing URL syntax: %s', async host => {
+  await expect(
+    connect(manifest(), {
+      request: new Request('http://100.96.5.42:8080/api/mcp', {
+        headers: { 'x-forwarded-host': host },
+      }),
+    }),
+  ).rejects.toThrow('Invalid x-forwarded-host');
 });
