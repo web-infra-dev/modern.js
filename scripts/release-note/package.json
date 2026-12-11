@@ -1,6 +1,6 @@
 {
   "name": "@scripts/release-node",
-  "version": "2.66.12",
+  "version": "0.0.0-canary-20261211231109",
   "private": true,
   "scripts": {
     "dev": "tsc --watch",
