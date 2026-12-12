@@ -45,27 +45,19 @@ async function copyEnvFiles(
   }
 }
 
-export const build = async (
-  api: CLIPluginAPI<AppTools>,
-  options?: BuildOptions,
-) => {
-  if (options?.analyze) {
-    // Builder will read this env var to enable bundle analyzer
-    process.env.BUNDLE_ANALYZE = 'true';
-  }
-
+/**
+ * Setup swc hooks and tsconfig paths for TypeScript runtime support.
+ * Compilation loads project code in the current process (the BFF loader
+ * imports the API modules), so every process that compiles needs it.
+ */
+export const setupBuildTsRuntime = async (api: CLIPluginAPI<AppTools>) => {
   const resolvedConfig = api.getNormalizedConfig();
   const appContext = api.getAppContext();
-  const hooks = api.getHooks();
 
   const combinedAlias = ([] as unknown[])
     .concat(resolvedConfig?.resolve?.alias ?? [])
     .concat(resolvedConfig?.source?.alias ?? []) as ConfigChain<Alias>;
 
-  // we need load server plugin to appContext for ssg & deploy commands.
-  await loadServerPlugins(api, appContext.appDirectory, appContext.metaName);
-
-  // Setup swc hooks and tsconfig paths for TypeScript runtime support
   await setupTsRuntime(
     appContext.appDirectory,
     appContext.distDirectory,
@@ -76,6 +68,24 @@ export const build = async (
       metaName: appContext.metaName,
     },
   );
+};
+
+export const build = async (
+  api: CLIPluginAPI<AppTools>,
+  options?: BuildOptions,
+) => {
+  if (options?.analyze) {
+    // Builder will read this env var to enable bundle analyzer
+    process.env.BUNDLE_ANALYZE = 'true';
+  }
+
+  const appContext = api.getAppContext();
+  const hooks = api.getHooks();
+
+  // we need load server plugin to appContext for ssg & deploy commands.
+  await loadServerPlugins(api, appContext.appDirectory, appContext.metaName);
+
+  await setupBuildTsRuntime(api);
 
   const { apiOnly } = appContext;
 

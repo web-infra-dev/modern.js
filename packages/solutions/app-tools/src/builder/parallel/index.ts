@@ -1,0 +1,263 @@
+import { type ChildProcess, fork } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { getArgv, getCommand, isUseRsc, logger } from '@modern-js/utils';
+import type { AppNormalizedConfig } from '../../types';
+import type { AppToolsContext } from '../../types/plugin';
+import type { RunOptions } from '../../run';
+
+const LOG_PREFIX = '[parallel-build]';
+const WORKER_LOG_PREFIX = '[server]';
+
+/** The app context fields produced by planning that the compile needs. */
+const SNAPSHOT_KEYS = [
+  'entrypoints',
+  'checkedEntries',
+  'serverRoutes',
+  'htmlTemplates',
+  'partialsByEntrypoint',
+  'eagerRouteComponentFilesByEntry',
+  'apiOnly',
+  'port',
+  'distDirectory',
+  'internalDirectory',
+] as const;
+
+export type AppContextSnapshot = Partial<
+  Record<(typeof SNAPSHOT_KEYS)[number], unknown>
+>;
+
+export interface WorkerPayload {
+  runOptions: RunOptions;
+  /**
+   * The command line of the main process, without the executable and the
+   * script. The worker loads the config for the same command and flags.
+   */
+  argv: string[];
+  environments: string[];
+  snapshot: AppContextSnapshot;
+  digest: Record<string, string>;
+}
+
+export type WorkerResult = { ok: true } | { ok: false; message: string };
+
+interface ParallelBuildPlan {
+  workerEnvironments: string[];
+}
+
+let runOptions: RunOptions | undefined;
+let plan: ParallelBuildPlan | undefined;
+let running: Promise<void> | undefined;
+let workerPayload: WorkerPayload | undefined;
+
+/**
+ * Called by the worker entry before the CLI is initialised. The marker is
+ * module state rather than an environment variable, so both processes see
+ * the same environment and inject the same variables into the bundles.
+ */
+export const setBuildWorkerPayload = (payload: WorkerPayload) => {
+  workerPayload = payload;
+};
+
+/** The planning results sent by the main process; undefined outside a worker. */
+export const getBuildWorkerPayload = () => workerPayload;
+
+/** Remembered so the worker can be started with the options of this CLI run. */
+export const rememberRunOptions = (options: RunOptions) => {
+  runOptions = options;
+};
+
+const stable = (value: unknown): unknown => {
+  if (typeof value === 'function') {
+    return '[function]';
+  }
+  if (Array.isArray(value)) {
+    return value.map(stable);
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.keys(value as object)
+        .sort()
+        .map(key => [key, stable((value as Record<string, unknown>)[key])]),
+    );
+  }
+  return value;
+};
+
+const hash = (value: unknown) =>
+  createHash('md5')
+    .update(JSON.stringify(stable(value)) ?? 'undefined')
+    .digest('hex');
+
+/**
+ * Digests of the plain-data parts of the config that both compilers must
+ * agree on. The worker recomputes them from its own config evaluation.
+ */
+export const createConfigDigest = (
+  config: AppNormalizedConfig,
+  appContext: Pick<AppToolsContext, 'entrypoints'>,
+): Record<string, string> => ({
+  'source.define': hash(config.source?.define),
+  'source.globalVars': hash(config.source?.globalVars),
+  'output.distPath': hash(config.output?.distPath),
+  'output.assetPrefix': hash(config.output?.assetPrefix),
+  'server.ssr': hash(config.server?.ssr),
+  'server.ssrByEntries': hash(config.server?.ssrByEntries),
+  entrypoints: hash((appContext.entrypoints || []).map(e => e.entryName)),
+});
+
+/**
+ * Decide, while the builder is created, whether the server environment is
+ * compiled by a worker process. Returns the environments to remove from the
+ * builder of this process.
+ */
+export const planParallelBuild = (
+  config: AppNormalizedConfig,
+  environmentNames: string[],
+): string[] => {
+  plan = undefined;
+  const enabled = (config.performance as { parallelBuild?: boolean })
+    ?.parallelBuild;
+  if (!enabled || workerPayload) {
+    return [];
+  }
+  const command = getCommand();
+  const argv = getArgv();
+  if (
+    (command !== 'build' && command !== 'deploy') ||
+    argv.some(arg => ['-w', '--watch', '--analyze'].includes(arg)) ||
+    process.env.BUNDLE_ANALYZE === 'true' ||
+    process.env.RSDOCTOR === 'true' ||
+    !runOptions
+  ) {
+    return [];
+  }
+  if (isUseRsc(config)) {
+    logger.info(
+      `${LOG_PREFIX} performance.parallelBuild does not support RSC, building in a single process.`,
+    );
+    return [];
+  }
+  if (
+    environmentNames.length !== 2 ||
+    !environmentNames.includes('client') ||
+    !environmentNames.includes('server')
+  ) {
+    return [];
+  }
+
+  plan = { workerEnvironments: ['server'] };
+  return plan.workerEnvironments;
+};
+
+const pipeLines = (
+  stream: NodeJS.ReadableStream | null,
+  target: NodeJS.WriteStream,
+) => {
+  if (!stream) {
+    return;
+  }
+  let rest = '';
+  stream.on('data', chunk => {
+    rest += chunk.toString();
+    const lines = rest.split('\n');
+    rest = lines.pop() ?? '';
+    for (const line of lines) {
+      target.write(`${WORKER_LOG_PREFIX} ${line}\n`);
+    }
+  });
+  stream.on('end', () => {
+    if (rest) {
+      target.write(`${WORKER_LOG_PREFIX} ${rest}\n`);
+    }
+  });
+};
+
+/**
+ * Start the worker compile planned by `planParallelBuild`, if any. Called
+ * once the steps that prepare the compile inputs in the main process (route
+ * generation and the `onBeforeBuild` hooks) have succeeded, so the worker
+ * never reads the inputs before they are complete.
+ */
+export const startParallelBuild = (
+  config: AppNormalizedConfig,
+  appContext: AppToolsContext,
+) => {
+  if (!plan || !runOptions || running) {
+    return;
+  }
+  const snapshot: AppContextSnapshot = {};
+  for (const key of SNAPSHOT_KEYS) {
+    snapshot[key] = (appContext as unknown as Record<string, unknown>)[key];
+  }
+  const payload: WorkerPayload = {
+    runOptions: { ...runOptions, initialLog: undefined },
+    argv: process.argv.slice(2),
+    environments: plan.workerEnvironments,
+    // Structured clone keeps Map and Set values and rejects anything that
+    // cannot cross the process boundary.
+    snapshot: structuredClone(snapshot),
+    digest: createConfigDigest(config, appContext),
+  };
+
+  const ext = process.env.MODERN_LIB_FORMAT === 'esm' ? 'mjs' : 'js';
+  const child: ChildProcess = fork(path.join(__dirname, `worker.${ext}`), [], {
+    cwd: appContext.appDirectory,
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    serialization: 'advanced',
+  });
+  pipeLines(child.stdout, process.stdout);
+  pipeLines(child.stderr, process.stderr);
+
+  const stop = () => {
+    if (child.exitCode === null && !child.killed) {
+      child.kill('SIGTERM');
+    }
+  };
+  process.on('exit', stop);
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+
+  logger.info(
+    `${LOG_PREFIX} Compiling the server environment in a worker process.`,
+  );
+  running = new Promise<void>((resolve, reject) => {
+    let result: WorkerResult | undefined;
+    child.on('message', message => {
+      result = message as WorkerResult;
+    });
+    child.on('error', reject);
+    child.on('close', code => {
+      process.off('exit', stop);
+      process.off('SIGINT', stop);
+      process.off('SIGTERM', stop);
+      if (result?.ok && code === 0) {
+        resolve();
+      } else {
+        reject(
+          new Error(
+            `${LOG_PREFIX} The server environment failed to compile${
+              result && !result.ok
+                ? `: ${result.message}`
+                : ` (exit code ${code}).`
+            }`,
+          ),
+        );
+      }
+    });
+    child.send(payload);
+  });
+  // The rejection is reported by `waitForParallelBuild`.
+  running.catch(() => {});
+};
+
+/** Resolves once the worker compile, if one was started, has finished. */
+export const waitForParallelBuild = async () => {
+  if (!running) {
+    return;
+  }
+  const current = running;
+  running = undefined;
+  plan = undefined;
+  await current;
+};

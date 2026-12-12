@@ -38,6 +38,7 @@ import type {
   ModifyFileSystemRoutesFn,
 } from './types/plugin';
 import { generateWatchFiles } from './utils/generateWatchFiles';
+import { getBuildWorkerPayload } from './builder/parallel';
 import { initAppContext } from './utils/initAppContext';
 import { restart } from './utils/restart';
 
@@ -96,6 +97,10 @@ export const appTools = (): CliPlugin<AppTools> => ({
     });
 
     api.onPrepare(async () => {
+      // The main process cleaned dist; a build worker writes into it.
+      if (getBuildWorkerPayload()) {
+        return;
+      }
       const command = getCommand();
 
       // CLI `deploy --skip-build` reuses the previous build output, so it must

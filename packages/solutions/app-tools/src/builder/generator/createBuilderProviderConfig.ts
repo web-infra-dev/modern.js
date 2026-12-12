@@ -19,6 +19,17 @@ function modifyOutputConfig(
   };
 }
 
+// `parallelBuild` is handled by the framework and is not a builder option.
+function omitParallelBuild(
+  performance: AppNormalizedConfig['performance'],
+): AppNormalizedConfig['performance'] {
+  if (!performance || !('parallelBuild' in performance)) {
+    return performance;
+  }
+  const { parallelBuild: _parallelBuild, ...rest } = performance;
+  return rest;
+}
+
 export function createBuilderProviderConfig(
   resolveConfig: AppNormalizedConfig,
   appContext: AppToolsContext,
@@ -57,6 +68,7 @@ export function createBuilderProviderConfig(
     },
     server: serverConfig,
     html: htmlConfig,
+    performance: omitParallelBuild(resolveConfig.performance),
     output: {
       ...resolveConfig.output,
       // We need to do this in the app-tools prepare hook because some files will be generated into the dist directory in the analyze process
