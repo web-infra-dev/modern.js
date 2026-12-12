@@ -29,7 +29,11 @@ export type AppContextSnapshot = Partial<
 
 export interface WorkerPayload {
   runOptions: RunOptions;
-  configFile?: string;
+  /**
+   * The command line of the main process, without the executable and the
+   * script. The worker loads the config for the same command and flags.
+   */
+  argv: string[];
   environments: string[];
   snapshot: AppContextSnapshot;
   digest: Record<string, string>;
@@ -169,7 +173,12 @@ const pipeLines = (
   });
 };
 
-/** Start the worker compile planned by `planParallelBuild`, if any. */
+/**
+ * Start the worker compile planned by `planParallelBuild`, if any. Called
+ * once the steps that prepare the compile inputs in the main process (route
+ * generation and the `onBeforeBuild` hooks) have succeeded, so the worker
+ * never reads the inputs before they are complete.
+ */
 export const startParallelBuild = (
   config: AppNormalizedConfig,
   appContext: AppToolsContext,
@@ -183,7 +192,7 @@ export const startParallelBuild = (
   }
   const payload: WorkerPayload = {
     runOptions: { ...runOptions, initialLog: undefined },
-    configFile: appContext.configFile || undefined,
+    argv: process.argv.slice(2),
     environments: plan.workerEnvironments,
     // Structured clone keeps Map and Set values and rejects anything that
     // cannot cross the process boundary.

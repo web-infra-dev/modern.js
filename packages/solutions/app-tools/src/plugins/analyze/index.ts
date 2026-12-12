@@ -14,6 +14,7 @@ import { createBuilderGenerator } from '../../builder';
 import {
   createConfigDigest,
   getBuildWorkerPayload,
+  startParallelBuild,
   waitForParallelBuild,
 } from '../../builder/parallel';
 import { initialNormalizedConfig } from '../../config';
@@ -28,6 +29,15 @@ import { generateRoutes } from '../../utils/routes';
 import { checkIsBuildCommands, checkIsServeCommand } from './utils';
 
 const debug = createDebugger('plugin-analyze');
+
+const getFlattenedPlugins = async (pluginOptions: RsbuildPlugins) => {
+  let plugins = pluginOptions;
+  do {
+    plugins = (await Promise.all(plugins)).flat(Number.POSITIVE_INFINITY as 1);
+  } while (plugins.some(v => isPromise(v)));
+
+  return plugins as RsbuildPlugin[];
+};
 
 export default (): CliPlugin<AppTools> => ({
   name: '@modern-js/plugin-analyze',
@@ -81,12 +91,10 @@ export default (): CliPlugin<AppTools> => ({
           },
         );
         if (resolvedConfig.builderPlugins) {
-          const plugins = (
-            await Promise.all(
-              ([] as unknown[]).concat(resolvedConfig.builderPlugins),
-            )
-          ).flat(Number.POSITIVE_INFINITY as 1) as RsbuildPlugin[];
-          workerBuilder.addPlugins(plugins.filter(Boolean));
+          const plugins = await getFlattenedPlugins(
+            resolvedConfig.builderPlugins,
+          );
+          workerBuilder.addPlugins(plugins);
         }
         api.updateAppContext({ builder: workerBuilder });
         return;
@@ -273,6 +281,11 @@ export default (): CliPlugin<AppTools> => ({
               environments,
               bundlerConfigs,
             });
+            // With `performance.parallelBuild` the server environment is
+            // compiled by a worker process. It starts here, after the steps
+            // above have prepared the compile inputs, like the compilers of a
+            // single-process build.
+            startParallelBuild(normalizedConfig, api.getAppContext());
           },
         );
 
@@ -327,17 +340,6 @@ export default (): CliPlugin<AppTools> => ({
         builder.onAfterStartDevServer(async ({ port }) => {
           await hooks.onAfterDev.call({ port });
         });
-
-        const getFlattenedPlugins = async (pluginOptions: RsbuildPlugins) => {
-          let plugins = pluginOptions;
-          do {
-            plugins = (await Promise.all(plugins)).flat(
-              Number.POSITIVE_INFINITY as 1,
-            );
-          } while (plugins.some(v => isPromise(v)));
-
-          return plugins as RsbuildPlugin[];
-        };
 
         if (resolvedConfig.builderPlugins) {
           const plugins = await getFlattenedPlugins(

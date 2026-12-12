@@ -2,7 +2,6 @@ import path from 'node:path';
 import type { CLIPluginAPI } from '@modern-js/plugin';
 import { fs, type Alias, logger } from '@modern-js/utils';
 import type { ConfigChain } from '@rsbuild/core';
-import { startParallelBuild } from '../builder/parallel';
 import type { AppTools } from '../types';
 import { loadServerPlugins } from '../utils/loadPlugins';
 import { setupTsRuntime } from '../utils/register';
@@ -79,7 +78,6 @@ export const build = async (
     process.env.BUNDLE_ANALYZE = 'true';
   }
 
-  const resolvedConfig = api.getNormalizedConfig();
   const appContext = api.getAppContext();
   const hooks = api.getHooks();
 
@@ -121,7 +119,6 @@ export const build = async (
   await appContext.builder.onAfterBuild(async () => {
     return copyEnvFiles(appContext.appDirectory, appContext.distDirectory);
   });
-  startParallelBuild(resolvedConfig, appContext);
   await appContext.builder.build({
     watch: options?.watch,
   });

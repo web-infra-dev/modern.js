@@ -17,18 +17,16 @@ import {
  */
 const compile = async (payload: WorkerPayload) => {
   setBuildWorkerPayload(payload);
-  process.argv = [
-    process.argv[0],
-    process.argv[1],
-    'build',
-    ...(payload.configFile ? ['-c', payload.configFile] : []),
-  ];
+  // Same command and flags as the main process: the config may depend on
+  // them (`defineConfig(({ command }) => ...)`, `getCommand()` in plugins).
+  // Only `cli.init` runs here, so the command itself is not executed again.
+  process.argv = [process.argv[0], process.argv[1], ...payload.argv];
   const runOptions = await createRunOptions(payload.runOptions);
   const cli = createCli<AppTools>();
   const { appContext: context } = await cli.init({
     ...runOptions,
     version: payload.runOptions.version,
-    command: 'build',
+    command: payload.argv[0],
   } as Parameters<typeof cli.init>[0]);
 
   const api = context.pluginAPI!;
