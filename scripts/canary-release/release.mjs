@@ -23,7 +23,7 @@ import {
   writeJson,
 } from './core.mjs';
 import { install, prepare } from './prepare.mjs';
-import { publishToCompletion } from './publish.mjs';
+import { publish } from './publish.mjs';
 
 export { stableStringify, planHash } from './core.mjs';
 
@@ -410,7 +410,7 @@ export async function main(argv = process.argv.slice(2)) {
       path.resolve(root, values.artifacts),
       values['manifest-sha256'],
     );
-    await publishToCompletion(root, {
+    await publish(root, {
       artifacts: values.artifacts,
       receiptDir: values['receipt-dir'],
       expectedPlanHash: values['expected-plan-hash'],

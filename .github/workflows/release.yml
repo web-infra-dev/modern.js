@@ -52,11 +52,7 @@ jobs:
     # nothing, so it is skipped rather than started and failed.
     if: startsWith(github.ref, 'refs/heads/release-') && !endsWith(github.ref, '-bump')
     runs-on: ubuntu-24.04
-    # A publish takes two to three minutes. The limit covers one that stops on
-    # the submission machinery and is finished here: its own repeats and
-    # confirmation (about twenty minutes at worst) and up to two further
-    # rounds (publishToCompletion in publish.mjs).
-    timeout-minutes: 60
+    timeout-minutes: 45
     # npm trusts this job only inside this environment, and the repository
     # lets only release-<channel>/ branches deploy to it. Those branches can
     # be created by the release App alone (repository ruleset), so a branch
@@ -134,15 +130,4 @@ jobs:
           path: .release/receipts/*.json
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 30
-      - name: Keep the receipts of rounds that did not finish
-        # Separate from the artifact above, which the trigger client reads and
-        # expects to hold one file: how the release ended.
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: canary-receipts-superseded-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .release/receipts/superseded/*.json
-          include-hidden-files: true
-          if-no-files-found: ignore
           retention-days: 30
