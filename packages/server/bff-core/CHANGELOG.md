@@ -1,5 +1,39 @@
 # @modern-js/bff-core
 
+## 3.16.0
+
+### Patch Changes
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+  - @modern-js/utils@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- @modern-js/utils@3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- 6b8fe32: feat: move the tsconfig baseline to bundler mode, and compile server code with the project's own tsc command
+
+  feat: tsconfig 基线切换到 bundler 模式，服务端代码改用项目自己的 tsc 命令行编译
+
+- Updated dependencies [6b8fe32]
+  - @modern-js/utils@3.14.0
+
+## 3.13.0
+
+### Patch Changes
+
+- Updated dependencies [2d22b2c]
+  - @modern-js/utils@3.13.0
+
 ## 3.12.0
 
 ### Patch Changes

@@ -282,20 +282,6 @@ const supportLoaderForSSRAndCSR = async (
   expect(errors.length).toBe(0);
 };
 
-const supportLoaderForCSR = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/four/user/123`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('user layout')).toBeTruthy();
-  expect(errors.length).toBe(0);
-};
-
 const supportRedirectForSSR = async (
   page: Page,
   errors: string[],
@@ -349,21 +335,6 @@ const supportClientLoader = async (
   expect(errors.length).toBe(0);
 };
 
-const supportCatchAll = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/four/user/1234/1234`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('root layout')).toBeTruthy();
-  expect(text?.includes('catch all')).toBeTruthy();
-  expect(errors.length).toEqual(0);
-};
-
 const getStaticJSDir = (appDir: string) =>
   path.join(appDir, './dist/static/js');
 
@@ -376,10 +347,22 @@ const getEntryFile = async (staticJSDir: string) => {
 
 const testRouterPlugin = async (appDir: string) => {
   const htmlDir = getHtmlDir(appDir);
-  const threeHtmlPath = path.join(htmlDir, 'three', 'index.html');
-  const threeHtml = await fs.readFile(threeHtmlPath);
-  expect(threeHtml.includes('three.')).toBe(true);
-  expect(!threeHtml.includes('four.')).toBe(true);
+  const threeHtml = await fs.readFile(
+    path.join(htmlDir, 'three/index.html'),
+    'utf8',
+  );
+  const twoHtml = await fs.readFile(
+    path.join(htmlDir, 'two/index.html'),
+    'utf8',
+  );
+  const twoEntrySrc = twoHtml.match(
+    /<script\b[^>]*\ssrc="([^"]*\/two(?:\.\w+)?\.js)"/,
+  )?.[1];
+  expect(await fs.readdir(getStaticJSDir(appDir))).toContain(
+    twoEntrySrc?.split('/').pop(),
+  );
+  expect(threeHtml).toMatch(/<script\b[^>]*\ssrc="[^"]*\/three(?:\.\w+)?\.js"/);
+  expect(threeHtml).not.toContain(twoEntrySrc);
 };
 
 const hasHashCorrectly = async (appDir: string) => {
@@ -404,22 +387,6 @@ const hasHashCorrectly = async (appDir: string) => {
   expect(threeHtml.includes(hash)).toBe(true);
 };
 
-const supportActionInCSR = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/four/user/profile`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  await page.click('.action-btn');
-  await page.waitForSelector('.data-wrapper');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('profile page')).toBeTruthy();
-  expect(text?.includes('modern_four_action')).toBeTruthy();
-};
-
 const supportActionInSSR = async (
   page: Page,
   errors: string[],
@@ -435,6 +402,20 @@ const supportActionInSSR = async (
   const text = await page.evaluate(el => el?.textContent, rootElm);
   expect(text?.includes('modern_three_action')).toBeTruthy();
 };
+
+async function checkActionRedirect(page: Page, appPort: number, mode: string) {
+  await page.goto(`http://localhost:${appPort}/three/user/profile`, {
+    waitUntil: 'networkidle0',
+  });
+  await page.click(`button[name="mode"][value="${mode}"]`);
+  const id = mode === 'throw' ? '5678' : '1234';
+  await page.waitForFunction(
+    path => location.pathname === path,
+    {},
+    `/three/user/${id}`,
+  );
+  await expectPageToMatchTextContent(page, `item page, param is ${id}`);
+}
 
 const supportShouldRevalidateInSSR = async (
   page: Page,
@@ -452,24 +433,6 @@ const supportShouldRevalidateInSSR = async (
   expect(text?.includes('param is 111')).toBeTruthy();
   await page.click('.should-not-revalidate');
   await page.waitForSelector('.item-page', { timeout: 5000 });
-  const text1 = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text1?.includes('param is 111')).toBeTruthy();
-};
-
-const supportShouldRevalidateInCSR = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  expect(errors.length).toBe(0);
-  await page.goto(`http://localhost:${appPort}/four/user/111`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('param is 111')).toBeTruthy();
-  await page.click('.should-not-revalidate');
-  await new Promise(resolve => setTimeout(resolve, 400));
   const text1 = await page.evaluate(el => el?.textContent, rootElm);
   expect(text1?.includes('param is 111')).toBeTruthy();
 };
@@ -698,6 +661,125 @@ const supportConfigWithCompanionFiles = async (
   expect(errorText?.includes('Product load error')).toBeTruthy();
 };
 
+const supportMemoryRouteCSR = async (
+  page: Page,
+  errors: string[],
+  appPort: number,
+) => {
+  await page.goto(`http://localhost:${appPort}/memory-csr`, {
+    waitUntil: ['networkidle0'],
+  });
+  await page.waitForSelector('[data-testid="memory-user-data"]');
+
+  expect(
+    await page.$eval('[data-testid="memory-enabled"]', el => el.textContent),
+  ).toBe('memory-enabled:true');
+  expect(
+    await page.$eval('[data-testid="memory-location"]', el => el.textContent),
+  ).toBe('/user/42?tab=csr');
+  expect(
+    await page.$eval('[data-testid="memory-user-data"]', el => el.textContent),
+  ).toBe('user:42:csr');
+  expect(
+    await page.$eval('[data-testid="memory-user-state"]', el => el.textContent),
+  ).toBe('initial');
+  expect(new URL(page.url()).pathname).toBe('/memory-csr');
+
+  // Navigate back in memory history to initialEntries[0] ('/')
+  await page.click('[data-testid="memory-back"]');
+  await page.waitForSelector('[data-testid="memory-home"]');
+  expect(
+    await page.$eval('[data-testid="memory-location"]', el => el.textContent),
+  ).toBe('/');
+  expect(new URL(page.url()).pathname).toBe('/memory-csr');
+
+  // Navigate via Link to dynamic route with Data Loader without mutating URL
+  await page.click('[data-testid="memory-to-user-99"]');
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="memory-user-data"]')
+        ?.textContent === 'user:99:next',
+  );
+  expect(
+    await page.$eval('[data-testid="memory-location"]', el => el.textContent),
+  ).toBe('/user/99?tab=next');
+  expect(new URL(page.url()).pathname).toBe('/memory-csr');
+  expect(errors.length).toEqual(0);
+};
+
+const supportMemoryRouteSSR = async (
+  page: Page,
+  errors: string[],
+  appPort: number,
+) => {
+  // 1. Verify raw SSR HTML already renders the active memory entry, loader data & state
+  const response = await fetch(`http://localhost:${appPort}/memory-ssr`);
+  expect(response.status).toBe(200);
+  const ssrHtml = (await response.text()).replace(/<!--\s*-->/g, '');
+  expect(ssrHtml).toContain('memory-enabled:true');
+  expect(ssrHtml).toContain('user:42:ssr');
+  expect(ssrHtml).toContain('ssr-card');
+
+  // 2. Verify browser hydration reuses SSR loader data with zero duplicate loader requests
+  const initialLoaderRequests: string[] = [];
+  const onRequest = (req: import('puppeteer').HTTPRequest) => {
+    const url = new URL(req.url());
+    if (
+      url.pathname.includes('/memory-ssr/user/42') &&
+      url.searchParams.has('__loader')
+    ) {
+      initialLoaderRequests.push(req.url());
+    }
+  };
+  page.on('request', onRequest);
+  try {
+    await page.goto(`http://localhost:${appPort}/memory-ssr`, {
+      waitUntil: ['networkidle0'],
+    });
+    await page.waitForSelector('[data-testid="memory-user-data"]');
+
+    expect(
+      await page.$eval('[data-testid="memory-enabled"]', el => el.textContent),
+    ).toBe('memory-enabled:true');
+    expect(
+      await page.$eval('[data-testid="memory-location"]', el => el.textContent),
+    ).toBe('/user/42?tab=ssr');
+    expect(
+      await page.$eval(
+        '[data-testid="memory-user-data"]',
+        el => el.textContent,
+      ),
+    ).toBe('user:42:ssr');
+    expect(
+      await page.$eval(
+        '[data-testid="memory-user-state"]',
+        el => el.textContent,
+      ),
+    ).toBe('ssr-card');
+    expect(initialLoaderRequests).toEqual([]);
+    expect(new URL(page.url()).pathname).toBe('/memory-ssr');
+
+    // 3. Navigate back in memory history and forward via Link + server Data Loader
+    await page.click('[data-testid="memory-back"]');
+    await page.waitForSelector('[data-testid="memory-home"]');
+    expect(new URL(page.url()).pathname).toBe('/memory-ssr');
+
+    await page.click('[data-testid="memory-to-user-99"]');
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-testid="memory-user-data"]')
+          ?.textContent === 'user:99:next',
+    );
+    expect(
+      await page.$eval('[data-testid="memory-location"]', el => el.textContent),
+    ).toBe('/user/99?tab=next');
+    expect(new URL(page.url()).pathname).toBe('/memory-ssr');
+    expect(errors.length).toEqual(0);
+  } finally {
+    page.off('request', onRequest);
+  }
+};
+
 describe('dev with rspack', () => {
   let app: unknown;
   let appPort: number;
@@ -732,9 +814,6 @@ describe('dev with rspack', () => {
     test('dynamic path', async () =>
       supportDynamaicPaths(page, errors, appPort));
 
-    test('support catch all', async () =>
-      supportCatchAll(page, errors, appPort));
-
     test('no layout dir', async () =>
       supportNoLayoutDir(page, errors, appPort));
 
@@ -758,8 +837,6 @@ describe('dev with rspack', () => {
     test('support loader for ssr and csr', async () =>
       supportLoaderForSSRAndCSR(page, errors, appPort));
 
-    test('support loader for csr', () =>
-      supportLoaderForCSR(page, errors, appPort));
     test('support redirect for ssr', () =>
       supportRedirectForSSR(page, errors, appPort));
     test('support redirect for csr', () =>
@@ -789,9 +866,12 @@ describe('dev with rspack', () => {
   });
 
   describe('support action', () => {
-    test('support action in CSR', async () => {
-      await supportActionInCSR(page, errors, appPort);
-    });
+    test.each(['return', 'throw'])(
+      'follows a %s redirect under the entry basename',
+      async mode => {
+        await checkActionRedirect(page, appPort, mode);
+      },
+    );
     test('support action in SSR', async () => {
       await supportActionInSSR(page, errors, appPort);
     });
@@ -810,9 +890,6 @@ describe('dev with rspack', () => {
     test('support shouldRevalidate in ssr', async () => {
       await supportShouldRevalidateInSSR(page, errors, appPort);
     });
-    test('support shouldRevalidate in csr', async () => {
-      await supportShouldRevalidateInCSR(page, errors, appPort);
-    });
   });
 
   describe('config-only routes (two)', () => {
@@ -824,6 +901,13 @@ describe('dev with rspack', () => {
       supportConfigOnlyCatchAll(page, errors, appPort));
     test('error boundary works', async () =>
       supportConfigOnlyErrorBoundary(page, errors, appPort));
+  });
+
+  describe('memory route', () => {
+    test('supports CSR memory route with nested layout, data loader, and history', async () =>
+      supportMemoryRouteCSR(page, errors, appPort));
+    test('supports streaming SSR memory route, hydration, and server data loader', async () =>
+      supportMemoryRouteSSR(page, errors, appPort));
   });
 
   afterAll(async () => {
@@ -872,9 +956,6 @@ describe('build with rspack', () => {
     test('dynamic path', async () =>
       supportDynamaicPaths(page, errors, appPort));
 
-    test('support catch all', async () =>
-      supportCatchAll(page, errors, appPort));
-
     test('no layout dir', async () =>
       supportNoLayoutDir(page, errors, appPort));
 
@@ -893,8 +974,6 @@ describe('build with rspack', () => {
     test('support loader for ssr and csr', async () =>
       supportLoaderForSSRAndCSR(page, errors, appPort));
 
-    test('support loader for csr', () =>
-      supportLoaderForCSR(page, errors, appPort));
     test('support redirect for ssr', () =>
       supportRedirectForSSR(page, errors, appPort));
     test('support redirect for csr', () =>
@@ -926,9 +1005,12 @@ describe('build with rspack', () => {
   });
 
   describe('support action', () => {
-    test('support action in CSR', async () => {
-      await supportActionInCSR(page, errors, appPort);
-    });
+    test.each(['return', 'throw'])(
+      'follows a %s redirect under the entry basename',
+      async mode => {
+        await checkActionRedirect(page, appPort, mode);
+      },
+    );
     test('support action in SSR', async () => {
       await supportActionInSSR(page, errors, appPort);
     });
@@ -946,9 +1028,6 @@ describe('build with rspack', () => {
   describe('support shouldRevalidate', () => {
     test('support shouldRevalidate in ssr', async () => {
       await supportShouldRevalidateInSSR(page, errors, appPort);
-    });
-    test('support shouldRevalidate in csr', async () => {
-      await supportShouldRevalidateInCSR(page, errors, appPort);
     });
   });
 
@@ -972,6 +1051,13 @@ describe('build with rspack', () => {
       supportMixedNestedRoutes(page, errors, appPort));
     test('config route with auto-discovered companion files', async () =>
       supportConfigWithCompanionFiles(page, errors, appPort));
+  });
+
+  describe('memory route', () => {
+    test('supports CSR memory route with nested layout, data loader, and history', async () =>
+      supportMemoryRouteCSR(page, errors, appPort));
+    test('supports streaming SSR memory route, hydration, and server data loader', async () =>
+      supportMemoryRouteSSR(page, errors, appPort));
   });
 
   afterAll(async () => {
@@ -1001,35 +1087,11 @@ describe('routes inspect report', () => {
 
     const report = await fs.readJSON(reportPath);
 
-    expect(report).toHaveProperty('four');
-    expect(report).toHaveProperty('three');
-    expect(report.four).toHaveProperty('routes');
-    expect(report.three).toHaveProperty('routes');
-
-    const fourRoutes = report.four.routes;
-    expect(fourRoutes).toHaveLength(1);
-
-    const fourRoot = fourRoutes[0];
-    expect(fourRoot.path).toBe('/');
-    expect(fourRoot.component).toContain('@_modern_js_src/four/routes/layout');
-    expect(fourRoot.children).toBeDefined();
-
-    const fourChildren = fourRoot.children!;
-    expect(fourChildren.length).toBeGreaterThan(0);
-
-    const dynamicRoute = findRouteByPath(fourChildren, ':id');
-    expect(dynamicRoute).toBeDefined();
-    expect(dynamicRoute?.params).toEqual(['id']);
-    expect(dynamicRoute?.data).toContain(
-      '@_modern_js_src/four/routes/user/[id]/page.data',
-    );
-
-    const catchAllRoute = findRouteByPath(fourChildren, '*');
-    expect(catchAllRoute).toBeDefined();
-
-    const optionalRoute = findRouteByPath(fourChildren, 'act/:bid?');
-    expect(optionalRoute).toBeDefined();
-    expect(optionalRoute?.params).toEqual(['bid?']);
+    const twoRoutes = report.two.routes;
+    expect(twoRoutes).toHaveLength(1);
+    expect(findRouteByPath(twoRoutes[0].children, '*')).toMatchObject({
+      component: '@_modern_js_src/two/routes/CatchAll',
+    });
 
     const threeRoutes = report.three.routes;
     expect(threeRoutes).toHaveLength(1);
@@ -1046,6 +1108,16 @@ describe('routes inspect report', () => {
     );
 
     const threeChildren = threeRoot.children!;
+
+    const userRoute = findRouteByPath(threeChildren, 'user');
+    expect(findRouteByPath(userRoute.children, ':id')).toMatchObject({
+      params: ['id'],
+      data: '@_modern_js_src/three/routes/user/[id]/page.data',
+    });
+    expect(findRouteByPath(threeChildren, 'act/:bid?')).toMatchObject({
+      params: ['bid?'],
+      component: '@_modern_js_src/three/routes/act/[bid$]/page',
+    });
 
     const authShopRoute = findRouteByPath(threeChildren, 'item');
     expect(authShopRoute).toBeDefined();

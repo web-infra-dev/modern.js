@@ -71,7 +71,13 @@ export interface ServerUserConfig {
    * @default false
    */
   useJsonScript?: boolean;
-  logger?: boolean | Record<string, unknown>;
+  logger?:
+    | boolean
+    | {
+        /** Additional request header names to omit from server and SSR error logs. */
+        redactHeaders?: string[];
+        [key: string]: unknown;
+      };
   /**
    * @description compress static files served by the production server with brotli or gzip
    * @default true for the Node.js production server
@@ -89,7 +95,7 @@ export interface ServerUserConfig {
   disableHook?: boolean;
   /**
    * Path to the tsconfig used by all server-side TypeScript stages:
-   * BFF/api compile, custom server compile, runtime ts-node register,
+   * BFF/api compile, custom server compile, dev-time require hooks,
    * and downstream runtimes.
    *
    * @default <appDirectory>/tsconfig.json

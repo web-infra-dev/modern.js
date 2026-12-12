@@ -248,6 +248,11 @@ export async function parseCommonConfig(
         tsCheckerOptions: tsChecker,
       }),
     );
+    const { pluginTsconfigUpgradeHint } =
+      await import('../plugins/tsconfigUpgradeHint');
+    rsbuildPlugins.push(
+      pluginTsconfigUpgradeHint(options?.tsconfigUpgradeHint),
+    );
   }
 
   if (convertToRem) {

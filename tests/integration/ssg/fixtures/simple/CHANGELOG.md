@@ -1,5 +1,49 @@
 # ssg-fixtures-simple
 
+## 2.66.12
+
+### Patch Changes
+
+- Updated dependencies [d02e175]
+- Updated dependencies [968d332]
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [a5c80e8]
+  - @modern-js/app-tools@3.16.0
+  - @modern-js/runtime@3.16.0
+  - @modern-js/plugin-ssg@3.16.0
+
+## 2.66.11
+
+### Patch Changes
+
+- Updated dependencies [95e918f]
+- Updated dependencies [227399a]
+  - @modern-js/runtime@3.15.0
+  - @modern-js/app-tools@3.15.0
+  - @modern-js/plugin-ssg@3.15.0
+
+## 2.66.10
+
+### Patch Changes
+
+- Updated dependencies [3fb216e]
+- Updated dependencies [6b8fe32]
+  - @modern-js/app-tools@3.14.0
+  - @modern-js/plugin-ssg@3.14.0
+  - @modern-js/runtime@3.14.0
+
+## 2.66.9
+
+### Patch Changes
+
+- Updated dependencies [e950060]
+- Updated dependencies [6644a30]
+- Updated dependencies [b5752e3]
+  - @modern-js/app-tools@3.13.0
+  - @modern-js/runtime@3.13.0
+  - @modern-js/plugin-ssg@3.13.0
+
 ## 2.66.8
 
 ### Patch Changes

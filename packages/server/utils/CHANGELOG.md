@@ -1,5 +1,55 @@
 # @modern-js/server-utils
 
+## 3.16.0
+
+### Patch Changes
+
+- ee495ab: fix(server-utils): write the generated server tsconfig per output directory so parallel builds of one app no longer overwrite each other's
+
+  fix(server-utils): 服务端编译的临时 tsconfig 按输出目录分别生成，同一应用并行构建时不再互相覆盖
+
+- ee495ab: fix(server-utils): keep the server compile and dev loading of projects upgrading from 3.13 or earlier as before
+
+  fix(server-utils): 从 3.13 及更早版本升级的项目，服务端编译与 dev 加载行为保持不变
+
+- 2d231e6: feat: point type errors caused by the 3.14 tsconfig base change at the upgrade guide
+
+  feat: 类型检查报错中由 3.14 tsconfig base 变更导致的错误会提示查看升级指南
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+  - @modern-js/utils@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- @modern-js/utils@3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- 6b8fe32: fix(plugin-bff): fail the build on type errors in api/ when the server tsconfig sets "noEmitOnError": true, and keep the dev server running on compile errors
+
+  fix(plugin-bff): 服务端 tsconfig 设置 "noEmitOnError": true 时，api/ 的类型错误让构建失败；dev 时编译错误只打印不中断
+
+- 6b8fe32: feat: move the tsconfig baseline to bundler mode, and compile server code with the project's own tsc command
+
+  feat: tsconfig 基线切换到 bundler 模式，服务端代码改用项目自己的 tsc 命令行编译
+
+- Updated dependencies [6b8fe32]
+  - @modern-js/utils@3.14.0
+
+## 3.13.0
+
+### Patch Changes
+
+- Updated dependencies [2d22b2c]
+  - @modern-js/utils@3.13.0
+
 ## 3.12.0
 
 ### Patch Changes

@@ -1,0 +1,115 @@
+# deploy-server
+
+## 2.66.12
+
+### Patch Changes
+
+- Updated dependencies [968d332]
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+  - @modern-js/runtime@3.16.0
+  - @modern-js/plugin-bff@3.16.0
+  - @modern-js/server-runtime@3.16.0
+
+## 2.66.11
+
+### Patch Changes
+
+- Updated dependencies [95e918f]
+- Updated dependencies [227399a]
+  - @modern-js/runtime@3.15.0
+  - @modern-js/plugin-bff@3.15.0
+  - @modern-js/server-runtime@3.15.0
+
+## 2.66.10
+
+### Patch Changes
+
+- Updated dependencies [6b8fe32]
+- Updated dependencies [6b8fe32]
+  - @modern-js/plugin-bff@3.14.0
+  - @modern-js/runtime@3.14.0
+  - @modern-js/server-runtime@3.14.0
+
+## 2.66.9
+
+### Patch Changes
+
+- Updated dependencies [6644a30]
+  - @modern-js/runtime@3.13.0
+  - @modern-js/plugin-bff@3.13.0
+  - @modern-js/server-runtime@3.13.0
+
+## 2.66.8
+
+### Patch Changes
+
+- Updated dependencies [28fb881]
+- Updated dependencies [d378801]
+  - @modern-js/runtime@3.12.0
+  - @modern-js/plugin-bff@3.12.0
+  - @modern-js/server-runtime@3.12.0
+
+## 2.66.7
+
+### Patch Changes
+
+- @modern-js/plugin-bff@3.11.3
+- @modern-js/runtime@3.11.3
+- @modern-js/server-runtime@3.11.3
+
+## 2.66.6
+
+### Patch Changes
+
+- @modern-js/plugin-bff@3.11.2
+- @modern-js/runtime@3.11.2
+- @modern-js/server-runtime@3.11.2
+
+## 2.66.5
+
+### Patch Changes
+
+- Updated dependencies [8f79d0b]
+- Updated dependencies [2f19228]
+  - @modern-js/runtime@3.11.1
+  - @modern-js/plugin-bff@3.11.1
+  - @modern-js/server-runtime@3.11.1
+
+## 2.66.4
+
+### Patch Changes
+
+- @modern-js/runtime@3.11.0
+- @modern-js/server-runtime@3.11.0
+- @modern-js/plugin-bff@3.11.0
+
+## 2.66.3
+
+### Patch Changes
+
+- @modern-js/plugin-bff@3.10.4
+- @modern-js/runtime@3.10.4
+- @modern-js/server-runtime@3.10.4
+
+## 2.66.2
+
+### Patch Changes
+
+- @modern-js/plugin-bff@3.10.3
+- @modern-js/server-runtime@3.10.3
+- @modern-js/runtime@3.10.3
+
+## 2.66.1
+
+### Patch Changes
+
+- Updated dependencies [1a71148]
+- Updated dependencies [7139d1d]
+- Updated dependencies [cbcf4d9]
+- Updated dependencies [7de5ba6]
+- Updated dependencies [6990078]
+- Updated dependencies [358a003]
+  - @modern-js/plugin-bff@3.10.2
+  - @modern-js/runtime@3.10.2
+  - @modern-js/server-runtime@3.10.2

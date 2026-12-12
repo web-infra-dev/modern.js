@@ -1,5 +1,45 @@
 # bff-hono
 
+## 2.65.14
+
+### Patch Changes
+
+- Updated dependencies [968d332]
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+  - @modern-js/runtime@3.16.0
+  - @modern-js/plugin-bff@3.16.0
+  - @modern-js/server-runtime@3.16.0
+
+## 2.65.13
+
+### Patch Changes
+
+- Updated dependencies [95e918f]
+- Updated dependencies [227399a]
+  - @modern-js/runtime@3.15.0
+  - @modern-js/plugin-bff@3.15.0
+  - @modern-js/server-runtime@3.15.0
+
+## 2.65.12
+
+### Patch Changes
+
+- Updated dependencies [6b8fe32]
+- Updated dependencies [6b8fe32]
+  - @modern-js/plugin-bff@3.14.0
+  - @modern-js/runtime@3.14.0
+  - @modern-js/server-runtime@3.14.0
+
+## 2.65.11
+
+### Patch Changes
+
+- Updated dependencies [6644a30]
+  - @modern-js/runtime@3.13.0
+  - @modern-js/plugin-bff@3.13.0
+  - @modern-js/server-runtime@3.13.0
+
 ## 2.65.10
 
 ### Patch Changes

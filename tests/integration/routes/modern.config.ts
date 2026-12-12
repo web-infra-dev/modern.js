@@ -15,7 +15,10 @@ export default defineConfig({
         mode: 'stream',
         loaderFailureMode: 'clientRender',
       },
-      four: false,
+      'memory-csr': false,
+      'memory-ssr': {
+        mode: 'stream',
+      },
     },
   },
   performance: {

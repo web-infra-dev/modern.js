@@ -1,3 +1,4 @@
+/* rslint-disable @typescript-eslint/no-unused-vars -- Keep the transform callback's input bindings. */
 import type { ProjectConfig } from '@rstest/core';
 import { withTestPreset } from '@scripts/rstest-config';
 
@@ -22,7 +23,11 @@ export default {
     withTestPreset({
       name: 'plugin-runtime-node',
       testEnvironment: 'node',
-      exclude: ['tests/router/prefetch.test.tsx'],
+      exclude: [
+        'tests/router/prefetch.test.tsx',
+        'tests/router/memoryRouter.test.tsx',
+        'tests/router/memoryRouter.node.test.tsx',
+      ],
       extends: commonConfig,
       plugins: [
         {
@@ -44,9 +49,40 @@ export default {
       ],
     }),
     withTestPreset({
+      name: 'plugin-runtime-node-router',
+      testEnvironment: 'node',
+      output: {
+        bundleDependencies: ['@modern-js/render', 'react-server-dom-rspack'],
+      },
+      include: ['tests/router/memoryRouter.node.test.tsx'],
+      extends: commonConfig,
+      tools: {
+        rspack: config => {
+          config.resolve = config.resolve || {};
+          config.resolve.extensions = [
+            '.node.tsx',
+            '.node.ts',
+            ...(config.resolve.extensions || [
+              '.tsx',
+              '.ts',
+              '.jsx',
+              '.js',
+              '.json',
+            ]),
+          ];
+        },
+      },
+    }),
+    withTestPreset({
       name: 'plugin-runtime-client',
       testEnvironment: 'happy-dom',
-      include: ['tests/router/prefetch.test.tsx'],
+      output: {
+        bundleDependencies: ['@modern-js/render', 'react-server-dom-rspack'],
+      },
+      include: [
+        'tests/router/prefetch.test.tsx',
+        'tests/router/memoryRouter.test.tsx',
+      ],
       extends: commonConfig,
       plugins: [
         {

@@ -1,5 +1,67 @@
 # @modern-js/mcp-apps
 
+## 3.16.0
+
+### Minor Changes
+
+- 8eb9452: feat(mcp-apps): use hash-free component entry names with collision validation and existing server.routes configuration.
+
+  feat(mcp-apps): 移除组件入口名中的 hash，增加命名冲突校验并复用现有 server.routes 配置。
+
+### Patch Changes
+
+- 6f0a3f7: fix(mcp-apps): generate a short project-local stdio launcher and resolve development server discovery beside it
+
+  fix(mcp-apps): 生成项目内的短路径 stdio 启动脚本，并从脚本同目录读取开发服务地址
+
+- a5c80e8: chore(deps): upgrade @rsbuild/core to 2.3.9, which includes Rspack 2.3.7
+
+  chore(deps): 将 @rsbuild/core 升级至 2.3.9，包含 Rspack 2.3.7
+
+## 3.15.0
+
+## 3.14.0
+
+### Minor Changes
+
+- 5c9fed9: Support URL delivery through existing application entries and standalone component views, preserve native resource metadata, and package production plugins with HTTP MCP connections. Define tools in MCP server code instead of view configuration and manifests.
+
+### Patch Changes
+
+- 3fb216e: Upgrade @rsbuild/core to 2.3.4.
+
+  将 @rsbuild/core 升级至 2.3.4。
+
+- 5c9fed9: feat(mcp-apps): require per-view opt-in for card HTTP pages
+
+  feat(mcp-apps): 支持按视图显式开启卡片 HTTP 页面，默认仅提供 MCP 资源
+
+- 5c9fed9: Replace host-specific plugin resource copying with explicit plugin.resources paths and ignore entry connection callbacks after teardown.
+
+  Allow applications to disable automatic entry handshakes and explicitly connect or retry through connectEntryMcpApp.
+
+  Use the emitted bundler public path for deployment resource CSP and validate resource selections before registration.
+
+- 5c9fed9: feat(mcp-apps): resolve plugin MCP endpoints from an application origin and BFF prefix
+
+  feat(mcp-apps): 支持通过应用域名和 BFF 前缀生成插件 MCP 地址
+
+- 5c9fed9: feat(mcp-apps): expose resolved page URLs for application entries and UI views
+
+  feat(mcp-apps): 支持通过解析后的视图 URL 引用应用入口和 UI 页面
+
+## 3.13.0
+
+### Minor Changes
+
+- 5db5d67: Add an `inline` option to `mcpAppsPlugin` for building self-contained local cards. Set `inline: 'dev'` to rebuild cards on edits and use the printed `modern-mcp-stdio` connector to debug them through the running HTTP dev server. The connector discovers the current port and forwards MCP routing headers so requests reach the application's middleware. Enable this workflow in the Todo example and document it in the project template.
+
+### Patch Changes
+
+- e950060: Upgrade @rsbuild/core to 2.3.3.
+
+  将 @rsbuild/core 升级至 2.3.3。
+
 ## 3.12.0
 
 ## 3.11.3

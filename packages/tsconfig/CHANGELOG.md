@@ -1,5 +1,25 @@
 # @modern-js/tsconfig
 
+## 3.16.0
+
+### Patch Changes
+
+- 2d231e6: docs(tsconfig): explain how to fix new type errors after upgrading by extending the legacy preset
+
+  docs(tsconfig): 说明升级后出现新的类型错误时如何改为继承 legacy 预设修复
+
+## 3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- 6b8fe32: feat: move the tsconfig baseline to bundler mode, and compile server code with the project's own tsc command
+
+  feat: tsconfig 基线切换到 bundler 模式，服务端代码改用项目自己的 tsc 命令行编译
+
+## 3.13.0
+
 ## 3.12.0
 
 ## 3.11.3

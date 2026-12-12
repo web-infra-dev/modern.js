@@ -1,5 +1,113 @@
 # @modern-js/app-tools
 
+## 3.16.0
+
+### Minor Changes
+
+- d02e175: feat(app-tools): Compile explicit imports of .server and .node modules in web builds.
+
+  feat(app-tools): Web 构建正常编译显式导入的 .server 和 .node 模块。
+
+### Patch Changes
+
+- ee495ab: fix(server-utils): keep the server compile and dev loading of projects upgrading from 3.13 or earlier as before
+
+  fix(server-utils): 从 3.13 及更早版本升级的项目，服务端编译与 dev 加载行为保持不变
+
+- 2d231e6: feat: point type errors caused by the 3.14 tsconfig base change at the upgrade guide
+
+  feat: 类型检查报错中由 3.14 tsconfig base 变更导致的错误会提示查看升级指南
+
+- a5c80e8: chore(deps): upgrade @rsbuild/core to 2.3.9, which includes Rspack 2.3.7
+
+  chore(deps): 将 @rsbuild/core 升级至 2.3.9，包含 Rspack 2.3.7
+
+- Updated dependencies [968d332]
+- Updated dependencies [ee495ab]
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [a5c80e8]
+- Updated dependencies [2d231e6]
+  - @modern-js/plugin-data-loader@3.16.0
+  - @modern-js/server-utils@3.16.0
+  - @modern-js/utils@3.16.0
+  - @modern-js/builder@3.16.0
+  - @modern-js/plugin@3.16.0
+  - @modern-js/server@3.16.0
+  - @modern-js/server-core@3.16.0
+  - @modern-js/prod-server@3.16.0
+  - @modern-js/i18n-utils@3.16.0
+  - @modern-js/types@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- Updated dependencies [227399a]
+- Updated dependencies [6b9a177]
+  - @modern-js/plugin-data-loader@3.15.0
+  - @modern-js/server-core@3.15.0
+  - @modern-js/prod-server@3.15.0
+  - @modern-js/server@3.15.0
+  - @modern-js/server-utils@3.15.0
+  - @modern-js/builder@3.15.0
+  - @modern-js/i18n-utils@3.15.0
+  - @modern-js/plugin@3.15.0
+  - @modern-js/types@3.15.0
+  - @modern-js/utils@3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- 3fb216e: Upgrade @rsbuild/core to 2.3.4.
+
+  将 @rsbuild/core 升级至 2.3.4。
+
+- 6b8fe32: feat: move the tsconfig baseline to bundler mode, and compile server code with the project's own tsc command
+
+  feat: tsconfig 基线切换到 bundler 模式，服务端代码改用项目自己的 tsc 命令行编译
+
+- Updated dependencies [3fb216e]
+- Updated dependencies [6b8fe32]
+- Updated dependencies [6b8fe32]
+  - @modern-js/builder@3.14.0
+  - @modern-js/plugin@3.14.0
+  - @modern-js/server-utils@3.14.0
+  - @modern-js/utils@3.14.0
+  - @modern-js/server@3.14.0
+  - @modern-js/types@3.14.0
+  - @modern-js/server-core@3.14.0
+  - @modern-js/plugin-data-loader@3.14.0
+  - @modern-js/prod-server@3.14.0
+  - @modern-js/i18n-utils@3.14.0
+
+## 3.13.0
+
+### Patch Changes
+
+- e950060: Upgrade @rsbuild/core to 2.3.3.
+
+  将 @rsbuild/core 升级至 2.3.3。
+
+- b5752e3: fix(app-tools): when the swc require hook compiles server TypeScript to CommonJS, dynamic `import()` of an ESM-only package (one whose `exports` has no `require` condition, or one with top-level await) now falls back to a native `import()` instead of failing.
+
+  fix(app-tools)：swc require hook 把服务端 TypeScript 编译成 CommonJS 时，动态 `import()` 一个只能按 ESM 加载的包（`exports` 没有 `require` 条件，或包含顶层 await）不再报错，会回退到原生 `import()` 加载。
+
+- Updated dependencies [e950060]
+- Updated dependencies [2d22b2c]
+  - @modern-js/builder@3.13.0
+  - @modern-js/plugin@3.13.0
+  - @modern-js/utils@3.13.0
+  - @modern-js/server@3.13.0
+  - @modern-js/server-core@3.13.0
+  - @modern-js/plugin-data-loader@3.13.0
+  - @modern-js/prod-server@3.13.0
+  - @modern-js/server-utils@3.13.0
+  - @modern-js/i18n-utils@3.13.0
+  - @modern-js/types@3.13.0
+
 ## 3.12.0
 
 ### Minor Changes

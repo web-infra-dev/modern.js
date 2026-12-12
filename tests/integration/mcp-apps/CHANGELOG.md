@@ -1,5 +1,60 @@
 # mcp-apps-integration
 
+## 0.0.9
+
+### Patch Changes
+
+- Updated dependencies [8eb9452]
+- Updated dependencies [6f0a3f7]
+- Updated dependencies [968d332]
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [a5c80e8]
+  - @modern-js/mcp-apps@3.16.0
+  - @modern-js/runtime@3.16.0
+  - @modern-js/plugin-bff@3.16.0
+  - @modern-js/server-runtime@3.16.0
+
+## 0.0.8
+
+### Patch Changes
+
+- Updated dependencies [95e918f]
+- Updated dependencies [227399a]
+  - @modern-js/runtime@3.15.0
+  - @modern-js/plugin-bff@3.15.0
+  - @modern-js/server-runtime@3.15.0
+  - @modern-js/mcp-apps@3.15.0
+
+## 0.0.7
+
+### Patch Changes
+
+- Updated dependencies [3fb216e]
+- Updated dependencies [6b8fe32]
+- Updated dependencies [5c9fed9]
+- Updated dependencies [5c9fed9]
+- Updated dependencies [5c9fed9]
+- Updated dependencies [5c9fed9]
+- Updated dependencies [5c9fed9]
+- Updated dependencies [6b8fe32]
+  - @modern-js/mcp-apps@3.14.0
+  - @modern-js/plugin-bff@3.14.0
+  - @modern-js/runtime@3.14.0
+  - @modern-js/server-runtime@3.14.0
+
+## 0.0.6
+
+### Patch Changes
+
+- Updated dependencies [e950060]
+- Updated dependencies [6644a30]
+- Updated dependencies [5db5d67]
+  - @modern-js/mcp-apps@3.13.0
+  - @modern-js/runtime@3.13.0
+  - @modern-js/plugin-bff@3.13.0
+  - @modern-js/server-runtime@3.13.0
+
 ## 0.0.5
 
 ### Patch Changes
