@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "i18n-routes",
-  "version": "2.66.12",
+  "version": "0.0.0-canary-20261212165703",
   "scripts": {
     "dev": "modern dev"
   },

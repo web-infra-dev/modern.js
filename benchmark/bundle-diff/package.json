@@ -1,6 +1,6 @@
 {
   "name": "@modern-js/bundle-diff-benchmark",
-  "version": "3.16.0",
+  "version": "0.0.0-canary-20261212165703",
   "private": true,
   "scripts": {
     "dev": "modern dev",
