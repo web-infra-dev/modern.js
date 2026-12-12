@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { defaultRules, matches } from './rules.mjs';
 
 export function workspaceOwner(tree, path) {
   let dir = posix.dirname(path);
@@ -6,7 +7,16 @@ export function workspaceOwner(tree, path) {
   return dir;
 }
 
-function workspaceGraph(tree, productionFiles) {
+export function isPublishedPackage(tree, dir, manifest, rules) {
+  return (
+    tree.workspaces.has(dir) &&
+    Boolean(manifest?.name) &&
+    manifest.private !== true &&
+    matches(dir, rules.paths.publishedDirs)
+  );
+}
+
+function workspaceGraph(tree, productionFiles, rules) {
   const consumers = new Map();
   const published = new Map();
   let complete = true;
@@ -20,16 +30,15 @@ function workspaceGraph(tree, productionFiles) {
       continue;
     }
     if (!manifest?.name) continue;
-    const { name, dependencies, peerDependencies, optionalDependencies } =
-      manifest;
+    const { name } = manifest;
     // Test apps can omit "private". Only packages/ workspaces are released.
-    if (dir.startsWith('packages/') && manifest.private !== true)
+    if (isPublishedPackage(tree, dir, manifest, rules))
       published.set(dir, name);
-    for (const dep of Object.keys({
-      ...dependencies,
-      ...peerDependencies,
-      ...optionalDependencies,
-    })) {
+    for (const dep of new Set(
+      rules.packages.runtimeDepGroups.flatMap(group =>
+        Object.keys(manifest[group] ?? {}),
+      ),
+    )) {
       if (!consumers.has(dep)) consumers.set(dep, []);
       consumers.get(dep).push(name);
     }
@@ -63,10 +72,15 @@ function reachableInTree({ published, consumers }, seeds) {
   return reachable;
 }
 
-export function packageImpact(base, head, productionFiles) {
+export function packageImpact(
+  base,
+  head,
+  productionFiles,
+  rules = defaultRules,
+) {
   // Traverse separately so a chain never mixes an old edge with a new one.
-  const before = workspaceGraph(base, productionFiles);
-  const after = workspaceGraph(head, productionFiles);
+  const before = workspaceGraph(base, productionFiles, rules);
+  const after = workspaceGraph(head, productionFiles, rules);
   const seeds = new Set();
   for (const graph of [before, after]) {
     for (const dir of graph.changed) seeds.add(graph.published.get(dir));

@@ -270,7 +270,7 @@ dist/
 ├─ mcp-apps/
 │  ├─ ui-manifest.json
 │  └─ ui/
-│     ├─ mcp-ui-<name>-<hash>.html
+│     ├─ mcp-ui-<name>.html
 │     └─ mcp-shell.html
 └─ static/
    └─ mf-manifest.json
@@ -292,7 +292,7 @@ dist/
   },
   "views": {
     "todos": {
-      "html": "./ui/mcp-ui-local-25bf8e1a2393.html",
+      "html": "./ui/mcp-ui-local.html",
       "ui": { "prefersBorder": true }
     },
     "stats": { "remote": "todo_ui", "expose": "./Stats", "ui": {} }
@@ -523,3 +523,25 @@ mcpAppsPlugin({
 入口连接的浏览器事件供非 React 消费方接收后续通知，不提供历史状态快照。宿主关闭视图时触发 `mcp-app-teardown`，关闭后忽略迟到结果和连接回调。React 消费方应使用 `useEntryMcpApp` 读取已保留的状态并订阅变化。初始状态为 `standalone`，由入口脚本启动连接后才切换为 `connecting`。在 iframe 中嵌入页面会触发握手尝试，不代表已经确认父页面是 MCP 宿主。
 
 应用同时需要普通 iframe 嵌入时，可设置 `mcpAppsPlugin({ entryAutoConnect: false })` 禁用自动注入的握手。在应用接入逻辑明确选择 MCP 模式时，调用 `@modern-js/mcp-apps/react` 导出的 `connectEntryMcpApp()`。重复调用复用当前连接，顶层页面和服务端调用不建立连接。连接失败后释放 App 实例，可再次显式调用重试。宿主身份通过 SDK 握手确认，不能仅凭 iframe 判断。
+
+### 组件入口名与页面路由
+
+本地组件视图生成不带 hash 的入口名，例如 `mcp-ui-todos`。视图名会转换为小写，将非 ASCII 字母、数字和连字符替换为连字符，合并连续连字符并移除首尾连字符。规范化后的名称必须为 1–48 个字符，不再静默截断。若两个组件生成相同入口名，或与应用已有入口重名，构建会报错并提示修改名称。inline 组件构建也会执行这些校验。
+
+非 inline 组件页面直接复用已有 `server.routes` 配置修改 HTTP 路径，无需新增 MCP 专属配置：
+
+```ts
+export default {
+  server: {
+    routes: {
+      'mcp-ui-todos': {
+        route: '/people/mcp-apps/app-123/todos',
+      },
+    },
+  },
+};
+```
+
+该配置控制应用页面及 `route.json` 中的页面路由，不修改 MCP 接口、`ui://` 资源 URI 或可选的 `/mcp-views/<name>` HTTP 资源处理器。inline 视图不生成应用入口，不使用 `server.routes`。
+
+旧版本的组件入口名和生成 HTML 文件名包含 hash。升级时需重新构建并整体部署，同步修改引用旧入口名的 `server.routes` 键和直接访问链接。MCP 资源 URI 不变。

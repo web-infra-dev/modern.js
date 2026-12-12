@@ -1,5 +1,21 @@
 # @modern-js/plugin-i18n
 
+## 3.16.0
+
+### Patch Changes
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [a5c80e8]
+- Updated dependencies [2d231e6]
+  - @modern-js/utils@3.16.0
+  - @modern-js/plugin@3.16.0
+  - @modern-js/server-core@3.16.0
+  - @modern-js/runtime-utils@3.16.0
+  - @modern-js/server-runtime@3.16.0
+  - @modern-js/types@3.16.0
+
 ## 3.15.0
 
 ### Patch Changes

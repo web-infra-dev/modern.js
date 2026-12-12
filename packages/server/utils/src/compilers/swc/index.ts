@@ -279,6 +279,7 @@ export const compileBySwc: CompileFunc = async (
       tsconfigPath,
       compilerOptions,
       throwErrorInsteadOfExit: compileOptions.throwErrorInsteadOfExit,
+      tsconfigUpgradeHint: compileOptions.tsconfigUpgradeHint,
     });
   }
 

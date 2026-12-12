@@ -103,6 +103,7 @@ export async function generateBuilder(
     rscServerRuntimePath: `@${appContext.metaName}/runtime/rsc/server`,
     internalDirectory: appContext.internalDirectory,
     frameworkConfigPath: appContext.configFile || undefined,
+    tsconfigUpgradeHint: appContext.tsconfigUpgradeHint,
     bundlerType,
     config: builderConfig,
   });

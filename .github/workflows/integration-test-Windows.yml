@@ -39,7 +39,7 @@ jobs:
           fetch-depth: 1
 
       - name: Install Pnpm
-        run: npm i -g --force corepack && corepack enable
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
 
       - name: Check skip CI
         shell: bash
@@ -55,15 +55,16 @@ jobs:
           node-version: 22.x
           cache: 'pnpm'
 
-      - name: Nx Cache
-        id: nx-cache
-        uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
+      - name: Restore Turbo Cache
+        id: turbo-cache
+        if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4
         with:
-          path: .nx/cache
-          key: nx-${{ github.ref_name }}-${{ github.sha }}
+          path: .turbo/cache
+          key: turbo-v1-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            nx-${{ github.ref_name }}-
-            nx-
+            turbo-v1-${{ runner.os }}-${{ github.ref_name }}-
+            turbo-v1-${{ runner.os }}-main-
 
       - name: Install Dependencies
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
@@ -71,7 +72,18 @@ jobs:
 
       - name: Prepare
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
         run: pnpm run prepare
+
+      - name: Save Turbo Cache
+        if: github.event_name == 'push' && steps.skip-ci.outputs.RESULT != 'true' && steps.turbo-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4
+        with:
+          path: .turbo/cache
+          key: turbo-v1-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
 
       - name: Install Puppeteer
         if: ${{steps.skip-ci.outputs.RESULT != 'true'}}

@@ -22,6 +22,8 @@ describe('resolveServerTsconfigInfo', () => {
     expect(info).toEqual({
       path: path.join(appDir, 'custom/tsconfig.custom.json'),
       source: 'explicit',
+      // The file extends the bundler-mode base (ESNext) in a commonjs project.
+      compilerOverrides: { module: 'CommonJS' },
     });
     expect(resolveServerTsconfig(appDir, 'custom/tsconfig.custom.json')).toBe(
       info.path,
@@ -32,13 +34,13 @@ describe('resolveServerTsconfigInfo', () => {
     const appDir = fixture('explicit');
     const absolute = path.join(appDir, 'custom/tsconfig.custom.json');
 
-    expect(resolveServerTsconfigInfo(appDir, absolute)).toEqual({
+    expect(resolveServerTsconfigInfo(appDir, absolute)).toMatchObject({
       path: absolute,
       source: 'explicit',
     });
   });
 
-  it('never rewrites an explicit config even if it emits ESM in a commonjs project', () => {
+  it('rewrites an explicit config whose ESM module comes from the base preset', () => {
     const appDir = fixture('explicit');
     // custom/tsconfig.custom.json extends the bundler-mode base (ESNext).
     const info = resolveServerTsconfigInfo(
@@ -47,6 +49,13 @@ describe('resolveServerTsconfigInfo', () => {
       { moduleType: 'commonjs' },
     );
 
+    expect(info.compilerOverrides).toEqual({ module: 'CommonJS' });
+  });
+
+  it('keeps an ESM module the project sets itself', () => {
+    const info = resolveServerTsconfigInfo(fixture('fallback-own-esm'));
+
+    expect(info.source).toBe('fallback');
     expect(info.compilerOverrides).toBeUndefined();
   });
 
@@ -67,6 +76,40 @@ describe('resolveServerTsconfigInfo', () => {
       expect(info.mock.calls[0][0]).toContain(SERVER_TSCONFIG_FILENAME);
     } finally {
       info.mockRestore();
+    }
+  });
+
+  it('uses an inline NodeNext convention file that extends tsconfig.json', () => {
+    const appDir = fixture('convention-inline');
+
+    expect(resolveServerTsconfigInfo(appDir)).toEqual({
+      path: path.join(appDir, SERVER_TSCONFIG_FILENAME),
+      source: 'convention',
+    });
+  });
+
+  it.each([
+    ['convention-other-tool', 'does not extend tsconfig.json'],
+    ['convention-no-extends', 'is NodeNext but does not extend tsconfig.json'],
+    ['convention-commonjs', 'extends tsconfig.json but is not NodeNext'],
+  ])('ignores %s (%s), warns once and falls back to tsconfig.json', name => {
+    const appDir = fixture(name);
+    const warn = rstest.spyOn(logger, 'warn').mockImplementation(() => {});
+
+    try {
+      const info = resolveServerTsconfigInfo(appDir);
+      resolveServerTsconfigInfo(appDir);
+
+      expect(info).toEqual({
+        path: path.join(appDir, 'tsconfig.json'),
+        source: 'fallback',
+        compilerOverrides: { module: 'CommonJS' },
+      });
+      expect(resolveServerTsconfig(appDir)).toBe(info.path);
+      expect(warn).toBeCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain(SERVER_TSCONFIG_FILENAME);
+    } finally {
+      warn.mockRestore();
     }
   });
 

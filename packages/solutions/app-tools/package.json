@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.15.0",
+  "version": "3.16.0",
   "types": "./src/index.ts",
   "main": "./dist/cjs/index.js",
   "exports": {
@@ -87,31 +87,6 @@
     "modern-app": "./bin/modern.js",
     "modern-bundle-docs": "./bin/modern-bundle-docs.js"
   },
-  "nx": {
-    "targets": {
-      "build": {
-        "dependsOn": [
-          "^build",
-          {
-            "projects": [
-              "@modern-js/main-doc"
-            ],
-            "target": "build"
-          }
-        ],
-        "inputs": [
-          "build",
-          "^build",
-          "{workspaceRoot}/packages/document/doc_build/**/*.md",
-          "{workspaceRoot}/packages/document/doc_build/llms.txt"
-        ],
-        "outputs": [
-          "{projectRoot}/dist",
-          "{projectRoot}/docs"
-        ]
-      }
-    }
-  },
   "scripts": {
     "prepublishOnly": "only-allow-pnpm",
     "dev": "rs lib --watch",
@@ -132,7 +107,7 @@
     "@modern-js/server-utils": "workspace:*",
     "@modern-js/types": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@rsbuild/core": "2.3.4",
+    "@rsbuild/core": "2.3.9",
     "@swc/core": "1.16.22",
     "@swc/helpers": "^0.5.17",
     "es-module-lexer": "^1.7.0",

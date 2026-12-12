@@ -1,8 +1,9 @@
 import { createRequire } from 'node:module';
 import { posix } from 'node:path';
+import { defaultRules, matches } from './rules.mjs';
 
 const { parseSync, types } = createRequire(import.meta.url)('@babel/core');
-export const jsFile = /\.[cm]?[jt]sx?$/;
+
 const parse = (code, path) =>
   parseSync(code, {
     filename: path,
@@ -46,9 +47,9 @@ const required = n =>
     : undefined;
 const property = n => (n?.computed ? literal(n.property) : n?.property?.name);
 // Keep blob line numbers for literal commands in executable positions.
-export function commandLiterals(text, path) {
+export function commandLiterals(text, path, config = defaultRules) {
   const result = [];
-  if (posix.basename(path) === 'package.json') {
+  if (matches(path, config.paths.packageFiles)) {
     try {
       JSON.parse(text);
     } catch {
@@ -71,12 +72,15 @@ export function commandLiterals(text, path) {
       let value;
       if (
         n.type === 'CallExpression' &&
-        /^(?:exec|execSync|execaCommand|execaCommandSync|execCommand)$/.test(
+        config.detectors.commandRunners.includes(
           n.callee.name ?? property(n.callee),
         )
       )
         value = n.arguments[0];
-      if (n.type === 'TaggedTemplateExpression' && n.tag.name === '$')
+      if (
+        n.type === 'TaggedTemplateExpression' &&
+        config.detectors.commandTags.includes(n.tag.name)
+      )
         value = n.quasi;
       const cmd = string(value);
       if (cmd) result.push({ cmd, line: value.loc.start.line });
@@ -84,11 +88,13 @@ export function commandLiterals(text, path) {
   }
   return result;
 }
-const fsModule = s => /^(?:node:)?fs(?:\/promises)?$/.test(s);
-const childModule = s => /^(?:node:)?child_process$/.test(s);
-const writeOp = name => /^(?:write|rm)/.test(name);
-
-export function inspectCode(text, path, ranges) {
+export function inspectCode(text, path, ranges, config = defaultRules) {
+  const detectors = config.detectors;
+  const fsModule = name => detectors.fsModules.includes(name);
+  const childModule = name => detectors.childModules.includes(name);
+  const writeOp = name =>
+    detectors.fsWritePrefixes.some(prefix => name?.startsWith(prefix));
+  const dangerComment = new RegExp(detectors.dangerCommentsRegex);
   const ast = parse(text, path),
     assertions = new Set(),
     skips = [],
@@ -96,7 +102,7 @@ export function inspectCode(text, path, ranges) {
     imports = [],
     symbols = [],
     typeSymbols = [];
-  const fsNames = new Set(['fs']),
+  const fsNames = new Set(detectors.fsModules),
     methods = new Set(),
     childNames = new Set(),
     childCalls = new Set(),
@@ -141,7 +147,7 @@ export function inspectCode(text, path, ranges) {
     if (!changed(n)) return;
     if (
       n.type === 'CallExpression' &&
-      n.callee.name === 'expect' &&
+      n.callee.name === detectors.assertionCall &&
       touches(ranges, n.callee.loc.start.line)
     ) {
       assertions.add(n.callee.loc.start.line);
@@ -149,11 +155,12 @@ export function inspectCode(text, path, ranges) {
     }
     if (['MemberExpression', 'OptionalMemberExpression'].includes(n.type)) {
       const key = property(n);
-      if (['skip', 'todo', 'only'].includes(key) && changed(n.property))
+      if (detectors.skipMarkers.includes(key) && changed(n.property))
         skips.push(key);
       if (writeOp(key) && fromFs(n.object)) dangers.push(`fs.${key}`);
     }
-    if (n.type === 'TSAnyKeyword') dangers.push('any');
+    if (detectors.dangerNodeTypes.includes(n.type))
+      dangers.push(n.type === 'TSAnyKeyword' ? 'any' : n.type);
     if (n.type === 'StringLiteral' && childModule(n.value))
       dangers.push('child_process');
     if (
@@ -162,7 +169,7 @@ export function inspectCode(text, path, ranges) {
       )
     ) {
       const name = n.callee.name ?? property(n.callee);
-      if (name === 'eval' || name === 'Function' || methods.has(name))
+      if (detectors.dangerCalls.includes(name) || methods.has(name))
         dangers.push(name);
       if (
         childNames.has(n.callee.object?.name) ||
@@ -173,8 +180,7 @@ export function inspectCode(text, path, ranges) {
     }
   });
   for (const c of ast.comments ?? [])
-    if (changed(c) && /@ts-(ignore|expect-error)\b/.test(c.value))
-      dangers.push(c.value.trim());
+    if (changed(c) && dangerComment.test(c.value)) dangers.push(c.value.trim());
   for (const top of ast.program.body) {
     const n = top.declaration ?? top;
     for (const sym of n.declarations ?? [n]) {
@@ -200,10 +206,14 @@ export function inspectCode(text, path, ranges) {
   };
 }
 
-export function introduced(before, after) {
+export function introduced(before, after, key = value => value) {
   const counts = new Map();
-  for (const v of before) counts.set(v, (counts.get(v) ?? 0) + 1);
-  return after.filter(v => {
+  for (const item of before) {
+    const v = key(item);
+    counts.set(v, (counts.get(v) ?? 0) + 1);
+  }
+  return after.filter(item => {
+    const v = key(item);
     const n = counts.get(v) ?? 0;
     counts.set(v, n - 1);
     return n <= 0;
@@ -229,7 +239,7 @@ export function publicEntries(manifest, rel) {
 // Mark executable/ambiguous lines in the entire blob, not just in the patch.
 // Markdown inline code and balanced fences are display text. A multiline JS
 // construct stays active across hunk boundaries.
-function activeLines(text) {
+function activeLines(text, keywords) {
   let fence = '',
     braces = 0,
     tag = false,
@@ -253,8 +263,8 @@ function activeLines(text) {
       const open = /^ {0,3}(`{3,}|~{3,})/.exec(raw);
       if (open) {
         fence = open[1];
-        executableFence = /\b(?:live|demo|preview|render)\b/.test(
-          raw.slice(open[0].length),
+        executableFence = (raw.slice(open[0].length).match(/\w+/g) ?? []).some(
+          word => keywords.includes(word),
         );
         return executableFence;
       }
@@ -290,7 +300,7 @@ function activeLines(text) {
     return active;
   });
 }
-export function proseOnly(before, after, ranges) {
+export function proseOnly(before, after, ranges, config = defaultRules) {
   const unchanged = [];
   for (const [text, side] of [
     [before, 'before'],
@@ -298,7 +308,10 @@ export function proseOnly(before, after, ranges) {
   ]) {
     const rest = [],
       lines = text.split('\n');
-    for (const [i, active] of activeLines(text).entries()) {
+    for (const [i, active] of activeLines(
+      text,
+      config.detectors.mdxFenceKeywords,
+    ).entries()) {
       if (touches(ranges[side], i + 1)) {
         if (active) return false;
       } else if (active) rest.push(lines[i]);
@@ -306,4 +319,68 @@ export function proseOnly(before, after, ranges) {
     unchanged.push(rest);
   }
   return JSON.stringify(unchanged[0]) === JSON.stringify(unchanged[1]);
+}
+
+// Babel's syntax fields preserve literal values and omit comments, locations and raw formatting.
+function fingerprint(node) {
+  return JSON.stringify(node, (_key, value) => {
+    const fields = types.NODE_FIELDS[value?.type];
+    if (!fields) return value;
+    return Object.fromEntries(
+      ['type', ...Object.keys(fields)].map(key => [key, value[key]]),
+    );
+  });
+}
+
+// Retain the full span so whole-file counts and hunk evidence share one parse.
+export function astMatches(text, path, rule) {
+  const ast = parse(text, path);
+  const hits = [];
+  function record(node, symbol, syntax = node) {
+    hits.push({
+      start: node.loc.start.line,
+      end: node.loc.end.line,
+      symbol,
+      fingerprint: fingerprint(syntax),
+    });
+  }
+  function calleeName(node) {
+    if (node?.name) return node.name;
+    const parent = node?.object && calleeName(node.object);
+    const key = property(node);
+    return parent && key ? `${parent}.${key}` : key;
+  }
+  types.traverseFast(ast, node => {
+    if (rule.nodeTypes?.includes(node.type)) record(node, node.type);
+    if (
+      node.type === 'CallExpression' ||
+      node.type === 'OptionalCallExpression'
+    ) {
+      const full = calleeName(node.callee);
+      const name = node.callee.name ?? property(node.callee);
+      const hit = rule.calls?.find(call => call === full || call === name);
+      if (hit) record(node.callee, hit, node);
+    }
+    const source =
+      node.source ??
+      (required(node) || node.callee?.type === 'Import'
+        ? node.arguments[0]
+        : undefined);
+    const id = literal(source);
+    if (id && rule.imports && matches(id, rule.imports)) record(source, id);
+  });
+  if (rule.commentsRegex !== undefined) {
+    const pattern = new RegExp(rule.commentsRegex, 'g');
+    for (const comment of ast.comments ?? []) {
+      for (const hit of comment.value.matchAll(pattern)) {
+        const start =
+          comment.loc.start.line +
+          comment.value.slice(0, hit.index).split('\n').length -
+          1;
+        const end = start + hit[0].split('\n').length - 1;
+        hits.push({ start, end, symbol: hit[0], fingerprint: hit[0] });
+      }
+    }
+  }
+  return hits;
 }

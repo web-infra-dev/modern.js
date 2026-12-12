@@ -2,11 +2,12 @@ import { parseArgs } from 'node:util';
 import { analyze } from './analyze.mjs';
 import { render } from './card.mjs';
 
-const help = `用法：node scripts/pr-triage/cli.mjs (--commit <rev> | --base <rev> [--head <rev>]) [--author <login>] [--json | --markdown]
+const help = `用法：node scripts/pr-triage/cli.mjs (--commit <rev> | --base <rev> [--head <rev>]) [--author <login>] [--rules <path>] [--json | --markdown]
   --commit <rev>    与该提交的第一父提交比较
   --base <rev>      指定比较起点
   --head <rev>      指定比较终点（默认 HEAD）
   --author <login>  覆盖 Git 作者判定
+  --rules <path>    使用指定 JSON 规则配置
   --json            输出分档、加分明细与证据（默认）
   --markdown        预览评论卡片，不向 GitHub 发送内容
   --help            显示用法`;
@@ -19,6 +20,7 @@ function options() {
       head: { type: 'string' },
       commit: { type: 'string' },
       author: { type: 'string' },
+      rules: { type: 'string' },
       json: { type: 'boolean' },
       markdown: { type: 'boolean' },
       help: { type: 'boolean' },
@@ -49,7 +51,9 @@ try {
   else {
     const result = analyze(values);
     console.log(
-      values.markdown ? render(result) : JSON.stringify(result, null, 2),
+      values.markdown
+        ? render(result, { rulesPath: values.rules })
+        : JSON.stringify(result, null, 2),
     );
   }
 } catch (error) {

@@ -1,25 +1,10 @@
 import { posix } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { git } from './git.mjs';
-import { commandLiterals, jsFile, prebundled } from './source.mjs';
+import { commandLiterals, prebundled } from './source.mjs';
 
-export const allowlist = 'scripts/test-governance/integration-allowlist.json';
-const prebundle = 'scripts/prebundle/src/constant.ts';
-const contractFields = [
-  'exports',
-  'main',
-  'module',
-  'types',
-  'bin',
-  'files',
-  'scripts',
-];
-const depGroups = [
-  'dependencies',
-  'peerDependencies',
-  'optionalDependencies',
-  'devDependencies',
-];
+import { defaultRules, matches } from './rules.mjs';
+export const allowlist = defaultRules.paths.integrationAllowlist;
 const unionKeys = (a, b) =>
   new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})]);
 export function allowlistDelta(a, b) {
@@ -48,24 +33,29 @@ export function allowlistDelta(a, b) {
     ),
   };
 }
-export function controlPath(path, onlyRemoval) {
+export function controlPath(path, onlyRemoval, config = defaultRules) {
+  const { paths } = config;
   return (
-    /^\.github\/workflows\/|^\.github\/renovate\.json5$|^\.release\/|^packages\/.*\/compiled\/|^(?:pnpm-workspace\.yaml|nx\.json|(?:rstack|rstest)\.config\.[^/]+|tsconfig[^/]*\.json|\.npmrc|\.changeset\/config\.json|biome\.json|\.prettierrc|\.prettierignore)$/.test(
-      path,
-    ) ||
-    (path.startsWith('scripts/') &&
-      !path.endsWith('.md') &&
-      !(path === allowlist && onlyRemoval))
+    matches(path, paths.controls) &&
+    !matches(path, paths.controlExcludes) &&
+    !(onlyRemoval && matches(path, paths.integrationAllowlist))
   );
 }
 
-function rootContractChanges(before, after) {
+export function fieldChanged(key, before, after) {
+  return key === 'exports'
+    ? JSON.stringify(before[key]) !== JSON.stringify(after[key])
+    : !equal(before[key], after[key]);
+}
+
+function rootContractChanges(before, after, config) {
+  const group = config.packages.rootVersionGroup;
   const fields = [...unionKeys(before, after)].filter(
-    key => key !== 'devDependencies' && !equal(before[key], after[key]),
+    key => key !== group && fieldChanged(key, before, after),
   );
-  const previous = before.devDependencies ?? {};
-  const next = after.devDependencies ?? {};
-  const versionRange = /^(?:workspace:)?[~^<>=\s]*v?\d[\w.\s+|~^<>=-]*$/;
+  const previous = before[group] ?? {};
+  const next = after[group] ?? {};
+  const versionRange = new RegExp(config.detectors.rootVersionRegex);
   const versionOnly = [...unionKeys(previous, next)].every(
     name =>
       previous[name] === next[name] ||
@@ -76,30 +66,27 @@ function rootContractChanges(before, after) {
   if (
     !versionOnly ||
     !equal(Object.keys(previous).sort(), Object.keys(next).sort()) ||
-    Object.hasOwn(before, 'devDependencies') !==
-      Object.hasOwn(after, 'devDependencies')
+    Object.hasOwn(before, group) !== Object.hasOwn(after, group)
   )
-    fields.push('devDependencies');
+    fields.push(group);
   return fields;
 }
 
-export function manifestDelta(base, head, files) {
+export function manifestDelta(base, head, files, config = defaultRules) {
+  const prebundle = config.paths.prebundleConstant;
+  const { contractFields, depGroups, coreDependencies } = config.packages;
   const preset = new Set([
     ...prebundled(base.read(prebundle)),
     ...prebundled(head.read(prebundle)),
   ]);
-  const isCore = name =>
-    preset.has(name) ||
-    /^(?:webpack|rspress|react|react-dom|rstest|storybook|typescript|terser|@tailwindcss\/node)$|^@(?:rsbuild|rspack|rspress|rslib|swc|rstest|rsdoctor|storybook)\//.test(
-      name,
-    );
+  const isCore = name => preset.has(name) || matches(name, coreDependencies);
   const targets = new Set(),
     targetDirs = new Set(),
     contracts = [],
     missing = [],
     invalid = [];
-  for (const { path } of files.filter(
-    f => posix.basename(f.path) === 'package.json',
+  for (const { path } of files.filter(f =>
+    matches(f.path, config.paths.packageFiles),
   )) {
     const dir = posix.dirname(path);
     let a, b;
@@ -111,15 +98,11 @@ export function manifestDelta(base, head, files) {
       invalid.push(path);
       continue;
     }
-    if (path === 'package.json') {
-      const keys = rootContractChanges(a, b);
+    if (dir === '.') {
+      const keys = rootContractChanges(a, b, config);
       if (keys.length) contracts.push(`${path}：${keys.join('、')}`);
     } else if (base.published(dir) || head.published(dir)) {
-      const changed = contractFields.filter(k =>
-        k === 'exports'
-          ? JSON.stringify(a[k]) !== JSON.stringify(b[k])
-          : !equal(a[k], b[k]),
-      );
+      const changed = contractFields.filter(k => fieldChanged(k, a, b));
       if (changed.length) contracts.push(`${path}：${changed.join('、')}`);
     }
     for (const key of Object.keys(a.scripts ?? {}))
@@ -135,7 +118,10 @@ export function manifestDelta(base, head, files) {
   const checkDrift = targets.size > 0 && ![...targets].some(isCore);
   const implicitPackage = dir =>
     (base.published(dir) || head.published(dir)) &&
-    equal(base.manifest(dir)?.dependencies, head.manifest(dir)?.dependencies);
+    equal(
+      base.manifest(dir)?.[config.packages.implicitGroup],
+      head.manifest(dir)?.[config.packages.implicitGroup],
+    );
   return {
     targets,
     targetDirs,
@@ -144,15 +130,17 @@ export function manifestDelta(base, head, files) {
     contracts,
     missing,
     implicitPackage,
+    implicitGroup: config.packages.implicitGroup,
     invalid,
   };
 }
 
-export function scriptCalls(line, file, missing) {
-  const matches = [];
+export function scriptCalls(line, file, missing, config = defaultRules) {
+  const calls = [];
   const commands = [[]];
-  const cwd =
-    posix.basename(file) === 'package.json' ? posix.dirname(file) : '.';
+  const cwd = matches(file, config.paths.packageFiles)
+    ? posix.dirname(file)
+    : '.';
   // Keep quoted words together. In particular, echoing a command is not a call.
   for (const [word] of line.matchAll(
     /"(?:\\.|[^"\\])*"|'[^']*'|&&|\|\||[;&|]|[^\s"';&|]+/g,
@@ -164,26 +152,29 @@ export function scriptCalls(line, file, missing) {
   for (const words of commands) {
     while (/^(?:\w+=|(?:exec|then|do|if|env)$)/.test(words[0])) words.shift();
     const [bin, mode, selector, run, key] = words;
+    const runner =
+      Object.hasOwn(config.detectors.packageCommands, bin) &&
+      config.detectors.packageCommands[bin];
     if (
-      !(bin === 'pnpm' && ['--filter', '--dir', '-C'].includes(mode)) &&
-      !(bin === 'yarn' && mode === 'workspace')
+      !runner ||
+      !(runner.package.includes(mode) || runner.directory.includes(mode))
     )
       continue;
     if (!selector) continue;
     for (const item of missing) {
       if (item.key !== (run === 'run' ? key : run)) continue;
       if (
-        mode === '-C' || mode === '--dir'
+        runner.directory.includes(mode)
           ? posix.join(cwd, selector).replace(/\/$/, '') === item.dir
           : selector === item.pkg
       )
-        matches.push(item);
+        calls.push(item);
     }
   }
-  return matches;
+  return calls;
 }
 
-export function brokenScripts(head, missing) {
+export function brokenScripts(head, missing, config = defaultRules) {
   if (!missing.length) return [];
   let candidates;
   try {
@@ -191,13 +182,12 @@ export function brokenScripts(head, missing) {
       'grep',
       '-Ilz',
       '-E',
-      '(pnpm|yarn)[[:space:]]',
+      `(${Object.keys(config.detectors.packageCommands).join('|')})[[:space:]]`,
       head.rev,
       '--',
-      '.github/workflows',
-      'scripts',
-      ...Array.from(head.paths.keys()).filter(
-        p => posix.basename(p) === 'package.json',
+      ...config.paths.commandRoots,
+      ...Array.from(head.paths.keys()).filter(p =>
+        matches(p, config.paths.packageFiles),
       ),
     )
       .split('\0')
@@ -209,21 +199,24 @@ export function brokenScripts(head, missing) {
   }
   const alerts = [];
   for (const file of candidates) {
-    if (file.endsWith('.md')) continue;
+    if (matches(file, config.paths.commandExcludes)) continue;
     const text = head.read(file);
     const collect = (cmd, line) => {
-      for (const item of scriptCalls(cmd, file, missing))
+      for (const item of scriptCalls(cmd, file, missing, config))
         alerts.push({ code: 'broken-script', file, line, ...item });
     };
-    if (posix.basename(file) === 'package.json' || jsFile.test(file)) {
-      for (const { cmd, line } of commandLiterals(text, file))
+    if (
+      matches(file, config.paths.packageFiles) ||
+      matches(file, config.paths.sourceFiles)
+    ) {
+      for (const { cmd, line } of commandLiterals(text, file, config))
         collect(cmd, line);
       continue;
     }
     let runIndent = -1;
     for (const [i, line] of text.split('\n').entries()) {
       let content = line;
-      if (file.startsWith('.github/workflows/')) {
+      if (matches(file, config.paths.workflows)) {
         const indent = line.length - line.trimStart().length,
           run = /^(\s*(?:-\s*)?)run:\s*(.*)$/.exec(line);
         if (run) {

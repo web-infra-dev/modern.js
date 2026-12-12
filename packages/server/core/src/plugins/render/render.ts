@@ -382,6 +382,14 @@ async function getRenderMode(
       }
       return 'csr';
     }
+
+    // `c.set('forceCSR', ...)` is set by server code, so it also applies when
+    // `ssr.forceCSR` is off. The request header may come from the client in
+    // this case, so its reason is not reported.
+    if (contextForceCSR) {
+      await onFallback?.('header');
+      return 'csr';
+    }
     return 'ssr';
   } else {
     return 'csr';

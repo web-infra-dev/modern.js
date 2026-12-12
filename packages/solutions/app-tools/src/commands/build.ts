@@ -65,6 +65,7 @@ export const setupBuildTsRuntime = async (api: CLIPluginAPI<AppTools>) => {
     {
       moduleType: appContext.moduleType,
       tsconfigPath: resolvedConfig?.server?.tsconfigPath,
+      metaName: appContext.metaName,
     },
   );
 };

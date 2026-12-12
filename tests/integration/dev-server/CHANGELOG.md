@@ -1,5 +1,12 @@
 # dev-server
 
+## 2.66.12
+
+### Patch Changes
+
+- Updated dependencies [968d332]
+  - @modern-js/runtime@3.16.0
+
 ## 2.66.11
 
 ### Patch Changes

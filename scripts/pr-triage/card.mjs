@@ -1,3 +1,5 @@
+import { definition, loadRules } from './rules.mjs';
+
 // Fence repository-controlled values individually (paths can contain Markdown).
 const code = value => {
   const text = String(value).replace(/[\r\n\t]/g, ' '),
@@ -8,83 +10,98 @@ const code = value => {
     ? `${ticks} ${text} ${ticks}`
     : `${ticks}${text}${ticks}`;
 };
-const few = items =>
-  items.slice(0, 3).map(code).join('、') +
-  (items.length > 3 ? ` 等 ${items.length} 项` : '');
-const titles = {
-  'broken-script': '删掉的脚本还有地方在调用',
-  'lock-drift': '这次更新还改动了其他依赖记录',
-  'implicit-dependency': '包清单没改运行依赖，锁文件却换了版本',
-  'retired-importer': '测试目录已退场，锁文件里还留着记录',
-  干净退场: '清理了退场测试目录的记录',
-  纯测试或独立示例: '只改了测试或独立示例',
-  单叶包小修: '此包未被其他发布包依赖',
-  文档文案或展示代码: '只改了文档文字或展示用代码',
-  非执行说明文案: '只改了说明文字',
-  机械锁去重: '只删了锁文件里重复的记录',
-};
-function alertFacts(a) {
-  switch (a.code) {
-    case 'broken-script':
-      return [
-        `${code(`${a.file}:${a.line}`)} 还在调用 ${code(a.pkg ?? a.dir)} 已删除的 ${code(a.key)}。`,
-      ];
-    case 'retired-importer':
-      return [`${code(`pnpm-lock.yaml:${a.line}`)} 还列着 ${code(a.dir)}。`];
-    case 'implicit-dependency':
-      return [
-        `${code(a.dir)} 的 ${code(a.name)}：${code(a.from ?? '无')} → ${code(a.to ?? '无')}（${code(`pnpm-lock.yaml:${a.line}`)}）。`,
-      ];
-    case 'lock-drift':
-      return [
-        ...(a.packages.length ? [`${few(a.packages)} 的锁定记录也变了。`] : []),
-        ...(a.importers.length
-          ? [`其他工作区的依赖记录也变了：${few(a.importers)}。`]
-          : []),
-      ];
-    default:
-      throw new Error(`未知警报 ${a.code}`);
-  }
+
+function interpolate(template, vars, card) {
+  return template.replace(/\{(?:(code|few):)?(\w+)\}/g, (_, mode, key) => {
+    const value = vars[key] ?? '';
+    if (mode === 'few') {
+      const items = Array.isArray(value) ? value : [value];
+      return (
+        items.slice(0, card.listLimit).map(code).join(card.listSeparator) +
+        (items.length > card.listLimit
+          ? card.listOverflow.replaceAll('{count}', String(items.length))
+          : '')
+      );
+    }
+    return mode === 'code' || typeof value === 'string' || Array.isArray(value)
+      ? code(value)
+      : String(value);
+  });
 }
-function facts(r) {
-  if (r.alerts.length) return r.alerts.flatMap(alertFacts);
-  const { rule } = r;
-  if (rule.budget) {
-    const { added, removed, deleted } = rule.budget;
-    return [
-      ...(rule.retired?.length ? [`退场目录：${few(rule.retired)}。`] : []),
-      `删除 ${deleted} 个测试文件，断言行新增 ${added}、删除 ${removed}。`,
-    ];
-  }
+function ruleVars(rule) {
+  const vars = { ...rule, ...rule.vars };
+  if (rule.budget)
+    Object.assign(vars, {
+      deleted: rule.budget.deleted,
+      assertionsAdded: rule.budget.added,
+      assertionsRemoved: rule.budget.removed,
+    });
   if (rule.source) {
-    const { path, after, before, entries } = rule.source;
-    const symbols = [...after, ...before];
-    const symbol = symbols.find(item => !item.typeOnly) ?? symbols[0];
-    const location = symbol
-      ? `${code(`${path}:${symbol.line}`)} 改了 ${code(symbol.name)}`
-      : code(path);
-    const entry = entries.length
-      ? `包入口 ${few(entries)} 直接指向这个文件`
-      : '包清单没有直接列出这个源码路径';
-    const tests = rule.testAssertions
-      ? `，配套测试新增 ${rule.testAssertions} 行断言`
-      : '';
-    return [`${location}。${entry}${tests}。`];
+    const { path, before, after, entries } = rule.source;
+    const symbols = [...after, ...before],
+      symbol = symbols.find(s => !s.typeOnly) ?? symbols[0];
+    Object.assign(vars, {
+      path,
+      location: symbol ? path + ':' + symbol.line : path,
+      symbol: symbol?.name,
+      entries,
+    });
+    vars.noEntries = !entries.length;
   }
-  if (rule.blocks) return [`保留一份，删除重复项：${few(rule.blocks)}。`];
-  return [
-    `${r.files.length} 个文件，新增 ${r.added} 行、删除 ${r.removed} 行。`,
-    ...(r.files[0] ? [`其中一处：${code(r.files[0].path)}。`] : []),
-  ];
+  return vars;
 }
-export function render(r) {
-  const icon = { 'low-effort': '🟢', standard: '🟡', deep: '🔴' }[r.tier],
-    key = r.alerts[0]?.code ?? r.rule.kind;
+export function render(result, { rules, rulesPath } = {}) {
+  const config = loadRules(rules ?? rulesPath),
+    { card } = config;
+  const { rule, alerts } = result;
+  const metrics = {
+    fileCount: result.files?.length ?? 0,
+    firstFile: result.files?.[0]?.path,
+    added: result.added ?? 0,
+    removed: result.removed ?? 0,
+    totalLines: (result.added ?? 0) + (result.removed ?? 0),
+    reachablePackages: result.reachablePackages?.length ?? 0,
+  };
+  const rankedAlerts = alerts
+    .filter(a => a.ruleId !== rule.id)
+    .sort(
+      (a, b) => Number(b.severity === 'hard') - Number(a.severity === 'hard'),
+    );
+  const alertSpec = a =>
+    a.ruleId ? definition(config, a.ruleId) : config.alerts[a.code];
+  const records = rankedAlerts.map(a => ({
+    spec: alertSpec(a),
+    vars: {
+      ...metrics,
+      ...a,
+      location: (a.file ?? config.paths.lockfile) + ':' + a.line,
+      pkg: a.pkg ?? a.dir,
+      from: a.from ?? card.absent,
+      to: a.to ?? card.absent,
+      ...a.vars,
+    },
+  }));
+  const winner = definition(config, rule.id);
+  if (rule.id !== 'static-alert')
+    records.unshift({ spec: winner, vars: { ...metrics, ...ruleVars(rule) } });
+  const title =
+    rule.id === 'static-alert' ? alertSpec(alerts[0]).title : winner.title;
+  const facts = records.flatMap(({ spec, vars }) => {
+    const part = fragment => {
+      if (typeof fragment === 'string')
+        return interpolate(fragment, vars, card);
+      const v = vars[fragment.when];
+      return (Array.isArray(v) ? v.length : v)
+        ? interpolate(fragment.text, vars, card)
+        : '';
+    };
+    return (spec.facts.length ? spec.facts : card.facts)
+      .map(f => (Array.isArray(f) ? f.map(part).join('') : part(f)))
+      .filter(Boolean);
+  });
   return [
-    '<!-- modern-pr-triage -->',
-    `**${icon} ${r.label} · ${r.score}/100｜${titles[key] ?? key}**`,
-    ...facts(r)
-      .slice(0, 2)
-      .map(v => `- ${v}`),
+    card.marker,
+    `**${config.tiers[result.tier].icon} ${result.label} · ${result.score}/100｜${title}**`,
+    ...facts.slice(0, card.maxFacts).map(f => '- ' + f),
   ].join('\n');
 }

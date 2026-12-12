@@ -193,3 +193,58 @@ describe('public builder build artifacts', () => {
     expect(code).not.toContain('CONTRACT_COUNT');
   });
 });
+
+describe('type check', () => {
+  test('points errors caused by the tsconfig base change at the upgrade guide', async () => {
+    const { cp, mkdir, symlink } = await import('node:fs/promises');
+    const { dirname } = await import('node:path');
+    const { logger } = await import('../src');
+    const root = await mkdtemp(join(tmpdir(), 'modern-builder-hint-'));
+    roots.push(root);
+    await mkdir(join(root, 'node_modules/@modern-js'), { recursive: true });
+    await cp(
+      join(__dirname, '../../../tsconfig'),
+      join(root, 'node_modules/@modern-js/tsconfig'),
+      { recursive: true, filter: file => !file.includes('node_modules') },
+    );
+    await symlink(
+      dirname(require.resolve('typescript/package.json')),
+      join(root, 'node_modules/typescript'),
+      'dir',
+    );
+    await writeFile(
+      join(root, 'tsconfig.json'),
+      JSON.stringify({
+        extends: '@modern-js/tsconfig/base',
+        compilerOptions: { types: [] },
+      }),
+    );
+    await writeFile(join(root, 'lib.ts'), 'export = 1;\n');
+    await writeFile(
+      join(root, 'index.ts'),
+      "import lib = require('./lib');\nconsole.log(lib);\n",
+    );
+    const warnings: string[] = [];
+    const { warn } = logger;
+    logger.warn = (message: unknown) => {
+      warnings.push(String(message));
+    };
+    try {
+      const builder = await createBuilder({
+        bundlerType: 'rspack',
+        cwd: root,
+        tsconfigUpgradeHint: { message: count => `hint: ${count}` },
+        config: {
+          source: { entry: { main: join(root, 'index.ts') } },
+          output: { distPath: { root: 'dist', html: '' } },
+          performance: { buildCache: false, printFileSize: false },
+        },
+      });
+      await builder.build().catch(() => {});
+    } finally {
+      logger.warn = warn;
+    }
+    // TS1202 in index.ts and TS1203 in lib.ts.
+    expect(warnings).toContain('hint: 2');
+  });
+});

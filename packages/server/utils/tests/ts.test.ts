@@ -301,7 +301,11 @@ describe('server compile', () => {
         noEmit: false,
       });
       expect(config.compilerOptions.ignoreDeprecations).toBeUndefined();
-      expect(config.include).toEqual([]);
+      // No `include` in the tsconfig: its default `**/*` keeps ambient
+      // declarations in the program.
+      expect(config.include).toEqual([
+        `${appDir.replace(/\\/g, '/')}/**/*.d.ts`,
+      ]);
       expect(config.files).toEqual([
         path.join(appDir, 'api/index.ts').replace(/\\/g, '/'),
       ]);
@@ -620,6 +624,41 @@ describe('server compile', () => {
         }),
       ).rejects.toThrow('incompatible compiler');
     } finally {
+      await fs.remove(appDir);
+    }
+  });
+
+  it('points type errors caused by the base preset change at the upgrade guide', async () => {
+    const { appDir } = await createStubTypeScriptApp('5.9.3');
+    const presetDir = path.join(appDir, 'node_modules/@modern-js/tsconfig');
+    await fs.copy(path.resolve(__dirname, '../../../tsconfig'), presetDir, {
+      filter: file => !file.includes('node_modules'),
+    });
+    await fs.outputJSON(path.join(appDir, 'tsconfig.json'), {
+      extends: '@modern-js/tsconfig/base',
+      compilerOptions: { types: [] },
+    });
+    await fs.outputFile(path.join(appDir, 'api/lib.ts'), 'export = 1;\n');
+    await fs.outputFile(
+      path.join(appDir, 'api/index.ts'),
+      "import lib = require('./lib');\nexport default () => lib;\n",
+    );
+    const error = rstest.spyOn(logger, 'error').mockImplementation(() => {});
+    const warn = rstest.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      await compile(appDir, { alias: {} } as any, {
+        sourceDirs: [path.join(appDir, 'api')],
+        distDir: path.join(appDir, 'dist'),
+        tsconfigPath: path.join(appDir, 'tsconfig.json'),
+        throwErrorInsteadOfExit: true,
+        tsconfigUpgradeHint: { message: count => `hint: ${count}` },
+      });
+      expect(error.mock.calls[0][0]).toContain('TS1202');
+      // TS1202 in index.ts and TS1203 in lib.ts.
+      expect(warn).toBeCalledWith('hint: 2');
+    } finally {
+      error.mockRestore();
+      warn.mockRestore();
       await fs.remove(appDir);
     }
   });

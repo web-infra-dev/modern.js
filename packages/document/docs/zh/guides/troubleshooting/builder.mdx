@@ -132,3 +132,16 @@ export default {
   },
 };
 ```
+
+---
+
+### 升级到 3.14 后出现 TS7016、TS2307、TS1202 或 TS1203 类型错误？ {#upgrade-type-errors}
+
+升级到 Modern.js 3.14 后，执行 `modern build` 出现以下类型错误：
+
+- `TS7016: Could not find a declaration file for module '<包名>'`
+- `TS2307: Cannot find module '<包名>/<子路径>' or its corresponding type declarations`
+- `TS1202: Import assignment cannot be used when targeting ECMAScript modules`
+- `TS1203: Export assignment cannot be used when targeting ECMAScript modules`
+
+这是因为 3.14 起 `@modern-js/tsconfig/base` 改为 `moduleResolution: bundler` 和 `module: ESNext`。你可以将 `tsconfig.json` 的 `extends` 改为 `@modern-js/tsconfig/legacy` 临时回退，或迁移到新的配置，详见 [TypeScript 配置 - 升级到 3.14](/guides/basic-features/typescript#upgrade)。

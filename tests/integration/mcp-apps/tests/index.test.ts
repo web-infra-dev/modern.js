@@ -137,11 +137,13 @@ describe('manifest-based MCP Apps', () => {
         'utf8',
       ),
     );
-    expect(manifest.views.local.html).toMatch(/^\.\/ui\/mcp-ui-local-/);
-    const htmlFiles = await readdir(path.join(appDir, 'dist/html'), {
-      recursive: true,
-    });
-    expect(htmlFiles.some(file => file.includes('mcp-ui-local-'))).toBe(true);
+    expect(manifest.views.local.html).toBe('./ui/mcp-ui-local.html');
+    const htmlFiles = (
+      await readdir(path.join(appDir, 'dist/html'), {
+        recursive: true,
+      })
+    ).map(file => file.replaceAll('\\', '/'));
+    expect(htmlFiles.some(file => file.includes('mcp-ui-local/'))).toBe(true);
     expect(htmlFiles.some(file => file.includes('inspector'))).toBe(false);
     expect(manifest.views.local.html).not.toBe(manifest.views.localAlt.html);
     for (const name of ['local', 'localAlt']) {
@@ -270,7 +272,78 @@ describe('manifest-based MCP Apps', () => {
     }
   });
 
-  it('emits configured CSP and a deployed remote in the UI manifest', async () => {
+  it.each([
+    {
+      name: 'normalized collision',
+      names: ['sales_report', 'sales/report'],
+      error: 'generate the same entry mcp-ui-sales-report',
+    },
+    {
+      name: 'case collision',
+      names: ['todos', 'Todos'],
+      error: 'generate the same entry mcp-ui-todos',
+    },
+    {
+      name: 'empty normalized name',
+      names: ['---'],
+      error: 'must normalize to 1-48',
+    },
+    {
+      name: 'overlong normalized name',
+      names: ['a'.repeat(49)],
+      error: 'must normalize to 1-48',
+    },
+    {
+      name: 'application entry collision',
+      names: ['local'],
+      error: 'MCP entry conflicts with application entry: mcp-ui-local',
+    },
+  ])(
+    'rejects $name in normal and inline builds',
+    async ({ name, names, error }) => {
+      const isolated = await createIsolatedTestApp(appDir, {
+        parentDir: path.resolve(appDir, '../..'),
+      });
+      try {
+        await writeFile(
+          path.join(isolated.appDir, 'mcp-views.json'),
+          JSON.stringify({
+            views: Object.fromEntries(
+              names.map(view => [view, './src/components/LocalTodos.tsx']),
+            ),
+          }),
+        );
+        const configPath = path.join(isolated.appDir, 'modern.config.ts');
+        let config = await readFile(configPath, 'utf8');
+        if (name === 'application entry collision') {
+          config = config.replace(
+            'server: {',
+            "source: { entries: { 'mcp-ui-local': './src/components/LocalTodos.tsx' } }, server: {",
+          );
+        }
+        for (const inline of [false, true]) {
+          await writeFile(
+            configPath,
+            config.replace(
+              "views: './mcp-views.json'",
+              `views: './mcp-views.json', inline: ${inline}`,
+            ),
+          );
+          const build = await modernBuild(isolated.appDir, [], {
+            rejectOnCompileError: false,
+            env: { MCP_BUILD_ONLY: '1' },
+          });
+          const output = `${build.stdout}\n${build.stderr}`;
+          expect(build.code, output).not.toBe(0);
+          expect(output).toContain(error);
+        }
+      } finally {
+        await isolated.cleanup();
+      }
+    },
+  );
+
+  it('uses server.routes with readable component entries and preserves resource URIs', async () => {
     const isolated = await createIsolatedTestApp(appDir, {
       parentDir: path.resolve(appDir, '../..'),
     });
@@ -283,6 +356,15 @@ describe('manifest-based MCP Apps', () => {
         connectDomains: ['https://api.example'],
       };
       await writeFile(viewsPath, JSON.stringify({ ...views, remote, csp }));
+      const configPath = path.join(isolated.appDir, 'modern.config.ts');
+      await writeFile(
+        configPath,
+        (await readFile(configPath, 'utf8')).replace(
+          'server: {',
+          "server: { routes: { 'mcp-ui-local': { route: '/people/mcp-apps/app-123/todos' } },",
+        ),
+      );
+
       const build = await modernBuild(isolated.appDir, [], {
         env: { MCP_BUILD_ONLY: '1' },
       });
@@ -294,6 +376,28 @@ describe('manifest-based MCP Apps', () => {
         ),
       );
       expect(manifest.version).toBe(1);
+      expect(manifest.views.local.html).toBe('./ui/mcp-ui-local.html');
+      const routes = JSON.parse(
+        await readFile(path.join(isolated.appDir, 'dist/route.json'), 'utf8'),
+      ).routes;
+      expect(
+        routes.find(
+          (route: { entryName?: string }) => route.entryName === 'mcp-ui-local',
+        )?.urlPath,
+      ).toBe('/people/mcp-apps/app-123/todos');
+      port = await getPort();
+      app = await modernServe(isolated.appDir, port);
+      const page = await fetch(
+        `http://localhost:${port}/people/mcp-apps/app-123/todos`,
+      );
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain('mcp-ui-local');
+      const resource = await rpc(port, 'resources/read', {
+        uri: 'ui://app/local',
+      });
+      expect(resource.contents[0].text).toContain('mcp-ui-local');
+      await killApp(app);
+      app = undefined;
       expect(manifest.views.local).toMatchObject({
         html: expect.stringMatching(/^\.\/ui\/.+\.html$/),
         ui: { csp },
@@ -466,9 +570,7 @@ describe('manifest-based MCP Apps', () => {
     const currentResource = await rpc(port, 'resources/read', {
       uri: 'ui://app/local',
     });
-    const currentPage = await fetch(
-      `http://localhost:${port}/mcp-ui-local-25bf8e1a2393`,
-    );
+    const currentPage = await fetch(`http://localhost:${port}/mcp-ui-local`);
     const scripts = (html: string) =>
       Array.from(
         html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g),
@@ -495,7 +597,7 @@ describe('manifest-based MCP Apps', () => {
         'utf8',
       ),
     );
-    expect(manifest.views.local.html).toMatch(/^\.\/ui\/mcp-ui-local-/);
+    expect(manifest.views.local.html).toBe('./ui/mcp-ui-local.html');
     const remote = await rpc(port, 'resources/read', { uri: 'ui://app/todos' });
     expect(remote.contents[0].text).toContain('modern-mcp-config');
     const mfFrame = await mountCard(page, remote.contents[0].text);

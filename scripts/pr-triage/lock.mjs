@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { defaultRules } from './rules.mjs';
 
 // Index the actual pnpm text rather than reserializing YAML: duplicate keys,
 // order, whitespace and the final newline are evidence for the two byte proofs.
@@ -96,12 +97,12 @@ const normalized = block =>
   block?.raw
     .trimEnd()
     .replace(/^(\s+(?:version|[^:\n]+): )([^\s(]+)\([^\n]*$/gm, '$1$2');
-function resolutions(block) {
+function resolutions(block, implicitGroup) {
   const entries = new Map();
   let group, dep;
   for (const [i, line] of (block?.raw ?? '').split('\n').entries()) {
     if (/^ {4}\S/.test(line)) group = line.trim();
-    if (group !== 'dependencies:') continue;
+    if (group !== `${implicitGroup}:`) continue;
     if (/^ {6}\S/.test(line)) dep = unquote(line.trim().replace(/:$/, ''));
     if (dep && /^ {8}version: /.test(line))
       entries.set(dep, {
@@ -130,7 +131,13 @@ function coreSnapshots(index, isCore) {
 export function lockAlerts(
   before,
   after,
-  { targetDirs, checkDrift, isCore, implicitPackage },
+  {
+    targetDirs,
+    checkDrift,
+    isCore,
+    implicitPackage,
+    implicitGroup = defaultRules.packages.implicitGroup,
+  },
 ) {
   const alerts = [],
     extra = [];
@@ -143,8 +150,8 @@ export function lockAlerts(
     if (normalized(a) === normalized(b)) continue;
     if (checkDrift && !targetDirs.has(dir)) extra.push(dir);
     if (!implicitPackage(dir)) continue;
-    const oldDeps = resolutions(a),
-      deps = resolutions(b);
+    const oldDeps = resolutions(a, implicitGroup),
+      deps = resolutions(b, implicitGroup);
     for (const name of new Set([...oldDeps.keys(), ...deps.keys()])) {
       const old = oldDeps.get(name),
         next = deps.get(name);
