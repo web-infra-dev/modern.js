@@ -1,6 +1,6 @@
 {
   "name": "@modern-js/builder",
-  "version": "3.16.0",
+  "version": "0.0.0-canary-20261212163656",
   "description": "A builder for Modern.js",
   "repository": {
     "type": "git",
