@@ -117,6 +117,8 @@ describe('performance.parallelBuild', () => {
           stderr: true,
           env: {
             NODE_ENV: 'production',
+            // The deploy target otherwise follows the detected CI provider.
+            MODERNJS_DEPLOY: 'node',
             TEST_PARALLEL_BUILD: String(parallel),
             TEST_PARALLEL_BUILD_CASE: 'command',
           },
