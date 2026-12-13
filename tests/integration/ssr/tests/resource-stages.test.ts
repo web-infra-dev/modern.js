@@ -1100,49 +1100,64 @@ export default applyBaseConfig({
   });
 });
 
-describe('resource stages (loadable with string SSR)', () => {
-  let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>>;
-  let app: ChildProcess | undefined;
+describe.each([
+  ['enabled', `performance: { resourceStages: true },`],
+  ['disabled', `performance: { resourceStages: false },`],
+  ['not configured', ''],
+] as const)(
+  'resource stages (loadable with string SSR, %s)',
+  (_, stagesConfig) => {
+    let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>>;
+    let app: ChildProcess | undefined;
 
-  afterAll(async () => {
-    if (app) {
-      await killApp(app);
-    }
-    await fixture?.cleanup?.();
-  });
+    afterAll(async () => {
+      if (app) {
+        await killApp(app);
+      }
+      await fixture?.cleanup?.();
+    });
 
-  test('renders a staged loadable component on the server', async () => {
-    fixture = await createIsolatedTestApp(fixtureDir);
-    const { appDir } = fixture;
-    await writeFile(
-      path.join(appDir, 'modern.config.ts'),
-      `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
+    test('renders a staged loadable component on the server', async () => {
+      fixture = await createIsolatedTestApp(fixtureDir);
+      const { appDir } = fixture;
+      await writeFile(
+        path.join(appDir, 'modern.config.ts'),
+        `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 export default applyBaseConfig({
   server: { ssr: { mode: 'string' } },
-  performance: { resourceStages: true },
+  ${stagesConfig}
 });`,
-    );
-    await rm(path.join(appDir, 'src/entry.server.tsx'));
-    const dir = path.join(appDir, 'src/routes/stages');
-    await mkdir(dir, { recursive: true });
-    await writeFile(
-      path.join(dir, 'page.tsx'),
-      `import loadable from '@modern-js/runtime/loadable';
+      );
+      await rm(path.join(appDir, 'src/entry.server.tsx'));
+      const dir = path.join(appDir, 'src/routes/stages');
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        path.join(dir, 'page.tsx'),
+        `import loadable from '@modern-js/runtime/loadable';
 import { stagedImport } from '@modern-js/runtime/resources';
 
 const Editor = loadable(stagedImport.idle(() => import('./Editor')));
 
 export default function Page() {
-  return <Editor />;
+  return (
+    <>
+      <div id="shell">Page shell</div>
+      <Editor />
+    </>
+  );
 }
 `,
-    );
-    await writeFile(path.join(dir, 'Editor.tsx'), component('Editor'));
-    const result = await modernBuild(appDir);
-    expect(result.code, result.stderr || result.stdout).toBe(0);
-    const port = await getPort();
-    app = await modernServe(appDir, port);
-    const html = await (await fetch(`http://127.0.0.1:${port}/stages`)).text();
-    expect(html).toContain('Editor component');
-  });
-});
+      );
+      await writeFile(path.join(dir, 'Editor.tsx'), component('Editor'));
+      const result = await modernBuild(appDir);
+      expect(result.code, result.stderr || result.stdout).toBe(0);
+      const port = await getPort();
+      app = await modernServe(appDir, port);
+      const html = await (
+        await fetch(`http://127.0.0.1:${port}/stages`)
+      ).text();
+      expect(html).toContain('Page shell');
+      expect(html).toContain('Editor component');
+    });
+  },
+);

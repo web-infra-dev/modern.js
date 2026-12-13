@@ -36,11 +36,6 @@ export default defineConfig({
 
 没有开启时，构建和产物都不包含按阶段加载的代码，`stagedImport` 声明等同于它包住的 `import()`：代码仍在用到时正常加载，只是不会提前下载。此时在开发环境中使用 `stagedImport`，控制台会输出警告。
 
-:::warning 搭配 loadable 使用
-字符串 SSR 中，`loadable(stagedImport.<阶段>(() => import()))` 需要开启本配置才会在服务端渲染。未开启时，该组件仅在浏览器端渲染。
-
-:::
-
 ### 2. 标明阶段
 
 从 `@modern-js/runtime/resources` 引入 `stagedImport`，把原来的 `() => import()` 包起来：

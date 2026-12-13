@@ -36,11 +36,6 @@ export default defineConfig({
 
 When it is not enabled, neither the build nor the output contains any staged loading code, and a `stagedImport` declaration is the `import()` it wraps: the code still loads when it is used, it is just not downloaded early. Using `stagedImport` in this case prints a warning to the console in development.
 
-:::warning Using with loadable
-In string SSR, `loadable(stagedImport.<stage>(() => import()))` is only rendered on the server when this option is enabled. Otherwise, the component is rendered in the browser only.
-
-:::
-
 ### 2. Mark the stage
 
 Import `stagedImport` from `@modern-js/runtime/resources` and wrap your existing `() => import()`:
