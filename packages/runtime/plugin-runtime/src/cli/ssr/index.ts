@@ -72,8 +72,6 @@ const ssrBuilderPlugin = (
         checkUseStringSSR(userConfig, appDirectory, entrypoints);
 
       const useResourceStages = Boolean(userConfig.performance?.resourceStages);
-      // `loadable(stagedImport.<stage>(() => import()))` in string SSR.
-      const useStagedLoadable = useLoadableComponents && useResourceStages;
 
       return mergeEnvironmentConfig(config, {
         source: {
@@ -109,7 +107,7 @@ const ssrBuilderPlugin = (
               ? { output: { strictModuleErrorHandling: true } }
               : undefined,
           bundlerChain:
-            useLoadablePlugin || useStagedLoadable
+            useLoadablePlugin || useLoadableComponents
               ? chain => {
                   if (useLoadablePlugin) {
                     chain
@@ -118,9 +116,11 @@ const ssrBuilderPlugin = (
                         { filename: LOADABLE_STATS_FILE },
                       ]);
                   }
-                  if (useStagedLoadable) {
-                    // Before the SWC loader, so the loadable SWC plugin sees
-                    // the annotation.
+                  if (useLoadableComponents) {
+                    // `loadable(stagedImport.<stage>(() => import()))`, with or
+                    // without `performance.resourceStages`: loadable needs the
+                    // annotation to render it on the server. Before the SWC
+                    // loader, so the loadable SWC plugin sees it.
                     chain.module
                       .rule('loadable-staged-import')
                       .test(/\.[cm]?[jt]sx?$/)
