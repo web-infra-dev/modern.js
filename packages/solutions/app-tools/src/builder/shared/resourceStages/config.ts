@@ -42,6 +42,8 @@ export interface ResourceStagesUserConfig {
    * route id (`false` leaves a route out). Off by default.
    */
   streamingRoutePreload?: boolean | Record<string, BuiltinPageStage | false>;
+  /** Send HTTP 103 for eligible critical preloads on Node SSR. @default false */
+  earlyHints?: boolean;
   /**
    * Source files in `node_modules` are not scanned for declarations, except
    * the packages matched here.
