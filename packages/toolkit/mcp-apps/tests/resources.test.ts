@@ -700,3 +700,85 @@ describe('optional card HTTP pages', () => {
     await expect(resolveUiViews({ manifest: filename })).rejects.toThrow();
   });
 });
+
+describe('MCP card tool failure rendering', () => {
+  beforeEach(() => {
+    rs.resetAllMocks();
+  });
+
+  it('shows all error text as escaped text and keeps successful cards unmounted', async () => {
+    const { createElement, useRef } = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { useApp } = await import('@modelcontextprotocol/ext-apps/react');
+    const { createMcpView } = await import('../src/ui/react');
+    const result = {
+      isError: true,
+      content: [
+        { type: 'text' as const, text: '<script>permission denied</script>' },
+        { type: 'text' as const, text: 'Authorize Riff to continue.' },
+      ],
+      structuredContent: { code: 'FORBIDDEN', message: 'Permission denied' },
+    };
+    const app = {
+      getHostContext: () => ({}),
+    } as unknown as import('@modelcontextprotocol/ext-apps').App;
+    rs.mocked(useApp).mockImplementation(options => {
+      const delivered = useRef(false);
+      options.onAppCreated?.(app);
+      if (!delivered.current) {
+        delivered.current = true;
+        void app.ontoolresult?.(result, {} as never);
+      }
+      return { app, isConnected: true, error: null };
+    });
+    const Card = rs.fn(() => createElement('div', null, 'success'));
+    const View = createMcpView(Card, { name: 'test', version: '1' });
+    const html = renderToStaticMarkup(createElement(View));
+    expect(html).toContain('&lt;script&gt;permission denied&lt;/script&gt;');
+    expect(html).toContain('Authorize Riff to continue.');
+    expect(html).not.toContain('Tool execution failed');
+    expect(Card).not.toHaveBeenCalled();
+
+    const ErrorCard = rs.fn(
+      ({
+        result: failure,
+        mcpApp,
+      }: import('../src/ui/react').McpErrorViewProps) => {
+        expect(failure).toBe(result);
+        expect(mcpApp).toBe(app);
+        return createElement(
+          'div',
+          null,
+          String(failure.structuredContent?.message),
+        );
+      },
+    );
+    const CustomView = createMcpView(
+      Card,
+      { name: 'test', version: '1' },
+      {},
+      { errorView: ErrorCard },
+    );
+    expect(renderToStaticMarkup(createElement(CustomView))).toBe(
+      '<div>Permission denied</div>',
+    );
+    expect(ErrorCard).toHaveBeenCalled();
+
+    result.content = [{ type: 'text', text: '   ' }];
+    expect(renderToStaticMarkup(createElement(View))).toBe(
+      '<p role="alert">Tool execution failed</p>',
+    );
+    result.isError = false;
+    expect(renderToStaticMarkup(createElement(View))).toBe(
+      '<div>success</div>',
+    );
+  });
+});
+
+rs.mock('@modelcontextprotocol/ext-apps/react', () => ({
+  useApp: rs.fn(),
+  useHostStyles: rs.fn(),
+  useHostFonts: rs.fn(),
+  useDocumentTheme: rs.fn(),
+  useHostStyleVariables: rs.fn(),
+}));
