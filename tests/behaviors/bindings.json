@@ -32,5 +32,22 @@
         "configAppend": "html: { outputStructure: 'flat' }"
       }
     ]
+  },
+  "多入口 `server.routes` 中，固定路径优先于动态路由，其他匹配的参数值由动态入口处理": {
+    "modern": {
+      "appDir": "tests/integration/routes-match",
+      "testFile": "tests/integration/routes-match/tests/index.test.ts"
+    },
+    "control": {
+      "type": "configReplace",
+      "from": "b: '/detail/1',",
+      "to": ""
+    },
+    "matrix": [
+      {
+        "name": "flat-html-output",
+        "configAppend": "html: { outputStructure: 'flat' }"
+      }
+    ]
   }
 }
