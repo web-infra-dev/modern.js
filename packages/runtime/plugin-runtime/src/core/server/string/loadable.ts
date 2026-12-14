@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import {
   attributesToString,
   checkIsNode,
-  hasStylesheetLink,
+  getStylesheetHrefs,
   readAssetWithCache,
 } from '../utils';
 import type { ChunkSet, Collector } from './types';
@@ -213,14 +213,20 @@ export class LoadableCollector implements Collector {
 
     const atrributes = attributesToString(this.generateAttributes());
 
+    // Parsed on the first css chunk, then reused for the other ones.
+    let stylesheetHrefs: Set<string | undefined> | undefined;
+
     const css = await Promise.all(
       chunks
         .filter(chunk => {
+          if (!stylesheetHrefs) {
+            stylesheetHrefs = getStylesheetHrefs(template);
+          }
           // Only an existing `<link rel="stylesheet">` should dedupe the route
           // stylesheet we are about to inject. A `<link rel="prefetch">` for the
           // same css URL (e.g. from `performance.prefetch`) must not block it.
           return (
-            !hasStylesheetLink(template, chunk.url) &&
+            !stylesheetHrefs.has(chunk.url) &&
             !this.existsAssets?.includes(chunk.path)
           );
         })
