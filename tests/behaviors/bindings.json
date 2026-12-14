@@ -15,5 +15,22 @@
         "configAppend": "source: { enableAsyncEntry: true }"
       }
     ]
+  },
+  "关闭入口 HTML 生成（`tools.htmlPlugin: false`）": {
+    "modern": {
+      "appDir": "tests/integration/disable-html",
+      "testFile": "tests/integration/disable-html/tests/index.test.ts"
+    },
+    "control": {
+      "type": "configReplace",
+      "from": "htmlPlugin: false",
+      "to": "htmlPlugin: true"
+    },
+    "matrix": [
+      {
+        "name": "flat-html",
+        "configAppend": "html: { outputStructure: 'flat' }"
+      }
+    ]
   }
 }
