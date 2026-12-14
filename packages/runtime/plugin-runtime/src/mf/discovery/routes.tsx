@@ -118,7 +118,7 @@ export function createBrowserDynamicRoutesBuilder(
   const resourceCache = new Map<string, RouteResolutionResource>();
 
   // Invalidate cached Suspense resources whenever a mount is updated or reloaded.
-  store?.subscribe(touchedMounts => {
+  const unsubscribeStore = store?.subscribe(touchedMounts => {
     if (!resourceCache.size) return;
     for (const key of [...resourceCache.keys()]) {
       for (const mountId of touchedMounts) {
@@ -149,7 +149,7 @@ export function createBrowserDynamicRoutesBuilder(
     return Component;
   };
 
-  return (
+  const build = (
     routes: readonly DiscoveredRoute[],
     parentMountId: string,
   ): RouteObject[] =>
@@ -225,4 +225,13 @@ export function createBrowserDynamicRoutesBuilder(
         Component: ShellComponent,
       });
     });
+
+  return Object.assign(build, {
+    dispose() {
+      unsubscribeStore?.();
+      resourceCache.clear();
+      shellCache.clear();
+      remoteComponentCache.clear();
+    },
+  });
 }

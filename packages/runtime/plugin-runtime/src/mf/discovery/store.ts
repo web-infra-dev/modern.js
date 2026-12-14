@@ -180,6 +180,15 @@ export interface DiscoveryStore {
   hasRouteForPathname(pathname: string, mountId?: string): boolean;
   getRoutesForMount(mountId: string): readonly DiscoveredRoute[];
   getMountContext(mountId: string): DiscoveredContext | undefined;
+  registerMountBinding(
+    moduleId: string,
+    basename: string,
+    binding: { mountId: string; consumer: ApplicationRef },
+  ): void;
+  getMountBinding(
+    moduleId: string,
+    basename?: string,
+  ): { mountId: string; consumer: ApplicationRef } | undefined;
   subscribe(listener: (mountIds: readonly string[]) => void): () => void;
   dehydrate(): SerializedDiscoveryState | undefined;
   hydrate(state: SerializedDiscoveryState): void;
@@ -190,7 +199,7 @@ export function createDiscoveryStore(
   options: DiscoveryStoreOptions,
 ): DiscoveryStore {
   const {
-    resolver,
+    resolver: rawResolver,
     autoRoutes = true,
     strategy = 'matched-then-idle',
     snapshot: explicitSnapshotOptions,
@@ -222,9 +231,18 @@ export function createDiscoveryStore(
     includeShared: explicitSnapshotOptions?.includeShared ?? false,
   };
 
+  const resolver =
+    typeof rawResolver?.createResolver === 'function'
+      ? rawResolver.createResolver({ isBrowser, request })
+      : rawResolver;
+
   const loadFn = resolveLoadFn(resolver);
   const lifecycle = resolveLifecycle(resolver);
   const mounts = new Map<string, MountState>();
+  const mountBindings = new Map<
+    string,
+    { mountId: string; consumer: ApplicationRef }
+  >();
   const indexedModuleInfo: GlobalModuleInfo = {};
   let hasIndexedModuleInfo = false;
   let lastTarget: { pathname: string; search: string } | undefined;
@@ -1219,8 +1237,7 @@ export function createDiscoveryStore(
 
     let committedChildMount: MountState | undefined;
     let nextChildMatch:
-      | { route: RemoteRoute; matchedBasename: string }
-      | undefined;
+      { route: RemoteRoute; matchedBasename: string } | undefined;
 
     try {
       const childCtx: DiscoveryContext = {
@@ -1762,6 +1779,23 @@ export function createDiscoveryStore(
     }
   };
 
+  const registerMountBinding: DiscoveryStore['registerMountBinding'] = (
+    moduleId,
+    basename,
+    binding,
+  ) => {
+    const key = `${moduleId}::${normalizeBasename(basename || '/')}`;
+    mountBindings.set(key, binding);
+  };
+
+  const getMountBinding: DiscoveryStore['getMountBinding'] = (
+    moduleId,
+    basename,
+  ) => {
+    const key = `${moduleId}::${normalizeBasename(basename || '/')}`;
+    return mountBindings.get(key);
+  };
+
   const dispose = () => {
     disposed = true;
     for (const mount of mounts.values()) {
@@ -1775,6 +1809,7 @@ export function createDiscoveryStore(
     }
     inFlight.clear();
     inFlightRouteResolutions.clear();
+    mountBindings.clear();
     listeners.clear();
   };
 
@@ -1791,6 +1826,8 @@ export function createDiscoveryStore(
     hasRouteForPathname,
     getRoutesForMount,
     getMountContext,
+    registerMountBinding,
+    getMountBinding,
     subscribe(listener) {
       listeners.add(listener);
       return () => {

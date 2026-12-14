@@ -204,7 +204,11 @@ async function writeRSCStream(
   enqueue: (chunk: Uint8Array) => boolean,
   onReader?: (reader: ReadableStreamDefaultReader<Uint8Array> | null) => void,
 ): Promise<void> {
-  const decoder = new TextDecoder('utf-8', { fatal: true });
+  // Decode each raw chunk independently with `ignoreBOM: true`: stream chunk
+  // boundaries are arbitrary, so a leading 0xEF 0xBB 0xBF must be preserved
+  // verbatim, and a split multi-byte UTF-8 sequence must never be dropped into
+  // a stateful decoder buffer when the next chunk falls back to base64.
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   const reader = rscStream.getReader();
   onReader?.(reader);
   try {
@@ -213,14 +217,11 @@ async function writeRSCStream(
       if (done) {
         break;
       }
-      // Try decoding the chunk to send as a string.
-      // If that fails (e.g. binary data that is invalid unicode), write as base64.
+      // Try decoding the raw chunk as strict standalone UTF-8.
+      // If that fails (binary RSC rows or split multi-byte UTF-8), encode the exact raw bytes as base64.
       let ok = true;
       try {
-        ok = writeChunk(
-          JSON.stringify(decoder.decode(chunk, { stream: true })),
-          enqueue,
-        );
+        ok = writeChunk(JSON.stringify(decoder.decode(chunk)), enqueue);
       } catch {
         const base64 = JSON.stringify(bytesToBase64(chunk));
         ok = writeChunk(
@@ -232,11 +233,6 @@ async function writeRSCStream(
         await reader.cancel().catch(() => {});
         return;
       }
-    }
-
-    const remaining = decoder.decode();
-    if (remaining.length) {
-      writeChunk(JSON.stringify(remaining), enqueue);
     }
   } finally {
     onReader?.(null);

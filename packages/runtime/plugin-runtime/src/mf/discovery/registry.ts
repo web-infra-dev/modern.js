@@ -10,8 +10,7 @@ export function setActiveDiscoveryStore(
 
 export function getActiveDiscoveryStore(): DiscoveryStore | undefined {
   return (globalThis as Record<symbol, unknown>)[BROWSER_STORE_SYMBOL] as
-    | DiscoveryStore
-    | undefined;
+    DiscoveryStore | undefined;
 }
 
 export function runWithDiscoveryStore<T>(

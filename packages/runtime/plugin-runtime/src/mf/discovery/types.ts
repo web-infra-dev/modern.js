@@ -27,8 +27,10 @@ export const INTERNAL_STORE_KEY = '__modern_mf_discovery_store__';
 
 export type DiscoveryStrategy = 'matched-then-idle' | 'on-demand' | 'eager';
 
-export interface DiscoverySnapshotOptions
-  extends Pick<ProjectModuleInfoOptions, 'assetsMode' | 'includeShared'> {}
+export interface DiscoverySnapshotOptions extends Pick<
+  ProjectModuleInfoOptions,
+  'assetsMode' | 'includeShared'
+> {}
 
 export interface DiscoveryRuntimePluginConfig {
   resolver?: DiscoveryResolverModule;
@@ -139,7 +141,20 @@ export interface DiscoveryLifecycle {
   hydrate?: (state: unknown) => void;
 }
 
+export interface DiscoveryResolverFactoryContext {
+  isBrowser: boolean;
+  request?: Request;
+}
+
 export interface DiscoveryResolverModule {
+  /**
+   * Optional per-store factory recommended for stateful resolvers (such as
+   * `createHttpDeploymentClient`) so each Node/Edge SSR request gets an
+   * isolated SID ledger while browsers reuse one instance per page.
+   */
+  createResolver?: (
+    context: DiscoveryResolverFactoryContext,
+  ) => DiscoveryResolverModule;
   default?: DiscoveryLoadFn;
   load?: DiscoveryLoadFn;
   /** Optional dedicated hook for Stage 2 background completion. Falls back to `default`/`load` with `phase: 'completion'`. */

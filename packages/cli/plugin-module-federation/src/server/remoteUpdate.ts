@@ -506,11 +506,11 @@ export function createRemoteUpdateController<
     const finalCapturedFp = candidateFingerprint(captured);
     const intentDiffers = Boolean(
       latestIntent &&
-        (registrationChanged(latestIntent, captured) ||
-          dependenciesChanged(latestIntent, captured) ||
-          !latestIntentFp ||
-          !finalCapturedFp ||
-          latestIntentFp !== finalCapturedFp),
+      (registrationChanged(latestIntent, captured) ||
+        dependenciesChanged(latestIntent, captured) ||
+        !latestIntentFp ||
+        !finalCapturedFp ||
+        latestIntentFp !== finalCapturedFp),
     );
     return reportCheck(
       intentDiffers,
@@ -580,7 +580,9 @@ export function createRemoteUpdateController<
       fingerprint,
       targets: captured,
       names: captured.map(t => t.name),
-      operationId: idPrefix ? `${idPrefix}:${revision}:${opSeq}` : `${revision}:${opSeq}`,
+      operationId: idPrefix
+        ? `${idPrefix}:${revision}:${opSeq}`
+        : `${revision}:${opSeq}`,
       revision,
       phase: input.defer ? 'scheduled' : 'pending',
       stage: input.defer ? 'after-response' : 'queue',

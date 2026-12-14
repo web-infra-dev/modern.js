@@ -28,9 +28,9 @@ Returns: A Bridge factory function to default-export from an exposed module in `
 Imported from `@modern-js/runtime/mf`, creates a remote component or application wrapper for Modern.js hosts. Automatically infers `basename` and syncs navigation under Browser Router, or switches to Memory Router when `memoryRoute` is provided:
 
 ```ts
-function createModernReactRemote<Props = Record<string, unknown>>(
-  options: CreateReactRemoteOptions<Props>,
-): ReactRemoteComponent<Props>;
+function createModernReactRemote<
+  Props extends object = Record<string, unknown>,
+>(options: CreateReactRemoteOptions): React.ComponentType<Props>;
 ```
 
 | Parameter                     | Type                                              | Required / Default | Description                                                                                                                           |
@@ -38,11 +38,11 @@ function createModernReactRemote<Props = Record<string, unknown>>(
 | `remote`                      | `() => Promise<unknown> \| unknown`               | Required           | Loader function, e.g. `() => loadRemote('shop/ProductApp')`                                                                           |
 | `loading`                     | `React.ReactNode`                                 | —                  | Placeholder displayed while loading                                                                                                   |
 | `fallback`                    | `(info: ReactRemoteErrorInfo) => React.ReactNode` | —                  | Error fallback renderer receiving `{ error, retry }`                                                                                  |
-| `memoryRoute`                 | `MemoryRouteConfig`                               | —                  | Enables Memory Router (`entryPath`, `initialEntries`, `initialIndex`, `initialState`, `basename`) and skips host `basename` inference |
+| `memoryRoute`                 | `BridgeMemoryRouteOptions`                        | —                  | Enables Memory Router (`entryPath`, `initialEntries`, `initialIndex`, `initialState`, `basename`) and skips host `basename` inference |
 | `basename`                    | `string`                                          | Auto-inferred      | Explicitly overrides the inferred mount prefix                                                                                        |
 | `exportName`                  | `string`                                          | `'default'`        | Named export to render for ordinary components                                                                                        |
 | `noSSR`                       | `boolean`                                         | `false`            | Skips server rendering and mounts only in the browser                                                                                 |
-| `ssrFallback`                 | `'csr' \| 'error' \| 'document'`                  | `'csr'`            | Recovery mode on remote SSR or hydration failure: `'csr'` (in-place CSR), `'error'` (render `fallback`), or `'document'` (`?csr=1`)   |
+| `ssrFallback`                 | `'csr' \| 'error' \| 'document'`                  | `'csr'`            | Recovery mode on remote SSR or `hydrate()` failure: `'csr'` (in-place CSR), `'error'` (render `fallback`), or `'document'` (`?csr=1`) |
 | `onSSRFallback`               | `(info: ReactRemoteSSRFallbackInfo) => void`      | —                  | Callback fired when automatic in-place CSR fallback activates, receiving `{ moduleName, error, mode }`                                |
 | `dataFetchParams`             | `Record<string, unknown>`                         | —                  | Custom parameters forwarded to a remote component's `[name].data.ts` `fetchData`                                                      |
 | `injectLink` / `injectScript` | `boolean`                                         | `true` / `false`   | Controls SSR pre-injection of remote component CSS / JS tags                                                                          |
@@ -54,12 +54,12 @@ Returns: A React component that forwards business props to the remote module.
 Generic consumer APIs imported from `@modern-js/runtime/mf` supporting ordinary components, application modules, and Service Apps. Unlike `createModernReactRemote`, they do **not** automatically infer the active Modern.js route `basename`.
 
 ```ts
-function createReactRemote<Props = Record<string, unknown>>(
-  options: CreateReactRemoteOptions<Props>,
-): ReactRemoteComponent<Props>;
+function createReactRemote<Props extends object = Record<string, unknown>>(
+  options: CreateReactRemoteOptions,
+): React.ComponentType<Props>;
 
-function ReactRemote<Props = Record<string, unknown>>(
-  props: ReactRemoteProps<Props> | ModernReactRemoteByIdProps<Props>,
+function ReactRemote<Props extends object = Record<string, unknown>>(
+  props: ReactRemoteProps | ModernReactRemoteByIdProps<Props>,
 ): React.ReactElement | null;
 ```
 
@@ -104,13 +104,13 @@ function useDiscovery(): DiscoveryService;
 
 `DiscoveryService` methods:
 
-| Method                | Signature                                                                               | Description                                                                                                       |
-| :-------------------- | :-------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
-| `discover`            | `(options?: DiscoverOptions) => Promise<DiscoverResult>`                                | Proactively resolves a target `pathname` / `search` (pass `cache: 'reload'` to bypass cache)                      |
-| `ensureRouteResolved` | `(pathname: string, options?: EnsureRouteOptions) => Promise<RemoteRoute \| undefined>` | Ensures the target route is fully addressed (0 ms memory hit, or escalates idle completion / races fast-lane)     |
+| Method                | Signature                                                                               | Description                                                                                                        |
+| :-------------------- | :-------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------- |
+| `discover`            | `(options?: DiscoverOptions) => Promise<DiscoverResult>`                                | Proactively resolves a target `pathname` / `search` (pass `cache: 'reload'` to bypass cache)                       |
+| `ensureRouteResolved` | `(pathname: string, options?: EnsureRouteOptions) => Promise<RemoteRoute \| undefined>` | Ensures the target route is fully addressed (0 ms memory hit, or escalates idle completion / races fast-lane)      |
 | `prefetch`            | `(pathname: string, options?: PrefetchOptions) => Promise<RemoteRoute \| undefined>`    | Resolves target route metadata and warms `sync` JS/CSS assets via `preloadRemote` by default (ideal on link hover) |
-| `getRoutesForMount`   | `(mountId: string) => readonly DiscoveredRoute[]`                                       | Returns committed dynamic routes for a mount point (`'root'` for top-level host; includes `RouteSkeleton` items)  |
-| `getMountContext`     | `(mountId: string) => DiscoveredContext \| undefined`                                   | Returns full mount metadata (`basename`, `consumer`, `matchedRoute`, `sid`, `hasCompletion`)                      |
+| `getRoutesForMount`   | `(mountId: string) => readonly DiscoveredRoute[]`                                       | Returns committed dynamic routes for a mount point (`'root'` for top-level host; includes `RouteSkeleton` items)   |
+| `getMountContext`     | `(mountId: string) => DiscoveredContext \| undefined`                                   | Returns full mount metadata (`basename`, `consumer`, `matchedRoute`, `sid`, `hasCompletion`)                       |
 
 ### createSnapshotExpiredError and isSnapshotExpiredError
 

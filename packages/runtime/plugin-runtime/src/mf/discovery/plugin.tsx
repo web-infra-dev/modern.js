@@ -28,8 +28,7 @@ function readHydratedDiscoveryState(): SerializedDiscoveryState | undefined {
   }
   if (typeof document !== 'undefined') {
     const parsed = parsedJSONFromElement(DISCOVERY_DATA_SCRIPT_ID) as
-      | SerializedDiscoveryState
-      | undefined;
+      SerializedDiscoveryState | undefined;
     if (parsed && parsed.version === 1) {
       return parsed;
     }
@@ -53,8 +52,7 @@ function createBrowserRouterBinding(
   },
 ) {
   let buildDynamicRoutes:
-    | ReturnType<typeof createBrowserDynamicRoutesBuilder>
-    | undefined;
+    ReturnType<typeof createBrowserDynamicRoutesBuilder> | undefined;
   let baseRoutes: RouteObject[] | undefined;
   let activeRouter: DataRouter | undefined;
   let unsubscribe: (() => void) | undefined;
@@ -162,6 +160,8 @@ function createBrowserRouterBinding(
     cleanup() {
       unsubscribe?.();
       unsubscribe = undefined;
+      buildDynamicRoutes?.dispose?.();
+      buildDynamicRoutes = undefined;
     },
   };
 }

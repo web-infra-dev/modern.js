@@ -177,7 +177,10 @@ export function createPackageVersionResolver(
     if (isConcreteSemverRange(declared)) {
       resolved = declared!.trim();
     } else {
-      if (typeof declared === 'string' && declared.trim().startsWith('catalog:')) {
+      if (
+        typeof declared === 'string' &&
+        declared.trim().startsWith('catalog:')
+      ) {
         if (workspaceCatalogs === undefined) {
           workspaceCatalogs = readNearestPnpmWorkspaceCatalogs(appDirectory);
         }
@@ -352,8 +355,8 @@ export function applyAutoShared(
         ? item === 'react-dom/'
         : Boolean(
             item &&
-              typeof item === 'object' &&
-              Object.prototype.hasOwnProperty.call(item, 'react-dom/'),
+            typeof item === 'object' &&
+            Object.prototype.hasOwnProperty.call(item, 'react-dom/'),
           ),
     );
     const targetKeys =
@@ -513,7 +516,8 @@ export function sanitizeRscSharedConfig(
 ): moduleFederationPlugin.Shared | undefined {
   const isServerOrWorker = Boolean(options.isServerOrWorker);
   const resolvePkgVersion =
-    options.resolveVersion ?? createPackageVersionResolver(options.appDirectory);
+    options.resolveVersion ??
+    createPackageVersionResolver(options.appDirectory);
   const reactRange =
     resolvePkgVersion('react') ?? resolvePkgVersion('react-dom');
   const reactDomRange = resolvePkgVersion('react-dom') ?? reactRange;
@@ -522,7 +526,8 @@ export function sanitizeRscSharedConfig(
     const filtered: Array<string | Record<string, any>> = [];
     for (const item of shared) {
       if (typeof item === 'string') {
-        if (!isExcludedRscSharedKey(item, isServerOrWorker)) filtered.push(item);
+        if (!isExcludedRscSharedKey(item, isServerOrWorker))
+          filtered.push(item);
       } else if (item && typeof item === 'object') {
         const nextObj: Record<string, any> = {};
         for (const [k, v] of Object.entries(item)) {

@@ -108,12 +108,12 @@ const consumptionKey = Symbol.for('modern-js.mf.ssr.consumption');
 function isGlobalModuleInfoInput(value: unknown): value is GlobalModuleInfo {
   return Boolean(
     value &&
-      typeof value === 'object' &&
-      !Array.isArray(value) &&
-      !(
-        typeof (value as { name?: unknown }).name === 'string' &&
-        typeof (value as { entry?: unknown }).entry === 'string'
-      ),
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    !(
+      typeof (value as { name?: unknown }).name === 'string' &&
+      typeof (value as { entry?: unknown }).entry === 'string'
+    ),
   );
 }
 
@@ -205,8 +205,7 @@ export function createSSRUpdateAdapter(options: {
   const describeRemoteTransition = (
     name: string,
     previous:
-      | { entry?: string; manifest?: unknown; moduleInfo?: unknown }
-      | undefined,
+      { entry?: string; manifest?: unknown; moduleInfo?: unknown } | undefined,
     next: {
       entry: string;
       manifest?: unknown;
@@ -904,7 +903,9 @@ export function createSSRUpdateAdapter(options: {
       name: item.name,
       entry: item.entry,
       ...(item.type ? { type: item.type } : {}),
-      ...(item.entryGlobalName ? { entryGlobalName: item.entryGlobalName } : {}),
+      ...(item.entryGlobalName
+        ? { entryGlobalName: item.entryGlobalName }
+        : {}),
       moduleInfo: item.moduleInfo,
       ...(hasClient && item.clientEntry
         ? { client: { entry: item.clientEntry } }

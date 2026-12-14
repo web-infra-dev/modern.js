@@ -6,6 +6,7 @@ import {
   extractMountMetadata,
 } from './shared';
 import { createChildDiscoveryPlugin } from './discovery/plugin.node';
+import { getActiveDiscoveryStore } from './discovery/registry.node';
 import type {
   BridgeHydrateInfo,
   BridgeRenderInfo,
@@ -31,9 +32,19 @@ export async function renderStream(
     headers: info.headers,
     signal: info.signal,
   });
-  const { mountId, consumer, discoveryStore, props } = extractMountMetadata(
-    info.props,
-  );
+  const extracted = extractMountMetadata(info.props);
+  const activeStore = extracted.discoveryStore ?? getActiveDiscoveryStore();
+  const binding =
+    !extracted.mountId && info.moduleName
+      ? activeStore?.getMountBinding(
+          info.moduleName,
+          info.memoryRoute ? '/' : info.basename,
+        )
+      : undefined;
+  const mountId = extracted.mountId ?? binding?.mountId;
+  const consumer = extracted.consumer ?? binding?.consumer;
+  const discoveryStore = activeStore;
+  const props = extracted.props;
   const result = await renderApplication(request, {
     element,
     definition: applicationDefinition(info),

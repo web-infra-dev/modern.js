@@ -102,7 +102,7 @@ export async function allocateDevPorts({
   nested = false,
 } = {}) {
   const assigned = JSON.parse(process.env.MF_LAB_PORTS || '{}');
-  const broker = assigned.broker || process.env.JO_PORT_BROKER;
+  const broker = assigned.broker;
   if (broker && Number(broker) !== 16322)
     throw new Error(
       'The federation development broker currently requires port 16322',
@@ -115,8 +115,7 @@ export async function allocateDevPorts({
     ...(nested ? ['middle'] : []),
   ];
   for (const name of names) {
-    const allocated =
-      assigned[name] || process.env[`JO_PORT_${name.toUpperCase()}`];
+    const allocated = assigned[name];
     const port = allocated
       ? Number(allocated)
       : await getPort({ exclude: Object.values(ports) });

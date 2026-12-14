@@ -43,7 +43,7 @@ async function fixture(
   app.use('*', bridge(handler));
   app.get('/next', context => context.text('next'));
   const server = await createNodeServer(app.handle);
-  server.listen(Number(process.env.JO_PORT_NATIVE || 0), '127.0.0.1');
+  server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   return {
     application,

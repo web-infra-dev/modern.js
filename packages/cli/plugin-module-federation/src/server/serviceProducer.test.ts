@@ -1070,4 +1070,276 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
     const edgeMeta = JSON.parse(edgeMetaLine);
     expect(edgeMeta.stylesheets).toEqual([`${origin}/static/css/App.hash.css`]);
   });
+
+  it('validates root expose "." in Edge Service Producer -> fetchBridgeService roundtrip', async () => {
+    const { fetchBridgeService } =
+      await import('@module-federation/bridge-react/service-edge');
+    const origin = 'https://root-edge.example';
+    const manifest: Manifest = {
+      id: 'root_edge:root-v1',
+      name: 'root_edge',
+      metaData: {
+        name: 'root_edge',
+        type: 'app',
+        buildInfo: { buildVersion: 'root-v1', buildName: 'root_edge' },
+        remoteEntry: {
+          name: 'remoteEntry.js',
+          path: '',
+          type: 'global',
+        },
+        types: { path: '', name: '', zip: '', api: '' },
+        globalName: 'root_edge',
+        pluginVersion: '2.0.0',
+        publicPath: `${origin}/`,
+        serviceBaseUrl: `${origin}/_modern/mf/service/`,
+      },
+      shared: [],
+      remotes: [],
+      exposes: [
+        {
+          id: 'root_edge:.',
+          name: '.',
+          path: '.',
+          render: 'bridge',
+          isService: true,
+          servicePath: 'index',
+          assets: {
+            js: { sync: ['root.js'], async: [] },
+            css: { sync: [], async: [] },
+          },
+        },
+      ],
+    };
+
+    const provider = createStaticBridgeServiceProvider({
+      manifest,
+      providers: {
+        '.': () => ({
+          render: () => {},
+          destroy: () => {},
+          renderStream: async () => ({
+            stream: new ReadableStream({
+              start(controller) {
+                controller.enqueue(
+                  new TextEncoder().encode('<section>root-ok</section>'),
+                );
+                controller.close();
+              },
+            }),
+            snapshot: Promise.resolve({ root: true }),
+            abort() {},
+          }),
+        }),
+      },
+    });
+
+    const result = await fetchBridgeService(
+      {
+        instanceId: 'root-test',
+        identifierPrefix: 'mf-root-',
+        url: 'https://host.example/',
+        headers: {},
+        moduleName: 'root_edge',
+        props: { hello: 'world' },
+        signal: new AbortController().signal,
+      },
+      {
+        url: `${origin}/_modern/mf/service/index`,
+        fetch: (input, init) =>
+          provider.fetch(
+            input instanceof Request ? input : new Request(input, init),
+          ),
+      },
+    );
+
+    expect(result.client.name).toBe('root_edge');
+    expect(result.client.expose).toBe('.');
+    const reader = result.messages.getReader();
+    const types: string[] = [];
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      types.push(next.value.type);
+    }
+    expect(types).toEqual(['html', 'data', 'done']);
+  });
+
+  it('merges wildcard/remote/id headers and serviceHeaders case-insensitively and resolves cold dynamic remotes on Edge ingress', async () => {
+    const {
+      createEdgeBridgeServiceIngressMiddleware,
+      resolveBridgeServicePolicy,
+    } = await import('./edgeService');
+
+    const policy = resolveBridgeServicePolicy(
+      {
+        '*': {
+          forwardHeaders: ['cookie', 'accept-language'],
+          headers: { 'X-Base': 'root', 'Accept-Language': 'en' },
+          serviceHeaders: {
+            Authorization: 'Bearer base-token',
+            'X-Trace': '1',
+          },
+        },
+        billing: {
+          headers: { 'accept-language': 'zh', 'x-remote': 'billing' },
+          serviceHeaders: { 'x-tenant': 'eu' },
+        },
+        'billing/App': {
+          forwardHeaders: [],
+          serviceHeaders: { authorization: 'Bearer override-token' },
+        },
+      },
+      'billing/App',
+      { name: 'billing' },
+    );
+    expect(policy.headers).toEqual({
+      'X-Base': 'root',
+      'accept-language': 'zh',
+      'x-remote': 'billing',
+    });
+    expect(policy.serviceHeaders).toEqual({
+      'X-Trace': '1',
+      'x-tenant': 'eu',
+      authorization: 'Bearer override-token',
+    });
+    expect(policy.forwardHeaders).toEqual([]);
+
+    // Cold Edge ingress with zero static remotes resolves sibling via server-trusted resolveDynamicRemote
+    const coldOrigin = 'https://cold-host.example';
+    const siblingOrigin = 'https://sibling.example';
+    const siblingManifest: Manifest = {
+      id: 'cold_sibling:sib-v1',
+      name: 'cold_sibling',
+      metaData: {
+        name: 'cold_sibling',
+        type: 'app',
+        buildInfo: { buildVersion: 'sib-v1', buildName: 'cold_sibling' },
+        remoteEntry: { name: 'remoteEntry.js', path: '', type: 'global' },
+        types: { path: '', name: '', zip: '', api: '' },
+        globalName: 'cold_sibling',
+        pluginVersion: '2.0.0',
+        publicPath: `${siblingOrigin}/`,
+        serviceBaseUrl: `${siblingOrigin}/_modern/mf/service/`,
+      },
+      shared: [],
+      remotes: [],
+      exposes: [
+        {
+          id: 'cold_sibling:./App',
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          isService: true,
+          servicePath: 'App',
+          assets: {
+            js: { sync: ['app.js'], async: [] },
+            css: { sync: [], async: [] },
+          },
+        },
+      ],
+    };
+    const siblingProducer = createStaticBridgeServiceProvider({
+      manifest: siblingManifest,
+      providers: {
+        './App': () => ({
+          render: () => {},
+          destroy: () => {},
+          renderStream: async () => ({
+            stream: new ReadableStream({
+              start(controller) {
+                controller.enqueue(
+                  new TextEncoder().encode('<p>cold-sibling-ok</p>'),
+                );
+                controller.close();
+              },
+            }),
+            snapshot: Promise.resolve({}),
+            abort() {},
+          }),
+        }),
+      },
+    });
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      if (url === `${siblingOrigin}/mf-manifest.json`) {
+        return new Response(JSON.stringify(siblingManifest), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return origFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const ingress = createEdgeBridgeServiceIngressMiddleware(
+        {
+          '*': {
+            fetch: (input, init) =>
+              siblingProducer.fetch(
+                input instanceof Request ? input : new Request(input, init),
+              ),
+          },
+        },
+        {
+          origin: coldOrigin,
+          remotes: [],
+          allowDynamicRemotes: true,
+          resolveDynamicRemote: async id =>
+            id.startsWith('cold_sibling')
+              ? {
+                  name: 'cold_sibling',
+                  entry: `${siblingOrigin}/mf-manifest.json`,
+                }
+              : undefined,
+        },
+      );
+
+      const res = await ingress(
+        {
+          req: {
+            raw: new Request(
+              `${coldOrigin}/_modern/mf/service/cold_sibling%2FApp`,
+              {
+                method: 'POST',
+                headers: {
+                  origin: coldOrigin,
+                  'content-type': 'application/json',
+                },
+                body: JSON.stringify({
+                  protocol: 'module-federation/bridge-ssr/producer/v1',
+                  request: {
+                    instanceId: 'cold-1',
+                    identifierPrefix: 'mf-cold-',
+                    url: `${coldOrigin}/sibling`,
+                    headers: {},
+                    moduleName: 'cold_sibling/App',
+                    props: {},
+                  },
+                }),
+              },
+            ),
+          },
+          get: () => undefined,
+        },
+        async () => {},
+      );
+
+      expect(res?.status).toBe(200);
+      expect(await res?.text()).toContain('cold-sibling-ok');
+    } finally {
+      globalThis.fetch = origFetch;
+      delete (globalThis as Record<symbol, unknown>)[
+        Symbol.for('modern-js.mf.discovery.service-remotes')
+      ];
+    }
+  });
 });

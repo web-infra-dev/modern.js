@@ -31,6 +31,7 @@ import {
 } from './ssrUpdateOwner';
 import { debugMFSSR, isMFSSRDebugEnabled } from './ssrLogger';
 import {
+  type DynamicServiceRemoteResolver,
   attachProducerRscAssetPrefix,
   composeProducerServiceRenderResult,
   dispatchBridgeServiceIngressRequest,
@@ -39,6 +40,7 @@ import {
   parseServiceIngressOrigin,
   resolveServiceAssetPrefix,
   resolveServiceExposeStylesheets,
+  serviceRemoteTargetKey,
 } from './edgeService';
 
 export interface BridgeServiceMiddlewareOptions {
@@ -98,39 +100,35 @@ function deployment(
         plugins: [
           nodeRuntimePlugin(),
           ssrOwnership(),
-          ...(typeof manifest === 'string'
-            ? []
-            : [
-                {
-                  name: 'modern-service-local-snapshot',
-                  loadSnapshot(args) {
-                    if (args.moduleInfo.name !== name) return args;
-                    const snapshot = generateSnapshotFromManifest(data, {
-                      version: manifestUrl,
-                    });
-                    // Modern resource prefixes are independent of server.baseUrl.
-                    // Resolve each relative prefix from the producer origin, not
-                    // from another asset prefix or the manifest's directory.
-                    // Absolute CDN prefixes and SDK-resolved `auto` stay intact.
-                    const assetOrigin = `${new URL(data.metaData.serviceBaseUrl!).origin}/`;
-                    if ('publicPath' in snapshot) {
-                      snapshot.publicPath = resolveServiceAssetPrefix(
-                        snapshot.publicPath,
-                        assetOrigin,
-                      );
-                      if (typeof snapshot.ssrPublicPath === 'string')
-                        snapshot.ssrPublicPath = resolveServiceAssetPrefix(
-                          snapshot.ssrPublicPath,
-                          assetOrigin,
-                        );
-                    }
-                    return {
-                      ...args,
-                      remoteSnapshot: snapshot,
-                    };
-                  },
-                } satisfies ModuleFederationRuntimePlugin,
-              ]),
+          {
+            name: 'modern-service-local-snapshot',
+            loadSnapshot(args) {
+              if (args.moduleInfo.name !== name) return args;
+              const snapshot = generateSnapshotFromManifest(data, {
+                version: manifestUrl,
+              });
+              // Modern resource prefixes are independent of server.baseUrl.
+              // Resolve each relative prefix from the producer origin, not
+              // from another asset prefix or the manifest's directory.
+              // Absolute CDN prefixes and SDK-resolved `auto` stay intact.
+              const assetOrigin = `${new URL(data.metaData.serviceBaseUrl || manifestUrl).origin}/`;
+              if ('publicPath' in snapshot) {
+                snapshot.publicPath = resolveServiceAssetPrefix(
+                  snapshot.publicPath,
+                  assetOrigin,
+                );
+                if (typeof snapshot.ssrPublicPath === 'string')
+                  snapshot.ssrPublicPath = resolveServiceAssetPrefix(
+                    snapshot.ssrPublicPath,
+                    assetOrigin,
+                  );
+              }
+              return {
+                ...args,
+                remoteSnapshot: snapshot,
+              };
+            },
+          } satisfies ModuleFederationRuntimePlugin,
         ],
         shared: {},
         shareStrategy: 'loaded-first',
@@ -214,6 +212,25 @@ function deployment(
         snapshot,
         match.expose,
       );
+      const dependencyKey = () => {
+        const keys = new Set<string>();
+        for (const consumer of collectSSRRuntimeGraph([runtime!])) {
+          for (const loaded of consumer.moduleCache.values()) {
+            const info = loaded.remoteInfo;
+            if (info.name === match.remote.name) continue;
+            const selected = getSSRRemoteSnapshot(consumer, info.name);
+            if (
+              selected &&
+              'remoteEntry' in selected &&
+              'modules' in selected &&
+              'buildVersion' in selected
+            ) {
+              keys.add(`${info.name}@${selected.buildVersion}`);
+            }
+          }
+        }
+        return keys.size ? [...keys].sort().join('|') : '';
+      };
       const dependencies = () =>
         [...collectSSRRuntimeGraph([runtime!])].flatMap(consumer =>
           [...consumer.moduleCache.values()].flatMap(loaded => {
@@ -228,13 +245,15 @@ function deployment(
               : [];
           }),
         );
+      const producerSnapshot = structuredClone(snapshot!);
       return composeProducerServiceRenderResult({
         result,
         info,
+        dependencyKey,
         client: () => ({
           name: match.remote.name,
           expose: match.expose,
-          snapshot: structuredClone(snapshot!),
+          snapshot: producerSnapshot,
           dependencies: dependencies(),
         }),
         stylesheets,
@@ -294,6 +313,7 @@ export function createBridgeServiceIngressMiddleware(
     ownerId?: string;
     remotes?: ServiceRemote[];
     allowDynamicRemotes?: boolean;
+    resolveDynamicRemote?: DynamicServiceRemoteResolver;
     plugins?:
       | ModuleFederationRuntimePlugin[]
       | (() => Promise<ModuleFederationRuntimePlugin[]>);
@@ -353,7 +373,27 @@ export function createBridgeServiceIngressMiddleware(
         typeof options.plugins === 'function'
           ? await options.plugins()
           : options.plugins;
-      if (!scope || scope.closing || plugins !== scope.plugins) {
+      const desiredRemotes = effectiveRemotes();
+      let dynamicRemoteChanged = false;
+      if (scope && !scope.closing && options.allowDynamicRemotes) {
+        const currentByName = new Map(
+          scope.runtime.options.remotes.map(item => [
+            item.name,
+            serviceRemoteTargetKey(item as ServiceRemote),
+          ]),
+        );
+        dynamicRemoteChanged = desiredRemotes.some(
+          item =>
+            currentByName.has(item.name) &&
+            currentByName.get(item.name) !== serviceRemoteTargetKey(item),
+        );
+      }
+      if (
+        !scope ||
+        scope.closing ||
+        plugins !== scope.plugins ||
+        dynamicRemoteChanged
+      ) {
         if (scope) {
           await releaseScope(scope);
           scope = undefined;
@@ -363,7 +403,7 @@ export function createBridgeServiceIngressMiddleware(
           runtime: new ModuleFederation({
             id: `${consumerId}:${randomUUID()}`,
             name: `${options.name || 'modern'}_service_ingress_${consumerId}`,
-            remotes: effectiveRemotes(),
+            remotes: desiredRemotes,
             plugins: [
               ...(plugins || []),
               createSSRUpdateSnapshotPlugin(
@@ -381,7 +421,7 @@ export function createBridgeServiceIngressMiddleware(
         const currentNames = new Set(
           scope.runtime.options.remotes.map(item => item.name),
         );
-        const missing = effectiveRemotes().filter(
+        const missing = desiredRemotes.filter(
           item => !currentNames.has(item.name),
         );
         if (missing.length) {
@@ -440,6 +480,8 @@ export function createBridgeServiceIngressMiddleware(
       next,
       publicOrigin,
       effectiveRemotes,
+      allowDynamicRemotes: options.allowDynamicRemotes,
+      resolveDynamicRemote: options.resolveDynamicRemote,
       servicesOrGetter: services,
       resolveDeployment: resolve,
       createHandler: createBridgeServiceHandler,

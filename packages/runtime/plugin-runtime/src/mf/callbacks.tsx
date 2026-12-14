@@ -6,6 +6,7 @@ import {
 } from '../application';
 import { normalizeMemoryRouterConfig } from '../router/runtime/memory';
 import { createChildDiscoveryPlugin } from './discovery/plugin';
+import { getActiveDiscoveryStore } from './discovery/registry';
 import {
   applicationDefinition,
   applicationProps,
@@ -73,12 +74,20 @@ function discoveryMountOptions(
   snapshot?: ApplicationSnapshot,
 ) {
   const meta = extractMountMetadata(info);
-  const mountId = meta.mountId ?? snapshot?.mountId;
+  const activeStore = meta.discoveryStore ?? getActiveDiscoveryStore();
+  const binding =
+    !meta.mountId && info.moduleName
+      ? activeStore?.getMountBinding(
+          info.moduleName,
+          effectiveBasename(info, snapshot ? { snapshot } : undefined),
+        )
+      : undefined;
+  const mountId = meta.mountId ?? binding?.mountId ?? snapshot?.mountId;
   if (!mountId) return {};
   return {
     mountId,
-    consumer: meta.consumer ?? snapshot?.consumer,
-    plugins: [createChildDiscoveryPlugin(mountId, meta.discoveryStore)],
+    consumer: meta.consumer ?? binding?.consumer ?? snapshot?.consumer,
+    plugins: [createChildDiscoveryPlugin(mountId, activeStore)],
   };
 }
 

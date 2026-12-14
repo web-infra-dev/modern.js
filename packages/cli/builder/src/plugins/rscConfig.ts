@@ -206,9 +206,8 @@ export function pluginRscConfig(
             }
             if (!loaderPath) {
               try {
-                loaderPath = require.resolve(
-                  '../shared/rsc/rsc-server-entry-loader',
-                );
+                loaderPath =
+                  require.resolve('../shared/rsc/rsc-server-entry-loader');
               } catch {
                 loaderPath = loaderBase;
               }

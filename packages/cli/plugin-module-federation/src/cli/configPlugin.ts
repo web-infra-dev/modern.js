@@ -9,6 +9,10 @@ import {
   resolveUniversalInternalPlugin,
 } from './utils';
 import {
+  resolveExportTarget,
+  resolveRuntimePackageJson,
+} from './BridgeSSRPlugin';
+import {
   EDGE_SERVICE_ENTRY_NAME,
   writeEdgeServiceProviderEntry,
 } from './edgeServiceEntry';
@@ -997,38 +1001,58 @@ export const moduleFederationConfigPlugin = (
       const currentMetaName = api.getAppContext().metaName;
       let hasMetaRuntimeMf = currentMetaName === 'modern-js';
       if (!hasMetaRuntimeMf) {
-        try {
-          require.resolve(`@${currentMetaName}/runtime/package.json`, {
-            paths: [appDirectory],
-          });
-          hasMetaRuntimeMf = true;
-        } catch {
-          hasMetaRuntimeMf = false;
-        }
+        const metaPkg = resolveRuntimePackageJson(
+          appDirectory,
+          currentMetaName,
+        );
+        hasMetaRuntimeMf = Boolean(
+          metaPkg &&
+          path
+            .normalize(metaPkg.packageDir)
+            .includes(
+              path.join('node_modules', `@${currentMetaName}`, 'runtime'),
+            ),
+        );
       }
       let fallbackModernRuntimeMf: string | undefined;
+      let fallbackModernRuntimeServerMf: string | undefined;
       if (!hasMetaRuntimeMf) {
-        try {
-          fallbackModernRuntimeMf = require.resolve('@modern-js/runtime/mf', {
-            paths: [appDirectory, __dirname],
-          });
-        } catch {
-          fallbackModernRuntimeMf = '@modern-js/runtime/mf';
+        const modernRuntimePkg = resolveRuntimePackageJson(
+          appDirectory,
+          'modern-js',
+        );
+        if (modernRuntimePkg?.exports) {
+          try {
+            fallbackModernRuntimeMf = resolveExportTarget(
+              modernRuntimePkg.packageDir,
+              modernRuntimePkg.exports['./mf'],
+            );
+          } catch {
+            fallbackModernRuntimeMf = undefined;
+          }
+          try {
+            fallbackModernRuntimeServerMf = resolveExportTarget(
+              modernRuntimePkg.packageDir,
+              modernRuntimePkg.exports['./mf/server'],
+            );
+          } catch {
+            fallbackModernRuntimeServerMf = undefined;
+          }
         }
+        fallbackModernRuntimeMf ||= '@modern-js/runtime/mf';
       }
 
       const prefetchOpts =
         typeof rawServicePrefetch === 'object' && rawServicePrefetch !== null
           ? rawServicePrefetch
           : undefined;
+      // Align with documented default `servicePrefetch: false`: inject only
+      // when explicitly opted in (allowing empty build-time `routes` for
+      // gateway-injected `__MODERN_DISCOVERY_DATA__` / `__MF_SERVICE_ROUTES__`).
       const shouldInjectServicePrefetch =
         !enableSSR &&
-        rawServicePrefetch !== false &&
-        prefetchOpts?.enabled !== false &&
-        (Boolean(rawServicePrefetch) ||
-          remotes.length > 0 ||
-          Object.keys(services).length > 0 ||
-          discovery.enabled);
+        Boolean(rawServicePrefetch) &&
+        prefetchOpts?.enabled !== false;
       const servicePrefetchTag = shouldInjectServicePrefetch
         ? {
             tag: 'script',
@@ -1059,6 +1083,12 @@ export const moduleFederationConfigPlugin = (
               resolve: {
                 alias: {
                   [`@${currentMetaName}/runtime/mf$`]: fallbackModernRuntimeMf,
+                  ...(fallbackModernRuntimeServerMf
+                    ? {
+                        [`@${currentMetaName}/runtime/mf/server$`]:
+                          fallbackModernRuntimeServerMf,
+                      }
+                    : {}),
                 },
               },
             }

@@ -17,7 +17,10 @@ import {
 import { ReactRemote, useRemoteBasename } from '../../src/mf';
 
 const { spyProps } = rstest.hoisted(() => ({
-  spyProps: { last: undefined as ReactRemoteProps | undefined, intercept: false },
+  spyProps: {
+    last: undefined as ReactRemoteProps | undefined,
+    intercept: false,
+  },
 }));
 
 rstest.mock('@module-federation/bridge-react/base', () => {
@@ -132,9 +135,7 @@ describe('Modern ReactRemote routing & provider identity', () => {
         '/inventory/product?tab=stock#summary',
       );
       const stop = navigation.subscribe(listener);
-      await navigation.navigate(
-        '/inventory/product/detail/42?tab=price#chart',
-      );
+      await navigation.navigate('/inventory/product/detail/42?tab=price#chart');
       expect(navigation.getLocation()).toBe(
         '/inventory/product/detail/42?tab=price#chart',
       );

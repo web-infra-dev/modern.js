@@ -51,8 +51,7 @@ function appendConsumerOnlyEntries(
     const baseName = key.includes(':') ? key.slice(0, key.indexOf(':')) : key;
     selectedModuleNames.add(baseName);
     const remotesInfo = entry?.remotesInfo as
-      | Record<string, { matchedVersion?: string }>
-      | undefined;
+      Record<string, { matchedVersion?: string }> | undefined;
     if (remotesInfo && typeof remotesInfo === 'object') {
       for (const depName of Object.keys(remotesInfo)) {
         selectedModuleNames.add(depName);
@@ -65,8 +64,7 @@ function appendConsumerOnlyEntries(
     if (key in scoped || !entry || typeof entry !== 'object') continue;
     if ('remoteEntry' in entry && entry.remoteEntry) continue;
     const remotesInfo = entry.remotesInfo as
-      | Record<string, { matchedVersion: string }>
-      | undefined;
+      Record<string, { matchedVersion: string }> | undefined;
     if (!remotesInfo || typeof remotesInfo !== 'object') continue;
     const filteredRemotes: Record<string, { matchedVersion: string }> = {};
     for (const [depName, depMeta] of Object.entries(remotesInfo)) {
@@ -113,8 +111,7 @@ export function selectModuleInfoSlice(
     if (!entry) continue;
     scoped[key] = entry;
     const remotesInfo = entry.remotesInfo as
-      | Record<string, { matchedVersion?: string }>
-      | undefined;
+      Record<string, { matchedVersion?: string }> | undefined;
     if (remotesInfo && typeof remotesInfo === 'object') {
       for (const [depName, depMeta] of Object.entries(remotesInfo)) {
         const depKey = findModuleInfoKey(

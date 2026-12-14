@@ -9,23 +9,34 @@ export const EDGE_SERVICE_ENTRY_NAME = 'mf-service-provider';
 
 function normalizeExposesEntries(
   exposes: moduleFederationPlugin.Exposes | undefined,
-): Array<[string, string]> {
+): Array<[string, string[]]> {
   if (!exposes) return [];
-  const entries: Array<[string, string]> = [];
+  const entries: Array<[string, string[]]> = [];
   const add = (key: string, value: unknown) => {
     if (typeof value === 'string') {
-      entries.push([key, value]);
+      entries.push([key, [value]]);
       return;
     }
-    if (Array.isArray(value) && typeof value[0] === 'string') {
-      entries.push([key, value[0]]);
+    if (Array.isArray(value)) {
+      const requests = value.filter(
+        (item): item is string => typeof item === 'string' && item.length > 0,
+      );
+      if (requests.length > 0) {
+        entries.push([key, requests]);
+      }
       return;
     }
     if (value && typeof value === 'object' && 'import' in value) {
       const imp = (value as { import: unknown }).import;
-      if (typeof imp === 'string') entries.push([key, imp]);
-      else if (Array.isArray(imp) && typeof imp[0] === 'string') {
-        entries.push([key, imp[0]]);
+      if (typeof imp === 'string') {
+        entries.push([key, [imp]]);
+      } else if (Array.isArray(imp)) {
+        const requests = imp.filter(
+          (item): item is string => typeof item === 'string' && item.length > 0,
+        );
+        if (requests.length > 0) {
+          entries.push([key, requests]);
+        }
       }
     }
   };
@@ -94,13 +105,27 @@ export function writeEdgeServiceProviderEntry(options: {
   ];
   const providerLines: string[] = [];
 
-  exposeEntries.forEach(([exposeKey, request]) => {
-    const specifier = resolveExposeSpecifier(options.appDirectory, request);
+  exposeEntries.forEach(([exposeKey, requests]) => {
+    const specifiers = requests.map(req =>
+      resolveExposeSpecifier(options.appDirectory, req),
+    );
+    const targetSpecifier = specifiers[specifiers.length - 1];
+    const preloadSpecifiers = specifiers.slice(0, -1);
     // Defer module evaluation until the first request inside fetch(), while
     // output.asyncChunks = false keeps the expose statically inlined in the Worker bundle.
-    providerLines.push(
-      `  ${JSON.stringify(exposeKey)}: () => import(${JSON.stringify(specifier)}),`,
-    );
+    // For array exposes, evaluate preceding side-effect entries before importing the last target.
+    if (preloadSpecifiers.length === 0) {
+      providerLines.push(
+        `  ${JSON.stringify(exposeKey)}: () => import(${JSON.stringify(targetSpecifier)}),`,
+      );
+    } else {
+      const preloads = preloadSpecifiers
+        .map(spec => `await import(${JSON.stringify(spec)});`)
+        .join(' ');
+      providerLines.push(
+        `  ${JSON.stringify(exposeKey)}: async () => { ${preloads} return import(${JSON.stringify(targetSpecifier)}); },`,
+      );
+    }
   });
 
   const manifestFileName = options.manifestFileName || 'mf-manifest.json';

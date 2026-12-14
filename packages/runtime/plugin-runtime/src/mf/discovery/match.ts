@@ -42,12 +42,12 @@ export function isResolvedRemoteRoute(
 ): route is RemoteRoute {
   return Boolean(
     route &&
-      typeof (route as RemoteRoute).moduleName === 'string' &&
-      (route as RemoteRoute).moduleName.trim().length > 0 &&
-      typeof (route as RemoteRoute).expose === 'string' &&
-      (route as RemoteRoute).expose.trim().length > 0 &&
-      typeof (route as RemoteRoute).versionOrUrl === 'string' &&
-      (route as RemoteRoute).versionOrUrl.trim().length > 0,
+    typeof (route as RemoteRoute).moduleName === 'string' &&
+    (route as RemoteRoute).moduleName.trim().length > 0 &&
+    typeof (route as RemoteRoute).expose === 'string' &&
+    (route as RemoteRoute).expose.trim().length > 0 &&
+    typeof (route as RemoteRoute).versionOrUrl === 'string' &&
+    (route as RemoteRoute).versionOrUrl.trim().length > 0,
   );
 }
 

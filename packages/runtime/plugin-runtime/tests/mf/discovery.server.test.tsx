@@ -369,4 +369,151 @@ describe('MF applications SSR integration', () => {
     expect(html).toContain('"icon":"box"');
     expect(serverInstance.options.remotes.map(r => r.name)).toEqual(['shop']);
   });
+
+  it('isolates per-request HTTP deployment client SID ledgers via createResolver and advances dynamic remote versions across SSR requests without MODULE_CONFLICT', async () => {
+    const { createHttpDeploymentClient } =
+      await import('@module-federation/sdk');
+    let currentSid = 'sid-v1';
+    let currentVersion = '1.0.0';
+    let currentUrl = 'https://cdn.example.com/shop-v1/mf-manifest.json';
+
+    const seenQueries: string[] = [];
+    const customFetch = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      seenQueries.push(url.toString());
+      const requestedSid = url.searchParams.get('sid');
+      if (requestedSid && requestedSid !== currentSid) {
+        return new Response(
+          JSON.stringify({
+            error: `Deployment changed from ${requestedSid} to ${currentSid}`,
+            code: 'MF_DEPLOYMENT_SNAPSHOT_EXPIRED',
+            expectedSid: requestedSid,
+            receivedSid: currentSid,
+          }),
+          { status: 409, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          phase: 'initial',
+          sid: currentSid,
+          hasCompletion: false,
+          routes: [
+            {
+              route: 'shop/*',
+              moduleName: 'rolling_shop',
+              expose: './App',
+              versionOrUrl: currentUrl,
+              discoverChildren: false,
+              props: { tier: currentVersion },
+            },
+          ],
+          moduleInfo: {
+            [`rolling_shop:${currentUrl}`]: {
+              version: currentUrl,
+              buildVersion: currentVersion,
+              globalName: 'rolling_shop',
+              remoteEntry: 'remoteEntry.js',
+              ssrRemoteEntry: 'ssr/remoteEntry.js',
+              remoteEntryType: 'global',
+              publicPath: `https://cdn.example.com/shop-${currentVersion}/`,
+              modules: [
+                {
+                  moduleName: 'App',
+                  modulePath: './App',
+                  assets: {
+                    js: { sync: [], async: [] },
+                    css: { sync: [], async: [] },
+                  },
+                },
+              ],
+            },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    const seenComponentProps: Array<Record<string, unknown>> = [];
+    const rollingHost = createServerMFHost({
+      'rolling_shop/App': {
+        default: function RollingShop(props: Record<string, unknown>) {
+          seenComponentProps.push(props);
+          // Verify props passed from dynamic discovery are strictly JSON serializable
+          // (no non-serializable DiscoveryStore functions or __modern_mf_* enumerable keys).
+          JSON.stringify(props, (_key, value) => {
+            if (typeof value === 'function') {
+              throw new Error('Service props must be JSON serializable.');
+            }
+            return value;
+          });
+          return <div>{`Rolling-${String(props.tier)}`}</div>;
+        },
+      },
+    });
+    void rollingHost;
+
+    const resolver = {
+      createResolver() {
+        const client = createHttpDeploymentClient({
+          endpoint: '/api/deployments/discover',
+          baseUrl: 'https://discovery.internal',
+          source: 'portal',
+          fetch: customFetch,
+        });
+        return {
+          load: (ctx: any) => client.getApplications(ctx),
+          lifecycle: client.lifecycle,
+        };
+      },
+    };
+
+    const handler = await createDiscoverySSRHandler({
+      pluginConfig: { resolver },
+      routes: [
+        {
+          id: 'root_layout',
+          type: 'nested',
+          isRoot: true,
+          path: '/',
+          component: () => (
+            <div>
+              <Outlet />
+            </div>
+          ),
+        },
+      ],
+    });
+
+    const html1 = await (
+      await handler(
+        new Request('http://portal.test/shop/home?view=v1'),
+        createMockSSROptions(),
+      )
+    ).text();
+    expect(html1).toContain('Rolling-1.0.0');
+    expect(seenQueries[0]).toContain(
+      'https://discovery.internal/api/deployments/discover',
+    );
+    expect(seenQueries[0]).toContain('search=%3Fview%3Dv1');
+
+    // Platform rolls out sid-v2 with a new entry URL in the same Node process
+    currentSid = 'sid-v2';
+    currentVersion = '2.0.0';
+    currentUrl = 'https://cdn.example.com/shop-v2/mf-manifest.json';
+
+    const html2 = await (
+      await handler(
+        new Request('http://portal.test/shop/home?view=v2'),
+        createMockSSROptions(),
+      )
+    ).text();
+    expect(html2).toContain('Rolling-2.0.0');
+    expect(
+      seenComponentProps.every(p => !('__modern_mf_discovery_store__' in p)),
+    ).toBe(true);
+    expect(
+      seenComponentProps.every(p => !('__modern_mf_mount_id__' in p)),
+    ).toBe(true);
+  });
 });

@@ -169,6 +169,7 @@ export default function CatalogPage() {
 
 - **Single-connection first-screen multiplexing**: Host SSR makes a single upstream request (`acceptMode: 'html+flight'`) carrying both SSR HTML and inline Flight bootstrap frames. The browser hydrates the shell synchronously while inner `<Suspense>` boundaries keep streaming with zero extra round-trips.
 - **Stateful client updates**: When `props` change on a mounted RSC Service App (such as changing `category` above), the client fetches pure Flight (`acceptMode: 'flight'`) through the same-origin ingress. The producer skips HTML SSR and streams Flight frames applied via `React.startTransition`, preserving local Client Component state.
+- **`'use server'` Server Actions boundary**: The current federated RSC Service App protocol targets cross-app streaming renders and `props` Flight refreshes; cross-app `'use server'` Server Actions (`x-rsc-action`) are not automatically proxied through the same-origin Service ingress. Perform mutations via standard HTTP / host BFF APIs.
 
 ## Shared Dependency Boundaries
 

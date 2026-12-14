@@ -40,6 +40,27 @@ export function resolveRscModuleLoading(
   return { ...(base || {}), prefix };
 }
 
+/**
+ * Synchronously apply a per-request `moduleLoading` object to the RSC manifest
+ * while invoking `fn` (such as `createFromReadableStream`), which captures the
+ * object reference synchronously on entry. Restores the previous reference in
+ * `finally` so concurrent async streams never interfere.
+ */
+export function withRscModuleLoading<T>(
+  manifest: RscManifestShape,
+  moduleLoading: { prefix?: string; crossOrigin?: string | null } | undefined,
+  fn: () => T,
+): T {
+  if (!manifest || !moduleLoading) return fn();
+  const previous = manifest.moduleLoading;
+  manifest.moduleLoading = moduleLoading;
+  try {
+    return fn();
+  } finally {
+    manifest.moduleLoading = previous;
+  }
+}
+
 export function resolveRscEntryCssFiles(
   manifest: RscManifestShape,
   info: unknown,

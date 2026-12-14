@@ -34,8 +34,7 @@ function wrapStream(
   const target = stream as unknown as Record<string, unknown>;
   for (const prop of Object.keys(originalStream)) {
     if (!(prop in target)) {
-      target[prop] =
-        originalStream[prop as keyof ReactDOMServerReadableStream];
+      target[prop] = originalStream[prop as keyof ReactDOMServerReadableStream];
     }
   }
   if (!('allReady' in target) && originalStream.allReady) {

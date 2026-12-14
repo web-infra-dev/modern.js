@@ -17,6 +17,46 @@ import type {
 const DYNAMIC_SERVICE_REMOTES_SYMBOL = Symbol.for(
   'modern-js.mf.discovery.service-remotes',
 );
+const SERVER_DISCOVERY_RESOLVER_SYMBOL = Symbol.for(
+  'modern-js.mf.discovery.server-resolver',
+);
+
+const dynamicRegisteredByInstance = new WeakMap<
+  ModuleFederation,
+  Set<string>
+>();
+
+function getDynamicRegisteredNames(instance: ModuleFederation): Set<string> {
+  let set = dynamicRegisteredByInstance.get(instance);
+  if (!set) {
+    set = new Set();
+    dynamicRegisteredByInstance.set(instance, set);
+  }
+  return set;
+}
+
+export type ServerDynamicServiceResolver = (
+  moduleId: string,
+  request?: Request,
+) => Promise<DynamicServiceRemoteRecord | undefined>;
+
+export function registerServerDynamicServiceResolver(
+  resolver: ServerDynamicServiceResolver | undefined,
+): void {
+  const globalObj = globalThis as Record<symbol, unknown>;
+  if (resolver) {
+    globalObj[SERVER_DISCOVERY_RESOLVER_SYMBOL] = resolver;
+  } else {
+    delete globalObj[SERVER_DISCOVERY_RESOLVER_SYMBOL];
+  }
+}
+
+export function getServerDynamicServiceResolver():
+  ServerDynamicServiceResolver | undefined {
+  return (globalThis as Record<symbol, unknown>)[
+    SERVER_DISCOVERY_RESOLVER_SYMBOL
+  ] as ServerDynamicServiceResolver | undefined;
+}
 
 export interface DynamicServiceRemoteRecord {
   name: string;
@@ -34,8 +74,7 @@ export function getDynamicServiceRemotes(): DynamicServiceRemoteRecord[] {
 function recordDynamicServiceRemote(record: DynamicServiceRemoteRecord): void {
   const globalObj = globalThis as Record<symbol, unknown>;
   let map = globalObj[DYNAMIC_SERVICE_REMOTES_SYMBOL] as
-    | Map<string, DynamicServiceRemoteRecord>
-    | undefined;
+    Map<string, DynamicServiceRemoteRecord> | undefined;
   if (!map) {
     map = new Map();
     globalObj[DYNAMIC_SERVICE_REMOTES_SYMBOL] = map;
@@ -192,6 +231,19 @@ export function createModuleActivator(options: {
     }
 
     // Validate against already registered remotes on the active MF instance.
+    // Static host remotes reject conflicting entries/versions with MODULE_CONFLICT.
+    // Remotes previously registered dynamically by an earlier SSR request's
+    // DiscoveryStore are allowed to advance to a new deployment version without
+    // tearing down active in-flight share scopes via `force: true`.
+    const dynamicNames = instance
+      ? getDynamicRegisteredNames(instance)
+      : undefined;
+    const updatedDynamicRemotes: Array<{
+      name: string;
+      entry?: string;
+      version?: string;
+      moduleInfo?: Record<string, unknown>;
+    }> = [];
     if (instance) {
       const existingRemotes = instance.options?.remotes || [];
       for (const candidate of candidates.values()) {
@@ -199,29 +251,56 @@ export function createModuleActivator(options: {
           item => item.name === candidate.name || item.alias === candidate.name,
         );
         if (!registered) continue;
-        if (
+        const entryChanged = Boolean(
           candidate.entry &&
           'entry' in registered &&
           registered.entry &&
-          registered.entry !== candidate.entry
-        ) {
-          throw new DiscoveryError(
-            `Module "${candidate.name}" is already registered with entry "${registered.entry}" and conflicts with "${candidate.entry}".`,
-            { code: 'MODULE_CONFLICT', target: context.target },
-          );
-        }
-        if (
+          registered.entry !== candidate.entry,
+        );
+        const versionChanged = Boolean(
           candidate.version &&
           'version' in registered &&
           registered.version &&
           registered.version !== '*' &&
-          registered.version !== candidate.version
-        ) {
+          registered.version !== candidate.version,
+        );
+        if (!entryChanged && !versionChanged) continue;
+        if (!dynamicNames?.has(candidate.name)) {
+          if (entryChanged) {
+            throw new DiscoveryError(
+              `Module "${candidate.name}" is already registered with entry "${(registered as { entry?: string }).entry}" and conflicts with "${candidate.entry}".`,
+              { code: 'MODULE_CONFLICT', target: context.target },
+            );
+          }
           throw new DiscoveryError(
-            `Module "${candidate.name}" is already registered with version "${registered.version}" and conflicts with "${candidate.version}".`,
+            `Module "${candidate.name}" is already registered with version "${(registered as { version?: string }).version}" and conflicts with "${candidate.version}".`,
             { code: 'MODULE_CONFLICT', target: context.target },
           );
         }
+        // Advance the dynamic remote descriptor in-place for subsequent
+        // snapshot/Service resolution without calling `removeRemote` mid-stream.
+        if (candidate.entry) {
+          (registered as { entry?: string; version?: string }).entry =
+            candidate.entry;
+          delete (registered as { version?: string }).version;
+        } else if (candidate.version) {
+          (registered as { entry?: string; version?: string }).version =
+            candidate.version;
+          delete (registered as { entry?: string }).entry;
+        }
+        const snapKey = findModuleInfoKey(
+          mergedLookup,
+          candidate.name,
+          candidate.rawVersionOrUrl,
+        );
+        updatedDynamicRemotes.push({
+          name: candidate.name,
+          ...(candidate.entry ? { entry: candidate.entry } : {}),
+          ...(candidate.version ? { version: candidate.version } : {}),
+          ...(snapKey && mergedLookup[snapKey]
+            ? { moduleInfo: mergedLookup[snapKey] }
+            : {}),
+        });
       }
     }
 
@@ -253,14 +332,49 @@ export function createModuleActivator(options: {
       if (!alreadyRegistered) {
         if (candidate.entry) {
           newRemotes.push({ name: candidate.name, entry: candidate.entry });
+          dynamicNames?.add(candidate.name);
         } else if (candidate.version) {
           newRemotes.push({ name: candidate.name, version: candidate.version });
+          dynamicNames?.add(candidate.name);
         }
       }
     }
 
     if (instance && newRemotes.length > 0) {
       instance.registerRemotes(newRemotes);
+    }
+
+    // If an in-process Node container was already loaded into `instance.moduleCache`
+    // and its dynamic remote version changed, defer recycling through Modern's
+    // SSRUpdateManager drain boundary instead of mutating live share scopes.
+    if (instance && updatedDynamicRemotes.length > 0) {
+      const loadedChanges = updatedDynamicRemotes.filter(
+        item => item.entry && instance.moduleCache?.has(item.name),
+      );
+      if (loadedChanges.length > 0) {
+        try {
+          const protocol = (globalThis as Record<symbol, any>)[
+            Symbol.for('modern-js.mf.ssr.update-manager')
+          ];
+          const activeManager =
+            protocol?.context?.getStore?.() ??
+            (protocol?.applications?.size === 1
+              ? protocol.applications.values().next().value
+              : undefined);
+          if (typeof activeManager?.updateRemotes === 'function') {
+            activeManager.updateRemotes(
+              loadedChanges.map(item => ({
+                name: item.name,
+                entry: item.entry!,
+                ...(item.moduleInfo ? { moduleInfo: item.moduleInfo } : {}),
+              })),
+              { defer: 'after-response', trigger: 'discovery-version-change' },
+            );
+          }
+        } catch {
+          // Best-effort deferred drain when outside a coordinated SSR owner.
+        }
+      }
     }
   };
 
