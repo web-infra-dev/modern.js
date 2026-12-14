@@ -1,0 +1,433 @@
+import {
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import { expect, it } from '@rstest/core';
+import { loadBehaviors, selectBehaviors } from './behaviors.mjs';
+import {
+  discoverBrowserMutants,
+  discoverMutants,
+} from './coverage-mutants.mjs';
+import { readHitCount, wrapMutation } from './mutation-runtime.mjs';
+import { verifyBehavior } from './pipeline.mjs';
+import { formatJsonReport, formatTextReport } from './report.mjs';
+
+const table =
+  '| 要验证的行为 | 必须做到的（该干什么） | 绝不能出现的（不能干什么） | 适用形态 |\n| --- | --- | --- | --- |\n';
+const row = '| feature A | a\\|b | c | node |\n';
+it('parses four cells, unescapes pipes and requires unique, bound selections', () => {
+  const map = loadBehaviors(table + row + '| feature B | d | e | f |');
+  expect(map.get('feature A')).toEqual({
+    must: 'a|b',
+    mustNot: 'c',
+    form: 'node',
+  });
+  expect(() => loadBehaviors(table + row + row)).toThrow(/Duplicate/);
+  expect(() => loadBehaviors(table + '| only | three | columns |')).toThrow(
+    /Invalid behavior row/,
+  );
+  const bindings = { 'feature A': {} };
+  expect(selectBehaviors(map, bindings, 're A').map(e => e.title)).toEqual([
+    'feature A',
+  ]);
+  expect(() => selectBehaviors(map, bindings)).toThrow(/Missing binding/);
+  expect(() =>
+    selectBehaviors(map, { ...bindings, orphan: {} }, 're A'),
+  ).toThrow(/missing from/);
+});
+
+function temporary(fn) {
+  const root = mkdtempSync(path.join(tmpdir(), 'verifier-core-'));
+  try {
+    return fn(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+function scriptCoverage(file, source, counts) {
+  const ranges = counts.map(([text, count]) => ({
+    startOffset: source.indexOf(text),
+    endOffset: source.indexOf(text) + text.length,
+    count,
+  }));
+  return { url: pathToFileURL(file).href, functions: [{ ranges }] };
+}
+function mappedEntry(file, source, counts) {
+  const text = '/* generated */' + source;
+  return {
+    text,
+    map: {
+      version: 3,
+      names: [],
+      sources: [file],
+      sourcesContent: [source],
+      mappings: [
+        counts.map(([part]) => [
+          text.indexOf(part),
+          0,
+          0,
+          source.indexOf(part),
+        ]),
+      ],
+    },
+    rawScriptCoverage: scriptCoverage('bundle.js', text, counts),
+  };
+}
+function nodeDiff(
+  source,
+  on,
+  off,
+  predicate = () => true,
+  bundles = () => ({}),
+) {
+  return temporary(rootDir => {
+    const file = path.join(rootDir, 'input.js');
+    writeFileSync(file, source);
+    for (const [mode, counts] of [
+      ['on', on],
+      ['off', off],
+    ]) {
+      mkdirSync(path.join(rootDir, mode));
+      writeFileSync(
+        path.join(rootDir, mode, 'v8.json'),
+        JSON.stringify({ result: [scriptCoverage(file, source, counts)] }),
+      );
+    }
+    return discoverMutants(
+      path.join(rootDir, 'on'),
+      path.join(rootDir, 'off'),
+      { rootDir, inScope: predicate, ...bundles(rootDir, file) },
+    );
+  });
+}
+it('uses ON-only, OFF-only and count-only V8 evidence with caller-defined scope', () => {
+  const src = 'if (enabled) run();';
+  expect(nodeDiff(src, [['run();', 1]], [])).toMatchObject([
+    { operator: 'FlipCondition', before: 'enabled', after: 'false' },
+  ]);
+  expect(
+    nodeDiff(
+      src,
+      [
+        [src, 1],
+        ['run();', 0],
+      ],
+      [[src, 1]],
+    ),
+  ).toMatchObject([{ operator: 'FlipCondition', after: 'true' }]);
+  expect(
+    nodeDiff(
+      'a ?? b',
+      [
+        ['a ?? b', 1],
+        ['b', 0],
+      ],
+      [['a ?? b', 1]],
+    ),
+  ).toMatchObject([{ operator: 'FallbackOnly', offOnly: true }]);
+  expect(nodeDiff(src, [[src, 2]], [[src, 1]])).toMatchObject([
+    { operator: 'FlipCondition', after: 'false' },
+  ]);
+  expect(nodeDiff(src, [[src, 1]], [], file => file.endsWith('.ts'))).toEqual(
+    [],
+  );
+});
+it('targets the right-hand && evaluation, falling back to skipping a call only without branches', () => {
+  expect(nodeDiff('enabled && run()', [['run()', 1]], [])).toMatchObject([
+    { operator: 'ShortCircuitFalse', after: 'false' },
+  ]);
+  expect(nodeDiff('first()\nsecond()', [['second()', 1]], [])).toMatchObject([
+    { operator: 'SkipStatement', before: 'second()', statementBoundary: true },
+  ]);
+});
+it.each([
+  ['onOnly', 1, 0, 'false'],
+  ['offOnly', 0, 1, 'true'],
+])(
+  'prefers a mapped %s branch over direct statement and count fallbacks',
+  (_kind, on, off, after) => {
+    const noise = 'touch(); if (unrelated) count();';
+    const src = 'if (feature) deliver();';
+    const entry = count =>
+      mappedEntry('mapped.js', src, [
+        ['feature', 1],
+        ['deliver()', count],
+      ]);
+    const candidates = nodeDiff(
+      noise,
+      [
+        ['touch()', 1],
+        ['count()', 2],
+      ],
+      [['count()', 1]],
+      undefined,
+      root => {
+        writeFileSync(path.join(root, 'mapped.js'), src);
+        return { bundledOn: [entry(on)], bundledOff: [entry(off)] };
+      },
+    );
+    expect(candidates).toMatchObject([
+      {
+        operator: 'FlipCondition',
+        before: 'feature',
+        after,
+        targetRuntime: 'node',
+      },
+    ]);
+  },
+);
+it.each([0, 1])(
+  'merges direct and mapped predicates without duplicate IDs (OFF count %i)',
+  off => {
+    const src = 'if (a) one(); if (b) two(); if (c) three();';
+    const counts = (calls, count) => calls.map(call => [call, count]);
+    const direct = ['one()', 'two()'];
+    const mapped = ['two()', 'three()'];
+    const candidates = nodeDiff(
+      src,
+      counts(direct, 2),
+      counts(direct, off),
+      file => path.basename(file) === 'input.js',
+      (root, file) => {
+        const alias = path.join(root, 'linked.js');
+        symlinkSync(file, alias);
+        return {
+          bundledOn: [mappedEntry(alias, src, counts(mapped, 2))],
+          bundledOff: [mappedEntry(alias, src, counts(mapped, off))],
+        };
+      },
+    );
+    expect(candidates.map(m => m.before)).toEqual(['a', 'b', 'c']);
+    expect(new Set(candidates.map(m => m.id)).size).toBe(3);
+  },
+);
+it('attributes a browser point inside an ON-only source to the inner branch, not its enclosing conditional', () =>
+  temporary(rootDir => {
+    const text = 'if (outer) { if (inner) perform(); }';
+    const file = path.join(rootDir, 'entry.js');
+    writeFileSync(file, text);
+    const offset = text.indexOf('perform') + 2;
+    const entry = {
+      text,
+      map: {
+        version: 3,
+        sources: ['entry.js'],
+        names: [],
+        sourcesContent: [text],
+        mappings: [[[0, 0, 0, offset]]],
+      },
+      rawScriptCoverage: {
+        functions: [
+          { ranges: [{ startOffset: 0, endOffset: text.length, count: 1 }] },
+        ],
+      },
+    };
+    expect(
+      discoverBrowserMutants([entry], [], {
+        rootDir,
+        inScope: f => f === file,
+      }),
+    ).toMatchObject([
+      {
+        operator: 'FlipCondition',
+        before: 'inner',
+        after: 'false',
+        targetRuntime: 'browser',
+      },
+    ]);
+  }));
+
+it.each([
+  ['FlipCondition', 'if (yes) return 1; return 0', 'yes', 'false', 0],
+  ['TernaryAlternateOnly', 'return yes ? 1 : 2', 'yes ? 1 : 2', '2', 2],
+  [
+    'TernaryConsequentOnly',
+    'return (yes ? {n:1} : {}).n',
+    'yes ? {n:1} : {}',
+    '({n:1})',
+    1,
+  ],
+  ['FallbackOnly', 'return 1 || 2', '1 || 2', '2', 2],
+  ['ShortCircuitFalse', 'return yes && 1', 'yes && 1', 'false', false],
+  [
+    'RemoveAwait',
+    'return await Promise.resolve(3)',
+    'await Promise.resolve(3)',
+    'Promise.resolve(3)',
+    3,
+  ],
+  ['SkipStatement', 'let x = 1\nmissing()\nreturn x', 'missing()', 'void 0', 1],
+])(
+  'wraps %s as a valid expression without changing replacement semantics',
+  async (operator, body, before, after, value) => {
+    const source = `(async function (yes) { ${body} })(true)`;
+    const start = source.lastIndexOf(before);
+    const result = wrapMutation(source, {
+      operator,
+      start,
+      end: start + before.length,
+      before,
+      after,
+      statementBoundary: operator === 'SkipStatement',
+    });
+    expect(await runInNewContext(result)).toBe(value);
+  },
+);
+it('sums partial hit batches and rejects malformed evidence', () =>
+  temporary(root => {
+    const file = path.join(root, 'hits');
+    expect(readHitCount(file, 'id')).toBe(0);
+    writeFileSync(file, '1\n256\n4\n');
+    expect(readHitCount(file, 'id')).toBe(261);
+    writeFileSync(file, '1\n4oops\n');
+    expect(() => readHitCount(file, 'id')).toThrow(/Invalid hit delta/);
+  }));
+
+const behavior = { title: 'feature', must: 'yes', mustNot: 'no' };
+const binding = { control: { type: 'replace' }, matrix: [{ name: 'variant' }] };
+const mutants = [0, 1, 2].map(i => ({
+  id: `m${i}`,
+  filePath: 'subject.js',
+  operator: 'FlipCondition',
+  before: 'x',
+  after: 'false',
+  line: i + 1,
+}));
+function fake(overrides = {}) {
+  return {
+    getTargetLabel: () => 'contract',
+    formatTargetFile: f => f,
+    validateBinding() {},
+    inspectTest: () => [],
+    prepare: dir => ({ dir }),
+    resetWorkspace() {},
+    runGuarded: () => ({ detail: 'guard passed' }),
+    applyMatrixVariant() {},
+    createControl: (_ctx, { control: { type } }) => ({
+      type,
+      supportsOffGate: type === 'replace',
+      supportsMutation: type !== 'none',
+      setMode() {},
+      runOff: () => ({ failed: 1 }),
+    }),
+    discoverMutants: () => mutants,
+    runMutant: () => ({ loaded: true, hitCount: 1, failed: 1 }),
+    ...overrides,
+  };
+}
+const run = (overrides, b = binding) =>
+  verifyBehavior('slot', behavior, b, fake(overrides), { concurrency: 2 });
+it('runs five gates, preserves discovery order across workers, and reports execution evidence', async () => {
+  let release;
+  const secondFinished = new Promise(resolve => {
+    release = resolve;
+  });
+  const slots = new Set();
+  const finished = [];
+  const result = await run({
+    async runMutant(slot, _b, _m, i) {
+      slots.add(slot);
+      if (i === 0) await secondFinished;
+      if (i === 1) release();
+      finished.push(i);
+      return {
+        loaded: true,
+        hitCount: i === 2 ? 0 : 5,
+        failed: i === 1 ? 0 : 1,
+      };
+    },
+  });
+  expect(result.gates.map(g => g.status)).toEqual(Array(5).fill('PASS'));
+  expect(slots.size).toBe(2);
+  expect(finished[0]).toBe(1);
+  expect(result.mutants.map(m => [m.mutantId, m.status])).toEqual([
+    ['m0', 'killed'],
+    ['m1', 'survived'],
+    ['m2', 'not_executed'],
+  ]);
+  expect(result.survivedMutants[0].code).toBe('MUTANT_SURVIVED');
+  expect(result.notExecutedMutants[0].code).toBe('MUTANT_NOT_EXECUTED');
+  expect(JSON.parse(formatJsonReport([result]))).toEqual({
+    ok: true,
+    results: [result],
+  });
+  expect(formatTextReport(result)).toContain('1/3 killed');
+});
+it.each([
+  ['none', 'SKIP'],
+  ['routeDiff', 'PASS'],
+])('respects %s control capabilities', async (type, g4) => {
+  const r = await run({}, { control: { type } });
+  expect(r.gates.map(g => g.status)).toEqual([
+    'PASS',
+    'PASS',
+    'SKIP',
+    g4,
+    'SKIP',
+  ]);
+});
+it.each([
+  [
+    1,
+    'INTERNAL_COUPLING',
+    {
+      inspectTest: () => [
+        { code: 'INTERNAL_COUPLING', line: 1, rule: 'import' },
+      ],
+    },
+  ],
+  [
+    2,
+    'BASELINE_FAILED',
+    {
+      runGuarded() {
+        throw new Error('baseline');
+      },
+    },
+  ],
+  [
+    3,
+    'CONTROL_OFF_PASSED',
+    {
+      createControl: () => ({
+        supportsOffGate: true,
+        setMode() {},
+        runOff: () => ({ failed: 0 }),
+      }),
+    },
+  ],
+  [
+    4,
+    'MUTATION_RUN_FAILED',
+    { runMutant: () => ({ loaded: false, failed: 1, hitCount: 1 }) },
+  ],
+  [
+    4,
+    'NO_MUTANT_KILLED',
+    { runMutant: () => ({ loaded: true, failed: 1, hitCount: 0 }) },
+  ],
+  [
+    5,
+    'MATRIX_VARIANT_FAILED',
+    {
+      applyMatrixVariant() {
+        throw new Error('bad config');
+      },
+    },
+  ],
+])('stops at Gate %i with %s', async (gate, code, overrides) => {
+  const r = await run(overrides);
+  expect(r.ok).toBe(false);
+  expect(r.gates).toHaveLength(gate);
+  expect(r.gates.at(-1).status).toBe('FAIL');
+  expect(r.failure).toMatchObject({ code, gate: r.gates.at(-1).gate });
+  expect(formatTextReport(r)).toContain(code);
+  expect(JSON.parse(formatJsonReport([r])).ok).toBe(false);
+});
