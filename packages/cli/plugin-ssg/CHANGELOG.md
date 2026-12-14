@@ -1,5 +1,12 @@
 # @modern-js/plugin-ssg
 
+## 3.16.1
+
+### Patch Changes
+
+- @modern-js/prod-server@3.16.1
+- @modern-js/utils@3.16.1
+
 ## 3.16.0
 
 ### Patch Changes

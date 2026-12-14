@@ -1,5 +1,7 @@
 # @modern-js/tsconfig
 
+## 3.16.1
+
 ## 3.16.0
 
 ### Patch Changes

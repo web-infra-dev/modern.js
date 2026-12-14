@@ -1,5 +1,15 @@
 # ssg-fixtures-web-server
 
+## 2.66.13
+
+### Patch Changes
+
+- Updated dependencies [6b91e25]
+  - @modern-js/runtime@3.16.1
+  - @modern-js/server-runtime@3.16.1
+  - @modern-js/app-tools@3.16.1
+  - @modern-js/plugin-ssg@3.16.1
+
 ## 2.66.12
 
 ### Patch Changes

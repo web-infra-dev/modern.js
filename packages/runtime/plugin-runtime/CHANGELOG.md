@@ -1,5 +1,20 @@
 # @modern-js/runtime
 
+## 3.16.1
+
+### Patch Changes
+
+- 6b91e25: perf(runtime): avoid pulling lodash-es into Document builds when filtering the Root element's id prop
+
+  perf(runtime): 在 Root 组件中过滤 id 属性时避免将 lodash-es 引入 Document 构建
+
+  - @modern-js/plugin-data-loader@3.16.1
+  - @modern-js/render@3.16.1
+  - @modern-js/plugin@3.16.1
+  - @modern-js/runtime-utils@3.16.1
+  - @modern-js/types@3.16.1
+  - @modern-js/utils@3.16.1
+
 ## 3.16.0
 
 ### Patch Changes
