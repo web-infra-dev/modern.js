@@ -1,4 +1,4 @@
-import { match } from 'minimatch';
+import { Minimatch } from 'minimatch';
 
 export const defaultIgnores = [
   '**/coverage/**',
@@ -27,11 +27,15 @@ export interface TreeNode {
 export class DependencyTree {
   private readonly tree: Map<string, TreeNode>;
 
-  private readonly ignore: string[];
+  // Compiled once. `update()` tests every path of `require.cache` against
+  // these rules, and compiling a glob costs far more than matching it.
+  private readonly ignore: Minimatch[];
 
   constructor() {
     this.tree = new Map<string, TreeNode>();
-    this.ignore = [...defaultIgnores];
+    this.ignore = defaultIgnores.map(
+      rule => new Minimatch(rule, { dot: true }),
+    );
   }
 
   public getNode(path: string) {
@@ -83,16 +87,6 @@ export class DependencyTree {
   }
 
   private shouldIgnore(path: string): boolean {
-    return (
-      !path ||
-      Boolean(
-        this.ignore.find(
-          rule =>
-            match([path], rule, {
-              dot: true,
-            }).length > 0,
-        ),
-      )
-    );
+    return !path || this.ignore.some(rule => rule.match(path));
   }
 }
