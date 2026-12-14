@@ -1,6 +1,6 @@
 {
   "name": "app-document",
-  "version": "2.66.13",
+  "version": "0.0.0-canary-20261214112235",
   "private": true,
   "scripts": {
     "dev": "modern dev",
