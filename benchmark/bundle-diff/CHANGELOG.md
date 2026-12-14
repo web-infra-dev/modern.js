@@ -1,5 +1,12 @@
 # @modern-js/bundle-diff-benchmark
 
+## 3.16.1
+
+### Patch Changes
+
+- Updated dependencies [6b91e25]
+  - @modern-js/runtime@3.16.1
+
 ## 3.16.0
 
 ### Patch Changes

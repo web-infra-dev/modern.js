@@ -1,5 +1,12 @@
 # integration-custom-template
 
+## 2.66.13
+
+### Patch Changes
+
+- Updated dependencies [6b91e25]
+  - @modern-js/runtime@3.16.1
+
 ## 2.66.12
 
 ### Patch Changes
