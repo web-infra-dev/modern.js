@@ -1,5 +1,17 @@
 # @modern-js/server-plugin
 
+## 3.16.1
+
+### Patch Changes
+
+- da347ba: fix(server-core): let `c.set('forceCSR', ...)` from server middlewares fall back to CSR without requiring `server.ssr.forceCSR`
+
+  fix(server-core): 服务端中间件调用 `c.set('forceCSR', ...)` 时无需开启 `server.ssr.forceCSR` 即可降级到 CSR
+
+  - @modern-js/plugin@3.16.1
+  - @modern-js/runtime-utils@3.16.1
+  - @modern-js/utils@3.16.1
+
 ## 3.16.0
 
 ### Patch Changes
