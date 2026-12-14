@@ -41,8 +41,9 @@ console.log(JSON.stringify({
   // own file and the entry is free of side effects. `export * from 'lodash-es'`
   // or `export { a, b } from 'lodash-es'` makes it build every lodash module.
   it('re-exports each function from its own file', () => {
+    // A Windows checkout may convert the line endings to CRLF.
     const statements = readFileSync(esmEntry, 'utf-8')
-      .split('\n')
+      .split(/\r?\n/)
       .filter(line => line.startsWith('export'));
 
     expect(statements.length).toBeGreaterThan(300);
