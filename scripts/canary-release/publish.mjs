@@ -693,8 +693,33 @@ export async function publish(
     );
     // Everything checkable offline has passed; ask the registry last, and only
     // about whether it would accept this workflow for each package.
+    // A package this very job has npm's word for is not asked about once and
+    // sent again when the answer is 404: the registry lists a version up to
+    // four minutes after accepting it (branch canary 61 of the EdenX pipeline,
+    // 2026-12-11: sent by 23:17:31, listed between 23:18:07 and 23:21:38), and
+    // a second upload of it would be refused and leave the package in doubt.
+    // It is waited for instead, and only what was never accepted is looked up.
+    const settled = new Set(options.reconcile ? (options.settled ?? []) : []);
+    if (settled.size) {
+      const awaited = manifest.packages
+        .filter(pkg => settled.has(pkg.name))
+        .map(pkg => ({
+          name: pkg.name,
+          version: pkg.version,
+          integrity: pkg.integrity,
+        }));
+      const absent = await confirm(awaited, { log });
+      assert.equal(
+        absent.length,
+        0,
+        `${absent.length} packages npm accepted earlier in this job are not on the registry: ${absent.map(item => item.name).join(', ')}`,
+      );
+    }
     const targets = options.reconcile
-      ? await missing(manifest.packages, { log })
+      ? await missing(
+          manifest.packages.filter(pkg => !settled.has(pkg.name)),
+          { log },
+        )
       : manifest.packages;
     if (options.reconcile) {
       log(
@@ -819,5 +844,106 @@ export async function publish(
     throw error;
   } finally {
     if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
+// How long after a publish stops the registry is asked again, once per round.
+// Two rounds: the first catches a service that had a bad few minutes, which is
+// what three of the four interrupted releases of 2026-12-11 were, and the
+// second one that needed a little longer. An outage of hours is not waited
+// out by a runner; the job fails as before and the release is finished by
+// dispatching the workflow with reconcile once the service is back.
+export const FINISH_WAITS = [2 * 60_000, 4 * 60_000];
+// No round starts later than this into the job, so that what it may still
+// spend - waiting for accepted packages, the repeats, the confirmation - ends
+// inside the job's time limit.
+const FINISH_START_LIMIT = 24 * 60_000;
+const FINISH_REPEAT_WAIT = 3 * 60_000;
+
+/**
+ * Whether a publish that stopped may be finished by this same job.
+ *
+ * Only when every package still in doubt was refused by the submission
+ * machinery - the identity token, the transparency log, the network - and by
+ * nothing else. A refusal by the registry itself (a missing trusted
+ * publisher, a version conflict, a permission) or an answer nobody could
+ * read is a person's to look at, and a release that was stopped before it
+ * sent anything has nothing to finish.
+ */
+export function finishable(receipt) {
+  if (receipt?.status !== 'partial-or-unknown') return false;
+  const open = (receipt.packages ?? []).filter(
+    item => item.status !== 'published',
+  );
+  return (
+    open.length > 0 &&
+    open.every(item => TRANSIENT_SUBMISSION.has(item.errorCode))
+  );
+}
+
+/**
+ * Publish, and when the publish stops on the submission machinery, finish it.
+ *
+ * On 2026-12-11 the transparency log answered 500 on and off for hours, and
+ * four releases stopped part way with some packages public. Each was finished
+ * the way this script already allowed - dispatch the workflow again with
+ * reconcile - but a person had to notice, and one release waited 62 and then
+ * 81 minutes for that between attempts whose own work took one. The same
+ * reconcile is now run here, by the job that stopped: wait, ask the registry
+ * what it serves, send the rest.
+ *
+ * Nothing about a single round changes. A round is `publish` with reconcile
+ * on, so a version the registry serves with other contents still stops it,
+ * and the trusted publisher of every package it sends is still checked. The
+ * receipt of a round that did not finish is set aside under superseded/, so
+ * the job leaves one receipt at the top of the directory: the one that says
+ * how the release ended.
+ */
+export async function publishToCompletion(root, options, dependencies = {}) {
+  const {
+    wait = delay,
+    now = () => Date.now(),
+    log = message => console.error(message),
+    once = publish,
+  } = dependencies;
+  const started = now();
+  const receiptDir = path.resolve(root, options.receiptDir);
+  const settled = new Set();
+  let reconcile = Boolean(options.reconcile);
+  for (let round = 0; ; round++) {
+    try {
+      return await once(
+        root,
+        {
+          ...options,
+          reconcile,
+          ...(round > 0
+            ? { settled: [...settled], repeatWaitBudget: FINISH_REPEAT_WAIT }
+            : {}),
+        },
+        dependencies,
+      );
+    } catch (error) {
+      const name = reconcile ? 'receipt-reconcile.json' : 'receipt.json';
+      const file = path.join(receiptDir, name);
+      const receipt = fs.existsSync(file) ? readJson(file) : null;
+      if (
+        round >= FINISH_WAITS.length ||
+        !finishable(receipt) ||
+        now() - started > FINISH_START_LIMIT
+      )
+        throw error;
+      for (const item of receipt.packages)
+        if (item.status === 'published') settled.add(item.name);
+      const open = receipt.packages.filter(item => item.status !== 'published');
+      const aside = path.join(receiptDir, 'superseded');
+      fs.mkdirSync(aside, { recursive: true });
+      fs.renameSync(file, path.join(aside, `round-${round}-${name}`));
+      log(
+        `[publish] stopped with ${open.length} of ${receipt.packages.length} packages refused by the submission machinery (${[...new Set(open.map(item => item.errorCode))].join(', ')}); asking the registry again in ${FINISH_WAITS[round] / 1000}s and sending what is missing (round ${round + 1} of ${FINISH_WAITS.length})`,
+      );
+      await wait(FINISH_WAITS[round]);
+      reconcile = true;
+    }
   }
 }
