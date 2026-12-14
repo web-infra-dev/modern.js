@@ -16,6 +16,23 @@
       }
     ]
   },
+  "关闭入口 HTML 生成（`tools.htmlPlugin: false`）": {
+    "modern": {
+      "appDir": "tests/integration/disable-html",
+      "testFile": "tests/integration/disable-html/tests/index.test.ts"
+    },
+    "control": {
+      "type": "configReplace",
+      "from": "htmlPlugin: false",
+      "to": "htmlPlugin: true"
+    },
+    "matrix": [
+      {
+        "name": "flat-html",
+        "configAppend": "html: { outputStructure: 'flat' }"
+      }
+    ]
+  },
   "多入口 `server.routes` 中，固定路径优先于动态路由，其他匹配的参数值由动态入口处理": {
     "modern": {
       "appDir": "tests/integration/routes-match",
