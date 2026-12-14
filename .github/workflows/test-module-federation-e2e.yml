@@ -32,8 +32,6 @@ jobs:
     env:
       MF_LAB_DIAGNOSTICS: '1'
       MF_LAB_SCREENSHOTS: '1'
-      NX_DAEMON: 'false'
-      NX_REJECT_UNKNOWN_LOCAL_CACHE: '0'
     steps:
       - name: Checkout
         uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4
@@ -47,24 +45,28 @@ jobs:
           node-version: 22.x
           cache: pnpm
 
+      - name: Restore Turbo Cache
+        id: turbo-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4
+        with:
+          path: .turbo/cache
+          key: turbo-v1-${{ runner.os }}-mf-e2e-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            turbo-v1-${{ runner.os }}-mf-e2e-${{ github.ref_name }}-
+            turbo-v1-${{ runner.os }}-mf-e2e-main-
+            turbo-v1-${{ runner.os }}-main-
+
       - name: Install dependencies
         run: pnpm install --ignore-scripts --frozen-lockfile
 
       - name: Validate MF scheduling contracts
         run: pnpm --filter mf-lab-tests exec rstest run --include "scripts/*.test.mjs"
 
-      - name: Restore Nx cache
-        id: nx-cache
-        uses: actions/cache/restore@6f8efc29b200d32929f49075959781ed54ec270c # v3
-        with:
-          path: .nx/cache
-          key: nx-mf-e2e-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            nx-mf-e2e-${{ github.ref_name }}-
-            nx-mf-e2e-
-
       - name: Build Modern.js and its dependencies
-        run: pnpm exec nx run-many --target=build --projects=@modern-js/app-tools,@modern-js/runtime,@modern-js/plugin-i18n --parallel=2
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+        run: pnpm exec turbo run build --filter="@modern-js/app-tools..." --filter="@modern-js/runtime..." --filter="@modern-js/plugin-i18n..." --concurrency=2
 
       - name: Install Chrome
         run: pnpm --filter mf-lab-tests exec puppeteer browsers install chrome
@@ -83,12 +85,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Save Nx cache
-        if: success() && matrix.job == 'common' && steps.nx-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@6f8efc29b200d32929f49075959781ed54ec270c # v3
+      - name: Save Turbo Cache
+        if: github.event_name == 'push' && success() && matrix.job == 'common' && steps.turbo-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4
         with:
-          path: .nx/cache
-          key: ${{ steps.nx-cache.outputs.cache-primary-key }}
+          path: .turbo/cache
+          key: turbo-v1-${{ runner.os }}-mf-e2e-${{ github.ref_name }}-${{ github.sha }}
 
   # Keep this stable name for branch protection and existing consumers.
   module-federation-e2e:

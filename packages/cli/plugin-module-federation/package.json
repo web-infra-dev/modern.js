@@ -1,6 +1,6 @@
 {
   "name": "@modern-js/plugin-module-federation",
-  "version": "3.12.0",
+  "version": "3.16.0",
   "files": [
     "dist",
     "LICENSE",
@@ -78,7 +78,7 @@
     "@module-federation/node": "0.0.0-feat-enhanced-runtime-unification-20261210140821",
     "@module-federation/rsbuild-plugin": "0.0.0-feat-enhanced-runtime-unification-20261210140821",
     "@module-federation/sdk": "0.0.0-feat-enhanced-runtime-unification-20261210140821",
-    "@rsbuild/core": "2.3.4",
+    "@rsbuild/core": "2.3.9",
     "@swc/core": "1.16.22",
     "@swc/helpers": "^0.5.17",
     "jiti": "^2.7.0"
