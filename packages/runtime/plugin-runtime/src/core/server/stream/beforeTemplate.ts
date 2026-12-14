@@ -8,7 +8,7 @@ import type { HandleRequestConfig } from '../requestHandler';
 import { type BuildHtmlCb, buildHtml } from '../shared';
 import {
   checkIsNode,
-  hasStylesheetLink,
+  getStylesheetHrefs,
   readAssetWithCache,
   safeReplace,
 } from '../utils';
@@ -105,6 +105,15 @@ export async function buildShellBeforeTemplate(
         matchedRouteManifests?.push(asyncEntry);
       }
 
+      // Parsed on the first css asset, then reused for the other ones.
+      let stylesheetHrefs: Set<string | undefined> | undefined;
+      const hasStylesheetLink = (href: string) => {
+        if (!stylesheetHrefs) {
+          stylesheetHrefs = getStylesheetHrefs(template);
+        }
+        return stylesheetHrefs.has(href);
+      };
+
       const cssChunks: string[] = matchedRouteManifests
         ? matchedRouteManifests?.reduce((chunks, routeManifest) => {
             const { referenceCssAssets = [] } = routeManifest as {
@@ -112,7 +121,7 @@ export async function buildShellBeforeTemplate(
             };
             const _cssChunks = referenceCssAssets.filter(
               (asset?: string) =>
-                asset?.endsWith('.css') && !hasStylesheetLink(template, asset),
+                asset?.endsWith('.css') && !hasStylesheetLink(asset),
             );
             return [...chunks, ..._cssChunks];
           }, [] as string[])
