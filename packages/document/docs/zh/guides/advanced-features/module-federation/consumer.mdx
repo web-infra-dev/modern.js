@@ -78,7 +78,7 @@ export default function Page() {
 
 使用要点：
 
-- **`remote` 必须传函数**：如 `() => loadRemote('remote/Button')` 或返回静态导入模块的 `() => PreloadedButton`（不支持直接传字符串）。
+- **`remote` 必须传函数，或使用可序列化 `id`**：使用 `remote` 时需传加载函数如 `() => loadRemote('remote/Button')`；若在 **RSC Server Component 宿主**中直接渲染（无法传递函数 Prop），可改传字符串 `id`，例如 `<ReactRemote id="remote/Button" props={{ label: 'Hi' }} />`。
 - **保持 `<ReactRemote>` 的 `remote` 引用稳定**：定义在模块作用域或用 `useCallback` 包裹，避免父组件重渲染时被识别为新远程源而重置加载态。
 - **具名导出与跳过 SSR**：普通组件可通过 `exportName` 选择具名导出；设置 `noSSR: true` 可跳过服务端渲染，仅在浏览器端加载。
 - **手动声明 Props 类型**：未生成 `@mf-types` 时可直接写 `createReactRemote<{ label?: string }>({ ... })`。
