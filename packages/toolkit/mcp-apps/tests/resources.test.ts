@@ -15,11 +15,17 @@ import {
   readFile,
   rename,
   rm,
+  readdir,
+  symlink,
 } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
-import { mcpAppsPlugin, type McpHttpServerConfig } from '../src/cli';
+import {
+  mcpAppsPlugin,
+  type McpHttpServerConfig,
+  type PluginPackageOptions,
+} from '../src/cli';
 import { McpServer } from '@modelcontextprotocol/server';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
@@ -540,6 +546,8 @@ describe('plugin package MCP endpoints', () => {
   async function build(
     servers: Record<string, McpHttpServerConfig>,
     prefix?: string | string[],
+    prepare?: (appDirectory: string) => Promise<void>,
+    pluginOptions?: PluginPackageOptions,
   ) {
     const appDirectory = path.join(directory, crypto.randomUUID());
     const distDirectory = path.join(appDirectory, 'dist');
@@ -549,7 +557,11 @@ describe('plugin package MCP endpoints', () => {
       JSON.stringify({ name: 'tasks', version: '1.0.0' }),
     );
     const hooks: Array<() => Promise<void>> = [];
-    const plugin = mcpAppsPlugin({ mcpServers: servers });
+    await prepare?.(appDirectory);
+    const plugin = mcpAppsPlugin({
+      mcpServers: servers,
+      plugin: pluginOptions,
+    });
     type PluginApi = Parameters<NonNullable<typeof plugin.setup>>[0];
     await plugin.setup?.({
       getAppContext: () => ({ appDirectory, distDirectory }),
@@ -563,9 +575,10 @@ describe('plugin package MCP endpoints', () => {
       onDevCompileDone: () => {},
     } as unknown as PluginApi);
     for (const hook of hooks) await hook();
-    return JSON.parse(
+    const result = JSON.parse(
       await readFile(path.join(distDirectory, 'plugin/mcp.json'), 'utf8'),
     ) as { mcpServers: Record<string, { type: string; url: string }> };
+    return { ...result, output: path.join(distDirectory, 'plugin') };
   }
 
   it.each([
@@ -619,6 +632,106 @@ describe('plugin package MCP endpoints', () => {
         url: 'https://existing.example.com/mcp',
       },
     });
+  });
+
+  it.each([undefined, ['skills'], ['skills/find/references']])(
+    'automatically packages skills and their supporting files with resources %j',
+    async resources => {
+      const files = {
+        'skills/find/SKILL.md':
+          '---\nname: find\ndescription: Find tasks\n---\nRead references/guide.md.',
+        'skills/find/references/guide.md': 'Use the task lookup tool.',
+        'skills/find/scripts/check.mjs': 'console.log("check");',
+        'skills/find/assets/icon.svg': '<svg></svg>',
+        'skills/check/SKILL.md':
+          '---\nname: check\ndescription: Check tasks\n---\nCheck task status.',
+      };
+      const result = await build(
+        {
+          tasks: {
+            type: 'streamable-http',
+            url: 'https://todo.example.com/mcp',
+          },
+        },
+        undefined,
+        async appDirectory => {
+          for (const [filename, content] of Object.entries(files)) {
+            const target = path.join(appDirectory, 'custom-plugin', filename);
+            await mkdir(path.dirname(target), { recursive: true });
+            await writeFile(target, content);
+          }
+          await rename(
+            path.join(appDirectory, 'plugin/plugin.json'),
+            path.join(appDirectory, 'custom-plugin/plugin.json'),
+          );
+          await writeFile(
+            path.join(appDirectory, 'custom-plugin/private.txt'),
+            'not a declared resource',
+          );
+        },
+        { directory: 'custom-plugin', resources },
+      );
+      expect(await readdir(result.output)).toEqual([
+        'mcp.json',
+        'plugin.json',
+        'skills',
+      ]);
+      for (const [filename, content] of Object.entries(files))
+        expect(await readFile(path.join(result.output, filename), 'utf8')).toBe(
+          content,
+        );
+      expect(result.mcpServers).toEqual({
+        tasks: { type: 'streamable-http', url: 'https://todo.example.com/mcp' },
+      });
+    },
+  );
+
+  it.each(['skills', 'skills/find/references'])(
+    'rejects symbolic links at %s in automatically packaged skills',
+    async link => {
+      await expect(
+        build(
+          {
+            tasks: {
+              type: 'streamable-http',
+              url: 'https://todo.example.com/mcp',
+            },
+          },
+          undefined,
+          async appDirectory => {
+            const target = path.join(appDirectory, 'external');
+            await mkdir(target);
+            await writeFile(
+              path.join(target, 'secret.txt'),
+              'outside the package',
+            );
+            const filename = path.join(appDirectory, 'plugin', link);
+            await mkdir(path.dirname(filename), { recursive: true });
+            await symlink(target, filename);
+          },
+        ),
+      ).rejects.toThrow('Plugin package does not support symbolic links');
+    },
+  );
+
+  it('rejects a skills file instead of a directory', async () => {
+    await expect(
+      build(
+        {
+          tasks: {
+            type: 'streamable-http',
+            url: 'https://todo.example.com/mcp',
+          },
+        },
+        undefined,
+        async appDirectory => {
+          await writeFile(
+            path.join(appDirectory, 'plugin/skills'),
+            'not a directory',
+          );
+        },
+      ),
+    ).rejects.toThrow('Plugin skills must be a directory');
   });
 
   it.each([
