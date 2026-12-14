@@ -1,7 +1,13 @@
 import { serializeJson } from '@modern-js/runtime-utils/node';
 import type { RouteObject } from '@modern-js/runtime-utils/router';
 import type React from 'react';
+import { helpers } from '@module-federation/enhanced/runtime';
+import {
+  type DynamicServiceRemoteRecord,
+  registerServerDynamicServiceResolver,
+} from './activation';
 import { DiscoveryReactContext } from './context';
+import { isResolvedRemoteRoute, isUrlLike } from './match';
 import {
   getActiveDiscoveryStore,
   runWithDiscoveryStore,
@@ -40,8 +46,7 @@ function attachServerDiscoveryBindings(
   },
 ) {
   let buildDynamicRoutes:
-    | ReturnType<typeof createServerDynamicRoutesBuilder>
-    | undefined;
+    ReturnType<typeof createServerDynamicRoutesBuilder> | undefined;
 
   api.modifyRoutes((routes: RouteObject[]) => {
     const activeStore = options.getStore();
@@ -94,6 +99,58 @@ export const mfDiscoveryPlugin = (
     let ownsStore = false;
     let boundMountId = 'root';
 
+    // Register a server-trusted dynamic remote resolver so cold Service Ingress
+    // instances (or SPA sibling navigations under matched-then-idle) can verify
+    // and resolve uncached dynamic remotes against the server's discovery source
+    // without trusting any client-supplied URL.
+    if (config.resolver) {
+      const configuredResolver = config.resolver;
+      registerServerDynamicServiceResolver(
+        async (
+          moduleId: string,
+          request?: Request,
+        ): Promise<DynamicServiceRemoteRecord | undefined> => {
+          const resolvedModule =
+            typeof configuredResolver.createResolver === 'function'
+              ? configuredResolver.createResolver({ isBrowser: false, request })
+              : configuredResolver;
+          const load =
+            typeof resolvedModule.default === 'function'
+              ? resolvedModule.default
+              : typeof resolvedModule.load === 'function'
+                ? resolvedModule.load
+                : undefined;
+          if (!load) return undefined;
+          const result = await load({
+            consumer: null,
+            pathname: '/',
+            search: '',
+            basename: '/',
+            mountId: 'root',
+            transactionId: `ingress_${Date.now()}`,
+            phase: 'eager',
+            priority: 'high',
+            signal: request?.signal ?? new AbortController().signal,
+            request,
+          });
+          if (!result || !Array.isArray(result.routes)) return undefined;
+          if (result.moduleInfo && typeof result.moduleInfo === 'object') {
+            helpers.global.addGlobalSnapshot(result.moduleInfo as any);
+          }
+          const matched = result.routes.find(
+            route =>
+              isResolvedRemoteRoute(route) &&
+              (moduleId === route.moduleName ||
+                moduleId.startsWith(`${route.moduleName}/`)),
+          );
+          if (!matched || !isResolvedRemoteRoute(matched)) return undefined;
+          return isUrlLike(matched.versionOrUrl)
+            ? { name: matched.moduleName, entry: matched.versionOrUrl }
+            : { name: matched.moduleName, version: matched.versionOrUrl };
+        },
+      );
+    }
+
     const ensureStore = (context: any): DiscoveryStore | undefined => {
       if (store) return store;
       const isFragment = context.application?.output === 'fragment';
@@ -108,8 +165,7 @@ export const mfDiscoveryPlugin = (
         return undefined;
       }
       const rawRequest = context.ssrContext?.request?.raw as
-        | Request
-        | undefined;
+        Request | undefined;
       const urlString =
         rawRequest?.url ||
         context.application?.initialUrl ||

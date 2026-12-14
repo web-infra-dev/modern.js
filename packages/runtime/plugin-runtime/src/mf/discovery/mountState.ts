@@ -8,11 +8,7 @@ import type {
 } from './types';
 
 export type CompletionStatus =
-  | 'idle'
-  | 'scheduled'
-  | 'in-flight'
-  | 'completed'
-  | 'failed';
+  'idle' | 'scheduled' | 'in-flight' | 'completed' | 'failed';
 
 export interface TargetRecord {
   routes: DiscoveredRoute[];

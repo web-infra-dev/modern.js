@@ -56,19 +56,28 @@ When your backend exposes a standard HTTP discovery endpoint via `createDiscover
 
 ```ts title="src/discovery.ts"
 import { createHttpDeploymentClient } from '@module-federation/sdk';
-import type { DiscoveryContext } from '@modern-js/runtime/mf';
+import type {
+  DiscoveryContext,
+  DiscoveryResolverFactoryContext,
+} from '@modern-js/runtime/mf';
 
-const client = createHttpDeploymentClient({
-  endpoint: '/api/deployments/discover',
-  source: 'portal',
-});
+// Export a `createResolver` factory so browsers keep one page-scoped client
+// while Node / Edge SSR creates an isolated SID ledger per request with a
+// trusted absolute `baseUrl`:
+export function createResolver({ isBrowser }: DiscoveryResolverFactoryContext) {
+  const client = createHttpDeploymentClient({
+    endpoint: '/api/deployments/discover',
+    baseUrl: isBrowser
+      ? undefined
+      : process.env.DISCOVERY_ORIGIN || 'http://127.0.0.1:8080',
+    source: 'portal',
+  });
 
-export default function load(ctx: DiscoveryContext) {
-  return client.getApplications(ctx);
+  return {
+    load: (ctx: DiscoveryContext) => client.getApplications(ctx),
+    lifecycle: client.lifecycle,
+  };
 }
-
-// Wire transactional commit/discard and SSR dehydrate/hydrate lifecycle
-export const lifecycle = client.lifecycle;
 ```
 
 :::tip Building the Backend Discovery Service
@@ -142,11 +151,11 @@ By default, Modern.js enables the `matched-then-idle` progressive strategy with 
 
 Comparing the three built-in strategies:
 
-| Strategy (`strategy`) | Initial Payload | Subsequent Resolution | Best For |
-| :--- | :--- | :--- | :--- |
-| `'matched-then-idle'` (default) | Matched route + sibling skeletons + matched slim snapshot | Idle background indexing; early clicks escalate or race a single-route fetch | Most multi-app portals and consoles |
-| `'on-demand'` | Same as above (matched chain and skeletons) | Skips background completion; resolves single routes on navigation or `prefetch` | Very large portals where a session visits only a few apps |
-| `'eager'` | Full routes and module snapshots upfront | All routes ready on first paint | Small shells or legacy static feeds without phased support |
+| Strategy (`strategy`)           | Initial Payload                                           | Subsequent Resolution                                                           | Best For                                                   |
+| :------------------------------ | :-------------------------------------------------------- | :------------------------------------------------------------------------------ | :--------------------------------------------------------- |
+| `'matched-then-idle'` (default) | Matched route + sibling skeletons + matched slim snapshot | Idle background indexing; early clicks escalate or race a single-route fetch    | Most multi-app portals and consoles                        |
+| `'on-demand'`                   | Same as above (matched chain and skeletons)               | Skips background completion; resolves single routes on navigation or `prefetch` | Very large portals where a session visits only a few apps  |
+| `'eager'`                       | Full routes and module snapshots upfront                  | All routes ready on first paint                                                 | Small shells or legacy static feeds without phased support |
 
 ## Nested Applications
 

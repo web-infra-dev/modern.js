@@ -8,6 +8,7 @@ import type {
 /** Structural Bridge contracts keep the framework independent of an MF runtime. */
 export interface BridgeRenderInfo {
   rootComponent?: React.ComponentType<any>;
+  moduleName?: string;
   url?: string;
   basename?: string;
   navigation?: BridgeNavigation;
@@ -27,6 +28,7 @@ export interface BridgeHydrateInfo extends BridgeRenderInfo {
 
 export interface BridgeStreamInfo {
   rootComponent?: React.ComponentType<any>;
+  moduleName?: string;
   url: string;
   basename?: string;
   memoryRoute?: BridgeMemoryRoute;

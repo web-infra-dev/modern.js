@@ -186,9 +186,7 @@ export default function ssrOwnership(): ModuleFederationRuntimePlugin {
             shared.useIn?.some(
               (name: string) =>
                 !owners.has(name) ||
-                otherInstances.some(
-                  (instance: any) => instance.name === name,
-                ),
+                otherInstances.some((instance: any) => instance.name === name),
             ),
         );
         const externallyLoaded = otherInstances.some((instance: any) =>

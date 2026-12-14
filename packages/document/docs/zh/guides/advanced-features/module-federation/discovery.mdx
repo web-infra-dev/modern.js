@@ -56,19 +56,28 @@ export default defineConfig({
 
 ```ts title="src/discovery.ts"
 import { createHttpDeploymentClient } from '@module-federation/sdk';
-import type { DiscoveryContext } from '@modern-js/runtime/mf';
+import type {
+  DiscoveryContext,
+  DiscoveryResolverFactoryContext,
+} from '@modern-js/runtime/mf';
 
-const client = createHttpDeploymentClient({
-  endpoint: '/api/deployments/discover',
-  source: 'portal',
-});
+// 推荐导出 `createResolver` 工厂：
+// - 浏览器端每个页面创建 1 个有状态 client（复用页内 SID 账本）
+// - Node / Edge SSR 端每次请求创建独立 client（避免跨请求共享 SID 账本），并传入可信绝对 baseUrl
+export function createResolver({ isBrowser }: DiscoveryResolverFactoryContext) {
+  const client = createHttpDeploymentClient({
+    endpoint: '/api/deployments/discover',
+    baseUrl: isBrowser
+      ? undefined
+      : process.env.DISCOVERY_ORIGIN || 'http://127.0.0.1:8080',
+    source: 'portal',
+  });
 
-export default function load(ctx: DiscoveryContext) {
-  return client.getApplications(ctx);
+  return {
+    load: (ctx: DiscoveryContext) => client.getApplications(ctx),
+    lifecycle: client.lifecycle,
+  };
 }
-
-// 接入事务提交/丢弃与 SSR 脱水/注水生命周期
-export const lifecycle = client.lifecycle;
 ```
 
 :::tip 如何搭建后端部署发现服务
@@ -142,11 +151,11 @@ Modern.js 默认启用 `matched-then-idle` 渐进式发现策略与仅保留同�
 
 三种内置发现策略的对比如下：
 
-| 策略 (`strategy`) | 首屏下发内容 | 后续解析行为 | 适用场景 |
-| :--- | :--- | :--- | :--- |
-| `'matched-then-idle'`（默认） | 命中路由完整信息 + 未命中路由骨架 + 命中链精简快照 | 水合后空闲补全内存索引，提前点击自动升优或单路由竞速 | 绝大多数多应用门户与中后台 |
-| `'on-demand'` | 同上（首屏仅命中链与骨架） | 不发后台补全，仅在跳转或调用 `prefetch` 时按需拉取单路由 | 同级应用极多、单次会话仅访问少数页面的大型平台 |
-| `'eager'` | 一次性返回全量路由与模块快照 | 全部路由在首屏已就绪 | 子应用数量较少，或对接不支持分阶段的旧版静态接口 |
+| 策略 (`strategy`)             | 首屏下发内容                                       | 后续解析行为                                             | 适用场景                                         |
+| :---------------------------- | :------------------------------------------------- | :------------------------------------------------------- | :----------------------------------------------- |
+| `'matched-then-idle'`（默认） | 命中路由完整信息 + 未命中路由骨架 + 命中链精简快照 | 水合后空闲补全内存索引，提前点击自动升优或单路由竞速     | 绝大多数多应用门户与中后台                       |
+| `'on-demand'`                 | 同上（首屏仅命中链与骨架）                         | 不发后台补全，仅在跳转或调用 `prefetch` 时按需拉取单路由 | 同级应用极多、单次会话仅访问少数页面的大型平台   |
+| `'eager'`                     | 一次性返回全量路由与模块快照                       | 全部路由在首屏已就绪                                     | 子应用数量较少，或对接不支持分阶段的旧版静态接口 |
 
 ## 多层嵌套应用
 

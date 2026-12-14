@@ -28,8 +28,7 @@ export interface ModernReactRemoteComponent extends ReactRemoteComponent {
 }
 
 export type ModernReactRemoteInputProps =
-  | ReactRemoteProps
-  | ModernReactRemoteByIdProps;
+  ReactRemoteProps | ModernReactRemoteByIdProps;
 
 function resolveDefaultFederationInstance() {
   return (

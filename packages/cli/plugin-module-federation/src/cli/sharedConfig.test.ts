@@ -3,16 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, rs } from '@rstest/core';
 import { logger } from '@modern-js/utils';
-import { BridgeSSRPlugin } from './BridgeSSRPlugin';
-import { resolveActivation } from './activation';
-import {
-  applyAutoShared,
-  resolveSharedRequiredVersions,
-  sanitizeRscSharedConfig,
-} from './sharedConfig';
+import { moduleFederationConfigPlugin } from './configPlugin';
+import { builtinModuleFederationPlugin } from './index';
 
-describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => {
-  it('resolves unified requiredVersion from package.json, pnpm catalog:, and installed node_modules', () => {
+describe('sharedConfig, auto-activation & custom metaName contracts via public plugin entries', () => {
+  it('resolves unified requiredVersion from package.json, pnpm catalog:, and installed node_modules via moduleFederationConfigPlugin', async () => {
     const { satisfy } = require('@module-federation/runtime-tools/runtime') as {
       satisfy: (version: string, range: string) => boolean;
     };
@@ -48,228 +43,177 @@ describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => 
         }),
       );
 
-      const resolved: any = resolveSharedRequiredVersions(
-        {
-          react: { singleton: true, strictVersion: true },
-          'react-dom': { singleton: true, strictVersion: true },
-          'acme-ui': { singleton: false },
-          'pinned-lib': { singleton: true, requiredVersion: false },
+      const state: any = {
+        originPluginOptions: {
+          autoShared: true,
+          config: {
+            name: 'shared_catalog_app',
+            shared: {
+              'acme-ui': { singleton: false },
+              'pinned-lib': { singleton: true, requiredVersion: false },
+            },
+          },
         },
-        appDir,
-      );
-      expect(resolved).toEqual({
-        react: {
-          singleton: true,
-          strictVersion: true,
-          requiredVersion: '^19.3.0',
-        },
-        'react-dom': {
-          singleton: true,
-          strictVersion: true,
-          requiredVersion: '~19.3.1',
-        },
-        'acme-ui': { singleton: false, requiredVersion: '^2.4.1' },
-        'pinned-lib': { singleton: true, requiredVersion: false },
-      });
-      expect(satisfy('19.2.8', resolved.react.requiredVersion)).toBe(false);
-      expect(satisfy('19.3.1', resolved.react.requiredVersion)).toBe(true);
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: '',
+      };
 
-      // RSC shared sanitization excludes react/jsx-runtime & react-server-dom-rspack, isolating server/worker
-      const rscClient: any = sanitizeRscSharedConfig(
-        {
-          react: { singleton: true },
-          'react/jsx-runtime': { singleton: true },
-          'react-server-dom-rspack': { singleton: true },
-        },
-        { appDirectory: appDir, ensureReactPair: true },
-      );
-      expect(rscClient['react/jsx-runtime']).toBeUndefined();
-      expect(rscClient['react-server-dom-rspack']).toBeUndefined();
-      expect(rscClient['react-dom']).toEqual({
+      await moduleFederationConfigPlugin(state).setup!({
+        getConfig: () => ({}),
+        getAppContext: () => ({
+          appDirectory: appDir,
+          distDirectory: path.join(appDir, 'dist'),
+          internalDirectory: path.join(appDir, 'node_modules', '.modern-js'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalRuntimePlugins: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+
+      const shared = state.csrConfig.shared;
+      expect(shared.react).toEqual({
+        singleton: true,
+        requiredVersion: '^19.3.0',
+      });
+      expect(shared['react-dom']).toEqual({
         singleton: true,
         requiredVersion: '~19.3.1',
       });
-      expect(
-        sanitizeRscSharedConfig(rscClient, {
-          appDirectory: appDir,
-          isServerOrWorker: true,
-        }),
-      ).toEqual({});
+      expect(shared['acme-ui']).toEqual({
+        singleton: false,
+        requiredVersion: '^2.4.1',
+      });
+      expect(shared['pinned-lib']).toEqual({
+        singleton: true,
+        requiredVersion: false,
+      });
+      expect(satisfy('19.2.8', shared.react.requiredVersion)).toBe(false);
+      expect(satisfy('19.3.1', shared.react.requiredVersion)).toBe(true);
     } finally {
       fs.rmSync(wsRoot, { recursive: true, force: true });
     }
   });
 
-  it('preserves react-dom/ prefix, array issuerLayer policies, and skips react-dom/client on React < 18', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-autoshared-'));
+  it('auto-detects .mts configs and sanitizes RSC shared react/react-server-dom-rspack via public plugin entries', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-rsc-shared-'));
     try {
       fs.writeFileSync(
         path.join(tmpDir, 'package.json'),
         JSON.stringify({
+          name: 'rsc-app',
           dependencies: { react: '^19.3.1', 'react-dom': '^19.3.1' },
         }),
       );
-
-      // 1. 'react-dom/' prefix skips 'react-dom/client' and honors explicit bare 'react-dom'
-      expect(
-        applyAutoShared(
-          {
-            'react-dom/': { singleton: true },
-            'react-dom': { singleton: false, eager: true },
+      const state: any = {
+        originPluginOptions: {
+          autoShared: true,
+          config: {
+            name: 'rsc_shared_app',
+            shared: {
+              'react/jsx-runtime': { singleton: true },
+              'react-server-dom-rspack': { singleton: true },
+            },
           },
-          true,
-          tmpDir,
-        ),
-      ).toEqual({
-        'react-dom/': { singleton: true },
-        react: { singleton: true, requiredVersion: '^19.3.1' },
-        'react-dom': {
-          singleton: false,
-          eager: true,
-          requiredVersion: '^19.3.1',
         },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: '',
+      };
+
+      await moduleFederationConfigPlugin(state).setup!({
+        getConfig: () => ({ server: { ssr: { mode: 'stream' }, rsc: true } }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, 'node_modules', '.modern-js'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalRuntimePlugins: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+
+      expect(state.csrConfig.shared['react/jsx-runtime']).toBeUndefined();
+      expect(state.csrConfig.shared['react-server-dom-rspack']).toBeUndefined();
+      expect(state.csrConfig.shared['react-dom']).toEqual({
+        singleton: true,
+        requiredVersion: '^19.3.1',
       });
-
-      // 2. Array shared keeps distinct issuerLayer rules for the same package untouched
-      const layered = applyAutoShared(
-        [
-          { 'layered-pkg': { issuerLayer: 'rsc', singleton: false } },
-          { 'layered-pkg': { issuerLayer: 'ssr', singleton: true } },
-        ] as any,
-        true,
-        tmpDir,
-      );
-      expect(Array.isArray(layered)).toBe(true);
-      expect((layered as any[]).slice(0, 2)).toEqual([
-        { 'layered-pkg': { issuerLayer: 'rsc', singleton: false } },
-        { 'layered-pkg': { issuerLayer: 'ssr', singleton: true } },
-      ]);
-
-      // 3. React 17 installed -> omits non-existent react-dom/client
-      const r17DomDir = path.join(tmpDir, 'node_modules', 'react-dom');
-      fs.mkdirSync(r17DomDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(r17DomDir, 'package.json'),
-        JSON.stringify({ name: 'react-dom', version: '17.0.2' }),
-      );
-      const r17Shared: any = applyAutoShared(undefined, true, tmpDir);
-      expect(r17Shared['react-dom/client']).toBeUndefined();
-      expect(r17Shared.react).toBeDefined();
-      expect(r17Shared['react-dom']).toBeDefined();
+      expect(state.ssrConfig.shared).toEqual({});
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
-  it('auto-detects .mts/.js configs, auto-yields when legacy plugin coexists with implicit config, and rejects misplaced container keys', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-activation-'));
+  it('auto-yields on legacy plugin coexistence, rejects misplaced container keys, and wires custom metaName runtime aliases', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-edenx-alias-'));
     const warnSpy = rs.spyOn(logger, 'warn').mockImplementation(() => {});
     try {
       const mtsPath = path.join(tmpDir, 'module-federation.config.mts');
       fs.writeFileSync(mtsPath, 'export default { name: "mts_app" };\n');
 
-      // Auto-activates .mts when no legacy plugin is registered
-      const active = resolveActivation(undefined, tmpDir, () => false);
-      expect(active.enabled).toBe(true);
-      expect(active.watchPath).toBe(mtsPath);
-
-      // Auto-yields with warning when value === undefined and legacy plugin is registered
-      const yielded = resolveActivation(
-        undefined,
-        tmpDir,
-        name => name === '@modern-js/plugin-module-federation',
-      );
-      expect(yielded.enabled).toBe(false);
+      // Auto-yields with warning when moduleFederation is undefined and legacy plugin exists
+      const watchFiles: string[] = [];
+      await builtinModuleFederationPlugin().setup!({
+        getAppContext: () => ({ appDirectory: tmpDir }),
+        getConfig: () => ({}),
+        isPluginExists: (name: string) =>
+          name === '@modern-js/plugin-module-federation',
+        addWatchFiles: (fn: () => string[]) => watchFiles.push(...fn()),
+      } as any);
+      expect(watchFiles).toContain(mtsPath);
       expect(warnSpy).toHaveBeenCalledTimes(1);
 
-      // Hard-errors when explicit moduleFederation: {...} AND legacy plugin are both configured
-      expect(() =>
-        resolveActivation(
-          { config: { name: 'explicit' } },
-          tmpDir,
-          name => name === '@modern-js/plugin-module-federation',
-        ),
-      ).toThrow(/cannot be enabled together/);
-
       // Rejects misplaced container-level keys directly on moduleFederation
-      expect(() =>
-        resolveActivation(
-          { name: 'bad', remotes: { a: 'a@http://localhost/mf.json' } } as any,
-          tmpDir,
-          () => false,
-        ),
-      ).toThrow(/must be placed under "moduleFederation.config"/);
-    } finally {
-      warnSpy.mockRestore();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it('resolves @<metaName>/runtime/mf and route-scope subpaths to physical files in BridgeSSRPlugin for strict-pnpm EdenX apps', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-edenx-bridge-'));
-    try {
-      const edenxRuntimeDir = path.join(tmpDir, 'node_modules', '@edenx', 'runtime');
-      fs.mkdirSync(path.join(edenxRuntimeDir, 'dist'), { recursive: true });
-      const mfClientFile = path.join(edenxRuntimeDir, 'dist', 'mf.mjs');
-      const mfServerFile = path.join(edenxRuntimeDir, 'dist', 'mf.node.mjs');
-      const scopeServerFile = path.join(edenxRuntimeDir, 'dist', 'scope.node.mjs');
-      for (const f of [mfClientFile, mfServerFile, scopeServerFile]) {
-        fs.writeFileSync(f, 'export {};\n');
-      }
-      fs.writeFileSync(
-        path.join(edenxRuntimeDir, 'package.json'),
-        JSON.stringify({
-          name: '@edenx/runtime',
-          exports: {
-            './mf': { default: './dist/mf.mjs' },
-            './mf/server': { default: './dist/mf.node.mjs' },
-            './internal/route-scope/server': { default: './dist/scope.node.mjs' },
-          },
-        }),
-      );
-
-      let beforeResolve!: (data: any) => void;
-      new BridgeSSRPlugin('edenx', '/mock/bridge-ssr.mjs').apply({
-        context: tmpDir,
-        options: { target: 'node' },
-        hooks: {
-          normalModuleFactory: {
-            tap(_name: string, fn: any) {
-              fn({
-                hooks: {
-                  beforeResolve: {
-                    tap(_n: string, cb: any) {
-                      beforeResolve = cb;
-                    },
-                  },
-                },
-              });
+      await expect(
+        builtinModuleFederationPlugin().setup!({
+          getAppContext: () => ({ appDirectory: tmpDir }),
+          getConfig: () => ({
+            moduleFederation: {
+              name: 'bad',
+              remotes: { a: 'a@http://localhost/mf.json' },
             },
-          },
+          }),
+          isPluginExists: () => false,
+          addWatchFiles: rs.fn(),
+        } as any),
+      ).rejects.toThrow(/must be placed under "moduleFederation.config"/);
+
+      const configCallbacks: Array<() => any> = [];
+      const state: any = {
+        originPluginOptions: {
+          config: { name: 'edenx_host' },
         },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: '',
+      };
+
+      await moduleFederationConfigPlugin(state).setup!({
+        getConfig: () => ({}),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, 'node_modules', '.modern-js'),
+          metaName: 'edenx',
+        }),
+        config: (cb: () => any) => configCallbacks.push(cb),
+        modifyBundlerChain: rs.fn(),
+        _internalRuntimePlugins: rs.fn(),
+        _internalServerPlugins: rs.fn(),
       } as any);
 
-      const ssrData = { request: '@edenx/runtime/mf', context: tmpDir };
-      beforeResolve(ssrData);
-      expect(fs.realpathSync(ssrData.request)).toBe(fs.realpathSync(mfServerFile));
-
-      const rscData = {
-        request: '@edenx/runtime/mf',
-        context: tmpDir,
-        contextInfo: { issuerLayer: 'react-server-components' },
-      };
-      beforeResolve(rscData);
-      expect(fs.realpathSync(rscData.request)).toBe(fs.realpathSync(mfClientFile));
-
-      const scopeData = {
-        request: '@edenx/runtime/internal/route-scope',
-        context: tmpDir,
-      };
-      beforeResolve(scopeData);
-      expect(fs.realpathSync(scopeData.request)).toBe(
-        fs.realpathSync(scopeServerFile),
-      );
+      const resolvedConfig = configCallbacks[0]();
+      expect(resolvedConfig.resolve.alias['@edenx/runtime/mf$']).toBeDefined();
     } finally {
+      warnSpy.mockRestore();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

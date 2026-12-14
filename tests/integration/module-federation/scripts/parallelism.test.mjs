@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { test as nodeTest } from 'node:test';
+import { test } from '@rstest/core';
 import {
   discoverFiles,
   groups,
@@ -15,10 +15,6 @@ import {
 } from './groups.mjs';
 import { expectedTargets, verifyAll } from './results.mjs';
 import { runCommand } from './run.mjs';
-
-const test =
-  globalThis.test ??
-  (process.env.RSTEST ? (await import('@rstest/core')).test : nodeTest);
 
 const files = Object.values(groups).flat();
 const context = { revision: 'test-commit', runId: '123', attempt: '2' };

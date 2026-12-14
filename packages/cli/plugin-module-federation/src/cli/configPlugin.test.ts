@@ -753,12 +753,28 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
     expect(mockWin.__MF_BRIDGE_PREFETCH__).toHaveLength(1);
     clearTimeout(mockWin.__MF_BRIDGE_PREFETCH__[0].timer);
 
-    // 4. Auto-identifies Service App routes from HTML-injected __MODERN_DISCOVERY_DATA__
+    // 4. Plain CSR hosts with remotes do NOT inject the 16 KB <head> prefetch
+    // bootstrap unless servicePrefetch is explicitly enabled (default: false).
+    const plainCsr = await runConfigPluginSetup({
+      originPluginOptions: {
+        config: {
+          name: 'plain_csr_host',
+          remotes: {
+            widget: 'widget@https://widget.example/mf-manifest.json',
+          },
+        },
+      },
+    });
+    expect(plainCsr.configCallbacks[0]().html).toBeUndefined();
+
+    // 5. Auto-identifies Service App routes from HTML-injected __MODERN_DISCOVERY_DATA__
+    // (real `{ version: 1, contexts: [{ mountId: 'root', routes }] }` shape)
     // while skipping non-Service remote routes, and supports deferred readystatechange!
     const autoDiscoveryCsr = await runConfigPluginSetup({
       originPluginOptions: {
         config: { name: 'discovery_csr_host' },
         discovery: true,
+        servicePrefetch: true,
       },
     });
     const autoScript: string =
@@ -786,11 +802,15 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
     new Function('window', autoScript)(deferredWin);
     expect(autoFetchCalls).toHaveLength(0);
 
-    // Gateway injects snapshot + discovery routes at end of <body> before interactive
+    // Gateway injects real dehydrated SerializedDiscoveryState (`contexts`) at end of <body>
     deferredWin.__MODERN_DISCOVERY_DATA__ = {
       version: 1,
-      mounts: {
-        root: {
+      target: { pathname: '/billing/invoices', search: '' },
+      contexts: [
+        {
+          mountId: 'root',
+          consumer: null,
+          basename: '/',
           routes: [
             {
               route: '/billing/*',
@@ -806,7 +826,7 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
             },
           ],
         },
-      },
+      ],
     };
     deferredWin.__FEDERATION__ = {
       moduleInfo: {

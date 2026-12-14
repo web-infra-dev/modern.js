@@ -157,7 +157,9 @@ export default React.memo(Inner);\n`,
       });
 
       const reactTypesDir = path.dirname(
-        require.resolve('@types/react/package.json', { paths: [process.cwd()] }),
+        require.resolve('@types/react/package.json', {
+          paths: [process.cwd()],
+        }),
       );
       const reactDomTypesDir = path.dirname(
         require.resolve('@types/react-dom/package.json', {
@@ -222,9 +224,9 @@ export default React.memo(Inner);\n`,
         'modern-mf-rsc-container-runtime',
       );
       chainCallbacks[0](makeMockChain('web-worker').chain);
-      expect(
-        fs.readFileSync(state.edgeServiceEntryPath, 'utf8'),
-      ).toContain('mf-rsc-server-');
+      expect(fs.readFileSync(state.edgeServiceEntryPath, 'utf8')).toContain(
+        'mf-rsc-server-',
+      );
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -288,7 +290,10 @@ export default React.memo(Inner);\n`,
             render: 'bridge',
             isService: true,
             servicePath: '_modern/mf/service/ProductList',
-            assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+            assets: {
+              js: { sync: [], async: [] },
+              css: { sync: [], async: [] },
+            },
           },
         ],
         shared: [],
@@ -367,7 +372,8 @@ export default React.memo(Inner);\n`,
           config: {
             name: 'rsc_host',
             remotes: {
-              product_rsc: 'product_rsc@https://product.workers.dev/mf-manifest.json',
+              product_rsc:
+                'product_rsc@https://product.workers.dev/mf-manifest.json',
             },
           },
         },
@@ -399,7 +405,8 @@ export default React.memo(Inner);\n`,
       hostState.workerConfig.name = 'different_worker_name';
       const pluginUseCalls: Array<{ name: string; args: unknown[] }> = [];
       const { chain } = makeMockChain('node', pluginUseCalls);
-      for (const cb of hostChainCallbacks) cb(chain, { target: 'node', CHAIN_ID: {} });
+      for (const cb of hostChainCallbacks)
+        cb(chain, { target: 'node', CHAIN_ID: {} });
       expect(
         pluginUseCalls.find(c => c.name === 'modern-mf-rsc-server-runtime-init')
           ?.args,
@@ -435,7 +442,8 @@ export default React.memo(Inner);\n`,
         }),
         config: (cb: () => any) => {
           const res = cb();
-          if (res?.builderPlugins) registeredBuilderPlugins.push(...res.builderPlugins);
+          if (res?.builderPlugins)
+            registeredBuilderPlugins.push(...res.builderPlugins);
         },
         modifyBundlerChain: rs.fn(),
         _internalRuntimePlugins: rs.fn(),
@@ -460,13 +468,19 @@ export default React.memo(Inner);\n`,
       }
       expect(() =>
         modifyRspackFn!(
-          { entry: { main: { import: ['/app/src/routes/page.tsx'] } }, output: {} },
+          {
+            entry: { main: { import: ['/app/src/routes/page.tsx'] } },
+            output: {},
+          },
           { target: 'web-worker', environment: { name: 'workerSSR' } },
         ),
       ).toThrow(/collides with an existing application entry/i);
 
       const nodeCfg = modifyRspackFn!(
-        { entry: { main: { import: ['/app/src/routes/page.tsx'] } }, output: {} },
+        {
+          entry: { main: { import: ['/app/src/routes/page.tsx'] } },
+          output: {},
+        },
         { target: 'node', environment: { name: 'node' } },
       );
       expect(nodeCfg.entry.main.import).toEqual([
@@ -526,11 +540,26 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
               './TypeOnly': './src/TypeOnlyImport.tsx',
               './StrLit': './src/StringLiteralComp.tsx',
               './Hoc': './src/LocalHocComp.tsx',
-              './Manual': { import: './src/ManualProvider.ts', isService: true },
-              './ReExport': { import: './src/ReExportedProvider.ts', isService: true },
-              './ReExportFactory': { import: './src/FromReExportedFactory.ts', isService: true },
-              './NamespaceManual': { import: './src/NamespaceProvider.ts', isService: true },
-              './RuntimeMfManual': { import: './src/RuntimeMfServerProvider.ts', isService: true },
+              './Manual': {
+                import: './src/ManualProvider.ts',
+                isService: true,
+              },
+              './ReExport': {
+                import: './src/ReExportedProvider.ts',
+                isService: true,
+              },
+              './ReExportFactory': {
+                import: './src/FromReExportedFactory.ts',
+                isService: true,
+              },
+              './NamespaceManual': {
+                import: './src/NamespaceProvider.ts',
+                isService: true,
+              },
+              './RuntimeMfManual': {
+                import: './src/RuntimeMfServerProvider.ts',
+                isService: true,
+              },
               './SubpathManual': { import: '#ManualSubpath', isService: true },
               './AliasManual': { import: '@/ManualProvider', isService: true },
             },
@@ -714,7 +743,8 @@ export default async function ProductList({ category = 'books' }: { category?: s
         getAppContext: () => appContext,
         config: (cb: () => any) => {
           const cfg = cb();
-          if (cfg?.builderPlugins) collectedBuilderPlugins.push(...cfg.builderPlugins);
+          if (cfg?.builderPlugins)
+            collectedBuilderPlugins.push(...cfg.builderPlugins);
         },
         modifyBundlerChain: (cb: any) => chainHooks.push(cb),
         _internalRuntimePlugins: rs.fn(),
@@ -749,7 +779,10 @@ export default async function ProductList({ category = 'books' }: { category?: s
             },
             [SERVICE_WORKER_ENVIRONMENT_NAME]: {
               source: { entry: { index: path.join(srcDir, 'index.tsx') } },
-              output: { target: 'web-worker', distPath: { root: 'dist/worker' } },
+              output: {
+                target: 'web-worker',
+                distPath: { root: 'dist/worker' },
+              },
             },
           },
         },
@@ -796,7 +829,11 @@ export default async function ProductList({ category = 'books' }: { category?: s
       }
       expect(foundClientCounterChunk).toBe(true);
 
-      const workerBundlePath = path.join(distDir, 'worker', 'mf-service-provider.js');
+      const workerBundlePath = path.join(
+        distDir,
+        'worker',
+        'mf-service-provider.js',
+      );
       const workerCode = fs.readFileSync(workerBundlePath, 'utf8');
       expect(workerCode).not.toMatch(/['"]node:(?:fs|stream|crypto)['"]/);
       expect(workerCode).not.toMatch(/\bBuffer\.from\b|\bBuffer\.alloc\b/);

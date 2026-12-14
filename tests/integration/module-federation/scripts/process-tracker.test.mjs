@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { test as nodeTest } from 'node:test';
+import { test } from '@rstest/core';
 import {
   parseProcesses,
   ProcessTracker,
@@ -10,10 +10,6 @@ import {
   signalTrackedProcesses,
 } from './process-tracker.mjs';
 import { runCommand } from './run.mjs';
-
-const test =
-  globalThis.test ??
-  (process.env.RSTEST ? (await import('@rstest/core')).test : nodeTest);
 
 const row = (pid, parent, group, birth = 'first', state = 'S') => ({
   pid,

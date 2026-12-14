@@ -13,9 +13,6 @@ import {
   type DiscoveredRoute,
   type DiscoveryService,
   type GlobalModuleInfo,
-  INTERNAL_CONSUMER_KEY,
-  INTERNAL_MOUNT_ID_KEY,
-  INTERNAL_STORE_KEY,
   type RemoteRoute,
 } from './types';
 
@@ -188,8 +185,7 @@ export function tagDynamicRoute(route: RouteObject): RouteObject {
 export function isClientOnlyRemoteSnapshot(route: RemoteRoute): boolean {
   try {
     const globalSnapshot = helpers.global.getGlobalSnapshot() as
-      | GlobalModuleInfo
-      | undefined;
+      GlobalModuleInfo | undefined;
     if (!globalSnapshot || typeof globalSnapshot !== 'object') return false;
     const key = findModuleInfoKey(
       globalSnapshot,
@@ -271,17 +267,18 @@ export function createDynamicRouteComponent(
       route.moduleName,
       route.expose,
     );
-    const mergedProps: Record<string, unknown> = {
-      ...(route.props || {}),
-      [INTERNAL_MOUNT_ID_KEY]: mountId,
-      [INTERNAL_CONSUMER_KEY]: {
+    // Register in-process mount metadata on the active DiscoveryStore instead
+    // of mixing internal keys/functions into JSX props (which Service Apps
+    // serialize via JSON.stringify and hash in buildServicePrefetchKey).
+    store?.registerMountBinding(requestId, matchedBasename, {
+      mountId,
+      consumer: {
         moduleName: route.moduleName,
         expose: route.expose,
         versionOrUrl: route.versionOrUrl,
       },
-      ...(store ? { [INTERNAL_STORE_KEY]: store } : {}),
-    };
-    return React.createElement(Remote, mergedProps);
+    });
+    return React.createElement(Remote, route.props || {});
   };
 }
 

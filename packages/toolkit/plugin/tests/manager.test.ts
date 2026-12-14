@@ -136,7 +136,11 @@ it('satisfies topological pre/post constraints across randomized DAGs', () => {
         if (j < i && rand() < 0.3) pre.push(names[j]);
         if (j > i && rand() < 0.3) post.push(names[j]);
       }
-      return { name, ...(pre.length ? { pre } : {}), ...(post.length ? { post } : {}) };
+      return {
+        name,
+        ...(pre.length ? { pre } : {}),
+        ...(post.length ? { post } : {}),
+      };
     });
     const manager = createPluginManager();
     manager.addPlugins(dagPlugins);

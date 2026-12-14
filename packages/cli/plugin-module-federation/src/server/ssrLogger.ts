@@ -122,7 +122,9 @@ function formatLogFields(fields?: Record<string, unknown>): string {
 function formatTimings(timingsMs?: Record<string, number>): string | undefined {
   if (!timingsMs) return undefined;
   const parts = Object.entries(timingsMs)
-    .filter(([k, v]) => k !== 'total' && Number.isFinite(v) && Math.round(v) > 0)
+    .filter(
+      ([k, v]) => k !== 'total' && Number.isFinite(v) && Math.round(v) > 0,
+    )
     .map(([k, v]) => `${k}:${Math.round(v)}`);
   return parts.length ? parts.join(',') : undefined;
 }
@@ -177,9 +179,16 @@ export function createMFSSRLogger(
         return;
     }
     if (!sink?.[level]) return;
-    const withApp = app && fields && !('app' in fields) ? { app, ...fields } : app && !fields ? { app } : fields;
+    const withApp =
+      app && fields && !('app' in fields)
+        ? { app, ...fields }
+        : app && !fields
+          ? { app }
+          : fields;
     const kv = formatLogFields(withApp);
-    const head = headline ? `[MF SSR] ${event} ${headline}` : `[MF SSR] ${event}`;
+    const head = headline
+      ? `[MF SSR] ${event} ${headline}`
+      : `[MF SSR] ${event}`;
     const line = kv ? `${head} ${kv}` : head;
     if (level === 'error' && err !== undefined) sink.error!(line, err);
     else sink[level]!(line);
@@ -238,7 +247,10 @@ export function createMFSSRLogger(
     updateFallback(info) {
       const reason =
         info.error instanceof AggregateError && info.error.errors?.length
-          ? `${info.error.message}: ${info.error.errors.map(e => (e instanceof Error ? e.message : String(e))).filter(Boolean).join('; ')}`
+          ? `${info.error.message}: ${info.error.errors
+              .map(e => (e instanceof Error ? e.message : String(e)))
+              .filter(Boolean)
+              .join('; ')}`
           : info.error instanceof Error
             ? info.error.message || info.error.name
             : String(info.error);

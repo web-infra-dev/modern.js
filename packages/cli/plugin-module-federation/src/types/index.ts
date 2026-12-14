@@ -92,6 +92,28 @@ export interface AutoSharedOptions {
   react?: boolean;
 }
 
+export type ModernExposesConfig = {
+  import: string | string[];
+  name?: string;
+  /** Explicitly opt an expose in or out of automatic RSC Service App wrapping. */
+  isService?: boolean;
+};
+
+export type ModernExposesObject = Record<
+  string,
+  string | string[] | ModernExposesConfig
+>;
+
+export type ModernModuleFederationConfig = Omit<
+  moduleFederationPlugin.ModuleFederationPluginOptions,
+  'exposes'
+> & {
+  exposes?:
+    | moduleFederationPlugin.Exposes
+    | ModernExposesObject
+    | Array<string | ModernExposesObject>;
+};
+
 export interface PluginOptions {
   /** Optional container name when enabling built-in MF without module-federation.config.ts. */
   name?: string;
@@ -108,9 +130,10 @@ export interface PluginOptions {
    * When enabled on a CSR Host, injects a lightweight `<head>` bootstrap that matches
    * `location.pathname` against configured or discovered Service App routes and fires
    * the streaming Service `POST` in parallel with Host JS download and initialization.
+   * @default false
    */
   servicePrefetch?: boolean | ServicePrefetchOptions;
-  config?: moduleFederationPlugin.ModuleFederationPluginOptions;
+  config?: ModernModuleFederationConfig;
   configPath?: string;
   /**
    * Automatically set the federation optimization target from the Modern.js

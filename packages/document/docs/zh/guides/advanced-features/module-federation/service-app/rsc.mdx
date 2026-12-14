@@ -169,6 +169,7 @@ export default function CatalogPage() {
 
 - **首屏单连接多路复用**：宿主 SSR 阶段只向生产者发起一次请求（`acceptMode: 'html+flight'`），同时获得首屏 HTML 与内联 Flight 引导数据；浏览器直接同步水合外壳，内部 `<Suspense>` 异步边界继续流式到达，零二次请求。
 - **Props 变化时保留客户端状态**：已挂载的 RSC Service App 收到新 `props`（如上例切换 `category`）时，客户端仅经同源入口发起纯 Flight 请求（`acceptMode: 'flight'`），生产者跳过 HTML SSR 直接返回新 Flight 流，浏览器通过 `React.startTransition` 更新内容并保留本地 Client Component 状态。
+- **`'use server'` Server Actions 边界**：当前跨应用 RSC Service App 协议聚焦于流式渲染与 `props` Flight 更新，默认不在同源 Service Ingress 中代理跨应用 `'use server'` Server Actions（`x-rsc-action`）；写操作请通过常规 API 或宿主 BFF 接口完成。
 
 ## 共享依赖边界
 

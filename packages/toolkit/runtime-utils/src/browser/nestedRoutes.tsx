@@ -152,16 +152,20 @@ function preloadRouteModule(lazyImport: () => Promise<unknown>) {
   return importing;
 }
 
-async function getRequestWork() {
+async function getRequestStorageContext() {
   if (typeof document !== 'undefined') return undefined;
   try {
-    return (await getAsyncLocalStorage())?.useContext()?.work;
+    return (await getAsyncLocalStorage())?.useContext();
   } catch {
     return undefined;
   }
 }
 
-function holdRequestWork(work: Awaited<ReturnType<typeof getRequestWork>>) {
+function holdRequestWork(
+  work: NonNullable<
+    Awaited<ReturnType<typeof getRequestStorageContext>>
+  >['work'],
+) {
   let finish = () => {};
   if (work) {
     const running = new Promise<void>(done => {
@@ -177,8 +181,11 @@ function createLoader(route: NestedRoute): LoaderFunction {
   const { loader } = route;
   if (loader) {
     return async (args: LoaderFunctionArgs) => {
-      const work =
-        typeof document === 'undefined' ? await getRequestWork() : undefined;
+      const storageContext =
+        typeof document === 'undefined'
+          ? await getRequestStorageContext()
+          : undefined;
+      const work = storageContext?.work;
       const finish = holdRequestWork(work);
       try {
         if (typeof route.lazyImport === 'function') {
@@ -193,27 +200,22 @@ function createLoader(route: NestedRoute): LoaderFunction {
         if (isPlainObject(res) && work) {
           work.track(Promise.allSettled(Object.values(res)));
         }
-        let activeDeferreds = null;
-        if (typeof document === 'undefined') {
-          activeDeferreds = (await getAsyncLocalStorage())?.useContext()
-            ?.activeDeferreds as Map<string, DeferredData>;
-        } else {
-          activeDeferreds = originalActiveDeferreds;
-        }
-        if (isPlainObject(res)) {
+        const activeDeferreds =
+          typeof document === 'undefined'
+            ? (storageContext?.activeDeferreds as
+                Map<string, DeferredData> | undefined)
+            : originalActiveDeferreds;
+        if (isPlainObject(res) && activeDeferreds) {
           const deferredData = privateDefer(res);
           activeDeferreds.set(route.id!, deferredData);
         }
 
         const cost = end();
         if (typeof document === 'undefined') {
-          const storage = await getAsyncLocalStorage();
-          storage
-            ?.useContext()
-            .monitors?.timing(
-              `${LOADER_REPORTER_NAME}-${route.id?.replace(/\//g, '_')}`,
-              cost,
-            );
+          storageContext?.monitors?.timing(
+            `${LOADER_REPORTER_NAME}-${route.id?.replace(/\//g, '_')}`,
+            cost,
+          );
         }
         return res;
       } finally {
@@ -222,8 +224,12 @@ function createLoader(route: NestedRoute): LoaderFunction {
     };
   } else {
     return () => {
+      if (!route.lazyImport) {
+        return null;
+      }
       if (typeof document === 'undefined') {
-        return getRequestWork().then(work => {
+        return getRequestStorageContext().then(storageContext => {
+          const work = storageContext?.work;
           const finish = holdRequestWork(work);
           try {
             const importing =
@@ -235,7 +241,7 @@ function createLoader(route: NestedRoute): LoaderFunction {
           }
         });
       }
-      if (route.lazyImport) preloadRouteModule(route.lazyImport);
+      preloadRouteModule(route.lazyImport);
       return null;
     };
   }

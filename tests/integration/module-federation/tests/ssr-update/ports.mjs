@@ -1,17 +1,12 @@
 import getPort from 'get-port';
 
-// Share the Lab's assigned port map. JO_PORT_* remains supported for supervised
-// local runs, while ordinary CI uses the same ephemeral allocation as the Lab.
+// Share the Lab's assigned port map; ordinary runs allocate ephemeral ports.
 export async function updatePorts() {
   const assigned = JSON.parse(process.env.MF_LAB_PORTS || '{}');
   const result = {};
   const used = new Set();
-  for (const [name, suffix] of [
-    ['host', 'HOST'],
-    ['assets', 'ASSETS'],
-    ['hostB', 'HOST_B'],
-  ]) {
-    let port = Number(assigned[name] || process.env[`JO_PORT_${suffix}`]);
+  for (const [name] of [['host'], ['assets'], ['hostB']]) {
+    let port = Number(assigned[name]);
     if (!port) {
       do port = await getPort();
       while (used.has(port));

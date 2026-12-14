@@ -54,8 +54,19 @@
       "require": "./dist/cjs/server/ssrUpdate.js"
     },
     "./service": {
+      "workerd": {
+        "types": "./dist/types/server/edgeService.d.ts",
+        "default": "./dist/esm/server/edgeService.mjs"
+      },
+      "worker": {
+        "types": "./dist/types/server/edgeService.d.ts",
+        "default": "./dist/esm/server/edgeService.mjs"
+      },
+      "edge-light": {
+        "types": "./dist/types/server/edgeService.d.ts",
+        "default": "./dist/esm/server/edgeService.mjs"
+      },
       "types": "./dist/types/server/service.d.ts",
-      "worker": "./dist/esm/server/edgeService.mjs",
       "import": "./dist/esm-node/server/service.mjs",
       "require": "./dist/cjs/server/service.js"
     }

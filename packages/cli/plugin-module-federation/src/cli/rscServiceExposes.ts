@@ -422,7 +422,10 @@ function classifyStaticModuleExport(
         ctx.resolveTsconfigPath,
       );
 
-    const localImports = new Map<string, { source: string; imported: string }>();
+    const localImports = new Map<
+      string,
+      { source: string; imported: string }
+    >();
     const namespaceImports = new Map<string, string>();
     const localConsts = new Map<string, Expression>();
     const localExports = new Map<
@@ -450,10 +453,7 @@ function classifyStaticModuleExport(
             namespaceImports.set(spec.local.value, source);
           }
         }
-      } else if (
-        item.type === 'VariableDeclaration' &&
-        item.kind === 'const'
-      ) {
+      } else if (item.type === 'VariableDeclaration' && item.kind === 'const') {
         for (const decl of item.declarations) {
           if (decl.id.type === 'Identifier' && decl.init) {
             localConsts.set(decl.id.value, decl.init);
@@ -493,10 +493,7 @@ function classifyStaticModuleExport(
             } else {
               localExports.set(exported, { kind: 'local', local: orig });
             }
-          } else if (
-            spec.type === 'ExportDefaultSpecifier' &&
-            fromSource
-          ) {
+          } else if (spec.type === 'ExportDefaultSpecifier' && fromSource) {
             localExports.set(spec.exported.value, {
               kind: 'reexport',
               source: fromSource,
@@ -555,7 +552,11 @@ function classifyStaticModuleExport(
               : undefined;
         return propName ? resolveImported(nsSource, propName) : 'unknown';
       }
-      if (expr.type === 'CallExpression' && expr.callee.type !== 'Super' && expr.callee.type !== 'Import') {
+      if (
+        expr.type === 'CallExpression' &&
+        expr.callee.type !== 'Super' &&
+        expr.callee.type !== 'Import'
+      ) {
         const calleeKind = classifyExpr(expr.callee, seenLocals);
         return calleeKind === 'factory' ? 'provider' : 'unknown';
       }
@@ -887,6 +888,7 @@ import {
   renderRscHtmlStream,
   resolveRscEntryCssFiles,
   resolveRscModuleLoading,
+  withRscModuleLoading,
 } from ${JSON.stringify(runtimeSpecs.rscHelpersSpec)};
 import { renderRscExpose } from ${JSON.stringify(`./mf-rsc-entry-${slug}`)};
 
@@ -907,7 +909,16 @@ export default createBridgeComponent({
       identifierPrefix: info.identifierPrefix,
       signal: info.signal,
     }),
-  decodeRscStream: stream => createFromReadableStream(stream),
+  decodeRscStream: (stream, info) => {
+    const manifest = getManifest();
+    const moduleLoading = resolveRscModuleLoading(manifest, info, BUILD_ASSET_PREFIX);
+    return withRscModuleLoading(manifest, moduleLoading, () =>
+      createFromReadableStream(
+        stream,
+        info?.nonce ? { nonce: info.nonce } : undefined,
+      ),
+    );
+  },
   renderHtmlStream: (element, info) =>
     renderRscHtmlStream(renderToReadableStream, element, info),
   stylesheets: info =>

@@ -13,7 +13,7 @@ export const getBridgeSSRRuntimePlugin = (cliDirectory: string) => ({
   config: {},
 });
 
-const resolveExportTarget = (
+export const resolveExportTarget = (
   packageDir: string,
   entry: unknown,
 ): string | undefined => {
@@ -36,7 +36,7 @@ const resolveExportTarget = (
   return undefined;
 };
 
-const resolveRuntimePackageJson = (
+export const resolveRuntimePackageJson = (
   appDirectory: string,
   metaName: string,
 ): { packageDir: string; exports?: Record<string, any> } | undefined => {

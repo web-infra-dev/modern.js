@@ -77,7 +77,7 @@ export function runEarlyServicePrefetch(
     rawPattern: string,
     fullPathname: string,
     routerBasename?: string,
-  ): { matched: true; pathnameBase: string } | undefined => {
+  ): { matched: true; pathnameBase: string; score: number } | undefined => {
     const hostBase = normalizeBase(routerBasename);
     let localPath = fullPathname || '/';
     if (hostBase !== '/') {
@@ -90,17 +90,17 @@ export function runEarlyServicePrefetch(
     const trimmed = rawPattern.trim();
     if (!trimmed || trimmed === '/') {
       return localPath === '/'
-        ? { matched: true, pathnameBase: hostBase }
+        ? { matched: true, pathnameBase: hostBase, score: 100 }
         : undefined;
     }
     if (trimmed === '*' || trimmed === '/*') {
-      return { matched: true, pathnameBase: hostBase };
+      return { matched: true, pathnameBase: hostBase, score: 1 };
     }
 
     let pattern = trimmed.replace(/^\/+|\/+$/g, '');
     let hasSplat = false;
     if (pattern === '*') {
-      return { matched: true, pathnameBase: hostBase };
+      return { matched: true, pathnameBase: hostBase, score: 1 };
     }
     if (pattern.endsWith('/*')) {
       hasSplat = true;
@@ -121,13 +121,17 @@ export function runEarlyServicePrefetch(
     }
 
     const matchedSegments: string[] = [];
+    let score = hasSplat ? 10 : 50;
     for (let i = 0; i < patternSegments.length; i++) {
       const expected = patternSegments[i];
       const actual = pathSegments[i];
       if (expected.startsWith(':')) {
         if (!actual) return undefined;
+        score += 3;
       } else if (expected !== actual) {
         return undefined;
+      } else {
+        score += 10;
       }
       matchedSegments.push(actual);
     }
@@ -138,6 +142,7 @@ export function runEarlyServicePrefetch(
     return {
       matched: true,
       pathnameBase: normalizeBase(addBase(localMatchedBase, hostBase)),
+      score,
     };
   };
 
@@ -221,6 +226,8 @@ export function runEarlyServicePrefetch(
           return moduleInfo[key];
         }
       }
+      // Never guess an arbitrary unrelated version when an explicit version was requested.
+      if (versionHint) return undefined;
     }
     if (moduleInfo[remoteName] && typeof moduleInfo[remoteName] === 'object') {
       return moduleInfo[remoteName];
@@ -352,8 +359,14 @@ export function runEarlyServicePrefetch(
         }
       }
     }
+    const rootContextRoutes = Array.isArray(discoveryData?.contexts)
+      ? discoveryData.contexts.find((ctx: any) => ctx?.mountId === 'root')
+          ?.routes
+      : undefined;
     const discoveredRoutes =
-      discoveryData?.mounts?.root?.routes || discoveryData?.routes;
+      rootContextRoutes ||
+      discoveryData?.mounts?.root?.routes ||
+      discoveryData?.routes;
     if (Array.isArray(discoveredRoutes)) {
       for (const item of discoveredRoutes) {
         if (
@@ -400,14 +413,39 @@ export function runEarlyServicePrefetch(
         ? rawNonce
         : undefined;
 
-    for (const candidate of candidates) {
-      const matched = matchRoutePattern(
-        candidate.route,
-        pathname,
-        config.routerBasename,
-      );
-      if (!matched) continue;
+    const matchedCandidates = candidates
+      .map(candidate => {
+        const matched = matchRoutePattern(
+          candidate.route,
+          pathname,
+          config.routerBasename,
+        );
+        return matched ? { candidate, matched } : undefined;
+      })
+      .filter(
+        (
+          entry,
+        ): entry is {
+          candidate: CandidateRoute;
+          matched: { matched: true; pathnameBase: string; score: number };
+        } => Boolean(entry),
+      )
+      .sort((a, b) => {
+        if (b.matched.score !== a.matched.score) {
+          return b.matched.score - a.matched.score;
+        }
+        return Number(b.candidate.explicit) - Number(a.candidate.explicit);
+      });
 
+    // Keep only the top-scoring route candidates (preventing parent catch-all
+    // routes from firing duplicate POSTs alongside a more specific child route).
+    const topScore = matchedCandidates[0]?.matched.score;
+    const selectedCandidates =
+      topScore !== undefined
+        ? matchedCandidates.filter(entry => entry.matched.score === topScore)
+        : [];
+
+    for (const { candidate, matched } of selectedCandidates) {
       const parts = splitModuleRequest(candidate.module);
       const policy = resolvePolicy(parts);
       const snapshot =

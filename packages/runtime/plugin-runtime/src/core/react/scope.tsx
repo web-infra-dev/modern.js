@@ -49,7 +49,9 @@ export function createScopedRoot(
       );
       const instance = createScopeRuntime(definition, {
         isBrowser: true,
-        basename: normalizedMemory ? normalizedMemory.basename || '/' : basename,
+        basename: normalizedMemory
+          ? normalizedMemory.basename || '/'
+          : basename,
         initialUrl: `${url.pathname}${url.search}${url.hash}`,
         context: {
           ssrContext: createBrowserRequestContext(url, undefined, 'stream'),

@@ -15,10 +15,7 @@ import {
   type SSRUpdateReceipt,
 } from './ssrUpdate';
 import type { RemoteCheckOptions } from './remoteUpdate';
-import {
-  createSSRUpdateOwner,
-  releaseSSRUpdateOwner,
-} from './ssrUpdateOwner';
+import { createSSRUpdateOwner, releaseSSRUpdateOwner } from './ssrUpdateOwner';
 import { createMFSSRLogger } from './ssrLogger';
 
 const key = Symbol.for('modern-js.mf.ssr.update-manager');

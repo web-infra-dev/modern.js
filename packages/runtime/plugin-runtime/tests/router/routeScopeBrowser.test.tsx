@@ -199,7 +199,11 @@ it('supports extended BridgeMemoryRoute initialEntries, initialIndex, and state 
     memoryRoute: {
       initialEntries: [
         '/home',
-        { pathname: '/detail/42', search: '?tab=specs', state: { from: 'card' } },
+        {
+          pathname: '/detail/42',
+          search: '?tab=specs',
+          state: { from: 'card' },
+        },
       ],
       initialIndex: 1,
     },

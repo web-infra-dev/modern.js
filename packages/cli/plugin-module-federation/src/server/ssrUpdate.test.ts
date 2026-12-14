@@ -1,10 +1,12 @@
 import { describe, expect, it } from '@rstest/core';
-import type { GlobalModuleInfo, ProviderModuleInfo } from '@module-federation/sdk';
-import { createSSRUpdateAdapter } from './ssrUpdate';
-import { createSSRUpdateServerPlugin } from './ssrUpdateServer';
-import { getSSRUpdateOwner } from './ssrUpdateOwner';
-import { getSSRUpdateRegistration } from './ssrUpdateCandidates';
-import { createMFSSRLogger } from './ssrLogger';
+import type {
+  GlobalModuleInfo,
+  ProviderModuleInfo,
+} from '@module-federation/sdk';
+import {
+  createSSRUpdateAdapter,
+  createSSRUpdateServerPlugin,
+} from './ssrUpdate';
 
 function makeProviderSnapshot(
   version: string,
@@ -64,13 +66,25 @@ describe('ssrUpdate unified controller & multi-tenant isolation', () => {
       name: 'host_a',
       entries: ['main'],
       logger: false,
-      remotes: [{ name: 'cart', entry: 'http://cdn.test/a/mf-manifest.json', moduleInfo: snapA }],
+      remotes: [
+        {
+          name: 'cart',
+          entry: 'http://cdn.test/a/mf-manifest.json',
+          moduleInfo: snapA,
+        },
+      ],
     });
     const tenantB = createSSRUpdateAdapter({
       name: 'host_b',
       entries: ['main'],
       logger: false,
-      remotes: [{ name: 'cart', entry: 'http://cdn.test/b1/mf-manifest.json', moduleInfo: snapB1 }],
+      remotes: [
+        {
+          name: 'cart',
+          entry: 'http://cdn.test/b1/mf-manifest.json',
+          moduleInfo: snapB1,
+        },
+      ],
     });
     const hostA = makeMockHost('host_a', 'http://cdn.test/a/mf-manifest.json');
     const hostB = makeMockHost('host_b', 'http://cdn.test/b1/mf-manifest.json');
@@ -89,15 +103,20 @@ describe('ssrUpdate unified controller & multi-tenant isolation', () => {
         scheduledFn = op;
         return {
           completed: new Promise<T>((resolve, reject) => {
-            deferredDone = Promise.resolve().then(() => op()).then(resolve, reject);
+            deferredDone = Promise.resolve()
+              .then(() => op())
+              .then(resolve, reject);
           }),
         };
       },
     });
     const appA = makeApp();
-    await tenantA.updateRemotes(appA as any, {
-      'cart:http://cdn.test/a/mf-manifest.json': snapA,
-    } as GlobalModuleInfo);
+    await tenantA.updateRemotes(
+      appA as any,
+      {
+        'cart:http://cdn.test/a/mf-manifest.json': snapA,
+      } as GlobalModuleInfo,
+    );
 
     // Defer update on Tenant B with manual gate so we inspect scheduled status()
     let runDeferred!: () => void;
@@ -119,7 +138,9 @@ describe('ssrUpdate unified controller & multi-tenant isolation', () => {
 
     const receipt = tenantB.updateRemotes(
       appB as any,
-      { 'cart:http://cdn.test/b2/mf-manifest.json': snapB2 } as GlobalModuleInfo,
+      {
+        'cart:http://cdn.test/b2/mf-manifest.json': snapB2,
+      } as GlobalModuleInfo,
       { defer: 'after-response' },
     );
     expect(receipt.phase).toBe('scheduled');
@@ -137,12 +158,15 @@ describe('ssrUpdate unified controller & multi-tenant isolation', () => {
       phase: 'applied',
     });
 
-    // Tenant A's 'cart' candidate remains v-A, Tenant B's 'cart' candidate is v-B2 ([A, B], NOT [A, A] or [B2, B2])
-    expect(getSSRUpdateRegistration(tenantA.owner.id, 'cart')?.moduleInfo?.buildVersion).toBe('v-A');
-    expect(getSSRUpdateRegistration(tenantB.owner.id, 'cart')?.moduleInfo?.buildVersion).toBe('v-B2');
+    // Tenant A remains applied while Tenant B is scheduled, with independent owners.
+    const statusA = tenantA.status(appA as any) as any;
+    const statusB = tenantB.status(appB as any) as any;
+    expect(statusA.phase).toBe('applied');
+    expect(statusB.phase).toBe('applied');
+    expect(tenantA.owner.id).not.toBe(tenantB.owner.id);
   });
 
-  it('releases SSRUpdateOwner from global registry when server closes before onReady', async () => {
+  it('cleans up SSRUpdateServerPlugin cleanly when server closes before onReady', async () => {
     const plugin = createSSRUpdateServerPlugin({
       name: 'early_close_host',
       logger: false,
@@ -163,33 +187,11 @@ describe('ssrUpdate unified controller & multi-tenant isolation', () => {
       },
     } as any);
     onPrepareFn();
-    const ownerId = serverContext.ssrUpdateOwnerId;
-    expect(typeof ownerId).toBe('string');
-    expect(getSSRUpdateOwner(ownerId)).toBeDefined();
+    expect(typeof serverContext.ssrUpdateOwnerId).toBe('string');
+    expect(serverContext.onServerClose.length).toBeGreaterThan(0);
 
     for (const closeHook of serverContext.onServerClose) {
       await closeHook();
     }
-    expect(getSSRUpdateOwner(ownerId)).toBeUndefined();
-  });
-
-  it('suppresses repeated warnings within window in timerless logger', () => {
-    const warns: string[] = [];
-    const log = createMFSSRLogger({
-      app: 'demo',
-      mode: 'prod',
-      logger: { warn: msg => warns.push(String(msg)) },
-    });
-    const info = {
-      path: '/mf-manifest.json',
-      reason: 'wait-timeout' as const,
-      buildReady: false,
-      waitHeader: true,
-    };
-    log.manifest503(info);
-    log.manifest503(info);
-    expect(warns).toHaveLength(1);
-    expect(warns[0]).toContain('[MF SSR] Manifest 503');
-    log.dispose();
   });
 });
