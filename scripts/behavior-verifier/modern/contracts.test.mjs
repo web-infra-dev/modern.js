@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -13,7 +13,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseSync } from '@babel/core';
 import { expect, it, rs } from '@rstest/core';
-import { loadBehaviors, selectBehaviors } from '../core/behaviors.mjs';
+import { selectBehaviors } from '../core/behaviors.mjs';
 import { validateBinding } from './adapter.mjs';
 import builderPlugin from './browser-builder-plugin.mjs';
 import {
@@ -31,13 +31,19 @@ import {
   configuredTempDirs,
   inspectTest,
 } from './static-rules.mjs';
-import { resolveSuitePaths } from './suite-paths.mjs';
+import { loadSuite, resolveSuitePaths } from './suite-paths.mjs';
 import { repo } from './workspace.mjs';
 
 const read = f => readFileSync(f, 'utf8');
 const verifier = path.join(repo, 'scripts/behavior-verifier');
 const suite = path.join(repo, 'tests/behaviors');
-const bindings = JSON.parse(read(path.join(suite, 'bindings.json')));
+const { behaviors, bindings } = loadSuite({ suite });
+const cli = (cwd, script, ...args) =>
+  execFileSync(process.execPath, [path.join(verifier, script), ...args], {
+    cwd,
+    encoding: 'utf8',
+    stdio: 'pipe',
+  });
 async function temporary(fn) {
   const root = mkdtempSync(path.join(tmpdir(), 'verifier-contract-'));
   try {
@@ -122,17 +128,27 @@ it('resolves literal, joined and resolved temp directories without running confi
     ),
   ]).toEqual(['a', 'b', 'c'].map(n => path.join(app, n)));
 });
-it('matches the real four-column table and bindings in both directions', () => {
-  const behaviors = loadBehaviors(read(path.join(suite, 'behaviors.md')));
-  expect(selectBehaviors(behaviors, bindings).length).toBe(
-    Object.keys(bindings).length,
+it('pairs every real contract with a valid binding and passes Gate 0', async () => {
+  const selected = selectBehaviors(behaviors, bindings);
+  expect(selected.map(entry => entry.id)).toEqual(
+    expect.arrayContaining([
+      'builder/clean-dist-path',
+      'builder/disable-html',
+      'server/routes-match-priority',
+    ]),
   );
-  for (const binding of Object.values(bindings))
-    expect(() => validateBinding(binding)).not.toThrow();
+  expect(selected).toHaveLength(Object.keys(bindings).length);
+  for (const binding of Object.values(bindings)) validateBinding(binding);
+  expect(await preflightBindings(selected, bindings)).toEqual({
+    ok: true,
+    checked: selected.length,
+    failures: [],
+  });
 });
 it('anchors defaults at the repository and explicit suite paths at cwd', () => {
   const cwd = tmpdir();
   const files = dir => ({
+    dir,
     behaviors: path.join(dir, 'behaviors.md'),
     bindings: path.join(dir, 'bindings.json'),
   });
@@ -191,13 +207,32 @@ it('runs both CLIs with a custom suite, per-file overrides and repo-relative bin
       path.join(dir, 'bindings.json'),
       JSON.stringify({ custom: binding }),
     );
-    const run = (cli, ...args) =>
-      JSON.parse(
-        execFileSync(process.execPath, [path.join(verifier, cli), ...args], {
-          cwd,
-          encoding: 'utf8',
-        }),
-      );
+    writeFileSync(path.join(dir, 'release.md'), read(table));
+    writeFileSync(
+      path.join(dir, 'release.json'),
+      read(path.join(dir, 'bindings.json')),
+    );
+    writeFileSync(
+      path.join(dir, 'notes.md'),
+      '# Suite notes\n\n```md\n- 适用形态：example\n## 必须做到的\n```\n',
+    );
+    writeFileSync(path.join(dir, 'empty.json'), '{}');
+    const run = (script, ...args) => JSON.parse(cli(cwd, script, ...args));
+    expect(run('preflight.mjs', '--list', '--suite=suite')).toEqual({
+      ok: true,
+      count: 1,
+      behaviors: [
+        {
+          id: null,
+          title: 'custom',
+          form: 'build',
+          must: 'emits JS',
+          mustNot: 'no HTML',
+          appDir: binding.modern.appDir,
+          testFile: binding.modern.testFile,
+        },
+      ],
+    });
     for (const cli of ['verify.mjs', 'preflight.mjs']) {
       const flags = cli === 'verify.mjs' ? ['--preflight'] : [];
       const expected = { ok: true, checked: 1, failures: [] };
@@ -213,20 +248,271 @@ it('runs both CLIs with a custom suite, per-file overrides and repo-relative bin
         ),
       ).toEqual(expected);
     }
-    writeFileSync(path.join(cwd, 'empty.json'), '{}');
+    // With one override, the legacy default on the other side wins over pairs.
+    writeContract(dir, 'nested/example', 'paired');
+    writeFileSync(
+      path.join(dir, 'nested/example.json'),
+      JSON.stringify(binding),
+    );
+    expect(
+      run('verify.mjs', '--preflight', '--suite=suite', '--behaviors', table),
+    ).toEqual({ ok: true, checked: 1, failures: [] });
     const scan = run(
       'preflight.mjs',
       '--scan-integration',
       '--suite=suite',
       '--bindings',
-      'empty.json',
+      'suite/empty.json',
     );
     expect(scan.boundCoverage).toMatchObject({
       bound: {},
       behaviors: 0,
       unboundBehaviors: ['custom'],
     });
+    // Bindings-only legacy dir (with notes.md and no table) keeps empty
+    // behavior inventory whether --bindings is implicit or explicit.
+    const legacyNoTable = path.join(cwd, 'legacy-no-table');
+    mkdirSync(legacyNoTable);
+    writeFileSync(path.join(legacyNoTable, 'bindings.json'), '{}');
+    writeFileSync(path.join(legacyNoTable, 'notes.md'), '# Notes');
+    const implicitScan = run(
+      'preflight.mjs',
+      '--scan-integration',
+      '--suite',
+      legacyNoTable,
+    );
+    const explicitScan = run(
+      'preflight.mjs',
+      '--scan-integration',
+      '--suite',
+      legacyNoTable,
+      '--bindings',
+      path.join(legacyNoTable, 'bindings.json'),
+    );
+    expect(explicitScan.boundCoverage).toEqual(implicitScan.boundCoverage);
+    expect(explicitScan.boundCoverage.unboundBehaviors).toEqual([]);
+    // Same behavior when the explicit bindings file does not use the canonical name.
+    const renamedLegacy = path.join(cwd, 'legacy-renamed-map');
+    mkdirSync(renamedLegacy);
+    writeFileSync(path.join(renamedLegacy, 'release.json'), '{}');
+    writeFileSync(path.join(renamedLegacy, 'notes.md'), '# Notes');
+    const renamedScan = run(
+      'preflight.mjs',
+      '--scan-integration',
+      '--suite',
+      renamedLegacy,
+      '--bindings',
+      path.join(renamedLegacy, 'release.json'),
+    );
+    expect(renamedScan.boundCoverage).toEqual(implicitScan.boundCoverage);
   }));
+it('combines individual legacy overrides with the default paired suite', async () =>
+  temporary(cwd => {
+    const titles = [...behaviors.keys()];
+    const [first] = titles;
+    const run = (...args) => JSON.parse(cli(cwd, 'preflight.mjs', ...args));
+    const empty = path.join(cwd, 'empty.json');
+    writeFileSync(empty, '{}');
+    expect(
+      run('--bindings', empty, '--scan-integration').boundCoverage,
+    ).toMatchObject({ behaviors: 0, unboundBehaviors: titles });
+
+    // Even when the explicit --bindings override lives at <suite>/bindings.json,
+    // a paired suite without behaviors.md still discovers its paired contracts.
+    const inSuite = path.join(cwd, 'in-suite');
+    writeContract(inSuite, 'builder/example', 'in-suite contract');
+    const inSuiteMap = path.join(inSuite, 'bindings.json');
+    writeFileSync(inSuiteMap, '{}');
+    expect(
+      run('--suite', inSuite, '--bindings', inSuiteMap, '--scan-integration')
+        .boundCoverage,
+    ).toMatchObject({ behaviors: 0, unboundBehaviors: ['in-suite contract'] });
+    expect(run('--suite', inSuite, '--bindings', inSuiteMap, '--list')).toEqual(
+      {
+        ok: true,
+        count: 1,
+        behaviors: [
+          {
+            id: 'builder/example',
+            title: 'in-suite contract',
+            form: 'build',
+            must: example,
+            mustNot: 'no HTML',
+            appDir: null,
+            testFile: null,
+          },
+        ],
+      },
+    );
+
+    const custom = path.join(cwd, 'custom.json');
+    writeFileSync(custom, JSON.stringify({ [first]: bindings[first] }));
+    expect(
+      run('--bindings', custom, '--behavior', behaviors.get(first).id),
+    ).toEqual({ ok: true, checked: 1, failures: [] });
+    expect(
+      run('--bindings', custom, '--list')
+        .behaviors.filter(entry => entry.appDir === null)
+        .map(entry => entry.title),
+    ).toEqual(titles.slice(1));
+
+    const table = path.join(cwd, 'release.md');
+    writeFileSync(
+      table,
+      [
+        '| 要验证的行为 | 必须做到的（该干什么） | 绝不能出现的（不能干什么） | 适用形态 |',
+        '| --- | --- | --- | --- |',
+        ...titles.map(
+          title =>
+            `| ${title.replaceAll('|', '\\|')} | replacement | never | build |`,
+        ),
+      ].join('\n'),
+    );
+    const listed = run('--behaviors', table, '--list');
+    expect(listed.count).toBe(titles.length);
+    for (const entry of listed.behaviors)
+      expect(entry).toMatchObject({
+        id: null,
+        must: 'replacement',
+        appDir: bindings[entry.title].modern.appDir,
+        testFile: bindings[entry.title].modern.testFile,
+      });
+  }));
+
+const example = 'a|b and c\\|d\n`C:\\dist`';
+function writeContract(dir, id, title) {
+  const file = path.join(dir, `${id}.md`);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(
+    file,
+    `# ${title}\n\n- 适用形态：build\n\n## 必须做到的\n\n${example}\n\n## 绝不能出现的\n\nno HTML\n`,
+  );
+}
+
+it('lists nested contracts, selects bound IDs and inventories unbound titles', async () =>
+  temporary(dir => {
+    const bound = 'z/build/html';
+    const unbound = 'a/build/html';
+    writeContract(dir, bound, 'first title');
+    writeContract(dir, unbound, 'second title');
+    const binding = Object.values(bindings)[0];
+    writeFileSync(path.join(dir, `${bound}.json`), JSON.stringify(binding));
+    writeFileSync(path.join(dir, 'README.md'), 'not a contract');
+    const run = (...args) => cli(dir, 'preflight.mjs', '--suite=.', ...args);
+    const inventory = JSON.parse(run('--list'));
+    expect(inventory).toEqual({
+      ok: true,
+      count: 2,
+      behaviors: [
+        {
+          id: unbound,
+          title: 'second title',
+          form: 'build',
+          must: example,
+          mustNot: 'no HTML',
+          appDir: null,
+          testFile: null,
+        },
+        {
+          id: bound,
+          title: 'first title',
+          form: 'build',
+          must: example,
+          mustNot: 'no HTML',
+          appDir: binding.modern.appDir,
+          testFile: binding.modern.testFile,
+        },
+      ],
+    });
+    const md = run('--list', '--format=md');
+    const cell = 'a\\|b and c\\\\\\|d<br>`C:\\dist`';
+    expect(md.split('\n').slice(2, 4)).toEqual([
+      `| ${unbound} | second title | ${cell} | no HTML | build | — |`,
+      `| ${bound} | first title | ${cell} | no HTML | build | ${binding.modern.appDir} |`,
+    ]);
+    expect(run('--list', '--format=text', '--behavior=z/build')).toContain(
+      bound,
+    );
+    expect(JSON.parse(run('--list', '--behavior=second')).behaviors).toEqual([
+      inventory.behaviors[0],
+    ]);
+    expect(JSON.parse(run('--behavior=z/build'))).toEqual({
+      ok: true,
+      checked: 1,
+      failures: [],
+    });
+    expect(() =>
+      cli(
+        dir,
+        'verify.mjs',
+        '--suite=.',
+        '--preflight',
+        '--behavior=a/build',
+        '--format=text',
+      ),
+    ).toThrow('Missing binding: second title');
+    expect(
+      JSON.parse(run('--scan-integration')).boundCoverage.unboundBehaviors,
+    ).toEqual(['second title']);
+    expect(() => run('--list', '--scan-integration', '--format=text')).toThrow(
+      'Do not combine --list with --scan-integration',
+    );
+  }));
+
+it.each([
+  ['--behavior=', 'Expected non-empty --behavior'],
+  ['--format=invalid', 'Expected --format json|text'],
+])('rejects %s with a JSON usage error', (flag, error) => {
+  const result = spawnSync(
+    process.execPath,
+    [path.join(verifier, 'preflight.mjs'), flag],
+    { encoding: 'utf8' },
+  );
+  expect(result.status).toBe(1);
+  expect(result.stderr).toBe('');
+  expect(JSON.parse(result.stdout)).toEqual({ ok: false, error });
+});
+
+it.each([
+  ['other.json', '{}', 'Orphan binding: other'],
+  ['nested/example.json', '{', 'Invalid JSON'],
+  ['nested/other.txt', 'extra', 'Unexpected suite file: nested/other.txt'],
+  ['behaviors.md', 'legacy table', 'Mixed legacy and paired'],
+  ['bindings.json', '{}', 'Mixed legacy and paired'],
+])('diagnoses unexpected suite input %s', async (file, text, error) =>
+  temporary(dir => {
+    writeContract(dir, 'nested/example', 'title');
+    writeFileSync(path.join(dir, file), text);
+    expect(() => loadSuite({ suite: dir })).toThrow(error);
+  }),
+);
+it('rejects malformed paired contracts sitting alongside a legacy suite', async () =>
+  temporary(dir => {
+    writeFileSync(
+      path.join(dir, 'behaviors.md'),
+      '| 要验证的行为 | 必须做到的（该干什么） | 绝不能出现的（不能干什么） | 适用形态 |\n| --- | --- | --- | --- |\n| legacy | ok | bad | build |\n',
+    );
+    writeFileSync(path.join(dir, 'bindings.json'), '{}');
+    mkdirSync(path.join(dir, 'builder'), { recursive: true });
+    writeFileSync(
+      path.join(dir, 'builder/new.md'),
+      '# incomplete\n\n- 适用形态：build\n\n## 必须做到的\n\nonly must\n',
+    );
+    writeFileSync(path.join(dir, 'builder/new.json'), '{}');
+    expect(() => loadSuite({ suite: dir })).toThrow(
+      'Mixed legacy and paired behavior files',
+    );
+  }));
+
+it('rejects duplicate titles even across different domains', async () =>
+  temporary(dir => {
+    for (const id of ['a/example', 'b/example'])
+      writeContract(dir, id, 'shared title');
+    expect(() => loadSuite({ suite: dir })).toThrow(
+      'Duplicate behavior: shared title',
+    );
+  }));
+
 it.each([
   'appDir',
   'testFile',
@@ -537,7 +823,7 @@ it('collects control, matrix and transitive copy failures without editing config
     );
   }));
 it('partitions every real integration directory, reports evidence and counts each binding', () => {
-  const r = scanIntegrationCompatibility(repo, bindings);
+  const r = scanIntegrationCompatibility(repo);
   const active = [...r.ready, ...r.supportedEdge, ...r.redlineE2eFix];
   const dirs = readdirSync(path.join(repo, 'tests/integration'), {
     withFileTypes: true,
@@ -576,7 +862,8 @@ it('does not mistake page close for browser teardown, or count generated tests a
     const launch =
       "import p from 'puppeteer'; const b = await p.launch(); page?.close();";
     write(testFile, launch);
-    const scan = () => scanIntegrationCompatibility(root, {});
+    write('tests/behaviors/README.md', 'Empty suite');
+    const scan = () => scanIntegrationCompatibility(root);
     expect(scan().emptyShellDirs).toEqual(['legacy']);
     expect(scan().redlineE2eFix[0].redlineE2eFix.map(f => f.code)).toEqual([
       'BROWSER_NOT_CLOSED',

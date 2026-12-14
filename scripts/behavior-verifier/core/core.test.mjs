@@ -10,7 +10,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { expect, it } from '@rstest/core';
-import { loadBehaviors, selectBehaviors } from './behaviors.mjs';
+import {
+  loadBehaviorDoc,
+  loadBehaviors,
+  selectBehaviors,
+} from './behaviors.mjs';
 import {
   discoverBrowserMutants,
   discoverMutants,
@@ -41,6 +45,93 @@ it('parses four cells, unescapes pipes and requires unique, bound selections', (
   expect(() =>
     selectBehaviors(map, { ...bindings, orphan: {} }, 're A'),
   ).toThrow(/missing from/);
+});
+
+const doc =
+  '# feature A\n\n- 适用形态：sample\n\n## 必须做到的\n\n- one\n- two\n\n## 绝不能出现的\n\nfirst\nsecond\n';
+it('preserves multiline contract text and selects a behavior by title or ID', () => {
+  const { title, ...entry } = loadBehaviorDoc(doc.replaceAll('\n', '\r\n'));
+  expect({ title, ...entry }).toEqual({
+    title: 'feature A',
+    form: 'sample',
+    must: '- one\n- two',
+    mustNot: 'first\nsecond',
+  });
+  const map = new Map([[title, { id: 'domain/example', ...entry }]]);
+  for (const pattern of ['ature', 'domain/ex'])
+    expect(selectBehaviors(map, { [title]: {} }, pattern)).toEqual([
+      { id: 'domain/example', title, ...entry },
+    ]);
+  expect(() => selectBehaviors(map, {}, 'domain/ex')).toThrow(
+    'Missing binding: feature A',
+  );
+  expect(() => selectBehaviors(map, {}, 'absent')).toThrow(
+    'No matching behavior',
+  );
+});
+it.each(['`', '~'])(
+  'keeps structural-looking lines inside %s fences verbatim',
+  char => {
+    const open = char.repeat(4);
+    const block = [
+      '  ' + open + 'md',
+      '# example',
+      char.repeat(3),
+      '## 绝不能出现的',
+      char === '`' ? '~~~~' : '````',
+      '- 适用形态：example',
+      open + ' still code',
+      '  indented  ',
+      char.repeat(5) + ' ',
+    ].join('\n');
+    expect(loadBehaviorDoc(doc.replace('- one\n- two', block)).must).toBe(
+      block,
+    );
+    const missing =
+      doc.split('## 绝不能出现的')[0] +
+      [open, '## 绝不能出现的', 'not a real section', open].join('\n');
+    expect(() => loadBehaviorDoc(missing)).toThrow(
+      'Missing or empty behavior section: ## 绝不能出现的',
+    );
+    const indentedClose =
+      doc.split('## 绝不能出现的')[0] +
+      [
+        open + 'text',
+        '    ' + open,
+        '## 绝不能出现的',
+        'still inside fence',
+        open,
+      ].join('\n');
+    expect(() => loadBehaviorDoc(indentedClose)).toThrow(
+      'Missing or empty behavior section: ## 绝不能出现的',
+    );
+    const indentedHeading =
+      doc.split('## 绝不能出现的')[0] +
+      ['    ## 绝不能出现的', 'indented text'].join('\n');
+    expect(() => loadBehaviorDoc(indentedHeading)).toThrow(
+      'Missing or empty behavior section: ## 绝不能出现的',
+    );
+  },
+);
+it.each([
+  ['missing title', doc.replace('# feature A', '')],
+  ['indented title', '    ' + doc],
+  ['empty title', doc.replace('feature A', ' ')],
+  ['missing form', doc.replace('- 适用形态：sample', '')],
+  [
+    'indented form',
+    doc.replace('- 适用形态：sample', '    - 适用形态：sample'),
+  ],
+  ['empty form', doc.replace('：sample', '：  ')],
+  ['duplicate form', doc + '- 适用形态：other'],
+  ['missing section', doc.split('## 绝不能出现的')[0]],
+  ['empty section', doc.replace('- one\n- two', '  ')],
+  ['duplicate section', doc + '## 必须做到的\nmore'],
+  ['duplicate title', doc + '# another title'],
+  ['unknown section', doc + '## other\nmore'],
+  ['unexpected preamble', doc.replace('：sample', '：sample\nother')],
+])('rejects a behavior document with %s', (_label, text) => {
+  expect(() => loadBehaviorDoc(text)).toThrow();
 });
 
 function temporary(fn) {

@@ -35,19 +35,19 @@ metadata:
    **防跑偏要求**：必须从用户可见契约反推四列表，不得把老测试已有的弱断言或内部实现细节直接翻译进表格，务必补齐「绝不能出现的」反向约束。
 
 4. **等待人工确认**
-   将候选四列表展示给用户并**停下等待确认**。在用户明确确认前，不得修改 `tests/behaviors/behaviors.md`、`tests/behaviors/bindings.json` 或 `tests/integration/*`。用户确认（或删改）定稿后，将行为行追加到 `tests/behaviors/behaviors.md`。
+   将候选四列表展示给用户并**停下等待确认**。在用户明确确认前，不得修改 `tests/behaviors/*` 或 `tests/integration/*`。用户确认（或删改）定稿后，按[行为验证清单规范](../../../tests/behaviors/README.md)按能力域为每条行为新建契约文件 `tests/behaviors/<id>.md`（不按旧集成目录硬绑定路径，确保后续精简 E2E 目录时契约稳定）。
 
 5. **逐条编写并预检绑定**
-   一次只处理一条已确认的行为。编写 `tests/behaviors/bindings.json` 前，先运行：
+   一次只处理一条已确认的行为。编写对应绑定文件 `tests/behaviors/<id>.json` 前，先运行：
 
    ```bash
    node scripts/behavior-verifier/verify.mjs --help
    ```
 
-   以 `--help` 输出为唯一契约来源，为当前行为补充绑定（键名与 `behaviors.md` 行为标题逐字一致），然后运行预检：
+   以 `--help` 输出为唯一契约来源，在 `tests/behaviors/<id>.json` 中直接写入单个绑定对象（与 `<id>.md` 按相对路径 ID 配对，不以标题为键），然后运行预检：
 
    ```bash
-   node scripts/behavior-verifier/preflight.mjs --behavior "<行为标题>"
+   node scripts/behavior-verifier/preflight.mjs --behavior "<id>"
    ```
 
    预检通过后再运行完整验证。
@@ -56,7 +56,7 @@ metadata:
    先阅读[验证器使用与排查指南](../../../scripts/behavior-verifier/README.md)，再运行：
 
    ```bash
-   node scripts/behavior-verifier/verify.mjs --behavior "<行为标题>"
+   node scripts/behavior-verifier/verify.mjs --behavior "<id>"
    ```
 
    浏览器用例或机器资源紧张时可追加 `--concurrency 1`。
