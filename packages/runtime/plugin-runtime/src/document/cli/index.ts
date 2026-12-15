@@ -84,27 +84,68 @@ const debug = createDebugger('document');
 
 const entryName2DocCode = new Map<string, string>();
 let tempEntrySequence = 0;
+const pendingEntryWrites = new Map<string, Promise<void>>();
+const TRANSIENT_RENAME_ERROR_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+
+async function renameWithWindowsRetry(
+  tmpPath: string,
+  filePath: string,
+  maxAttempts = 20,
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await fs.rename(tmpPath, filePath);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (
+        !code ||
+        !TRANSIENT_RENAME_ERROR_CODES.has(code) ||
+        attempt >= maxAttempts
+      ) {
+        throw error;
+      }
+      await new Promise(resolve =>
+        setTimeout(resolve, Math.min(attempt * 5, 50)),
+      );
+    }
+  }
+}
 
 export async function writeDocumentEntryAtomically(
   filePath: string,
   content: string,
 ): Promise<void> {
-  await fs.ensureDir(path.dirname(filePath));
+  const key = path.resolve(filePath);
+  const previous = pendingEntryWrites.get(key) ?? Promise.resolve();
+  const current = previous
+    .catch(() => {})
+    .then(async () => {
+      await fs.ensureDir(path.dirname(filePath));
+      try {
+        const existing = await fs.readFile(filePath, 'utf-8');
+        if (existing === content) {
+          return;
+        }
+      } catch {
+        // Entry file does not exist yet; proceed with atomic write.
+      }
+      const tmpPath = `${filePath}.${process.pid}.${++tempEntrySequence}.tmp`;
+      try {
+        await fs.writeFile(tmpPath, content, 'utf-8');
+        await renameWithWindowsRetry(tmpPath, filePath);
+      } catch (error) {
+        await fs.remove(tmpPath).catch(() => {});
+        throw error;
+      }
+    });
+  pendingEntryWrites.set(key, current);
   try {
-    const existing = await fs.readFile(filePath, 'utf-8');
-    if (existing === content) {
-      return;
+    await current;
+  } finally {
+    if (pendingEntryWrites.get(key) === current) {
+      pendingEntryWrites.delete(key);
     }
-  } catch {
-    // Entry file does not exist yet; proceed with atomic write.
-  }
-  const tmpPath = `${filePath}.${process.pid}.${++tempEntrySequence}.tmp`;
-  try {
-    await fs.writeFile(tmpPath, content, 'utf-8');
-    await fs.rename(tmpPath, filePath);
-  } catch (error) {
-    await fs.remove(tmpPath).catch(() => {});
-    throw error;
   }
 }
 
