@@ -256,7 +256,26 @@ The generated `dist/plugin/mcp.json` contains:
 }
 ```
 
-The source `plugin.json` is always copied. Set `plugin.resources` to explicitly include additional files or directories relative to the source package, such as `['com.doubao']` for this example or `['assets', 'vendor.example']` for other hosts. The default is `[]`. Declared paths must exist and cannot be absolute, contain empty, `.` or `..` segments, or target the reserved `plugin.json` and `mcp.json` paths. Symbolic links in resource paths or their contents are rejected. A source `mcp.json` is not consumed. Source and output package directories must not overlap, and symbolic links are rejected. Each successful package build replaces `dist/plugin/` to remove stale resources. A custom application output directory also relocates its `plugin/` subdirectory. Without `mcpServers`, no package is generated. Providing `plugin` without `mcpServers` is an error. Development mode does not generate deployment packages.
+The source `plugin.json` is always copied. The standard `skills/` directory is also copied automatically when present, including all supporting files, even when `plugin.resources` is configured. Set `plugin.resources` to explicitly include additional files or directories relative to the source package, such as `['com.doubao']` for this example or `['assets', 'vendor.example']` for other hosts. The default is `[]`. Declared paths must exist and cannot be absolute, contain empty, `.` or `..` segments, or target the reserved `plugin.json` and `mcp.json` paths. Symbolic links in resource paths or their contents are rejected. A source `mcp.json` is not consumed. Source and output package directories must not overlap, and symbolic links are rejected. Each successful package build replaces `dist/plugin/` to remove stale resources. A custom application output directory also relocates its `plugin/` subdirectory. Without `mcpServers`, no package is generated. Providing `plugin` without `mcpServers` is an error. Development mode does not generate deployment packages.
+
+### Package Skills
+
+Place each Skill in a direct subdirectory of the plugin source package's `skills/` directory. Include `SKILL.md` and any supporting references, scripts and assets:
+
+```text
+plugin/
+├── plugin.json
+└── skills/
+    └── find-tasks/
+        ├── SKILL.md
+        ├── references/guide.md
+        ├── scripts/check.mjs
+        └── assets/icon.svg
+```
+
+Run `modern build` with `mcpServers` configured, then check that `dist/plugin/skills/find-tasks/SKILL.md` and its supporting files match the source. No `plugin.resources` entry is required for Skills. With `plugin.directory`, put `skills/` in that configured source directory. Listing `skills` or one of its subdirectories in `plugin.resources` remains supported. A missing `skills/` directory is allowed. A file named `skills` or symbolic links in the directory are rejected. Skill contents are copied without validating their instructions or metadata. Verify Skill loading in the target client after importing the package.
+
+Bundled Skills belong to the current plugin. A workbench's `preinstall-resources.json` instead references other published Skill or Plugin resources by ID. Bundling Skills does not replace that declaration or the resource IDs required by workbench suggestions.
 
 Deploy the application server and MCP UI assets separately from this declaration and resource package. Packaging does not validate the full Doubao workbench protocol or discover remote tools. It does not generate navigation, compile `web/` pages, or add startup result claims. Author these configurations and pages according to the host protocol and publish them together with the MCP server.
 
