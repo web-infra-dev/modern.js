@@ -40,7 +40,10 @@ import { markRootExposes } from './rootExposes';
 import { SERVICE_INGRESS_PREFIX } from '../servicePath';
 import { serviceRemotes } from '../serviceRemotes';
 import { configureServiceProvider } from './serviceProvider';
-import { serviceProviderBasePaths } from '../serviceProvider';
+import {
+  normalizeServiceProviderForwardHeaders,
+  serviceProviderBasePaths,
+} from '../serviceProvider';
 import { configureServiceRuntimePlugins } from './serviceRuntimePlugins';
 import { createDevManifestPublication } from './devManifest';
 import {
@@ -636,6 +639,10 @@ export const moduleFederationConfigPlugin = (
           () => hasWorkerBuild && enableSSR,
         );
       if (csrConfig.manifest !== false && !isEdgeWorkerOnly) {
+        const normalizedForwardHeaders = normalizeServiceProviderForwardHeaders(
+          provider?.forwardHeaders,
+        );
+        const serverBundleDir = modernjsConfig.output?.distPath?.server;
         api._internalServerPlugins(({ plugins }) => {
           plugins.push({
             name: resolveInternalPlugin('../server/serviceProviderPlugin'),
@@ -645,8 +652,15 @@ export const moduleFederationConfigPlugin = (
               basePaths: serviceProviderBasePaths(
                 modernjsConfig.server?.baseUrl,
               ),
+              ...(serverBundleDir ? { serverBundleDir } : {}),
+              ...(provider?.localBundles !== undefined
+                ? { localBundles: provider.localBundles }
+                : {}),
               cache: provider?.cache,
               ...(provider?.cors !== undefined ? { cors: provider.cors } : {}),
+              ...(normalizedForwardHeaders !== undefined
+                ? { forwardHeaders: normalizedForwardHeaders }
+                : {}),
             },
           });
           return { plugins };
@@ -880,6 +894,10 @@ export const moduleFederationConfigPlugin = (
             : Object.keys(workerExposes).length > 0),
         );
         if (enableSSR && hasExposes && workerExposes) {
+          const normalizedForwardHeaders =
+            normalizeServiceProviderForwardHeaders(
+              userConfig.originPluginOptions.serviceProvider?.forwardHeaders,
+            );
           userConfig.edgeServiceEntryPath = writeEdgeServiceProviderEntry({
             appDirectory: currentAppContext.appDirectory,
             internalDirectory: currentAppContext.internalDirectory,
@@ -890,6 +908,7 @@ export const moduleFederationConfigPlugin = (
               .manifestFileName,
             cache: userConfig.originPluginOptions.serviceProvider?.cache,
             cors: userConfig.originPluginOptions.serviceProvider?.cors,
+            forwardHeaders: normalizedForwardHeaders,
           });
           userConfig.edgeServiceEntryName = EDGE_SERVICE_ENTRY_NAME;
         }

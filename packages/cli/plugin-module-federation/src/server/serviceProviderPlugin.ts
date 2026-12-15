@@ -6,15 +6,21 @@ import type {
 } from '@modern-js/server-runtime';
 import type { Manifest } from '@module-federation/sdk';
 import type { BridgeServiceCacheOptions } from '@module-federation/bridge-react/service-node';
-import { serviceProviderRoutes } from '../serviceProvider';
+import {
+  serviceProviderRoutes,
+  type ServiceProviderForwardHeaderPatterns,
+} from '../serviceProvider';
 import type { createBridgeServiceMiddleware } from './service';
 import { debugMFSSR } from './ssrLogger';
 
 interface Options {
   manifestFileName: string;
   basePaths: string[];
+  serverBundleDir?: string;
+  localBundles?: boolean;
   cache?: BridgeServiceCacheOptions;
   cors?: boolean | string | string[];
+  forwardHeaders?: ServiceProviderForwardHeaderPatterns;
 }
 
 /** Only serializable deployment policy enters generated server bootstrap code. */
@@ -87,10 +93,20 @@ export default (options: Options): ServerPlugin => ({
                   ...route,
                   ownerId: (api.getServerContext() as any).ssrUpdateOwnerId,
                   manifest: { url: manifestUrl, data: manifest },
+                  distDirectory: context.distDirectory,
+                  serverBundleDir: options.serverBundleDir,
+                  localBundles: options.localBundles,
                   cache: options.cache,
                   cors: options.cors,
+                  forwardHeaders: options.forwardHeaders,
                 }),
               );
+          }
+          const previousHandlers = handlers;
+          if (previousHandlers.size) {
+            for (const previous of previousHandlers.values()) {
+              await previous.dispose();
+            }
           }
           handlers = nextHandlers;
           modified = file.mtimeMs;
@@ -105,9 +121,9 @@ export default (options: Options): ServerPlugin => ({
         }));
       const dispose = async () => {
         await loading;
-        await Promise.all(
-          [...handlers.values()].map(handler => handler.dispose()),
-        );
+        for (const handler of handlers.values()) {
+          await handler.dispose();
+        }
         handlers.clear();
         modified = undefined;
       };

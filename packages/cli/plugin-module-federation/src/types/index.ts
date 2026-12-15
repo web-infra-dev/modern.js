@@ -55,7 +55,19 @@ export interface ServicePrefetchOptions {
   routes?: ServicePrefetchRouteConfig[];
 }
 import type { SSRApplicationOptions } from '@modern-js/server-core/node';
-import type { ServiceProviderOptions } from '../serviceProvider';
+import type {
+  ServiceProviderCorsOptions,
+  ServiceProviderForwardHeaderPatterns,
+  ServiceProviderForwardHeaders,
+  ServiceProviderOptions,
+} from '../serviceProvider';
+
+export type {
+  ServiceProviderCorsOptions,
+  ServiceProviderForwardHeaderPatterns,
+  ServiceProviderForwardHeaders,
+  ServiceProviderOptions,
+};
 
 export type DiscoveryStrategy = 'matched-then-idle' | 'on-demand' | 'eager';
 

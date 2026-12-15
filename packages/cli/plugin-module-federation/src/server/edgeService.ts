@@ -26,7 +26,12 @@ import type {
   ServerPlugin,
 } from '@modern-js/server-runtime';
 import { SERVICE_INGRESS_PREFIX, serviceIngressPath } from '../servicePath';
-import { serviceProviderRoutes } from '../serviceProvider';
+import {
+  createServiceProviderForwardHeaderMatcher,
+  mergeForwardedHeadersIntoServiceRequest,
+  serviceProviderRoutes,
+  type ServiceProviderForwardHeaders,
+} from '../serviceProvider';
 import type { ServiceRemote } from '../serviceRemotes';
 import {
   getServiceConfig,
@@ -67,6 +72,8 @@ export interface StaticBridgeServiceProviderOptions {
   cache?: BridgeServiceCacheOptions;
   /** Optional CORS policy (`true`, single origin, or origin allowlist) for pure static CSR hosts using `direct: true`. */
   cors?: boolean | string | string[];
+  /** Allowlist of outer HTTP headers to merge into `BridgeSSRRequest.headers` before caching/rendering. */
+  forwardHeaders?: ServiceProviderForwardHeaders;
   /** Optional MF runtime instance (or getter) for collecting nested downstream dependency snapshots. */
   runtime?: ModuleFederation | (() => ModuleFederation | undefined);
   onError?: (error: Error) => void;
@@ -394,6 +401,10 @@ export function createStaticBridgeServiceProvider(
     }
   }
 
+  const forwardHeaderMatcher = createServiceProviderForwardHeaderMatcher(
+    options.forwardHeaders,
+  );
+
   const handle = async (
     request: Request,
     context?: BridgeServiceRequestContext,
@@ -406,7 +417,11 @@ export function createStaticBridgeServiceProvider(
     const pathname = new URL(request.url).pathname;
     const handler = handlers.get(pathname);
     if (!handler) return undefined;
-    return handler(request, context);
+    const effectiveRequest = await mergeForwardedHeadersIntoServiceRequest(
+      request,
+      forwardHeaderMatcher,
+    );
+    return handler(effectiveRequest, context);
   };
 
   const fetchHandler = async (
