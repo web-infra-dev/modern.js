@@ -1321,17 +1321,17 @@ describe('Service Provider local dist/bundles direct loading', () => {
       await resolver.resolve(
         'https://cdn.example.com/my-app/bundles/remoteEntry.js?v=1',
       ),
-    ).toMatch(/bundles\/remoteEntry\.js$/);
+    ).toMatch(/bundles[\\/]remoteEntry\.js$/);
     expect(
       await resolver.resolve(
         'https://cdn-cn.example.com/my-app/bundles/chunk-eu.js',
       ),
-    ).toMatch(/bundles\/chunk-eu\.js$/);
+    ).toMatch(/bundles[\\/]chunk-eu\.js$/);
     expect(
       await resolver.resolve(
         'https://cdn-eu.example.com/my-app/bundles/chunk-eu.js',
       ),
-    ).toMatch(/bundles\/chunk-eu\.js$/);
+    ).toMatch(/bundles[\\/]chunk-eu\.js$/);
 
     // Path traversal attempts & symlink escapes are strictly rejected.
     expect(
