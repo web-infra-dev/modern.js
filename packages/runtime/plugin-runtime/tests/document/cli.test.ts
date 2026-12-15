@@ -75,4 +75,40 @@ describe('documentPlugin CLI compiler concurrency', () => {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('retries transient Windows EPERM rename failures without leaving temp files behind', async () => {
+    const { fs: utilsFs } = await import('@modern-js/utils');
+    const tmpDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), 'modern-doc-eperm-'),
+    );
+    const originalRename = utilsFs.rename.bind(utilsFs);
+    let attempts = 0;
+    const renameSpy = rs.spyOn(utilsFs, 'rename').mockImplementation((async (
+      src: string,
+      dest: string,
+    ) => {
+      attempts += 1;
+      if (attempts <= 2) {
+        const err = new Error(
+          'EPERM: operation not permitted',
+        ) as NodeJS.ErrnoException;
+        err.code = 'EPERM';
+        throw err;
+      }
+      return originalRename(src, dest);
+    }) as any);
+    try {
+      const target = path.join(tmpDir, 'document', '_entry_index.js');
+      const content = 'export default { render: () => "retried" };';
+      await writeDocumentEntryAtomically(target, content);
+      expect(attempts).toBe(3);
+      expect(await fs.readFile(target, 'utf-8')).toBe(content);
+      expect(await fs.readdir(path.dirname(target))).toEqual([
+        '_entry_index.js',
+      ]);
+    } finally {
+      renameSpy.mockRestore();
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
