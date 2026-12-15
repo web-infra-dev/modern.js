@@ -1021,5 +1021,14 @@ describe('cache function', () => {
       await handler();
       expect(mockFn).toHaveBeenCalledTimes(3);
     });
+
+    it('should safely fall back to direct execution when parameterless cache(fn) is called outside AsyncLocalStorage scope', async () => {
+      const mockFn = rs.fn(async (arg: string) => `direct-${arg}`);
+      const cachedFn = cache(mockFn);
+
+      await expect(cachedFn('cold')).resolves.toBe('direct-cold');
+      await expect(cachedFn('cold')).resolves.toBe('direct-cold');
+      expect(mockFn).toHaveBeenCalledTimes(2);
+    });
   });
 });

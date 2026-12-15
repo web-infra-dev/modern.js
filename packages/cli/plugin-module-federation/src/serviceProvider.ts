@@ -128,15 +128,79 @@ export function normalizeServiceProviderCacheVaryHeaders(
   ];
 }
 
+function positiveCacheInteger(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+    throw Error(
+      `moduleFederation.serviceProvider.cache.${name} must be a positive safe integer.`,
+    );
+  }
+  return value;
+}
+
 /** Validate and normalize serializable CLI `serviceProvider.cache` options. */
 export function normalizeServiceProviderCacheOptions(
-  cache: BridgeServiceCacheOptions | undefined,
+  cache: unknown,
 ): BridgeServiceCacheOptions | undefined {
   if (cache === undefined) return undefined;
+  const proto =
+    cache && typeof cache === 'object' ? Object.getPrototypeOf(cache) : null;
+  if (
+    !cache ||
+    typeof cache !== 'object' ||
+    Array.isArray(cache) ||
+    (proto !== Object.prototype && proto !== null)
+  ) {
+    throw Error(
+      'moduleFederation.serviceProvider.cache must be a plain configuration object.',
+    );
+  }
+  const record = cache as Record<string, unknown>;
+  for (const [key, value] of Object.entries(record)) {
+    if (typeof value === 'function' || typeof value === 'symbol') {
+      throw Error(
+        `moduleFederation.serviceProvider.cache.${key} must be JSON-serializable.`,
+      );
+    }
+  }
+  const maxAgeMs = positiveCacheInteger(record.maxAgeMs, 'maxAgeMs');
+  const maxEntries =
+    record.maxEntries !== undefined
+      ? positiveCacheInteger(record.maxEntries, 'maxEntries')
+      : undefined;
+  const maxBytes =
+    record.maxBytes !== undefined
+      ? positiveCacheInteger(record.maxBytes, 'maxBytes')
+      : undefined;
+  const maxEntryBytes =
+    record.maxEntryBytes !== undefined
+      ? positiveCacheInteger(record.maxEntryBytes, 'maxEntryBytes')
+      : undefined;
+  if (
+    maxEntryBytes !== undefined &&
+    maxBytes !== undefined &&
+    maxEntryBytes > maxBytes
+  ) {
+    throw Error(
+      'moduleFederation.serviceProvider.cache.maxEntryBytes must not exceed maxBytes.',
+    );
+  }
+  const runtime = record.runtime;
+  if (runtime !== undefined && runtime !== 'node' && runtime !== 'edge') {
+    throw Error(
+      'moduleFederation.serviceProvider.cache.runtime must be "node" or "edge".',
+    );
+  }
   const varyHeaders = normalizeServiceProviderCacheVaryHeaders(
-    cache.varyHeaders,
+    record.varyHeaders,
   );
-  return varyHeaders !== undefined ? { ...cache, varyHeaders } : cache;
+  return {
+    maxAgeMs,
+    ...(maxEntries !== undefined ? { maxEntries } : {}),
+    ...(maxBytes !== undefined ? { maxBytes } : {}),
+    ...(maxEntryBytes !== undefined ? { maxEntryBytes } : {}),
+    ...(runtime !== undefined ? { runtime } : {}),
+    ...(varyHeaders !== undefined ? { varyHeaders } : {}),
+  };
 }
 
 /** Compile a case-insensitive allowlist matcher for outer HTTP headers. */

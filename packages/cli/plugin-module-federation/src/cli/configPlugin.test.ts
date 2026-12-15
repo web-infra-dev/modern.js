@@ -1056,6 +1056,45 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
           }),
         ).rejects.toThrow(/varyHeaders/);
       }
+
+      // Reject invalid serviceProvider.cache shape, numeric limits, runtime, or non-serializable fields at CLI config time.
+      for (const [invalidCache, expectedPattern] of [
+        [null, /plain configuration object/],
+        [[], /plain configuration object/],
+        ['60000', /plain configuration object/],
+        [{}, /maxAgeMs/],
+        [{ maxAgeMs: 0 }, /maxAgeMs/],
+        [{ maxAgeMs: -1 }, /maxAgeMs/],
+        [{ maxAgeMs: 1.5 }, /maxAgeMs/],
+        [{ maxAgeMs: Number.NaN }, /maxAgeMs/],
+        [{ maxAgeMs: Number.POSITIVE_INFINITY }, /maxAgeMs/],
+        [{ maxAgeMs: Number.MAX_SAFE_INTEGER + 1 }, /maxAgeMs/],
+        [{ maxAgeMs: 1000, maxEntries: 0 }, /maxEntries/],
+        [{ maxAgeMs: 1000, maxBytes: -10 }, /maxBytes/],
+        [{ maxAgeMs: 1000, maxEntryBytes: 1.5 }, /maxEntryBytes/],
+        [
+          { maxAgeMs: 1000, maxBytes: 100, maxEntryBytes: 101 },
+          /maxEntryBytes must not exceed maxBytes/,
+        ],
+        [{ maxAgeMs: 1000, runtime: 'deno' }, /runtime/],
+        [{ maxAgeMs: 1000, customFn: () => true }, /JSON-serializable/],
+      ] as Array<[any, RegExp]>) {
+        await expect(
+          runConfigPluginSetup({
+            originPluginOptions: {
+              config: {
+                name: 'bad_cache_producer',
+                exposes: { './App': './src/ServiceApp.tsx' },
+              },
+              serviceProvider: {
+                origin: 'https://service.example.com',
+                cache: invalidCache,
+              },
+            },
+            modernConfig: { server: { ssr: { mode: 'stream' } } },
+          }),
+        ).rejects.toThrow(expectedPattern);
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

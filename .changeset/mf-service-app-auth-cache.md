@@ -4,4 +4,4 @@
 '@modern-js/server-core': patch
 ---
 
-feat(mf): support `serviceProvider.cache.varyHeaders`, `mfServiceCacheScope` pre-auth cache partitioning, single-pass `forwardHeaders`, and Service App `@modern-js/runtime/cache` AsyncLocalStorage context
+feat(mf): support `serviceProvider.cache.varyHeaders` (with CLI config validation), CORS-safe `mfServiceAuthorize` / `mfServiceCacheScope` cache partitioning, single-pass `forwardHeaders`, and cold-start-safe Service App `@modern-js/runtime/cache` AsyncLocalStorage context

@@ -21,9 +21,8 @@ function getSharedAsyncLocalStorage(): ah.AsyncLocalStorage<any> | undefined {
 }
 
 const createStorage = <T>() => {
-  const storage = getSharedAsyncLocalStorage();
-
   const run = <O>(context: T, cb: () => O | Promise<O>): Promise<O> => {
+    const storage = getSharedAsyncLocalStorage();
     if (!storage) {
       throw new Error(`Unable to use async_hook, please confirm the node version >= 12.17
         `);
@@ -41,6 +40,7 @@ const createStorage = <T>() => {
   };
 
   const useContext: () => T = () => {
+    const storage = getSharedAsyncLocalStorage();
     if (!storage) {
       throw new Error(`Unable to use async_hook, please confirm the node version >= 12.17
         `);
@@ -55,9 +55,14 @@ const createStorage = <T>() => {
     return context;
   };
 
+  const tryUseContext: () => T | undefined = () => {
+    return getSharedAsyncLocalStorage()?.getStore();
+  };
+
   return {
     run,
     useContext,
+    tryUseContext,
   };
 };
 

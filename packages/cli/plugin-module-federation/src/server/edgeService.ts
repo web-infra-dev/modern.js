@@ -63,6 +63,45 @@ const RUNTIME_ASYNC_LOCAL_STORAGE_SYMBOL = Symbol.for(
   'modern-js.runtime-utils.async-local-storage',
 );
 
+type AsyncLocalStorageLike = {
+  run?: <R>(store: Record<string, unknown>, cb: () => Promise<R>) => Promise<R>;
+};
+type AsyncLocalStorageConstructor = new () => AsyncLocalStorageLike;
+
+function resolveSharedServiceAsyncLocalStorage():
+  AsyncLocalStorageLike | undefined {
+  const globalStore = globalThis as Record<symbol, unknown> & {
+    AsyncLocalStorage?: AsyncLocalStorageConstructor;
+    process?: {
+      getBuiltinModule?: (id: string) => {
+        AsyncLocalStorage?: AsyncLocalStorageConstructor;
+      };
+    };
+  };
+  const existing = globalStore[RUNTIME_ASYNC_LOCAL_STORAGE_SYMBOL] as
+    AsyncLocalStorageLike | undefined;
+  if (existing && typeof existing.run === 'function') {
+    return existing;
+  }
+  let Ctor: AsyncLocalStorageConstructor | undefined;
+  if (typeof globalStore.AsyncLocalStorage === 'function') {
+    Ctor = globalStore.AsyncLocalStorage;
+  } else if (typeof globalStore.process?.getBuiltinModule === 'function') {
+    try {
+      const mod = globalStore.process.getBuiltinModule('node:async_hooks');
+      if (typeof mod?.AsyncLocalStorage === 'function') {
+        Ctor = mod.AsyncLocalStorage;
+      }
+    } catch {
+      // Pure WinterTC / Edge isolates without nodejs_als fall back cleanly.
+    }
+  }
+  if (!Ctor) return undefined;
+  const instance = new Ctor();
+  globalStore[RUNTIME_ASYNC_LOCAL_STORAGE_SYMBOL] = instance;
+  return instance;
+}
+
 function runWithSharedServiceRequestStorage<T>(
   info: {
     url: string;
@@ -72,16 +111,7 @@ function runWithSharedServiceRequestStorage<T>(
   },
   fn: () => Promise<T>,
 ): Promise<T> {
-  const als = (globalThis as Record<symbol, unknown>)[
-    RUNTIME_ASYNC_LOCAL_STORAGE_SYMBOL
-  ] as
-    | {
-        run?: <R>(
-          store: Record<string, unknown>,
-          cb: () => Promise<R>,
-        ) => Promise<R>;
-      }
-    | undefined;
+  const als = resolveSharedServiceAsyncLocalStorage();
   if (!als || typeof als.run !== 'function') {
     return fn();
   }
@@ -329,6 +359,23 @@ export function createStaticBridgeServiceProvider(
     string,
     ReturnType<typeof createBridgeServiceHandler>
   >();
+  let serverContextAuthorize: BridgeServiceHandlerOptions['authorize'];
+  const combinedAuthorize: BridgeServiceHandlerOptions['authorize'] =
+    async request => {
+      const primary = await options.authorize?.(request);
+      if (primary instanceof Response) return primary;
+      const secondary = await serverContextAuthorize?.(request);
+      if (secondary instanceof Response) return secondary;
+      if (primary && secondary) {
+        const scopeA = primary.cacheScope;
+        const scopeB = secondary.cacheScope;
+        if (scopeA !== undefined && scopeB !== undefined) {
+          return { cacheScope: JSON.stringify([scopeA, scopeB]) };
+        }
+        return { cacheScope: scopeA ?? scopeB };
+      }
+      return primary ?? secondary;
+    };
 
   if (routes.length) {
     const baseUrl = manifest.metaData.serviceBaseUrl;
@@ -433,7 +480,7 @@ export function createStaticBridgeServiceProvider(
         cache: edgeCache,
         cors: options.cors,
         forwardHeaders: options.forwardHeaders,
-        authorize: options.authorize,
+        authorize: combinedAuthorize,
         onError: options.onError || console.error,
         async render(info) {
           info.signal.throwIfAborted();
@@ -505,6 +552,8 @@ export function createStaticBridgeServiceProvider(
     name: '@modern-js/module-federation/edge-service-provider',
     setup(api) {
       api.onPrepare(() => {
+        serverContextAuthorize = request =>
+          api.getServerContext().mfServiceAuthorize?.(request);
         api.getServerContext().middlewares.push({
           name: 'mf-edge-service-provider',
           handler: middleware,

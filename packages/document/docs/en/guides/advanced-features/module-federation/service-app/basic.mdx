@@ -212,13 +212,15 @@ When a Service App forwards per-user `cookie` or `authorization` headers to upst
    ```
 
 2. **Cross-user render-stream caching (recommended for views shared by users in the same tenant/role)**
-   Configure `serviceProvider.cache.varyHeaders` to include only non-personal headers (such as `accept-language` or `x-region-*`) in the cache key, and authenticate requests upfront in `server/modern.server.ts` while setting `c.set('mfServiceCacheScope', ...)` to partition cached streams by tenant/role (on a cache miss, loaders still receive the full forwarded `cookie`):
+   Configure `serviceProvider.cache.varyHeaders` to include only non-personal headers (such as `accept-language` or `x-region-*`) in the cache key, and register a CORS-safe `mfServiceAuthorize` hook via `api.updateServerContext({ mfServiceAuthorize })` in `server/modern.server.ts` to authenticate requests and return `{ cacheScope }` for tenant/role bucketing (on a cache miss, loaders still receive the full forwarded `cookie`):
 
    ```ts title="modern.config.ts"
    export default defineConfig({
      moduleFederation: {
        serviceProvider: {
          origin: 'https://portal.example.com',
+         // Optional trusted Origin allowlist when pure static CSR hosts connect via direct: true
+         // cors: ['https://host.example.com'],
          forwardHeaders: ['cookie', 'accept-language'],
          cache: {
            maxAgeMs: 60_000,
@@ -234,17 +236,50 @@ When a Service App forwards per-user `cookie` or `authorization` headers to upst
    import { defineServerConfig } from '@modern-js/server-runtime';
 
    export default defineServerConfig({
+     plugins: [
+       {
+         name: 'service-auth',
+         setup(api) {
+           api.onPrepare(() => {
+             api.updateServerContext({
+               // Runs after CORS OPTIONS preflight and before cache lookup; preserves CORS headers on 401/403
+               mfServiceAuthorize: async request => {
+                 const session = await verifySession(
+                   request.headers.get('cookie'),
+                 );
+                 if (!session) {
+                   return new Response('Unauthorized', { status: 401 });
+                 }
+                 // Partition cross-user render cache by tenant and role so permission groups never share entries
+                 return {
+                   cacheScope: `tenant:${session.tenantId}:role:${session.role}`,
+                 };
+               },
+             });
+           });
+         },
+       },
+     ],
+   });
+   ```
+
+   If your service already authenticates requests in Hono `middlewares` (for example behind a same-origin gateway), you can also inject the partition key with `c.set('mfServiceCacheScope', ...)`. In that case, **always specify `method: 'post'`** (or return `next()` early when `c.req.raw.method === 'OPTIONS'`) so cookie-less browser CORS `OPTIONS` preflights under `direct: true` are never blocked with `401` (and note that pre-middleware `401`/`403` responses bypass `mf-service-provider`'s automatic CORS headers, so prefer `mfServiceAuthorize` above for cross-origin `direct: true` endpoints):
+
+   ```ts title="server/modern.server.ts"
+   import { defineServerConfig } from '@modern-js/server-runtime';
+
+   export default defineServerConfig({
      middlewares: [
        {
          name: 'service-auth',
          path: '/_modern/mf/service/*',
+         method: 'post', // Match POST only so browser CORS OPTIONS preflights pass through
          before: ['mf-service-provider'],
          handler: async (c, next) => {
            const session = await verifySession(c.req.raw.headers.get('cookie'));
            if (!session) {
              return new Response('Unauthorized', { status: 401 });
            }
-           // Partition cross-user render cache by tenant and role so permission groups never share entries
            c.set('mfServiceCacheScope', `tenant:${session.tenantId}:role:${session.role}`);
            await next();
          },
@@ -255,7 +290,7 @@ When a Service App forwards per-user `cookie` or `authorization` headers to upst
 
    :::warning Security requirement when using `varyHeaders`
 
-   Whenever `cache.varyHeaders` (including `varyHeaders: []`) excludes `cookie` or `authorization` from the cache key, you **must** authenticate and authorize requests in a pre-middleware (`server/modern.server.ts`) or low-level `authorize` hook before cache lookup, and isolate differing permission groups via `mfServiceCacheScope` / `{ cacheScope }`. Otherwise unauthenticated or lower-privileged callers could receive cached renders generated for another user.
+   Whenever `cache.varyHeaders` (including `varyHeaders: []`) excludes `cookie` or `authorization` from the cache key, you **must** authenticate and authorize requests in `mfServiceAuthorize`, a pre-middleware (`server/modern.server.ts`), or a low-level `authorize` hook before cache lookup, and isolate differing permission groups via `{ cacheScope }` / `mfServiceCacheScope`. Otherwise unauthenticated or lower-privileged callers could receive cached renders generated for another user.
 
    :::
 

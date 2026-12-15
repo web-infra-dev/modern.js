@@ -2923,4 +2923,444 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
       delete (globalThis as Record<string, unknown>)[hooksKey];
     }
   });
+
+  it('supports CORS-safe mfServiceAuthorize via ServerContext for direct cross-origin OPTIONS preflight, 401 CORS headers, and cacheScope hits', async () => {
+    const distDir = await mkdtemp(path.join(os.tmpdir(), 'mf-cors-auth-'));
+    tempDirs.push(distDir);
+    const bundlesDir = path.join(distDir, 'bundles');
+    await mkdir(bundlesDir, { recursive: true });
+    const name = `service_cors_auth_${randomUUID().replaceAll('-', '')}`;
+    const counterKey = `__mf_cors_auth_count_${name}`;
+    (globalThis as Record<string, unknown>)[counterKey] = 0;
+
+    await writeFile(
+      path.join(bundlesDir, 'remoteEntry.js'),
+      `module.exports = {
+        init() {},
+        get(expose) {
+          if (expose !== './App') throw Error('Unexpected expose ' + expose);
+          return Promise.resolve(() => ({
+            default: () => ({
+              async renderStream(info) {
+                globalThis[${JSON.stringify(counterKey)}] += 1;
+                const count = globalThis[${JSON.stringify(counterKey)}];
+                return {
+                  protocol: ${JSON.stringify(protocol)},
+                  hydration: 'complete',
+                  abort() {},
+                  messages: new ReadableStream({
+                    start(controller) {
+                      controller.enqueue({
+                        type: 'html',
+                        html: '<div>cors-auth-' + count + '|' + (info.headers?.cookie || '') + '</div>',
+                      });
+                      controller.enqueue({
+                        type: 'data',
+                        snapshot: { count, headers: info.headers || null },
+                      });
+                      controller.enqueue({ type: 'done' });
+                      controller.close();
+                    },
+                  }),
+                };
+              },
+            }),
+          }));
+        },
+      };`,
+      'utf8',
+    );
+
+    const manifest: Manifest = {
+      id: name,
+      name,
+      metaData: {
+        name,
+        globalName: name,
+        type: 'app',
+        publicPath: 'https://cdn.example.com/cors-auth/',
+        ssrPublicPath: 'https://cdn.example.com/cors-auth/bundles/',
+        serviceBaseUrl: 'https://service.example.com/',
+        buildInfo: { buildVersion: 'cors-auth-v1', buildName: name },
+        remoteEntry: { name: 'browser.js', path: '', type: 'global' },
+        ssrRemoteEntry: {
+          name: 'remoteEntry.js',
+          path: '',
+          type: 'commonjs-module',
+        },
+      },
+      exposes: [
+        {
+          id: `${name}:App`,
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: '_modern/mf/service/App',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+    await writeFile(
+      path.join(distDir, 'mf-manifest.json'),
+      JSON.stringify(manifest),
+      'utf8',
+    );
+
+    const authCalls: string[] = [];
+    const mfServiceAuthorize = (request: Request) => {
+      authCalls.push(request.method);
+      const cookie = request.headers.get('cookie') || '';
+      if (!cookie.includes('sid=')) {
+        return new Response('Unauthorized', { status: 401 });
+      }
+      const scopeMatch = cookie.match(/scope=([^;]+)/);
+      return scopeMatch ? { cacheScope: scopeMatch[1] } : {};
+    };
+
+    const middlewares: Array<{ name: string; handler: any }> = [];
+    const participants: Array<{ dispose?: () => Promise<void> }> = [];
+    const serverContext: any = {
+      distDirectory: distDir,
+      middlewares,
+      ssrUpdateParticipants: participants,
+    };
+    const plugin = serviceProviderPlugin({
+      manifestFileName: 'mf-manifest.json',
+      basePaths: ['/'],
+      cors: ['https://host.example'],
+      forwardHeaders: ['cookie', 'accept-language'],
+      cache: {
+        maxAgeMs: 60_000,
+        varyHeaders: ['accept-language'],
+      },
+    });
+    let onPrepareCb: (() => void) | undefined;
+    plugin.setup({
+      onPrepare(cb: () => void) {
+        onPrepareCb = cb;
+      },
+      getServerContext: () => serverContext,
+      updateServerContext(patch: Record<string, unknown>) {
+        Object.assign(serverContext, patch);
+      },
+    } as any);
+    onPrepareCb!();
+    // Register mfServiceAuthorize AFTER serviceProviderPlugin.onPrepare to prove plugin-order independence.
+    serverContext.mfServiceAuthorize = mfServiceAuthorize;
+
+    const app = new Hono<ServerEnv>();
+    for (const mw of middlewares) {
+      app.use('*', mw.handler);
+    }
+
+    const sendCrossOrigin = (
+      method: 'OPTIONS' | 'POST',
+      headers: Record<string, string>,
+    ) =>
+      app.request(
+        new Request('https://service.example.com/_modern/mf/service/App', {
+          method,
+          headers: {
+            origin: 'https://host.example',
+            ...(method === 'POST'
+              ? { 'content-type': 'application/json' }
+              : {}),
+            ...headers,
+          },
+          ...(method === 'POST'
+            ? {
+                body: JSON.stringify({
+                  protocol,
+                  request: {
+                    instanceId: 'cors-auth-inst',
+                    identifierPrefix: 'cors-auth-p-',
+                    moduleName: `${name}/App`,
+                    url: 'https://host.example/portal',
+                    props: { tab: 'metrics' },
+                  },
+                }),
+              }
+            : {}),
+        }),
+      );
+
+    try {
+      // 1. Cookie-less CORS OPTIONS preflight succeeds with 204 + ACAO without triggering auth.
+      const preflight = await sendCrossOrigin('OPTIONS', {
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type',
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get('access-control-allow-origin')).toBe(
+        'https://host.example',
+      );
+      expect(preflight.headers.get('access-control-allow-credentials')).toBe(
+        'true',
+      );
+      expect(authCalls).toEqual([]);
+
+      // 2. Unauthenticated cross-origin POST returns 401 WITH Access-Control-Allow-Origin.
+      const unauth1 = await sendCrossOrigin('POST', {
+        'accept-language': 'en-US',
+      });
+      expect(unauth1.status).toBe(401);
+      expect(unauth1.headers.get('access-control-allow-origin')).toBe(
+        'https://host.example',
+      );
+      expect(unauth1.headers.get('x-mf-bridge-cache')).toBeNull();
+      expect((globalThis as Record<string, unknown>)[counterKey]).toBe(0);
+
+      // 3. Authenticated User A warms tenant:1:admin bucket -> miss + CORS headers.
+      const userA = await sendCrossOrigin('POST', {
+        cookie: 'sid=alice; scope=tenant:1:admin',
+        'accept-language': 'en-US',
+      });
+      expect(userA.status).toBe(200);
+      expect(userA.headers.get('x-mf-bridge-cache')).toBe('miss');
+      expect(userA.headers.get('access-control-allow-origin')).toBe(
+        'https://host.example',
+      );
+      const bodyA = await userA.text();
+      expect(bodyA).toContain('sid=alice; scope=tenant:1:admin');
+
+      // 4. Authenticated User B (different cookie, same scope & language) hits cache -> hit + CORS headers.
+      const userB = await sendCrossOrigin('POST', {
+        cookie: 'sid=bob; scope=tenant:1:admin',
+        'accept-language': 'en-US',
+      });
+      expect(userB.status).toBe(200);
+      expect(userB.headers.get('x-mf-bridge-cache')).toBe('hit');
+      expect(userB.headers.get('access-control-allow-origin')).toBe(
+        'https://host.example',
+      );
+      expect(await userB.text()).toBe(bodyA);
+      expect((globalThis as Record<string, unknown>)[counterKey]).toBe(1);
+
+      // 5. Unauthenticated POST after cache is warm is STILL rejected with 401 + CORS, never hits cache.
+      const unauth2 = await sendCrossOrigin('POST', {
+        'accept-language': 'en-US',
+      });
+      expect(unauth2.status).toBe(401);
+      expect(unauth2.headers.get('access-control-allow-origin')).toBe(
+        'https://host.example',
+      );
+      expect(unauth2.headers.get('x-mf-bridge-cache')).toBeNull();
+
+      // 6. Edge static provider plugin also honors ServerContext.mfServiceAuthorize with CORS.
+      let edgeRenders = 0;
+      const edgeProvider = createStaticBridgeServiceProvider({
+        manifest,
+        cors: ['https://host.example'],
+        forwardHeaders: ['cookie', 'accept-language'],
+        cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
+        providers: {
+          './App': () => ({
+            render() {},
+            destroy() {},
+            async renderStream(info) {
+              edgeRenders += 1;
+              return {
+                stream: new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(
+                      new TextEncoder().encode(
+                        `<div>edge-cors-${edgeRenders}|${info.headers?.cookie || ''}</div>`,
+                      ),
+                    );
+                    controller.close();
+                  },
+                }),
+                snapshot: Promise.resolve({ edgeRenders }),
+                abort() {},
+              };
+            },
+          }),
+        },
+      });
+      const edgeMiddlewares: Array<{ name: string; handler: any }> = [];
+      const edgeServerContext: any = {
+        middlewares: edgeMiddlewares,
+        mfServiceAuthorize,
+      };
+      let edgePrepare: (() => void) | undefined;
+      edgeProvider.plugin.setup({
+        onPrepare(cb: () => void) {
+          edgePrepare = cb;
+        },
+        getServerContext: () => edgeServerContext,
+      } as any);
+      edgePrepare!();
+      const edgeApp = new Hono<ServerEnv>();
+      for (const mw of edgeMiddlewares) edgeApp.use('*', mw.handler);
+      const sendEdge = (
+        method: 'OPTIONS' | 'POST',
+        headers: Record<string, string>,
+      ) =>
+        edgeApp.request(
+          new Request('https://service.example.com/_modern/mf/service/App', {
+            method,
+            headers: {
+              origin: 'https://host.example',
+              ...(method === 'POST'
+                ? { 'content-type': 'application/json' }
+                : {}),
+              ...headers,
+            },
+            ...(method === 'POST'
+              ? {
+                  body: JSON.stringify({
+                    protocol,
+                    request: {
+                      instanceId: 'edge-cors-auth',
+                      identifierPrefix: 'edge-cors-auth-',
+                      moduleName: `${name}/App`,
+                      url: 'https://host.example/portal',
+                      props: {},
+                    },
+                  }),
+                }
+              : {}),
+          }),
+        );
+      const ep = await sendEdge('OPTIONS', {});
+      expect(ep.status).toBe(204);
+      expect(ep.headers.get('access-control-allow-origin')).toBe(
+        'https://host.example',
+      );
+      const eu = await sendEdge('POST', { 'accept-language': 'en-US' });
+      expect(eu.status).toBe(401);
+      expect(eu.headers.get('access-control-allow-origin')).toBe(
+        'https://host.example',
+      );
+      const ea = await sendEdge('POST', {
+        cookie: 'sid=e1; scope=t1:admin',
+        'accept-language': 'en-US',
+      });
+      expect(ea.status).toBe(200);
+      expect(ea.headers.get('x-mf-bridge-cache')).toBe('miss');
+      await ea.text();
+      const eb = await sendEdge('POST', {
+        cookie: 'sid=e2; scope=t1:admin',
+        'accept-language': 'en-US',
+      });
+      expect(eb.status).toBe(200);
+      expect(eb.headers.get('x-mf-bridge-cache')).toBe('hit');
+      await eb.text();
+      expect(edgeRenders).toBe(1);
+    } finally {
+      for (const participant of participants) {
+        await participant.dispose?.();
+      }
+      delete (globalThis as Record<string, unknown>)[counterKey];
+    }
+  });
+
+  it('cold-starts AsyncLocalStorage lazily on the 1st createStaticBridgeServiceProvider request so parameterless cache(fn) deduplicates without throwing', async () => {
+    const alsSymbol = Symbol.for('modern-js.runtime-utils.async-local-storage');
+    const prevAls = (globalThis as Record<symbol, unknown>)[alsSymbol];
+    // Simulate a true cold start where the shared AsyncLocalStorage symbol has not been initialized yet.
+    delete (globalThis as Record<symbol, unknown>)[alsSymbol];
+
+    const { cache, clearStore } =
+      await import('@modern-js/runtime-utils/cache');
+    await clearStore();
+
+    let perRequestCalls = 0;
+    const perRequestCached = cache(async (key: string) => {
+      perRequestCalls += 1;
+      return `cold-${perRequestCalls}-${key}`;
+    });
+
+    const manifest: Manifest = {
+      id: 'edge_cold_als',
+      name: 'edge_cold_als',
+      metaData: {
+        name: 'edge_cold_als',
+        globalName: 'edge_cold_als',
+        type: 'app',
+        publicPath: 'https://cdn.edge.example/',
+        serviceBaseUrl: 'https://edge.example/',
+        buildInfo: { buildVersion: 'edge-cold-1', buildName: 'edge_cold_als' },
+        remoteEntry: { name: 'remoteEntry.js', path: '', type: 'global' },
+      },
+      exposes: [
+        {
+          id: 'edge_cold_als:Widget',
+          name: 'Widget',
+          path: './Widget',
+          render: 'bridge',
+          servicePath: '_modern/mf/service/Widget',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+
+    const provider = createStaticBridgeServiceProvider({
+      manifest,
+      providers: {
+        './Widget': () => ({
+          render() {},
+          destroy() {},
+          async renderStream() {
+            const [first, second] = await Promise.all([
+              perRequestCached('cold-key'),
+              perRequestCached('cold-key'),
+            ]);
+            return {
+              stream: new ReadableStream({
+                start(controller) {
+                  controller.enqueue(
+                    new TextEncoder().encode(`<div>${first}|${second}</div>`),
+                  );
+                  controller.close();
+                },
+              }),
+              snapshot: Promise.resolve({ first, second }),
+              abort() {},
+            };
+          },
+        }),
+      },
+    });
+
+    try {
+      const response = await provider.fetch(
+        new Request('https://edge.example/_modern/mf/service/Widget', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            protocol,
+            request: {
+              instanceId: 'cold-1',
+              identifierPrefix: 'cold-1-',
+              moduleName: 'edge_cold_als/Widget',
+              url: 'https://host.edge.example/widget',
+              props: {},
+            },
+          }),
+        }),
+      );
+      expect(response.status).toBe(200);
+      const frames = (await response.text())
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      expect(frames.find(f => f.type === 'data').snapshot).toEqual({
+        first: 'cold-1-cold-key',
+        second: 'cold-1-cold-key',
+      });
+      expect(perRequestCalls).toBe(1);
+    } finally {
+      await clearStore();
+      if (prevAls === undefined) {
+        delete (globalThis as Record<symbol, unknown>)[alsSymbol];
+      } else {
+        (globalThis as Record<symbol, unknown>)[alsSymbol] = prevAls;
+      }
+    }
+  });
 });

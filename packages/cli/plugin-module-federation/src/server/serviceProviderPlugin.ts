@@ -99,6 +99,8 @@ export default (options: Options): ServerPlugin => ({
                   cache: options.cache,
                   cors: options.cors,
                   forwardHeaders: options.forwardHeaders,
+                  authorize: request =>
+                    api.getServerContext().mfServiceAuthorize?.(request),
                 }),
               );
           }

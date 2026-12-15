@@ -32,6 +32,18 @@ export type AfterStreamingRenderContextFn = (
   ctx: AfterStreamingRenderContext,
 ) => Promise<AfterStreamingRenderContext>;
 
+export type MFServiceAuthorizeOutcome =
+  | void
+  | Response
+  | {
+      /** Optional tenant / role / permission partition key mixed into the render cache key. */
+      cacheScope?: string;
+    };
+
+export type MFServiceAuthorize = (
+  request: Request,
+) => MFServiceAuthorizeOutcome | Promise<MFServiceAuthorizeOutcome>;
+
 export interface ServerPluginExtends extends BaseServerPluginExtends {
   config: ServerConfig;
   extendContext: {
@@ -40,6 +52,13 @@ export interface ServerPluginExtends extends BaseServerPluginExtends {
     /** Internal compiler publication barrier, independent of request admission. */
     canPrepareSSRResources?: (stats: unknown) => boolean;
     ssrUpdateOwnerId?: string;
+    /**
+     * Optional CORS-safe authorization hook for Module Federation Service Provider endpoints.
+     * Runs after CORS preflight (`OPTIONS`) and before render cache lookup; returning a `Response`
+     * rejects the request with CORS headers preserved, while returning `{ cacheScope }` partitions
+     * cross-user render cache entries by tenant/role.
+     */
+    mfServiceAuthorize?: MFServiceAuthorize;
     [key: string]: any;
   };
   extendHooks: {
