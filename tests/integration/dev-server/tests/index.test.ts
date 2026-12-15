@@ -263,15 +263,18 @@ describe('dev', () => {
     }
   });
 
-  test('delivers custom server headers on the working homepage only when configured', async () => {
-    const homepageHeader = async (port: number) => {
-      const response = await page.goto(`http://localhost:${port}`);
-      expect(response?.status()).toBe(200);
-      await page.waitForFunction(() =>
-        document.body.innerText.includes('home'),
-      );
-      return response!.headers()['x-server-header'];
-    };
+  const homepageHeader = async (port: number) => {
+    const response = await page.goto(`http://localhost:${port}`);
+    expect(response?.status()).toBe(200);
+    await page.waitForFunction(() => document.body.innerText.includes('home'));
+    return response!.headers()['x-server-header'];
+  };
+
+  test('delivers custom server headers on the working homepage when configured', async () => {
+    expect(await homepageHeader(appPort)).toBe('test-server-header');
+  });
+
+  test('still serves the homepage without the custom header when unconfigured', async () => {
     const isolated = await createIsolatedTestApp(appDir);
     let unconfigured: unknown;
     try {
@@ -283,7 +286,6 @@ describe('dev', () => {
         { MODERN_TEST_NO_HEADERS: '1' },
       );
       expect(await homepageHeader(port)).toBeUndefined();
-      expect(await homepageHeader(appPort)).toBe('test-server-header');
     } finally {
       try {
         if (unconfigured) await killApp(unconfigured);

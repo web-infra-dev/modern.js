@@ -45,7 +45,7 @@ export default applyBaseConfig({
       cors: corsOptions,
       headers:
         process.env.MODERN_TEST_NO_HEADERS === '1'
-          ? {}
+          ? undefined
           : { 'X-Server-Header': 'test-server-header' },
       historyApiFallback: testDeepLinks
         ? { index: '/html/index/index.html' }
