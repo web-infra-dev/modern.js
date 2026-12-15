@@ -95,8 +95,8 @@ export default class Watcher {
     this.watcher = watcher;
   }
 
-  public createDepTree(appRoot: string) {
-    this.dependencyTree = new DependencyTree(appRoot);
+  public createDepTree(appRoot: string, mockRoot: string) {
+    this.dependencyTree = new DependencyTree(appRoot, mockRoot);
   }
 
   public updateDepTree() {

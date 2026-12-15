@@ -1,9 +1,13 @@
 import path from 'node:path';
 import { match } from 'minimatch';
+import { isPathInsideDirectory } from '../../helpers/utils';
+
+const hiddenDirectory = '**/.*/**';
 
 export const defaultIgnores = [
   '**/coverage/**',
   '**/node_modules/**',
+  hiddenDirectory,
   '**/*.d.ts',
   '**/*.log',
 ];
@@ -29,9 +33,20 @@ export class DependencyTree {
 
   private readonly ignore: string[];
 
-  constructor(private readonly appRoot: string) {
+  private readonly mockPathFromCommonRoot: string;
+
+  constructor(
+    private readonly appRoot: string,
+    private readonly mockRoot: string,
+  ) {
     this.tree = new Map<string, TreeNode>();
     this.ignore = [...defaultIgnores];
+    // Only discard the climb out of the app: ../.private/mocks stays .private/mocks.
+    this.mockPathFromCommonRoot = path
+      .relative(appRoot, mockRoot)
+      .split(path.sep)
+      .filter(part => part !== '..')
+      .join(path.sep);
   }
 
   public getNode(path: string) {
@@ -83,20 +98,28 @@ export class DependencyTree {
   }
 
   private shouldIgnore(filename: string): boolean {
-    if (
+    return (
       !filename ||
-      this.ignore.some(
-        rule => match([filename], rule, { dot: true }).length > 0,
-      )
-    ) {
-      return true;
-    }
+      this.ignore.some(rule => {
+        const candidate =
+          rule === hiddenDirectory
+            ? this.pathForHiddenDirectoryRule(filename)
+            : filename;
+        return match([candidate], rule, { dot: true }).length > 0;
+      })
+    );
+  }
 
-    // Hidden ancestors of the app are not hidden source directories. An
-    // external mock may start with `..`, which is traversal, not a dot directory.
-    return path
-      .relative(this.appRoot, path.dirname(filename))
-      .split(path.sep)
-      .some(dir => dir !== '..' && dir.startsWith('.'));
+  private pathForHiddenDirectoryRule(filename: string): string {
+    if (isPathInsideDirectory(filename, this.appRoot)) {
+      return path.relative(this.appRoot, filename);
+    }
+    if (isPathInsideDirectory(filename, this.mockRoot)) {
+      return path.join(
+        this.mockPathFromCommonRoot,
+        path.relative(this.mockRoot, filename),
+      );
+    }
+    return filename;
   }
 }
