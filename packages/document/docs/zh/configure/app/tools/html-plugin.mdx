@@ -38,6 +38,8 @@ const defaultOptions = {
 SSR 应用请勿启用 `minify.removeComments` 配置项，否则会导致 SSR 渲染失败。
 :::
 
+将 `tools.htmlPlugin` 设为 `true` 可以显式启用 HTML 生成。如果入口有自定义 `Document`，Modern.js 仍会使用它生成该入口的 HTML。
+
 通过 `tools.htmlPlugin` 可以修改 [html-rspack-plugin](https://github.com/rstackjs/html-rspack-plugin) 的配置项。
 
 import RsbuildConfig from '@site-docs/components/rsbuild-config-tooltip';

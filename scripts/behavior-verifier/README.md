@@ -11,6 +11,19 @@
 
 编写绑定、传参或解释门禁错误码前，先运行 `node scripts/behavior-verifier/verify.mjs --help`。需要独立预检或全仓集成兼容性普查时，运行 `node scripts/behavior-verifier/preflight.mjs --help`。这两个入口的 `--help` 是工具契约的唯一最新来源。
 
+## 并行迁移时验证单条行为
+
+按[行为验证清单规范](../../tests/behaviors/README.md)在同一目录中配对存放契约和绑定。自定义目录使用 `--suite <dir>`，旧版汇总文件及 `--behaviors`、`--bindings` 参数已移除。
+
+预检和完整验证优先匹配完整 ID。以下命令只读取 `builder/clean-dist-path.md` 和 `builder/clean-dist-path.json`，即使其他行为的绑定尚未写完也能运行。
+
+```bash
+node scripts/behavior-verifier/preflight.mjs --behavior builder/clean-dist-path
+node scripts/behavior-verifier/verify.mjs --behavior builder/clean-dist-path
+```
+
+未命中完整 ID 时，`--behavior` 会在所有行为的 ID 和标题中查找包含该文本的条目，可能选中多条。全量验证、`--list` 和 `--scan-integration` 都会读取整个目录，检查跨文件问题，如重复标题或缺少契约的绑定。清单和扫描允许契约暂未绑定。
+
 ## 失败排查与判断
 
 先预检绑定，再单独运行目标行为。从回执中第一个失败的门禁和对应证据入手，区分对照是否有效、测试是否触发路径、断言能否区分结果：

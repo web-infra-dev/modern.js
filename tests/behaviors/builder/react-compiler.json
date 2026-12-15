@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/react-compiler",
+    "testFile": "tests/integration/react-compiler/tests/index.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "reactCompiler: true",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "explicit-react-19-target",
+      "configAppend": "source: enableCompiler ? { reactCompiler: { target: '19' } } : {}"
+    }
+  ]
+}

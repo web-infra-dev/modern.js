@@ -15,6 +15,7 @@ export const tmpTest = (): CliPlugin<AppTools> => ({
 });
 
 export default applyBaseConfig({
+  tools: { htmlPlugin: true },
   source: {
     alias: {
       '@aliasTest': './src/utils/aliasModule',

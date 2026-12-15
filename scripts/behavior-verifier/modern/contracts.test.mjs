@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -13,7 +13,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseSync } from '@babel/core';
 import { expect, it, rs } from '@rstest/core';
-import { loadBehaviors, selectBehaviors } from '../core/behaviors.mjs';
+import { selectBehaviors } from '../core/behaviors.mjs';
 import { validateBinding } from './adapter.mjs';
 import builderPlugin from './browser-builder-plugin.mjs';
 import {
@@ -31,13 +31,19 @@ import {
   configuredTempDirs,
   inspectTest,
 } from './static-rules.mjs';
-import { resolveSuitePaths } from './suite-paths.mjs';
+import { loadSuite, resolveSuiteDir } from './suite-paths.mjs';
 import { repo } from './workspace.mjs';
 
 const read = f => readFileSync(f, 'utf8');
 const verifier = path.join(repo, 'scripts/behavior-verifier');
 const suite = path.join(repo, 'tests/behaviors');
-const bindings = JSON.parse(read(path.join(suite, 'bindings.json')));
+const { behaviors, bindings } = loadSuite({ suite });
+const cli = (cwd, script, ...args) =>
+  execFileSync(process.execPath, [path.join(verifier, script), ...args], {
+    cwd,
+    encoding: 'utf8',
+    stdio: 'pipe',
+  });
 async function temporary(fn) {
   const root = mkdtempSync(path.join(tmpdir(), 'verifier-contract-'));
   try {
@@ -122,111 +128,177 @@ it('resolves literal, joined and resolved temp directories without running confi
     ),
   ]).toEqual(['a', 'b', 'c'].map(n => path.join(app, n)));
 });
-it('matches the real four-column table and bindings in both directions', () => {
-  const behaviors = loadBehaviors(read(path.join(suite, 'behaviors.md')));
-  expect(selectBehaviors(behaviors, bindings).length).toBe(
-    Object.keys(bindings).length,
+it('pairs every real contract with a valid binding and passes Gate 0', async () => {
+  const selected = selectBehaviors(behaviors, bindings);
+  expect(selected.map(entry => entry.id)).toEqual(
+    expect.arrayContaining([
+      'builder/clean-dist-path',
+      'builder/disable-html',
+      'server/routes-match-priority',
+    ]),
   );
-  for (const binding of Object.values(bindings))
-    expect(() => validateBinding(binding)).not.toThrow();
+  expect(selected).toHaveLength(Object.keys(bindings).length);
+  for (const binding of Object.values(bindings)) validateBinding(binding);
+  expect(await preflightBindings(selected, bindings)).toEqual({
+    ok: true,
+    checked: selected.length,
+    failures: [],
+  });
 });
 it('anchors defaults at the repository and explicit suite paths at cwd', () => {
   const cwd = tmpdir();
-  const files = dir => ({
-    behaviors: path.join(dir, 'behaviors.md'),
-    bindings: path.join(dir, 'bindings.json'),
-  });
-  expect(resolveSuitePaths({ cwd })).toEqual(files(suite));
-  expect(resolveSuitePaths({ cwd, suite: 'custom' })).toEqual(
-    files(path.join(cwd, 'custom')),
+  expect(resolveSuiteDir({ cwd })).toBe(suite);
+  expect(resolveSuiteDir({ cwd, suite: 'custom' })).toBe(
+    path.join(cwd, 'custom'),
   );
-  expect(resolveSuitePaths({ cwd, suite })).toEqual(files(suite));
+  expect(resolveSuiteDir({ cwd, suite })).toBe(suite);
+  for (const value of ['', '  ', null, false])
+    expect(() => resolveSuiteDir({ suite: value })).toThrow('--suite');
 });
-it.each(['behaviors', 'bindings'])(
-  'resolves --%s independently of the suite',
-  flag => {
-    const cwd = tmpdir();
-    const override = path.join(cwd, 'override');
-    for (const suite of [undefined, 'custom']) {
-      const options = { cwd, suite };
-      const expected = { ...resolveSuitePaths(options), [flag]: override };
-      expect(resolveSuitePaths({ ...options, [flag]: 'override' })).toEqual(
-        expected,
-      );
-      expect(resolveSuitePaths({ ...options, [flag]: override })).toEqual(
-        expected,
-      );
-    }
-  },
-);
-it.each(['suite', 'behaviors', 'bindings'])(
-  'rejects invalid --%s paths',
-  flag => {
-    for (const value of ['', '  ', null, false])
-      expect(() => resolveSuitePaths({ [flag]: value })).toThrow(`--${flag}`);
-  },
-);
-it('runs both CLIs with a custom suite, per-file overrides and repo-relative bindings', async () =>
-  temporary(cwd => {
-    const dir = path.join(cwd, 'suite');
-    mkdirSync(dir);
-    const table = path.join(dir, 'behaviors.md');
-    const binding = {
-      modern: {
-        appDir: 'tests/integration/disable-html',
-        testFile: 'tests/integration/disable-html/tests/index.test.ts',
-        testNamePattern: '^emits the client entry script',
-      },
-      control: { type: 'none' },
-    };
-    writeFileSync(
-      table,
-      [
-        '| 要验证的行为 | 必须做到的（该干什么） | 绝不能出现的（不能干什么） | 适用形态 |',
-        '| --- | --- | --- | --- |',
-        '| custom | emits JS | no HTML | build |',
-      ].join('\n'),
-    );
-    writeFileSync(
-      path.join(dir, 'bindings.json'),
-      JSON.stringify({ custom: binding }),
-    );
-    const run = (cli, ...args) =>
-      JSON.parse(
-        execFileSync(process.execPath, [path.join(verifier, cli), ...args], {
-          cwd,
-          encoding: 'utf8',
-        }),
-      );
-    for (const cli of ['verify.mjs', 'preflight.mjs']) {
-      const flags = cli === 'verify.mjs' ? ['--preflight'] : [];
-      const expected = { ok: true, checked: 1, failures: [] };
-      expect(run(cli, ...flags, '--suite', 'suite')).toEqual(expected);
-      expect(
-        run(
-          cli,
-          ...flags,
-          '--suite=unused',
-          '--behaviors',
-          table,
-          '--bindings=suite/bindings.json',
-        ),
-      ).toEqual(expected);
-    }
-    writeFileSync(path.join(cwd, 'empty.json'), '{}');
-    const scan = run(
-      'preflight.mjs',
-      '--scan-integration',
-      '--suite=suite',
-      '--bindings',
-      'empty.json',
-    );
-    expect(scan.boundCoverage).toMatchObject({
-      bound: {},
-      behaviors: 0,
-      unboundBehaviors: ['custom'],
+
+const example = 'a|b and c\\|d\n`C:\\dist`';
+function writeContract(dir, id, title) {
+  const file = path.join(dir, `${id}.md`);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(
+    file,
+    `# ${title}\n\n- 适用形态：build\n\n## 必须做到的\n\n${example}\n\n## 绝不能出现的\n\nno HTML\n`,
+  );
+}
+
+it('lists nested contracts, selects bound IDs and inventories unbound titles', async () =>
+  temporary(dir => {
+    const bound = 'z/build/html';
+    const unbound = 'a/build/html';
+    writeContract(dir, bound, 'first title');
+    writeContract(dir, unbound, 'second title');
+    const binding = Object.values(bindings)[0];
+    writeFileSync(path.join(dir, `${bound}.json`), JSON.stringify(binding));
+    writeFileSync(path.join(dir, 'README.md'), 'not a contract');
+    const run = (...args) => cli(dir, 'preflight.mjs', '--suite=.', ...args);
+    const inventory = JSON.parse(run('--list'));
+    expect(inventory).toEqual({
+      ok: true,
+      count: 2,
+      behaviors: [
+        {
+          id: unbound,
+          title: 'second title',
+          form: 'build',
+          must: example,
+          mustNot: 'no HTML',
+          appDir: null,
+          testFile: null,
+        },
+        {
+          id: bound,
+          title: 'first title',
+          form: 'build',
+          must: example,
+          mustNot: 'no HTML',
+          appDir: binding.modern.appDir,
+          testFile: binding.modern.testFile,
+        },
+      ],
     });
+    const md = run('--list', '--format=md');
+    const cell = 'a\\|b and c\\\\\\|d<br>`C:\\dist`';
+    expect(md.split('\n').slice(2, 4)).toEqual([
+      `| ${unbound} | second title | ${cell} | no HTML | build | — |`,
+      `| ${bound} | first title | ${cell} | no HTML | build | ${binding.modern.appDir} |`,
+    ]);
+    expect(run('--list', '--format=text', '--behavior=z/build')).toContain(
+      bound,
+    );
+    expect(JSON.parse(run('--list', '--behavior=second')).behaviors).toEqual([
+      inventory.behaviors[0],
+    ]);
+    expect(JSON.parse(run('--behavior=z/build'))).toEqual({
+      ok: true,
+      checked: 1,
+      failures: [],
+    });
+    expect(() =>
+      cli(
+        dir,
+        'verify.mjs',
+        '--suite=.',
+        '--preflight',
+        '--behavior=a/build',
+        '--format=text',
+      ),
+    ).toThrow('Missing binding: second title');
+    expect(
+      JSON.parse(run('--scan-integration')).boundCoverage.unboundBehaviors,
+    ).toEqual(['second title']);
+    expect(() => run('--list', '--scan-integration', '--format=text')).toThrow(
+      'Do not combine --list with --scan-integration',
+    );
   }));
+
+it.each([
+  ['--behavior=', 'Expected non-empty --behavior'],
+  ['--format=invalid', 'Expected --format json|text'],
+])('rejects %s with a JSON usage error', (flag, error) => {
+  const result = spawnSync(
+    process.execPath,
+    [path.join(verifier, 'preflight.mjs'), flag],
+    { encoding: 'utf8' },
+  );
+  expect(result.status).toBe(1);
+  expect(result.stderr).toBe('');
+  expect(JSON.parse(result.stdout)).toEqual({ ok: false, error });
+});
+
+it.each([
+  ['other.json', '{}', 'Orphan binding: other'],
+  ['nested/example.json', '{', 'Invalid JSON'],
+  ['nested/other.txt', 'extra', 'Unexpected suite file: nested/other.txt'],
+])('diagnoses unexpected suite input %s', async (file, text, error) =>
+  temporary(dir => {
+    writeContract(dir, 'nested/example', 'title');
+    writeFileSync(path.join(dir, file), text);
+    expect(() => loadSuite({ suite: dir })).toThrow(error);
+  }),
+);
+it('isolates exact IDs during migration and still checks the whole inventory', async () =>
+  temporary(dir => {
+    const id = 'builder/clean-dist-path';
+    const target = ['--suite=.', '--behavior', id];
+    const binding = Object.values(bindings)[0];
+    writeContract(dir, id, 'clean');
+    writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(binding));
+    writeContract(dir, `${id}-watch`, 'watch');
+
+    const list = (...args) =>
+      JSON.parse(cli(dir, 'preflight.mjs', '--list', '--suite=.', ...args));
+    expect(list('--behavior', id).behaviors.map(entry => entry.id)).toEqual([
+      id,
+    ]);
+    expect(list('--behavior', 'clean-dist').count).toBe(2);
+    const verify = () =>
+      JSON.parse(cli(dir, 'verify.mjs', '--preflight', ...target));
+    const expected = { ok: true, checked: 1, failures: [] };
+    expect(verify()).toEqual(expected);
+
+    writeFileSync(path.join(dir, `${id}-watch.json`), '{');
+    expect(verify()).toEqual(expected);
+    expect(JSON.parse(cli(dir, 'preflight.mjs', ...target))).toEqual(expected);
+    expect(() => list('--behavior', id, '--format=text')).toThrow(
+      'Invalid JSON',
+    );
+    expect(() => loadSuite({ suite: dir })).toThrow('Invalid JSON');
+  }));
+
+it('rejects duplicate titles even across different domains', async () =>
+  temporary(dir => {
+    for (const id of ['a/example', 'b/example'])
+      writeContract(dir, id, 'shared title');
+    expect(() => loadSuite({ suite: dir })).toThrow(
+      'Duplicate behavior: shared title',
+    );
+  }));
+
 it.each([
   'appDir',
   'testFile',
@@ -537,7 +609,7 @@ it('collects control, matrix and transitive copy failures without editing config
     );
   }));
 it('partitions every real integration directory, reports evidence and counts each binding', () => {
-  const r = scanIntegrationCompatibility(repo, bindings);
+  const r = scanIntegrationCompatibility(repo);
   const active = [...r.ready, ...r.supportedEdge, ...r.redlineE2eFix];
   const dirs = readdirSync(path.join(repo, 'tests/integration'), {
     withFileTypes: true,
@@ -576,7 +648,8 @@ it('does not mistake page close for browser teardown, or count generated tests a
     const launch =
       "import p from 'puppeteer'; const b = await p.launch(); page?.close();";
     write(testFile, launch);
-    const scan = () => scanIntegrationCompatibility(root, {});
+    write('tests/behaviors/README.md', 'Empty suite');
+    const scan = () => scanIntegrationCompatibility(root);
     expect(scan().emptyShellDirs).toEqual(['legacy']);
     expect(scan().redlineE2eFix[0].redlineE2eFix.map(f => f.code)).toEqual([
       'BROWSER_NOT_CLOSED',

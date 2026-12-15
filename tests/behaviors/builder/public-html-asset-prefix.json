@@ -1,0 +1,16 @@
+{
+  "modern": {
+    "appDir": "tests/integration/copy-assets",
+    "testFile": "tests/integration/copy-assets/tests/index.test.ts"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "config/public/demo.html"
+  },
+  "matrix": [
+    {
+      "name": "cdn-prefix-without-trailing-slash",
+      "configAppend": "output: { assetPrefix: 'https://cdn.example.test/assets' }"
+    }
+  ]
+}
