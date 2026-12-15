@@ -47,7 +47,23 @@ Reverse proxies must overwrite or sanitize these forwarded headers before reques
 
 `createFetchHandler(createServer)` returns a standard Request/Response handler. It uses the SDK's stateless HTTP serving and rejects foreign browser origins unless configured through `allowedOrigins`. Authentication and authorization belong to the surrounding middleware or server factory. `createServer` must return a fresh official `McpServer` per request. `createBffHandlers` adapts the same factory to Modern BFF's consumed request body and exports POST, GET and DELETE handlers. The stateless SDK rejects unsupported session operations.
 
-Card component props are the latest successful `structuredContent` plus the reserved `mcpApp` field. Input arguments are not merged into props. New input, cancellation and teardown clear previous output. The default wrapper shows loading, cancellation and error states.
+Card component props are the latest successful `structuredContent` plus the reserved `mcpApp` field. Input arguments are not merged into props. New input, cancellation and teardown clear previous output. The default wrapper shows loading, cancellation and error states. Tool failures (`isError: true`) display the non-empty text blocks in `content`, with `Tool execution failed` used only when no error text is available. Text is rendered as plain React text.
+
+Local component modules and MF exposes can export `mcpErrorView` to render a business error card. It receives the complete failed `result` (including `content`, `structuredContent`, and `isError`) and `mcpApp`, after the host handshake. Failed structured content is not passed to the successful card component. Direct callers can set `createMcpView(View, appInfo, capabilities, { errorView: ErrorCard })`.
+
+```tsx
+import type { McpErrorViewProps } from '@modern-js/mcp-apps/react';
+
+export function mcpErrorView({ result }: McpErrorViewProps) {
+  return (
+    <p role="alert">
+      {String(result.structuredContent?.message ?? 'Request failed')}
+    </p>
+  );
+}
+```
+
+This handles error results delivered to the App by the host. A host that does not open the App or forward failed tool results needs its own error rendering support.
 
 See the MCP Apps guide in the Modern.js documentation for configuration and deployment examples.
 
