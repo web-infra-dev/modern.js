@@ -53,7 +53,7 @@ export function startWatcher({
   });
 
   const watcher = new Watcher();
-  watcher.createDepTree();
+  watcher.createDepTree(pwd);
   watcher.listen(defaultWatchedPaths, mergedWatchOptions, (filepath, event) => {
     // Server loader bundles are re-read per request via the file reader; just
     // drop the stale require cache, no runtime reload needed.

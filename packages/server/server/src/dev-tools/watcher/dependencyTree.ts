@@ -1,9 +1,9 @@
+import path from 'node:path';
 import { match } from 'minimatch';
 
 export const defaultIgnores = [
   '**/coverage/**',
   '**/node_modules/**',
-  '**/.*/**',
   '**/*.d.ts',
   '**/*.log',
 ];
@@ -29,7 +29,7 @@ export class DependencyTree {
 
   private readonly ignore: string[];
 
-  constructor() {
+  constructor(private readonly appRoot: string) {
     this.tree = new Map<string, TreeNode>();
     this.ignore = [...defaultIgnores];
   }
@@ -82,17 +82,21 @@ export class DependencyTree {
     }
   }
 
-  private shouldIgnore(path: string): boolean {
-    return (
-      !path ||
-      Boolean(
-        this.ignore.find(
-          rule =>
-            match([path], rule, {
-              dot: true,
-            }).length > 0,
-        ),
+  private shouldIgnore(filename: string): boolean {
+    if (
+      !filename ||
+      this.ignore.some(
+        rule => match([filename], rule, { dot: true }).length > 0,
       )
-    );
+    ) {
+      return true;
+    }
+
+    // Hidden ancestors of the app are not hidden source directories. An
+    // external mock may start with `..`, which is traversal, not a dot directory.
+    return path
+      .relative(this.appRoot, path.dirname(filename))
+      .split(path.sep)
+      .some(dir => dir !== '..' && dir.startsWith('.'));
   }
 }

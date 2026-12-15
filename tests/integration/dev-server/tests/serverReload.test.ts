@@ -18,7 +18,7 @@ describe('server runtime reload without ts-node', () => {
   let output = '';
   let appPort: number;
   let appDir: string;
-  let cleanup: () => Promise<void>;
+  let worktreesDir: string;
 
   const getReloadHeader = async () => {
     const res = await fetch(`http://localhost:${appPort}/`);
@@ -26,10 +26,13 @@ describe('server runtime reload without ts-node', () => {
   };
 
   beforeAll(async () => {
-    // The default `.isolated-*` prefix would put the copy under a dot
-    // directory, which the dev server's dependency tree ignores.
-    ({ appDir, cleanup } = await createIsolatedTestApp(sourceAppDir, {
-      prefix: 'isolated-dev-server-reload-',
+    // Exercise a normal app directory inside a hidden worktree parent, even in CI.
+    worktreesDir = await fs.mkdtemp(
+      path.resolve(sourceAppDir, '../../.worktrees-'),
+    );
+    ({ appDir } = await createIsolatedTestApp(sourceAppDir, {
+      parentDir: worktreesDir,
+      prefix: 'app-',
     }));
     // ESM-only packages that require() can't load, created in this copy only.
     const writePackage = async (
@@ -67,10 +70,17 @@ describe('server runtime reload without ts-node', () => {
   });
 
   afterAll(async () => {
-    if (app) {
-      await killApp(app);
+    try {
+      if (app) await killApp(app);
+    } finally {
+      if (worktreesDir) {
+        await fs.rm(worktreesDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+        });
+      }
     }
-    await cleanup?.();
   });
 
   test('should load ESM-only packages through dynamic import', async () => {
