@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/custom-dist-path",
+    "testFile": "tests/integration/custom-dist-path/tests/index.test.ts",
+    "testNamePattern": "deploys the absolute output root as a standalone Node app"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "tests/index.test.ts",
+    "from": "MODERNJS_DEPLOY: 'node'",
+    "to": "MODERNJS_DEPLOY: 'ghPages'"
+  },
+  "matrix": [
+    {
+      "name": "custom-script-directory",
+      "configAppend": "output: { distPath: { js: 'assets/scripts' } }"
+    }
+  ]
+}
