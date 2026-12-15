@@ -1,4 +1,7 @@
-import { transformNestedRoutes } from '@modern-js/runtime-utils/browser';
+import {
+  isPlainObject,
+  transformNestedRoutes,
+} from '@modern-js/runtime-utils/browser';
 import type { DeferredData } from '@modern-js/runtime-utils/browser';
 import {
   createRequestContext,
@@ -18,21 +21,6 @@ import { LOADER_REPORTER_NAME } from '@modern-js/utils/universal/constants';
 import { CONTENT_TYPE_DEFERRED, LOADER_ID_PARAM } from '../common/constants';
 import { errorResponseToJson, serializeError } from './errors';
 import { createDeferredReadableStream } from './response';
-
-// A loader result is handled as deferred data only when it is an object
-// literal. `createLoader` in `@modern-js/runtime-utils` applies the same check
-// before it registers the result in `activeDeferreds`.
-//
-// The check is written here instead of imported from `@modern-js/utils/lodash`.
-// That entry is `export * from 'lodash-es'`, and a single named import from it
-// makes Rspack build every `lodash-es` module in the server compilation.
-function isPlainObject(value: unknown): value is Record<PropertyKey, any> {
-  return (
-    value != null &&
-    typeof value === 'object' &&
-    Object.getPrototypeOf(value) === Object.prototype
-  );
-}
 
 const redirectStatusCodes = new Set([301, 302, 303, 307, 308]);
 export function isRedirectResponse(status: number): boolean {
