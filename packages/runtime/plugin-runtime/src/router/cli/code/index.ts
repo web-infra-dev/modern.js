@@ -17,6 +17,7 @@ import {
   type EagerRouteComponentFilesByEntry,
   collectRouteComponentFiles,
   getEntryOptions,
+  getServerCombinedModuleFile,
   isSSGEntry,
   isUseRsc,
   isUseSSRBundle,
@@ -33,7 +34,7 @@ import { resolveSSRMode } from '../../../cli/ssr/mode';
 import { FILE_SYSTEM_ROUTES_FILE_NAME } from '../constants';
 import { walk } from './nestedRoutes';
 import * as templates from './templates';
-import { getServerCombinedModuleFile, getServerLoadersFile } from './utils';
+import { getServerLoadersFile } from './utils';
 
 /**
  * Generate routing information for a single entry point (can be reused by the routes inspect feature)

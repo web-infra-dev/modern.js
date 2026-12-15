@@ -56,13 +56,6 @@ export const parseModule = async ({
   return await parse(content);
 };
 
-export const getServerCombinedModuleFile = (
-  internalDirectory: string,
-  entryName: string,
-) => {
-  return path.join(internalDirectory, entryName, 'server-loader-combined.js');
-};
-
 /**
  * `build --help` and `dev -h` only print help, so they are not a build and
  * must not clean or generate any output.

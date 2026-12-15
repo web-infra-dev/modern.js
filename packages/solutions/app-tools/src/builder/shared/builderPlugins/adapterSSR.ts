@@ -7,6 +7,7 @@ import {
 import {
   fs,
   getEntryOptions,
+  getServerCombinedModuleFile,
   isStreamSSRConfig,
   isUseRsc,
   isUseSSRBundle,
@@ -17,7 +18,6 @@ import {
   type RspackChain,
   mergeRsbuildConfig,
 } from '@rsbuild/core';
-import { getServerCombinedModuleFile } from '../../../plugins/analyze/utils';
 import type { AppNormalizedConfig } from '../../../types';
 import type { AppToolsContext } from '../../../types/plugin';
 import { isMainEntry } from '../../../utils/routes';
