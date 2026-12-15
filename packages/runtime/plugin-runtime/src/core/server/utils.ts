@@ -129,32 +129,46 @@ const getLinkAttributes = (linkTag: string) => {
   return attributes;
 };
 
-/**
- * The `href` of every `<link rel="stylesheet">` in the template. A css URL in
- * this set is already applied by the template.
- * Other link rels (e.g. `<link rel="prefetch">` emitted by `performance.prefetch`,
- * or `<link rel="preload" as="style">`) may reference the same css URL but do not
- * apply styles, so they must not block stylesheet injection during SSR.
- *
- * Callers check several css URLs against one template, so the template is
- * parsed once here instead of once per URL.
- */
-export const getStylesheetHrefs = (template: string) => {
-  const hrefs = new Set<string | undefined>();
+const getStylesheetHrefs = (template: string) => {
+  const hrefs = new Set<string>();
   const linkTags = template.match(/<link\b[^>]*>/gi) ?? [];
 
   for (const linkTag of linkTags) {
     const attributes = getLinkAttributes(linkTag);
+    const href = attributes.get('href');
     const rel = attributes.get('rel');
 
     if (
+      href !== undefined &&
       rel
         ?.split(/\s+/)
         .some(relToken => relToken.toLowerCase() === 'stylesheet')
     ) {
-      hrefs.add(attributes.get('href'));
+      hrefs.add(href);
     }
   }
 
   return hrefs;
+};
+
+/**
+ * Returns a function that tells whether the template already contains a
+ * `<link rel="stylesheet">` for a css URL.
+ * Other link rels (e.g. `<link rel="prefetch">` emitted by `performance.prefetch`,
+ * or `<link rel="preload" as="style">`) may reference the same css URL but do not
+ * apply styles, so they must not block stylesheet injection during SSR.
+ *
+ * Callers check several css URLs against one template. The template is parsed
+ * on the first check and the result is reused for the other ones, so a request
+ * without css assets does not parse it at all.
+ */
+export const createStylesheetLinkChecker = (template: string) => {
+  let hrefs: Set<string> | undefined;
+
+  return (href: string) => {
+    if (!hrefs) {
+      hrefs = getStylesheetHrefs(template);
+    }
+    return hrefs.has(href);
+  };
 };
