@@ -12,13 +12,19 @@ import {
 } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { Manifest } from '@module-federation/sdk';
+import { createInstance } from '@module-federation/enhanced/runtime';
+import nodeRuntimePlugin from '@module-federation/node/runtimePlugin';
+import { loadScriptNode, type Manifest } from '@module-federation/sdk';
 import {
   createBridgeServiceMiddleware,
   createEdgeBridgeServiceIngressMiddleware,
   createStaticBridgeServiceProvider,
 } from './service';
-import { createLocalBundleResolver } from './localBundles';
+import {
+  createLocalBundleLoaderHook,
+  createLocalBundleResolver,
+  createLocalBundlesRuntimePlugin,
+} from './localBundles';
 import serviceProviderPlugin from './serviceProviderPlugin';
 import { Hono, type ServerEnv } from '@modern-js/server-core';
 import { createSSRRequestCoordinator } from '@modern-js/server-core/node';
@@ -1634,6 +1640,367 @@ describe('Service Provider local dist/bundles direct loading', () => {
       expect(await second!.text()).toContain('dev-v2:hot:');
     } finally {
       await participant.dispose();
+    }
+  });
+
+  it('attaches embedded local-bundle fetch plugin after init() and before get("./App") so first-request async expose chunks read from local disk', async () => {
+    const tmpDir = await mkdtemp(
+      path.join(os.tmpdir(), 'mf-local-init-before-get-'),
+    );
+    tempDirs.push(tmpDir);
+    const distDir = path.join(tmpDir, 'dist');
+    const bundlesDir = path.join(distDir, 'bundles');
+    await mkdir(bundlesDir, { recursive: true });
+
+    const name = `late_init_producer_${randomUUID().replaceAll('-', '')}`;
+    const buildVersion = 'late-init-v1';
+    const factoryKey = `__TEST_CREATE_PRODUCER_INSTANCE_${name}`;
+    let createdInstance: ReturnType<typeof createInstance> | undefined;
+    (globalThis as Record<string, unknown>)[factoryKey] = () => {
+      createdInstance = createInstance({
+        id: `${name}:${buildVersion}`,
+        name,
+        remotes: [],
+        plugins: [nodeRuntimePlugin()],
+      });
+      return createdInstance;
+    };
+
+    const chunkUrl =
+      'https://cdn.example.com/app/bundles/async-expose-chunk.js';
+    await writeFile(
+      path.join(bundlesDir, 'async-expose-chunk.js'),
+      'ASYNC_EXPOSE_CHUNK_FROM_DISK',
+      'utf8',
+    );
+    await writeFile(
+      path.join(bundlesDir, 'remoteEntry.js'),
+      `
+      let producerInstance;
+      module.exports = {
+        init() {
+          // Real Rspack/Webpack MF bundles register their embedded instance during init(),
+          // strictly after afterLoadEntry has already completed.
+          producerInstance = globalThis[${JSON.stringify(factoryKey)}]();
+        },
+        async get(expose) {
+          if (expose !== './App') throw Error('Unexpected expose: ' + expose);
+          // Real expose factories trigger __webpack_require__.e() -> loaderHook.lifecycle.fetch.emit(...)
+          // BEFORE get() resolves (strictly before onLoad fires).
+          const res = await producerInstance.loaderHook.lifecycle.fetch.emit(${JSON.stringify(chunkUrl)}, {});
+          if (!res || !(res instanceof Response)) {
+            throw Error('Embedded local-bundle fetch hook was not attached before get()');
+          }
+          const chunkPayload = await res.text();
+          return () => ({
+            default: () => ({
+              async renderStream() {
+                return {
+                  protocol: ${JSON.stringify(protocol)},
+                  hydration: 'progressive',
+                  abort() {},
+                  messages: new ReadableStream({
+                    start(output) {
+                      output.enqueue({ type: 'html', html: '<div>chunk:' + chunkPayload + '</div>' });
+                      output.enqueue({ type: 'ready', snapshot: { chunkPayload } });
+                      output.enqueue({ type: 'done' });
+                      output.close();
+                    },
+                  }),
+                };
+              },
+            }),
+          });
+        },
+      };
+      `,
+      'utf8',
+    );
+
+    const manifest: Manifest = {
+      id: name,
+      name,
+      metaData: {
+        name,
+        globalName: name,
+        type: 'app',
+        publicPath: 'https://cdn.example.com/app/',
+        ssrPublicPath: 'https://cdn.example.com/app/bundles/',
+        serviceBaseUrl: 'https://service.internal.example/app/',
+        buildInfo: { buildVersion, buildName: name },
+        remoteEntry: { name: 'browser.js', path: '', type: 'global' },
+        ssrRemoteEntry: {
+          name: 'remoteEntry.js',
+          path: '',
+          type: 'commonjs-module',
+        },
+      },
+      exposes: [
+        {
+          id: `${name}:App`,
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: '_modern/mf/service/App',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+
+    const fetchSpy = rs
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => {
+        const err = new Error('read ECONNRESET') as Error & { code?: string };
+        err.code = 'ECONNRESET';
+        throw err;
+      });
+
+    const middleware = createBridgeServiceMiddleware({
+      path: '/app/_modern/mf/service/App',
+      module: `${name}/App`,
+      manifest: {
+        url: 'https://cdn.example.com/app/mf-manifest.json',
+        data: manifest,
+      },
+      distDirectory: distDir,
+    });
+
+    try {
+      const response = await middleware(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request(
+              'https://service.internal.example/app/_modern/mf/service/App',
+              {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  protocol,
+                  request: {
+                    instanceId: 'late-init-1',
+                    identifierPrefix: 'late-init-p-',
+                    moduleName: `${name}/App`,
+                    url: 'https://host.example/app',
+                    props: {},
+                  },
+                }),
+              },
+            ),
+          },
+        },
+        async () => {
+          throw Error('Unexpected fallthrough');
+        },
+      );
+      expect(response?.status).toBe(200);
+      const bodyText = await response!.text();
+      expect(bodyText).toContain(
+        '<div>chunk:ASYNC_EXPOSE_CHUNK_FROM_DISK</div>',
+      );
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      await middleware.dispose();
+      delete (globalThis as Record<string, unknown>)[factoryKey];
+      if (createdInstance) {
+        const list = (globalThis as any).__FEDERATION__?.__INSTANCES__ as
+          unknown[] | undefined;
+        const idx = list?.indexOf(createdInstance) ?? -1;
+        if (idx >= 0) list!.splice(idx, 1);
+      }
+    }
+  });
+
+  it('loads ESM ssrRemoteEntry (type: "module") and bridged loadScriptNode loaderHook from local dist/bundles when external fetch throws ECONNRESET', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'mf-local-esm-'));
+    tempDirs.push(tmpDir);
+    const distDir = path.join(tmpDir, 'dist');
+    const bundlesDir = path.join(distDir, 'bundles');
+    await mkdir(bundlesDir, { recursive: true });
+
+    await writeFile(
+      path.join(bundlesDir, 'esm-helper.mjs'),
+      `export const marker = 'esm-disk-helper';\n`,
+      'utf8',
+    );
+    await writeFile(
+      path.join(bundlesDir, 'remoteEntry.mjs'),
+      `import { marker } from './esm-helper.mjs';
+export function init() {}
+export function get(expose) {
+  if (expose !== './App') throw Error('Unexpected expose: ' + expose);
+  return Promise.resolve(() => ({
+    default: () => ({
+      async renderStream() {
+        return {
+          protocol: ${JSON.stringify(protocol)},
+          hydration: 'progressive',
+          abort() {},
+          messages: new ReadableStream({
+            start(output) {
+              output.enqueue({ type: 'html', html: '<div>esm:' + marker + '</div>' });
+              output.enqueue({ type: 'ready', snapshot: { marker } });
+              output.enqueue({ type: 'done' });
+              output.close();
+            },
+          }),
+        };
+      },
+    }),
+  }));
+}
+`,
+      'utf8',
+    );
+    await writeFile(
+      path.join(bundlesDir, 'hook-check.js'),
+      `module.exports = { loadedViaLoaderHookFetch: true };\n`,
+      'utf8',
+    );
+
+    const name = `local_esm_service_${randomUUID().replaceAll('-', '')}`;
+    const cdnPublicPath = 'https://cdn.example.com/esm-app/';
+    const cdnSsrPublicPath = 'https://cdn.example.com/esm-app/bundles/';
+    const manifest: Manifest = {
+      id: name,
+      name,
+      metaData: {
+        name,
+        globalName: name,
+        type: 'app',
+        publicPath: cdnPublicPath,
+        ssrPublicPath: cdnSsrPublicPath,
+        serviceBaseUrl: 'https://service.internal.example/esm-app/',
+        buildInfo: { buildVersion: 'esm-local-v1', buildName: name },
+        remoteEntry: { name: 'browser-entry.js', path: '', type: 'global' },
+        ssrRemoteEntry: {
+          name: 'remoteEntry.mjs',
+          path: '',
+          type: 'module',
+        },
+      },
+      exposes: [
+        {
+          id: `${name}:App`,
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: '_modern/mf/service/App',
+          assets: {
+            js: { sync: [], async: [] },
+            css: { sync: ['static/css/esm.css'], async: [] },
+          },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+
+    const fetchSpy = rs
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => {
+        const err = new Error('read ECONNRESET') as Error & { code?: string };
+        err.code = 'ECONNRESET';
+        throw err;
+      });
+
+    // 1. Verify end-to-end Service Provider streaming SSR with `ssrRemoteEntry.type = 'module'`.
+    const middleware = createBridgeServiceMiddleware({
+      path: '/esm-app/_modern/mf/service/App',
+      module: `${name}/App`,
+      manifest: { url: `${cdnPublicPath}mf-manifest.json`, data: manifest },
+      distDirectory: distDir,
+    });
+    try {
+      const response = await middleware(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request(
+              'https://service.internal.example/esm-app/_modern/mf/service/App',
+              {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  protocol,
+                  request: {
+                    instanceId: 'esm-1',
+                    identifierPrefix: 'esm-p-',
+                    moduleName: `${name}/App`,
+                    url: 'https://host.example/esm-app',
+                    props: {},
+                  },
+                }),
+              },
+            ),
+          },
+        },
+        async () => {
+          throw Error('Unexpected fallthrough');
+        },
+      );
+      expect(response?.status).toBe(200);
+      const frames = (await response!.text())
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      expect(frames[0]).toMatchObject({
+        type: 'meta',
+        stylesheets: ['https://cdn.example.com/esm-app/static/css/esm.css'],
+        client: {
+          name,
+          expose: './App',
+          snapshot: {
+            publicPath: cdnPublicPath,
+            ssrPublicPath: cdnSsrPublicPath,
+          },
+        },
+      });
+      expect(frames).toContainEqual({
+        type: 'html',
+        html: '<div>esm:esm-disk-helper</div>',
+      });
+      expect(frames.at(-1)).toEqual({ type: 'done' });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      await middleware.dispose();
+    }
+
+    // 2. Verify createLocalBundleLoaderHook bridges both `fetch` and `lifecycle.fetch`
+    //    for @module-federation/sdk's loadScriptNode (`if (loaderHook?.fetch)`).
+    const testHost = createInstance({
+      name: `esm_loader_hook_host_${randomUUID().replaceAll('-', '')}`,
+      remotes: [],
+      plugins: [
+        createLocalBundlesRuntimePlugin({
+          name,
+          distDirectory: distDir,
+          manifest,
+          manifestUrl: `${cdnPublicPath}mf-manifest.json`,
+        }),
+      ],
+    });
+    try {
+      const scriptUrl = `${cdnSsrPublicPath}hook-check.js`;
+      const bridgedHook = createLocalBundleLoaderHook(testHost.loaderHook, {
+        name,
+        entry: scriptUrl,
+      });
+      expect(bridgedHook.fetch).toBe(testHost.loaderHook.lifecycle.fetch);
+      expect(bridgedHook.lifecycle).toBe(testHost.loaderHook.lifecycle);
+      const loaded = await loadScriptNode(scriptUrl, {
+        attrs: { name: `${name}_hook_check` },
+        loaderHook: bridgedHook as any,
+      });
+      expect(loaded).toEqual({ loadedViaLoaderHookFetch: true });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      const list = (globalThis as any).__FEDERATION__?.__INSTANCES__ as
+        unknown[] | undefined;
+      const idx = list?.indexOf(testHost) ?? -1;
+      if (idx >= 0) list!.splice(idx, 1);
     }
   });
 });

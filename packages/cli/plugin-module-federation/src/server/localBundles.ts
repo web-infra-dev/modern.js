@@ -1,6 +1,7 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import {
   helpers,
@@ -368,6 +369,80 @@ async function executeLocalCommonJSEntry(
   return entryExports;
 }
 
+const dynamicImport = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<Record<string, unknown>>;
+
+export interface LocalBundleScriptLoaderHook {
+  lifecycle: ModuleFederation['loaderHook']['lifecycle'];
+  fetch: ModuleFederation['loaderHook']['lifecycle']['fetch'];
+  createScriptHook: (
+    url: string,
+    attrs?: Record<string, unknown>,
+  ) => { url?: string } | undefined;
+}
+
+/**
+ * Bridge `@module-federation/runtime-core`'s `PluginSystem` (`origin.loaderHook`)
+ * to the `{ fetch, lifecycle, createScriptHook }` shape expected by
+ * `@module-federation/sdk`'s `createScriptNode` (`if (loaderHook?.fetch)` ->
+ * `loaderHook.lifecycle.fetch.emit(...)`).
+ */
+export function createLocalBundleLoaderHook(
+  loaderHook: ModuleFederation['loaderHook'],
+  remoteInfo: {
+    name: string;
+    entry: string;
+    entryGlobalName?: string;
+    buildVersion?: string;
+  },
+): LocalBundleScriptLoaderHook {
+  return {
+    lifecycle: loaderHook.lifecycle,
+    fetch: loaderHook.lifecycle.fetch,
+    createScriptHook: (url: string, attrs: Record<string, unknown> = {}) => {
+      const res = loaderHook.lifecycle.createScript.emit({
+        url,
+        attrs,
+        remoteInfo,
+      } as any);
+      if (res && typeof res === 'object' && 'url' in res) {
+        return res as { url?: string };
+      }
+      return undefined;
+    },
+  };
+}
+
+async function executeLocalEsmEntry(
+  localFile: string,
+  globalName?: string,
+): Promise<unknown> {
+  const fileUrl = pathToFileURL(localFile);
+  if (process.env.NODE_ENV !== 'production') {
+    const fileStat = await stat(localFile).catch(() => undefined);
+    if (fileStat) {
+      fileUrl.searchParams.set('t', String(fileStat.mtimeMs));
+    }
+  }
+  const mod = await dynamicImport(fileUrl.href);
+  if (typeof mod.get === 'function' || typeof mod.init === 'function') {
+    return mod;
+  }
+  if (
+    globalName &&
+    globalName in mod &&
+    mod[globalName] &&
+    typeof mod[globalName] === 'object'
+  ) {
+    return mod[globalName];
+  }
+  if (mod.default && typeof mod.default === 'object') {
+    return mod.default;
+  }
+  return mod;
+}
+
 /**
  * Runtime plugin scoped strictly to a single Service Producer's `deployment()` runtime.
  * Loads ONLY this producer's own `ssrRemoteEntry` and server chunks from local `dist/bundles`
@@ -418,10 +493,11 @@ export function createLocalBundlesRuntimePlugin(
           __FEDERATION__?: { __INSTANCES__?: ModuleFederation[] };
         }
       ).__FEDERATION__?.__INSTANCES__ || [];
-    const provider = helpers.global.getRemoteFederationInstance(
-      remoteInfo as any,
-      instances,
-    );
+    const provider =
+      helpers.global.getRemoteFederationInstance(
+        remoteInfo as any,
+        instances,
+      ) || instances.find(instance => instance.name === name);
     if (provider && !attachedProviders.has(provider)) {
       attachedProviders.add(provider);
       provider.registerPlugins([embeddedFetchPlugin]);
@@ -435,15 +511,27 @@ export function createLocalBundlesRuntimePlugin(
       const localFile = await resolver.resolve(remoteInfo.entry);
       if (!localFile) return;
       if (remoteInfo.type === 'esm' || remoteInfo.type === 'module') {
-        return (await loadScriptNode(remoteInfo.entry, {
-          attrs: {
-            name: remoteInfo.name,
-            globalName: remoteInfo.entryGlobalName,
-            type: remoteInfo.type,
-            buildVersion: remoteInfo.buildVersion,
-          },
-          loaderHook: origin.loaderHook as any,
-        })) as any;
+        if (
+          typeof (vm as { SourceTextModule?: unknown }).SourceTextModule ===
+          'function'
+        ) {
+          return (await loadScriptNode(remoteInfo.entry, {
+            attrs: {
+              name: remoteInfo.name,
+              globalName: remoteInfo.entryGlobalName,
+              type: remoteInfo.type,
+              buildVersion: remoteInfo.buildVersion,
+            },
+            loaderHook: createLocalBundleLoaderHook(
+              origin.loaderHook,
+              remoteInfo,
+            ) as any,
+          })) as any;
+        }
+        return (await executeLocalEsmEntry(
+          localFile,
+          remoteInfo.entryGlobalName,
+        )) as any;
       }
       return (await executeLocalCommonJSEntry(
         localFile,
@@ -455,6 +543,12 @@ export function createLocalBundlesRuntimePlugin(
     },
     afterLoadEntry({ remoteInfo }) {
       attachToProducerInstance(remoteInfo);
+    },
+    afterInitRemote({ remoteInfo }) {
+      attachToProducerInstance(remoteInfo);
+    },
+    beforeGetExpose({ moduleInfo }) {
+      attachToProducerInstance(moduleInfo);
     },
     onLoad(args) {
       if (args.options?.remoteInfo) {
