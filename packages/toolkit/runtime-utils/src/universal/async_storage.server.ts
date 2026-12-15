@@ -2,12 +2,26 @@ import type { IncomingHttpHeaders } from 'http';
 import type { Monitors } from '@modern-js/types';
 import * as ah from 'node:async_hooks';
 
-const createStorage = <T>() => {
-  let storage: ah.AsyncLocalStorage<any>;
+const ASYNC_LOCAL_STORAGE_SYMBOL = Symbol.for(
+  'modern-js.runtime-utils.async-local-storage',
+);
 
-  if (typeof ah.AsyncLocalStorage !== 'undefined') {
-    storage = new ah.AsyncLocalStorage();
+function getSharedAsyncLocalStorage(): ah.AsyncLocalStorage<any> | undefined {
+  if (typeof ah.AsyncLocalStorage === 'undefined') {
+    return undefined;
   }
+  const globalStore = globalThis as Record<symbol, unknown>;
+  let instance = globalStore[ASYNC_LOCAL_STORAGE_SYMBOL] as
+    ah.AsyncLocalStorage<any> | undefined;
+  if (!instance) {
+    instance = new ah.AsyncLocalStorage();
+    globalStore[ASYNC_LOCAL_STORAGE_SYMBOL] = instance;
+  }
+  return instance;
+}
+
+const createStorage = <T>() => {
+  const storage = getSharedAsyncLocalStorage();
 
   const run = <O>(context: T, cb: () => O | Promise<O>): Promise<O> => {
     if (!storage) {

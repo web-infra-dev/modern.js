@@ -280,3 +280,12 @@ function updateRemotes(
 | `options.defer`             | `'after-response'`                              | —             | 在正在执行的 SSR 请求或 Loader 内同步提交延后更新任务 |
 
 返回值：普通调用返回 `Promise<RemoteUpdateResult>`（含 `operationId`、`changed`、`generation`）；传入 `defer: 'after-response'` 时同步返回 `RemoteUpdateReceipt`（含 `operationId`、`revision`、`phase`）。
+
+## Service App 服务端鉴权与缓存分区
+
+当自定义托管 Service App 或在 `server/modern.server.ts` 中配合 `serviceProvider.cache.varyHeaders` 进行跨用户缓存分桶时，可使用以下上下文约定与编程式导出（来自 `@modern-js/plugin-module-federation/service`）：
+
+| 名称 | 类型 / 签名 | 说明 |
+| :--- | :--- | :--- |
+| `MF_SERVICE_CACHE_SCOPE_KEY` | `'mfServiceCacheScope'` | Hono / Modern.js 服务端上下文键；在 `server/modern.server.ts` 前置中间件中调用 `c.set('mfServiceCacheScope', scope)` 可按租户、角色或权限桶隔离 `mf-service-provider` / `mf-edge-service-provider` 的渲染流缓存 |
+| `authorize`（`createBridgeServiceMiddleware` / `createStaticBridgeServiceProvider`） | `(request: Request) => void \| Response \| { cacheScope?: string } \| Promise<...>` | 在缓存查找前执行鉴权；返回 `Response`（如 401/403）将直接拦截并自动附加 CORS 头，返回 `{ cacheScope }` 则将该分区键混入渲染缓存键 |

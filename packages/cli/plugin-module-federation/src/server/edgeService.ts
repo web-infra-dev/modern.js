@@ -13,8 +13,11 @@ import {
 import {
   createBridgeServiceHandler,
   fetchBridgeService,
+  type BridgeServiceAuthorizeOutcome,
+  type BridgeServiceAuthorizeResult,
   type BridgeServiceCacheOptions,
   type BridgeServiceClient,
+  type BridgeServiceHandlerOptions,
   type BridgeServicePolicy,
   type BridgeServiceRequestContext,
   type BridgeServices,
@@ -27,8 +30,7 @@ import type {
 } from '@modern-js/server-runtime';
 import { SERVICE_INGRESS_PREFIX, serviceIngressPath } from '../servicePath';
 import {
-  createServiceProviderForwardHeaderMatcher,
-  mergeForwardedHeadersIntoServiceRequest,
+  MF_SERVICE_CACHE_SCOPE_KEY,
   serviceProviderRoutes,
   type ServiceProviderForwardHeaders,
 } from '../serviceProvider';
@@ -45,11 +47,72 @@ import {
 } from './ssrRuntimeGraph';
 
 export {
+  MF_SERVICE_CACHE_SCOPE_KEY,
   getServiceConfig,
   hasServiceConfig,
   registerServiceConfig,
   unregisterServiceConfig,
 };
+export type {
+  BridgeServiceAuthorizeOutcome,
+  BridgeServiceAuthorizeResult,
+  BridgeServiceRequestContext,
+};
+
+const RUNTIME_ASYNC_LOCAL_STORAGE_SYMBOL = Symbol.for(
+  'modern-js.runtime-utils.async-local-storage',
+);
+
+function runWithSharedServiceRequestStorage<T>(
+  info: {
+    url: string;
+    headers?: Record<string, string>;
+    signal: AbortSignal;
+    work?: BridgeServiceRequestContext['work'];
+  },
+  fn: () => Promise<T>,
+): Promise<T> {
+  const als = (globalThis as Record<symbol, unknown>)[
+    RUNTIME_ASYNC_LOCAL_STORAGE_SYMBOL
+  ] as
+    | {
+        run?: <R>(
+          store: Record<string, unknown>,
+          cb: () => Promise<R>,
+        ) => Promise<R>;
+      }
+    | undefined;
+  if (!als || typeof als.run !== 'function') {
+    return fn();
+  }
+  const request = new Request(info.url, {
+    headers: info.headers,
+    signal: info.signal,
+  });
+  const headers: Record<string, string> = {};
+  request.headers.forEach((value, key) => {
+    headers[key] = value;
+  });
+  const noop = () => {};
+  return als.run(
+    {
+      request,
+      headers,
+      work: info.work,
+      monitors: {
+        error: noop,
+        warn: noop,
+        info: noop,
+        debug: noop,
+        trace: noop,
+        push: noop,
+        timing: noop,
+        counter: noop,
+      },
+    },
+    fn,
+  );
+}
 
 export type StaticBridgeProviderModule =
   | (() => BridgeProviderInstance)
@@ -77,7 +140,7 @@ export interface StaticBridgeServiceProviderOptions {
   /** Optional MF runtime instance (or getter) for collecting nested downstream dependency snapshots. */
   runtime?: ModuleFederation | (() => ModuleFederation | undefined);
   onError?: (error: Error) => void;
-  authorize?: (request: Request) => void | Response | Promise<void | Response>;
+  authorize?: BridgeServiceHandlerOptions['authorize'];
 }
 
 export function resolveServiceAssetPrefix(
@@ -369,6 +432,7 @@ export function createStaticBridgeServiceProvider(
         buildVersion,
         cache: edgeCache,
         cors: options.cors,
+        forwardHeaders: options.forwardHeaders,
         authorize: options.authorize,
         onError: options.onError || console.error,
         async render(info) {
@@ -381,29 +445,27 @@ export function createStaticBridgeServiceProvider(
               `Service expose '${route.expose}' has no server renderStream provider.`,
             );
           }
-          const renderInfo = attachProducerRscAssetPrefix(info, snapshot);
-          const result = await provider.renderStream(renderInfo);
-          return composeProducerServiceRenderResult({
-            result,
-            info,
-            client: () => ({
-              name: manifest.name,
-              expose: route.expose === '.' ? './' : route.expose,
-              snapshot: structuredClone(snapshot),
-              dependencies: collectDependencies(),
-            }),
-            stylesheets,
-            normalize: normalizeBridgeSSR,
+          return runWithSharedServiceRequestStorage(info, async () => {
+            const renderInfo = attachProducerRscAssetPrefix(info, snapshot);
+            const result = await provider.renderStream!(renderInfo);
+            return composeProducerServiceRenderResult({
+              result,
+              info,
+              client: () => ({
+                name: manifest.name,
+                expose: route.expose === '.' ? './' : route.expose,
+                snapshot: structuredClone(snapshot),
+                dependencies: collectDependencies(),
+              }),
+              stylesheets,
+              normalize: normalizeBridgeSSR,
+            });
           });
         },
       });
       handlers.set(route.path, handler);
     }
   }
-
-  const forwardHeaderMatcher = createServiceProviderForwardHeaderMatcher(
-    options.forwardHeaders,
-  );
 
   const handle = async (
     request: Request,
@@ -417,11 +479,7 @@ export function createStaticBridgeServiceProvider(
     const pathname = new URL(request.url).pathname;
     const handler = handlers.get(pathname);
     if (!handler) return undefined;
-    const effectiveRequest = await mergeForwardedHeadersIntoServiceRequest(
-      request,
-      forwardHeaderMatcher,
-    );
-    return handler(effectiveRequest, context);
+    return handler(request, context);
   };
 
   const fetchHandler = async (
@@ -433,8 +491,11 @@ export function createStaticBridgeServiceProvider(
   };
 
   const middleware: MiddlewareHandler = async (context, next) => {
+    const cacheScope = context.get(MF_SERVICE_CACHE_SCOPE_KEY as never) as
+      string | undefined;
     const response = await handle(context.req.raw, {
       work: context.get('ssrWork' as never),
+      ...(cacheScope !== undefined ? { cacheScope } : {}),
     });
     if (response) return response;
     return next();

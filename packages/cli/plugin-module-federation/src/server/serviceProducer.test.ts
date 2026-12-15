@@ -16,6 +16,7 @@ import { createInstance } from '@module-federation/enhanced/runtime';
 import nodeRuntimePlugin from '@module-federation/node/runtimePlugin';
 import { loadScriptNode, type Manifest } from '@module-federation/sdk';
 import {
+  MF_SERVICE_CACHE_SCOPE_KEY,
   createBridgeServiceMiddleware,
   createEdgeBridgeServiceIngressMiddleware,
   createStaticBridgeServiceProvider,
@@ -2460,5 +2461,466 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
     expect(r3.status).toBe(200);
     expect(r3.headers.get('x-mf-bridge-cache')).toBe('hit');
     expect(renders).toBe(2);
+  });
+
+  it('supports server/modern.server.ts pre-auth middleware + mfServiceCacheScope + cache.varyHeaders on Node serviceProviderPlugin and Edge provider', async () => {
+    const distDir = await mkdtemp(path.join(os.tmpdir(), 'mf-auth-scope-'));
+    tempDirs.push(distDir);
+    const bundlesDir = path.join(distDir, 'bundles');
+    await mkdir(bundlesDir, { recursive: true });
+    const name = `service_scope_${randomUUID().replaceAll('-', '')}`;
+    const counterKey = `__mf_scope_count_${name}`;
+    (globalThis as Record<string, unknown>)[counterKey] = 0;
+
+    await writeFile(
+      path.join(bundlesDir, 'remoteEntry.js'),
+      `module.exports = {
+        init() {},
+        get(expose) {
+          if (expose !== './App') throw Error('Unexpected expose ' + expose);
+          return Promise.resolve(() => ({
+            default: () => ({
+              async renderStream(info) {
+                globalThis[${JSON.stringify(counterKey)}] += 1;
+                const count = globalThis[${JSON.stringify(counterKey)}];
+                return {
+                  protocol: ${JSON.stringify(protocol)},
+                  hydration: 'progressive',
+                  abort() {},
+                  messages: new ReadableStream({
+                    start(controller) {
+                      controller.enqueue({
+                        type: 'html',
+                        html: '<div>render-' + count + '|' + (info.headers && info.headers['accept-language'] || '') + '|' + (info.headers && info.headers.cookie || '') + '</div>',
+                      });
+                      controller.enqueue({
+                        type: 'ready',
+                        snapshot: { count, headers: info.headers || null },
+                      });
+                      controller.enqueue({ type: 'done' });
+                      controller.close();
+                    },
+                  }),
+                };
+              },
+            }),
+          }));
+        },
+      };`,
+      'utf8',
+    );
+
+    const manifest: Manifest = {
+      id: name,
+      name,
+      metaData: {
+        name,
+        globalName: name,
+        type: 'app',
+        publicPath: 'https://cdn.example.com/scope/',
+        ssrPublicPath: 'https://cdn.example.com/scope/bundles/',
+        serviceBaseUrl: 'https://service.example.com/',
+        buildInfo: { buildVersion: 'scope-v1', buildName: name },
+        remoteEntry: { name: 'browser.js', path: '', type: 'global' },
+        ssrRemoteEntry: {
+          name: 'remoteEntry.js',
+          path: '',
+          type: 'commonjs-module',
+        },
+      },
+      exposes: [
+        {
+          id: `${name}:App`,
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: '_modern/mf/service/App',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+    await writeFile(
+      path.join(distDir, 'mf-manifest.json'),
+      JSON.stringify(manifest),
+      'utf8',
+    );
+
+    const middlewares: Array<{ name: string; handler: any }> = [];
+    const participants: Array<{ dispose?: () => Promise<void> }> = [];
+    const serverContext: any = {
+      distDirectory: distDir,
+      middlewares,
+      ssrUpdateParticipants: participants,
+    };
+    const plugin = serviceProviderPlugin({
+      manifestFileName: 'mf-manifest.json',
+      basePaths: ['/'],
+      forwardHeaders: ['cookie', 'accept-language'],
+      cache: {
+        maxAgeMs: 60_000,
+        varyHeaders: ['accept-language'],
+      },
+    });
+    let onPrepareCb: (() => void) | undefined;
+    plugin.setup({
+      onPrepare(cb: () => void) {
+        onPrepareCb = cb;
+      },
+      getServerContext: () => serverContext,
+      updateServerContext(patch: Record<string, unknown>) {
+        Object.assign(serverContext, patch);
+      },
+    } as any);
+    onPrepareCb!();
+
+    const app = new Hono<ServerEnv>();
+    // Simulate server/modern.server.ts pre-auth middleware running before mf-service-provider
+    app.use('/_modern/mf/service/*', async (c, next) => {
+      const cookie = c.req.raw.headers.get('cookie') || '';
+      if (!cookie.includes('sid=')) {
+        return new Response('Unauthorized', { status: 401 });
+      }
+      const match = cookie.match(/scope=([^;]+)/);
+      if (match) {
+        c.set(MF_SERVICE_CACHE_SCOPE_KEY, match[1]);
+      }
+      await next();
+    });
+    for (const mw of middlewares) {
+      app.use('*', mw.handler);
+    }
+
+    const sendReq = (headers: Record<string, string>) =>
+      app.request(
+        new Request('https://service.example.com/_modern/mf/service/App', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify({
+            protocol,
+            request: {
+              instanceId: 'scope-inst',
+              identifierPrefix: 'scope-p-',
+              moduleName: `${name}/App`,
+              url: 'https://host.example/admin',
+              props: { view: 'overview' },
+            },
+          }),
+        }),
+      );
+
+    try {
+      // 1. Unauthenticated request is blocked before cache lookup.
+      const unauth = await sendReq({ 'accept-language': 'en-US' });
+      expect(unauth.status).toBe(401);
+      expect((globalThis as Record<string, unknown>)[counterKey]).toBe(0);
+
+      // 2. Admin A warms tenant1:admin cache bucket and receives full cookie in Loader.
+      const adminA = await sendReq({
+        cookie: 'sid=alice; scope=tenant:1:role:admin',
+        'accept-language': 'en-US',
+      });
+      expect(adminA.status).toBe(200);
+      expect(adminA.headers.get('x-mf-bridge-cache')).toBe('miss');
+      const adminABody = await adminA.text();
+      expect(adminABody).toContain('sid=alice; scope=tenant:1:role:admin');
+
+      // 3. Admin B (different cookie, same scope & language) hits cache across users!
+      const adminB = await sendReq({
+        cookie: 'sid=bob; scope=tenant:1:role:admin',
+        'accept-language': 'en-US',
+      });
+      expect(adminB.status).toBe(200);
+      expect(adminB.headers.get('x-mf-bridge-cache')).toBe('hit');
+      expect(await adminB.text()).toBe(adminABody);
+      expect((globalThis as Record<string, unknown>)[counterKey]).toBe(1);
+
+      // 4. Guest in same tenant gets isolated cache bucket (miss!).
+      const guestA = await sendReq({
+        cookie: 'sid=carol; scope=tenant:1:role:guest',
+        'accept-language': 'en-US',
+      });
+      expect(guestA.status).toBe(200);
+      expect(guestA.headers.get('x-mf-bridge-cache')).toBe('miss');
+      expect(await guestA.text()).toContain('render-2|en-US');
+
+      // 5. Same admin scope with different language (varyHeaders) -> miss!
+      const adminZh = await sendReq({
+        cookie: 'sid=dave; scope=tenant:1:role:admin',
+        'accept-language': 'zh-CN',
+      });
+      expect(adminZh.status).toBe(200);
+      expect(adminZh.headers.get('x-mf-bridge-cache')).toBe('miss');
+      expect(await adminZh.text()).toContain('render-3|zh-CN');
+      expect((globalThis as Record<string, unknown>)[counterKey]).toBe(3);
+
+      // 6. Edge static provider middleware also bridges mfServiceCacheScope & varyHeaders.
+      let edgeRenders = 0;
+      const edgeProvider = createStaticBridgeServiceProvider({
+        manifest,
+        forwardHeaders: ['cookie', 'accept-language'],
+        cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
+        providers: {
+          './App': () => ({
+            render() {},
+            destroy() {},
+            async renderStream(info) {
+              edgeRenders++;
+              return {
+                stream: new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(
+                      new TextEncoder().encode(
+                        `<div>edge-${edgeRenders}|${info.headers?.cookie || ''}</div>`,
+                      ),
+                    );
+                    controller.close();
+                  },
+                }),
+                snapshot: Promise.resolve({ edgeRenders }),
+                abort() {},
+              };
+            },
+          }),
+        },
+      });
+      const edgeApp = new Hono<ServerEnv>();
+      edgeApp.use('/_modern/mf/service/*', async (c, next) => {
+        const scope = c.req.raw.headers.get('x-test-scope');
+        if (scope) c.set(MF_SERVICE_CACHE_SCOPE_KEY, scope);
+        await next();
+      });
+      edgeApp.use('*', edgeProvider.middleware);
+      const sendEdge = (headers: Record<string, string>) =>
+        edgeApp.request(
+          new Request('https://service.example.com/_modern/mf/service/App', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...headers },
+            body: JSON.stringify({
+              protocol,
+              request: {
+                instanceId: 'edge-scope',
+                identifierPrefix: 'edge-scope-',
+                moduleName: `${name}/App`,
+                url: 'https://host.example/admin',
+                props: {},
+              },
+            }),
+          }),
+        );
+      const e1 = await sendEdge({
+        cookie: 'u=1',
+        'accept-language': 'en-US',
+        'x-test-scope': 't1:admin',
+      });
+      expect(e1.headers.get('x-mf-bridge-cache')).toBe('miss');
+      await e1.text();
+      const e2 = await sendEdge({
+        cookie: 'u=2',
+        'accept-language': 'en-US',
+        'x-test-scope': 't1:admin',
+      });
+      expect(e2.headers.get('x-mf-bridge-cache')).toBe('hit');
+      await e2.text();
+      const e3 = await sendEdge({
+        cookie: 'u=3',
+        'accept-language': 'en-US',
+        'x-test-scope': 't1:viewer',
+      });
+      expect(e3.headers.get('x-mf-bridge-cache')).toBe('miss');
+      await e3.text();
+      expect(edgeRenders).toBe(2);
+    } finally {
+      for (const participant of participants) {
+        await participant.dispose?.();
+      }
+      delete (globalThis as Record<string, unknown>)[counterKey];
+    }
+  });
+
+  it('provides AsyncLocalStorage request context for @modern-js/runtime-utils/cache in non-createRoot / component / RSC Service Apps', async () => {
+    const { cache, clearStore } =
+      await import('@modern-js/runtime-utils/cache');
+    await clearStore();
+
+    const distDir = await mkdtemp(path.join(os.tmpdir(), 'mf-als-cache-'));
+    tempDirs.push(distDir);
+    const bundlesDir = path.join(distDir, 'bundles');
+    await mkdir(bundlesDir, { recursive: true });
+    const name = `service_als_${randomUUID().replaceAll('-', '')}`;
+    const hooksKey = `__mf_als_hooks_${name}`;
+
+    let requestScopedCalls = 0;
+    let crossUserCalls = 0;
+    const perRequestCached = cache(async (tag: string) => {
+      requestScopedCalls += 1;
+      return `req-${requestScopedCalls}-${tag}`;
+    });
+    const sharedPublicDict = cache(
+      async (locale: string) => {
+        crossUserCalls += 1;
+        return { locale, version: crossUserCalls };
+      },
+      { maxAge: 60_000, revalidate: 60_000 },
+    );
+
+    (globalThis as Record<string, unknown>)[hooksKey] = {
+      perRequestCached,
+      sharedPublicDict,
+    };
+
+    await writeFile(
+      path.join(bundlesDir, 'remoteEntry.js'),
+      `module.exports = {
+        init() {},
+        get(expose) {
+          if (expose !== './Widget') throw Error('Unexpected expose ' + expose);
+          return Promise.resolve(() => ({
+            default: () => ({
+              async renderStream(info) {
+                const { perRequestCached, sharedPublicDict } = globalThis[${JSON.stringify(hooksKey)}];
+                // Call parameterless cache(fn) twice inside one render -> deduplicated via AsyncLocalStorage!
+                const [r1, r2] = await Promise.all([
+                  perRequestCached('meta'),
+                  perRequestCached('meta'),
+                ]);
+                // Call parameterized cache(fn, { maxAge, revalidate }) -> shared across users with different cookies!
+                const dict = await sharedPublicDict(info.headers?.['accept-language'] || 'en-US');
+                return {
+                  protocol: ${JSON.stringify(protocol)},
+                  hydration: 'complete',
+                  abort() {},
+                  messages: new ReadableStream({
+                    start(controller) {
+                      controller.enqueue({
+                        type: 'html',
+                        html: '<div>' + r1 + '|' + r2 + '|' + dict.version + '|' + (info.headers?.cookie || '') + '</div>',
+                      });
+                      controller.enqueue({
+                        type: 'data',
+                        snapshot: { r1, r2, dict, cookie: info.headers?.cookie || null },
+                      });
+                      controller.enqueue({ type: 'done' });
+                      controller.close();
+                    },
+                  }),
+                };
+              },
+            }),
+          }));
+        },
+      };`,
+      'utf8',
+    );
+
+    const manifest: Manifest = {
+      id: name,
+      name,
+      metaData: {
+        name,
+        globalName: name,
+        type: 'app',
+        publicPath: 'https://cdn.example.com/als/',
+        ssrPublicPath: 'https://cdn.example.com/als/bundles/',
+        serviceBaseUrl: 'https://service.example.com/',
+        buildInfo: { buildVersion: 'als-v1', buildName: name },
+        remoteEntry: { name: 'browser.js', path: '', type: 'global' },
+        ssrRemoteEntry: {
+          name: 'remoteEntry.js',
+          path: '',
+          type: 'commonjs-module',
+        },
+      },
+      exposes: [
+        {
+          id: `${name}:Widget`,
+          name: 'Widget',
+          path: './Widget',
+          render: 'bridge',
+          servicePath: '_modern/mf/service/Widget',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+
+    const middleware = createBridgeServiceMiddleware({
+      path: '/_modern/mf/service/Widget',
+      module: `${name}/Widget`,
+      manifest: {
+        url: 'https://cdn.example.com/als/mf-manifest.json',
+        data: manifest,
+      },
+      distDirectory: distDir,
+      forwardHeaders: ['cookie', 'accept-language'],
+    });
+
+    const invoke = async (cookie: string) => {
+      const response = await middleware(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request(
+              'https://service.example.com/_modern/mf/service/Widget',
+              {
+                method: 'POST',
+                headers: {
+                  'content-type': 'application/json',
+                  cookie,
+                  'accept-language': 'en-US',
+                },
+                body: JSON.stringify({
+                  protocol,
+                  request: {
+                    instanceId: 'als-inst',
+                    identifierPrefix: 'als-p-',
+                    moduleName: `${name}/Widget`,
+                    url: 'https://host.example/widget',
+                    props: {},
+                  },
+                }),
+              },
+            ),
+          },
+        },
+        async () => {
+          throw Error('Unexpected fallthrough');
+        },
+      );
+      expect(response?.status).toBe(200);
+      const frames = (await response!.text())
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      return frames.find(f => f.type === 'data').snapshot;
+    };
+
+    try {
+      const snapA = await invoke('sid=user-a');
+      expect(snapA).toEqual({
+        r1: 'req-1-meta',
+        r2: 'req-1-meta',
+        dict: { locale: 'en-US', version: 1 },
+        cookie: 'sid=user-a',
+      });
+
+      const snapB = await invoke('sid=user-b');
+      expect(snapB).toEqual({
+        r1: 'req-2-meta',
+        r2: 'req-2-meta',
+        dict: { locale: 'en-US', version: 1 },
+        cookie: 'sid=user-b',
+      });
+      // Parameterless cache deduplicated within each request (2 total for 2 requests)
+      expect(requestScopedCalls).toBe(2);
+      // Parameterized SWR cache shared across different users with different cookies (1 total)
+      expect(crossUserCalls).toBe(1);
+    } finally {
+      await middleware.dispose();
+      await clearStore();
+      delete (globalThis as Record<string, unknown>)[hooksKey];
+    }
   });
 });

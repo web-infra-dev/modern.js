@@ -946,4 +946,118 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('validates and serializes serviceProvider.cache.varyHeaders into Node serviceProviderPlugin and Edge entry', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-sp-vary-'));
+    try {
+      const distDir = path.join(tmpDir, 'dist');
+      const internalDir = path.join(tmpDir, '.modern-js');
+      const { serverPlugins } = await runConfigPluginSetup({
+        originPluginOptions: {
+          config: {
+            name: 'node_vary_producer',
+            exposes: { './App': './src/ServiceApp.tsx' },
+          },
+          serviceProvider: {
+            origin: 'https://service.example.com',
+            forwardHeaders: ['cookie', 'accept-language', 'x-region-*'],
+            cache: {
+              maxAgeMs: 30_000,
+              varyHeaders: [
+                ' Accept-Language ',
+                'X-Region-*',
+                'accept-language',
+              ],
+            },
+          },
+        },
+        modernConfig: {
+          server: { ssr: { mode: 'stream' } },
+        },
+        appContext: {
+          appDirectory: tmpDir,
+          distDirectory: distDir,
+          internalDirectory: internalDir,
+        },
+      });
+
+      const registered: any[] = [];
+      serverPlugins[0]({ plugins: registered });
+      expect(registered[0].options.cache).toEqual({
+        maxAgeMs: 30_000,
+        varyHeaders: ['accept-language', 'x-region-*'],
+      });
+      expect(JSON.parse(JSON.stringify(registered[0].options))).toEqual(
+        registered[0].options,
+      );
+
+      // Edge Worker entry receives normalized cache.varyHeaders (including empty array []).
+      const edgeRun = await runConfigPluginSetup({
+        originPluginOptions: {
+          config: {
+            name: 'edge_vary_producer',
+            exposes: { './App': './src/ServiceApp.tsx' },
+          },
+          serviceProvider: {
+            origin: 'https://edge.example.com',
+            forwardHeaders: ['cookie', 'accept-language'],
+            cache: {
+              maxAgeMs: 60_000,
+              varyHeaders: ['Accept-Language'],
+            },
+          },
+        },
+        userConfig: { ssr: true },
+        distOutputDir: distDir,
+        modernConfig: {
+          server: { ssr: { mode: 'stream' } },
+          deploy: { worker: { ssr: true } },
+        },
+        appContext: {
+          appDirectory: tmpDir,
+          distDirectory: distDir,
+          internalDirectory: internalDir,
+        },
+      });
+      const { chain } = createMockChain('web-worker');
+      edgeRun.chainCallbacks[0](chain);
+      const generated = fs.readFileSync(
+        edgeRun.state.edgeServiceEntryPath,
+        'utf8',
+      );
+      expect(generated).toContain(
+        'const cache = {"maxAgeMs":60000,"varyHeaders":["accept-language"]};',
+      );
+
+      // Reject non-serializable or invalid varyHeaders patterns at CLI config time.
+      for (const invalid of [
+        (() => true) as any,
+        ['*'],
+        ['bad header'],
+        ['x-*-y'],
+        [''],
+      ]) {
+        await expect(
+          runConfigPluginSetup({
+            originPluginOptions: {
+              config: {
+                name: 'bad_vary_producer',
+                exposes: { './App': './src/ServiceApp.tsx' },
+              },
+              serviceProvider: {
+                origin: 'https://service.example.com',
+                cache: {
+                  maxAgeMs: 60_000,
+                  varyHeaders: invalid,
+                },
+              },
+            },
+            modernConfig: { server: { ssr: { mode: 'stream' } } },
+          }),
+        ).rejects.toThrow(/varyHeaders/);
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
