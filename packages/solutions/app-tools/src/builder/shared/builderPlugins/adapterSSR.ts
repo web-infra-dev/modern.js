@@ -7,6 +7,7 @@ import {
 import {
   fs,
   getEntryOptions,
+  isStreamSSRConfig,
   isUseRsc,
   isUseSSRBundle,
   logger,
@@ -17,7 +18,7 @@ import {
   mergeRsbuildConfig,
 } from '@rsbuild/core';
 import { getServerCombinedModuleFile } from '../../../plugins/analyze/utils';
-import type { AppNormalizedConfig, ServerUserConfig } from '../../../types';
+import type { AppNormalizedConfig } from '../../../types';
 import type { AppToolsContext } from '../../../types/plugin';
 import { isMainEntry } from '../../../utils/routes';
 import { HtmlAsyncChunkPlugin, RouterPlugin } from '../bundlerPlugins';
@@ -124,22 +125,10 @@ export const isStreamingSSR = (
   entryName?: string,
   appContext?: Pick<AppToolsContext, 'packageName'>,
 ): boolean => {
-  const isStreaming = (ssr: ServerUserConfig['ssr']) => {
-    if (!ssr) {
-      return false;
-    }
-    if (typeof ssr === 'boolean') {
-      // When ssr is boolean true, default mode is 'stream'
-      return ssr;
-    }
-    // When ssr is object, default mode is 'stream' unless explicitly set to 'string'
-    return ssr.mode !== 'string';
-  };
-
   const { server } = userConfig;
 
   if (entryName !== undefined) {
-    return isStreaming(
+    return isStreamSSRConfig(
       getEntryOptions(
         entryName,
         isMainEntry(entryName, userConfig.source?.mainEntryName),
@@ -150,7 +139,7 @@ export const isStreamingSSR = (
     );
   }
 
-  if (isStreaming(server.ssr)) {
+  if (isStreamSSRConfig(server.ssr)) {
     return true;
   }
 
@@ -158,7 +147,7 @@ export const isStreamingSSR = (
   // The HTML hooks decide whether to process each individual entry.
   if (server?.ssrByEntries && typeof server.ssrByEntries === 'object') {
     for (const name of Object.keys(server.ssrByEntries)) {
-      if (isStreaming(server.ssrByEntries[name])) {
+      if (isStreamSSRConfig(server.ssrByEntries[name])) {
         return true;
       }
     }

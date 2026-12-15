@@ -23,24 +23,6 @@ export function formatOutput(filename: string) {
   return outputPath;
 }
 
-export function formatPath(str: string) {
-  let addr = str;
-  if (!addr || typeof addr !== 'string') {
-    return addr;
-  }
-  if (addr.startsWith('.')) {
-    addr = addr.slice(1);
-  }
-  if (!addr.startsWith('/')) {
-    addr = `/${addr}`;
-  }
-  if (addr.endsWith('/') && addr !== '/') {
-    addr = addr.slice(0, addr.length - 1);
-  }
-
-  return addr;
-}
-
 export function isDynamicUrl(url: string): boolean {
   return url.includes(':') || url.endsWith('*');
 }

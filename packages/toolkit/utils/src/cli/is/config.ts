@@ -1,4 +1,8 @@
-import type { SSGConfig, SSGMultiEntryOptions } from '@modern-js/types';
+import type {
+  SSGConfig,
+  SSGMultiEntryOptions,
+  SSRMode,
+} from '@modern-js/types';
 import { MAIN_ENTRY_NAME } from '../constants';
 import { isEmpty } from './type';
 
@@ -40,6 +44,25 @@ export const isUseSSRBundle = (config: any): boolean => {
   }
 
   return isSSR(config);
+};
+
+/**
+ * Whether an SSR option uses streaming SSR. The option is the value of
+ * `server.ssr`, or of one entry in `server.ssrByEntries`.
+ *
+ * `true` uses the default mode, which is streaming. An object uses streaming
+ * unless it sets `mode: 'string'`.
+ */
+export const isStreamSSRConfig = (
+  ssr?: boolean | { mode?: SSRMode },
+): boolean => {
+  if (!ssr) {
+    return false;
+  }
+  if (typeof ssr === 'boolean') {
+    return ssr;
+  }
+  return ssr.mode !== 'string';
 };
 
 export const isUseRsc = (config: any): boolean => {

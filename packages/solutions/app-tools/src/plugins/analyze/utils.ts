@@ -1,11 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import {
-  JS_EXTENSIONS,
-  getArgv,
-  getCommand,
-  normalizeToPosixPath,
-} from '@modern-js/utils';
+import { JS_EXTENSIONS, getArgv, getCommand } from '@modern-js/utils';
 import { transform } from '@swc/core';
 import { parse } from 'es-module-lexer';
 
@@ -27,20 +22,6 @@ export const walkDirectory = (dir: string): string[] => {
   };
   walk(dir);
   return files;
-};
-
-export const replaceWithAlias = (
-  base: string,
-  filePath: string,
-  alias: string,
-) => {
-  if (filePath.includes(base)) {
-    return normalizeToPosixPath(
-      path.join(alias, path.relative(base, filePath)),
-    );
-  } else {
-    return filePath;
-  }
 };
 
 export const parseModule = async ({
