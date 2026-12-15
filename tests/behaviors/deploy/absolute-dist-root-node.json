@@ -1,6 +1,7 @@
 {
   "modern": {
     "appDir": "tests/integration/custom-dist-path",
+    "buildInRepo": true,
     "testFile": "tests/integration/custom-dist-path/tests/index.test.ts",
     "testNamePattern": "deploys the absolute output root as a standalone Node app"
   },

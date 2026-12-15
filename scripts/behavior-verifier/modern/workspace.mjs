@@ -4,6 +4,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   realpathSync,
   readFileSync,
   readdirSync,
@@ -14,6 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appendConfig, configuredTempDirs } from './static-rules.mjs';
@@ -26,6 +28,14 @@ const { createIsolatedTestApp } = require('./utils/modernTestUtils');
 
 const read = file => readFileSync(file, 'utf8');
 const remove = file => rmSync(file, { recursive: true, force: true });
+
+export function createRunDirectory(modern) {
+  return mkdtempSync(
+    modern?.buildInRepo === true
+      ? path.join(repo, '.behavior-verifier-')
+      : path.join(tmpdir(), 'behavior-verifier-'),
+  );
+}
 
 export function resetApp({ app, snapshot, configFile }) {
   const modules = path.join(app, 'node_modules');

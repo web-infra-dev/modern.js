@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import { rmSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 const help = `Usage & Options
@@ -31,6 +29,9 @@ Binding schema (<id>.json)
            set fixtureRoot to their common host under tests/ (default: appDir).
            Optional: configFile (relative to appDir, default: modern.config.ts)
            and testNamePattern (regex string matching test names).
+           buildInRepo (boolean, default: false) places the isolated build copy
+           under the repository root for workspace dependency tracing. It does
+           not change the system temp directory used by the test.
   control  Choose one type:
            configReplace  Replace a unique literal from with to. Optional file
                           is relative to appDir and defaults to the config file.
@@ -141,6 +142,7 @@ async function main() {
       return;
     }
   }
+  const { createRunDirectory } = await import('./modern/workspace.mjs');
   const { ModernHostAdapter } = await import('./modern/adapter.mjs');
   const { verifyBehavior } = await import('./core/pipeline.mjs');
   const { formatTextReport, formatJsonReport } =
@@ -148,15 +150,12 @@ async function main() {
   const adapter = new ModernHostAdapter();
   const results = [];
   for (const entry of selected) {
-    const temp = mkdtempSync(path.join(tmpdir(), 'behavior-verifier-'));
+    const binding = bindings[entry.title];
+    const temp = createRunDirectory(binding?.modern);
     try {
-      const result = await verifyBehavior(
-        temp,
-        entry,
-        bindings[entry.title],
-        adapter,
-        { concurrency },
-      );
+      const result = await verifyBehavior(temp, entry, binding, adapter, {
+        concurrency,
+      });
       results.push(result);
       if (!result.ok) process.exitCode = 1;
       if (format === 'text')

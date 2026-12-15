@@ -32,7 +32,7 @@ import {
   inspectTest,
 } from './static-rules.mjs';
 import { loadSuite, resolveSuiteDir } from './suite-paths.mjs';
-import { repo } from './workspace.mjs';
+import { createRunDirectory, repo } from './workspace.mjs';
 
 const read = f => readFileSync(f, 'utf8');
 const verifier = path.join(repo, 'scripts/behavior-verifier');
@@ -145,6 +145,22 @@ it('pairs every real contract with a valid binding and passes Gate 0', async () 
     failures: [],
   });
 });
+it.each([undefined, false, true])(
+  'places build copies in the repository only on opt-in (%s)',
+  buildInRepo => {
+    const systemTemp = tmpdir();
+    const run = createRunDirectory({ buildInRepo });
+    try {
+      expect(path.dirname(run)).toBe(
+        path.resolve(buildInRepo ? repo : systemTemp),
+      );
+      expect(tmpdir()).toBe(systemTemp);
+    } finally {
+      rmSync(run, { recursive: true, force: true });
+    }
+  },
+);
+
 it('anchors defaults at the repository and explicit suite paths at cwd', () => {
   const cwd = tmpdir();
   expect(resolveSuiteDir({ cwd })).toBe(suite);
