@@ -1,9 +1,11 @@
-import React from 'react';
-
 /**
- * Server Component that renders CSS link tags
- * These will be serialized into RSC payload and automatically handled by React on client
- * React will automatically hoist these link tags to the head
+ * Renders the stylesheet link tags of an RSC page. React hoists the link tags
+ * to the head.
+ *
+ * It is used on both paths that output these tags, so they stay identical:
+ * - `renderSSRStream` renders it into the HTML when the entry has no routes;
+ * - the router of `@modern-js/runtime` puts it into the RSC payload of the
+ *   matched route, and React handles it on the client.
  */
 export function CSSLinks({ cssFiles }: { cssFiles: string[] }) {
   if (cssFiles.length === 0) {
