@@ -226,7 +226,7 @@ export function cache<T extends (...args: any[]) => Promise<any>>(
   return (async (...args: Parameters<T>) => {
     if (isServer && typeof options === 'undefined') {
       const storage = await getAsyncLocalStorage();
-      const request = storage?.useContext()?.request;
+      const request = storage?.tryUseContext?.()?.request;
       if (request) {
         let shouldDisableCaching = false;
         if (cacheConfig.unstable_shouldDisable) {
@@ -267,6 +267,7 @@ export function cache<T extends (...args: any[]) => Promise<any>>(
           throw error;
         }
       }
+      return fn(...args);
     } else if (typeof options !== 'undefined') {
       try {
         const {
@@ -303,7 +304,7 @@ export function cache<T extends (...args: any[]) => Promise<any>>(
         let shouldDisableCaching = false;
         if (isServer && cacheConfig.unstable_shouldDisable) {
           const asyncStorage = await getAsyncLocalStorage();
-          const request = asyncStorage?.useContext()?.request;
+          const request = asyncStorage?.tryUseContext?.()?.request;
           if (request) {
             shouldDisableCaching = await cacheConfig.unstable_shouldDisable({
               request,
@@ -362,9 +363,16 @@ export function cache<T extends (...args: any[]) => Promise<any>>(
                     } catch (error) {
                       if (isServer) {
                         const asyncStorage = await getAsyncLocalStorage();
-                        asyncStorage
-                          ?.useContext()
-                          ?.monitors?.error((error as Error).message);
+                        const monitors =
+                          asyncStorage?.tryUseContext?.()?.monitors;
+                        if (monitors) {
+                          monitors.error((error as Error).message);
+                        } else {
+                          console.error(
+                            'Background revalidation failed:',
+                            error,
+                          );
+                        }
                       } else {
                         console.error('Background revalidation failed:', error);
                       }

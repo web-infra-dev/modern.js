@@ -170,3 +170,117 @@ it('renders a scoped Modern application using react-dom/server.edge when MODERN_
     }
   }
 });
+
+it('shares @modern-js/runtime/cache SWR data across users with different cookies while preserving per-request dedup and user-specific cookie reads', async () => {
+  const { cache, clearStore } = await import('../../src/cache');
+  await clearStore();
+
+  let dictFetches = 0;
+  let requestMetaFetches = 0;
+  const userCookiesSeen: string[] = [];
+
+  const getPublicDict = cache(
+    async (locale: string) => {
+      dictFetches += 1;
+      return { locale, revision: dictFetches };
+    },
+    { maxAge: 60_000, revalidate: 60_000 },
+  );
+
+  const getRequestMeta = cache(async () => {
+    requestMetaFetches += 1;
+    return `meta-${requestMetaFetches}`;
+  });
+
+  function DashboardPage() {
+    const data = useLoaderData() as {
+      dict: { locale: string; revision: number };
+      meta1: string;
+      meta2: string;
+      cookie: string;
+    };
+    return (
+      <section>
+        {data.dict.locale}:{data.dict.revision}|{data.meta1}|{data.meta2}|
+        {data.cookie}
+      </section>
+    );
+  }
+
+  const Root = createScopedRoot({
+    routes: [
+      {
+        id: 'dashboard',
+        type: 'nested',
+        path: 'dashboard',
+        component: DashboardPage,
+        loader: async ({ request }: any) => {
+          const cookie = request.headers.get('cookie') || '';
+          userCookiesSeen.push(cookie);
+          const locale = request.headers.get('accept-language') || 'en-US';
+          const [dict, meta1, meta2] = await Promise.all([
+            getPublicDict(locale),
+            getRequestMeta(),
+            getRequestMeta(),
+          ]);
+          return { dict, meta1, meta2, cookie };
+        },
+      },
+    ],
+    selected: true,
+    dataRoute: '/portal',
+    basename: '/',
+    serverLoaders: true,
+    getDataBase: () => {
+      throw new Error('Server rendering must not call browser data endpoint');
+    },
+    createRuntime: (context, instancePlugins) =>
+      createRuntime([routerPlugin({})], undefined, context, instancePlugins),
+  });
+
+  try {
+    const resA = await renderStream(<Root />, {
+      rootComponent: Root,
+      url: 'https://host.example/portal/dashboard',
+      basename: '/portal',
+      identifierPrefix: 'portal-a-',
+      headers: { cookie: 'sid=alice', 'accept-language': 'en-US' },
+      props: {},
+      signal: new AbortController().signal,
+    });
+    const htmlA = await new Response(resA.stream).text();
+    const snapA = await resA.hydration.snapshot;
+
+    const resB = await renderStream(<Root />, {
+      rootComponent: Root,
+      url: 'https://host.example/portal/dashboard',
+      basename: '/portal',
+      identifierPrefix: 'portal-b-',
+      headers: { cookie: 'sid=bob', 'accept-language': 'en-US' },
+      props: {},
+      signal: new AbortController().signal,
+    });
+    const htmlB = await new Response(resB.stream).text();
+    const snapB = await resB.hydration.snapshot;
+
+    expect(htmlA).toContain('sid=alice');
+    expect(htmlB).toContain('sid=bob');
+    expect(snapA.routerData?.loaderData?.dashboard).toEqual({
+      dict: { locale: 'en-US', revision: 1 },
+      meta1: 'meta-1',
+      meta2: 'meta-1',
+      cookie: 'sid=alice',
+    });
+    expect(snapB.routerData?.loaderData?.dashboard).toEqual({
+      dict: { locale: 'en-US', revision: 1 },
+      meta1: 'meta-2',
+      meta2: 'meta-2',
+      cookie: 'sid=bob',
+    });
+    expect(dictFetches).toBe(1);
+    expect(requestMetaFetches).toBe(2);
+    expect(userCookiesSeen).toEqual(['sid=alice', 'sid=bob']);
+  } finally {
+    await clearStore();
+  }
+});

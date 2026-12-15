@@ -41,6 +41,7 @@ import { SERVICE_INGRESS_PREFIX } from '../servicePath';
 import { serviceRemotes } from '../serviceRemotes';
 import { configureServiceProvider } from './serviceProvider';
 import {
+  normalizeServiceProviderCacheOptions,
   normalizeServiceProviderForwardHeaders,
   serviceProviderBasePaths,
 } from '../serviceProvider';
@@ -642,6 +643,9 @@ export const moduleFederationConfigPlugin = (
         const normalizedForwardHeaders = normalizeServiceProviderForwardHeaders(
           provider?.forwardHeaders,
         );
+        const normalizedCache = normalizeServiceProviderCacheOptions(
+          provider?.cache,
+        );
         const serverBundleDir = modernjsConfig.output?.distPath?.server;
         api._internalServerPlugins(({ plugins }) => {
           plugins.push({
@@ -656,7 +660,7 @@ export const moduleFederationConfigPlugin = (
               ...(provider?.localBundles !== undefined
                 ? { localBundles: provider.localBundles }
                 : {}),
-              cache: provider?.cache,
+              cache: normalizedCache,
               ...(provider?.cors !== undefined ? { cors: provider.cors } : {}),
               ...(normalizedForwardHeaders !== undefined
                 ? { forwardHeaders: normalizedForwardHeaders }
@@ -898,6 +902,9 @@ export const moduleFederationConfigPlugin = (
             normalizeServiceProviderForwardHeaders(
               userConfig.originPluginOptions.serviceProvider?.forwardHeaders,
             );
+          const normalizedCache = normalizeServiceProviderCacheOptions(
+            userConfig.originPluginOptions.serviceProvider?.cache,
+          );
           userConfig.edgeServiceEntryPath = writeEdgeServiceProviderEntry({
             appDirectory: currentAppContext.appDirectory,
             internalDirectory: currentAppContext.internalDirectory,
@@ -906,7 +913,7 @@ export const moduleFederationConfigPlugin = (
             basePaths: serviceProviderBasePaths(modernjsConfig.server?.baseUrl),
             manifestFileName: getManifestFileName(csrConfig.manifest)
               .manifestFileName,
-            cache: userConfig.originPluginOptions.serviceProvider?.cache,
+            cache: normalizedCache,
             cors: userConfig.originPluginOptions.serviceProvider?.cors,
             forwardHeaders: normalizedForwardHeaders,
           });

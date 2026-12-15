@@ -8,6 +8,13 @@ import type { BridgeServiceCacheOptions } from '@module-federation/bridge-react/
 export type ServiceProviderCorsOptions = boolean | string | string[];
 
 /**
+ * Standard Hono / Modern.js server context variable key for passing a
+ * tenant / role / permission cache partition scope from pre-auth middleware
+ * (such as `server/modern.server.ts`) to Service Provider handlers.
+ */
+export const MF_SERVICE_CACHE_SCOPE_KEY = 'mfServiceCacheScope' as const;
+
+/**
  * Serializable outer HTTP header allowlist for `moduleFederation.serviceProvider.forwardHeaders`.
  * Supports case-insensitive exact header names (e.g. `'cookie'`, `'accept-language'`, `'x-tt-env'`)
  * and prefix wildcards ending with `'*'` (e.g. `'x-gw-*'`).
@@ -51,17 +58,15 @@ export interface ServiceProviderOptions {
 const VALID_HEADER_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9a-z]+$/;
 const MAX_FORWARD_HEADER_BODY_BYTES = 3 * 1024 * 1024;
 
-function normalizeForwardHeaderPattern(raw: unknown): string {
+function normalizeHeaderPattern(raw: unknown, label: string): string {
   if (typeof raw !== 'string') {
     throw Error(
-      'Service provider forwardHeaders entries must be non-empty strings (header names or prefix wildcards such as "x-gw-*").',
+      `Service provider ${label} entries must be non-empty strings (header names or prefix wildcards such as "x-gw-*").`,
     );
   }
   const normalized = raw.trim().toLowerCase();
   if (!normalized) {
-    throw Error(
-      'Service provider forwardHeaders entries must be non-empty strings.',
-    );
+    throw Error(`Service provider ${label} entries must be non-empty strings.`);
   }
   if (normalized.includes('*')) {
     if (
@@ -70,19 +75,17 @@ function normalizeForwardHeaderPattern(raw: unknown): string {
       normalized.indexOf('*') !== normalized.length - 1
     ) {
       throw Error(
-        `Invalid Service provider forwardHeaders pattern '${raw}'. Only prefix wildcards ending with '*' (such as 'x-gw-*') are supported.`,
+        `Invalid Service provider ${label} pattern '${raw}'. Only prefix wildcards ending with '*' (such as 'x-gw-*') are supported.`,
       );
     }
     const prefix = normalized.slice(0, -1);
     if (!VALID_HEADER_TOKEN_RE.test(prefix)) {
-      throw Error(`Invalid Service provider forwardHeaders pattern '${raw}'.`);
+      throw Error(`Invalid Service provider ${label} pattern '${raw}'.`);
     }
     return normalized;
   }
   if (!VALID_HEADER_TOKEN_RE.test(normalized)) {
-    throw Error(
-      `Invalid Service provider forwardHeaders header name '${raw}'.`,
-    );
+    throw Error(`Invalid Service provider ${label} header name '${raw}'.`);
   }
   return normalized;
 }
@@ -97,7 +100,107 @@ export function normalizeServiceProviderForwardHeaders(
       'moduleFederation.serviceProvider.forwardHeaders must be a serializable string[] of header names or prefix wildcards (such as "x-gw-*").',
     );
   }
-  return [...new Set(patterns.map(normalizeForwardHeaderPattern))];
+  return [
+    ...new Set(
+      patterns.map(pattern =>
+        normalizeHeaderPattern(pattern, 'forwardHeaders'),
+      ),
+    ),
+  ];
+}
+
+/** Validate and normalize serializable CLI `serviceProvider.cache.varyHeaders` patterns. */
+export function normalizeServiceProviderCacheVaryHeaders(
+  patterns: unknown,
+): string[] | undefined {
+  if (patterns === undefined) return undefined;
+  if (!Array.isArray(patterns)) {
+    throw Error(
+      'moduleFederation.serviceProvider.cache.varyHeaders must be a serializable string[] of header names or prefix wildcards (such as "x-region-*").',
+    );
+  }
+  return [
+    ...new Set(
+      patterns.map(pattern =>
+        normalizeHeaderPattern(pattern, 'cache.varyHeaders'),
+      ),
+    ),
+  ];
+}
+
+function positiveCacheInteger(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+    throw Error(
+      `moduleFederation.serviceProvider.cache.${name} must be a positive safe integer.`,
+    );
+  }
+  return value;
+}
+
+/** Validate and normalize serializable CLI `serviceProvider.cache` options. */
+export function normalizeServiceProviderCacheOptions(
+  cache: unknown,
+): BridgeServiceCacheOptions | undefined {
+  if (cache === undefined) return undefined;
+  const proto =
+    cache && typeof cache === 'object' ? Object.getPrototypeOf(cache) : null;
+  if (
+    !cache ||
+    typeof cache !== 'object' ||
+    Array.isArray(cache) ||
+    (proto !== Object.prototype && proto !== null)
+  ) {
+    throw Error(
+      'moduleFederation.serviceProvider.cache must be a plain configuration object.',
+    );
+  }
+  const record = cache as Record<string, unknown>;
+  for (const [key, value] of Object.entries(record)) {
+    if (typeof value === 'function' || typeof value === 'symbol') {
+      throw Error(
+        `moduleFederation.serviceProvider.cache.${key} must be JSON-serializable.`,
+      );
+    }
+  }
+  const maxAgeMs = positiveCacheInteger(record.maxAgeMs, 'maxAgeMs');
+  const maxEntries =
+    record.maxEntries !== undefined
+      ? positiveCacheInteger(record.maxEntries, 'maxEntries')
+      : undefined;
+  const maxBytes =
+    record.maxBytes !== undefined
+      ? positiveCacheInteger(record.maxBytes, 'maxBytes')
+      : undefined;
+  const maxEntryBytes =
+    record.maxEntryBytes !== undefined
+      ? positiveCacheInteger(record.maxEntryBytes, 'maxEntryBytes')
+      : undefined;
+  if (
+    maxEntryBytes !== undefined &&
+    maxBytes !== undefined &&
+    maxEntryBytes > maxBytes
+  ) {
+    throw Error(
+      'moduleFederation.serviceProvider.cache.maxEntryBytes must not exceed maxBytes.',
+    );
+  }
+  const runtime = record.runtime;
+  if (runtime !== undefined && runtime !== 'node' && runtime !== 'edge') {
+    throw Error(
+      'moduleFederation.serviceProvider.cache.runtime must be "node" or "edge".',
+    );
+  }
+  const varyHeaders = normalizeServiceProviderCacheVaryHeaders(
+    record.varyHeaders,
+  );
+  return {
+    maxAgeMs,
+    ...(maxEntries !== undefined ? { maxEntries } : {}),
+    ...(maxBytes !== undefined ? { maxBytes } : {}),
+    ...(maxEntryBytes !== undefined ? { maxEntryBytes } : {}),
+    ...(runtime !== undefined ? { runtime } : {}),
+    ...(varyHeaders !== undefined ? { varyHeaders } : {}),
+  };
 }
 
 /** Compile a case-insensitive allowlist matcher for outer HTTP headers. */

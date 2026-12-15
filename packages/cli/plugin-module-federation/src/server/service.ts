@@ -3,6 +3,7 @@ import {
   isSSRRuntimeReferenced,
   getSSRRemoteSnapshot,
 } from './ssrRuntimeGraph';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import nodeRuntimePlugin from '@module-federation/node/runtimePlugin';
 import { destroyNodeInstance } from '@module-federation/node/lifecycle';
@@ -15,7 +16,11 @@ import { generateSnapshotFromManifest } from '@module-federation/sdk';
 import {
   createBridgeServiceHandler,
   fetchBridgeService,
+  type BridgeServiceAuthorizeOutcome,
+  type BridgeServiceAuthorizeResult,
   type BridgeServiceCacheOptions,
+  type BridgeServiceHandlerOptions,
+  type BridgeServiceRequestContext,
   type BridgeServices,
 } from '@module-federation/bridge-react/service-node';
 import type { BridgeProviderInstance } from '@module-federation/bridge-react/ssr';
@@ -41,11 +46,66 @@ import {
   resolveServiceExposeStylesheets,
 } from './edgeService';
 import {
-  createServiceProviderForwardHeaderMatcher,
-  mergeForwardedHeadersIntoServiceRequest,
+  MF_SERVICE_CACHE_SCOPE_KEY,
   type ServiceProviderForwardHeaders,
 } from '../serviceProvider';
 import { createLocalBundlesRuntimePlugin } from './localBundles';
+
+const RUNTIME_ASYNC_LOCAL_STORAGE_SYMBOL = Symbol.for(
+  'modern-js.runtime-utils.async-local-storage',
+);
+
+function getServiceRequestAsyncStorage(): AsyncLocalStorage<
+  Record<string, unknown>
+> {
+  const globalStore = globalThis as Record<symbol, unknown>;
+  let instance = globalStore[RUNTIME_ASYNC_LOCAL_STORAGE_SYMBOL] as
+    AsyncLocalStorage<Record<string, unknown>> | undefined;
+  if (!instance) {
+    instance = new AsyncLocalStorage();
+    globalStore[RUNTIME_ASYNC_LOCAL_STORAGE_SYMBOL] = instance;
+  }
+  return instance;
+}
+
+function runWithServiceRequestStorage<T>(
+  info: {
+    url: string;
+    headers?: Record<string, string>;
+    signal: AbortSignal;
+    work?: SSRRequestWork;
+  },
+  fn: () => Promise<T>,
+): Promise<T> {
+  const als = getServiceRequestAsyncStorage();
+  const request = new Request(info.url, {
+    headers: info.headers,
+    signal: info.signal,
+  });
+  const headers: Record<string, string> = {};
+  request.headers.forEach((value, key) => {
+    headers[key] = value;
+  });
+  const noop = () => {};
+  return als.run(
+    {
+      request,
+      headers,
+      work: info.work,
+      monitors: {
+        error: noop,
+        warn: noop,
+        info: noop,
+        debug: noop,
+        trace: noop,
+        push: noop,
+        timing: noop,
+        counter: noop,
+      },
+    },
+    fn,
+  );
+}
 
 export interface BridgeServiceMiddlewareOptions {
   ownerId?: string;
@@ -63,11 +123,12 @@ export interface BridgeServiceMiddlewareOptions {
   /** Allowlist of outer HTTP headers to merge into `BridgeSSRRequest.headers` before caching/rendering. */
   forwardHeaders?: ServiceProviderForwardHeaders;
   onError?: (error: Error) => void;
-  authorize?: (request: Request) => void | Response | Promise<void | Response>;
+  authorize?: BridgeServiceHandlerOptions['authorize'];
 }
 type Context = {
   req: { raw: Request };
   get(name: 'ssrWork'): SSRRequestWork | undefined;
+  get(name: typeof MF_SERVICE_CACHE_SCOPE_KEY): string | undefined;
 };
 
 /** This runtime is producer-only: it loads the real Node application, with no
@@ -241,8 +302,6 @@ function deployment(
       if (!provider?.renderStream)
         throw Error('Service application has no Node renderStream provider.');
       const snapshot = match.remoteSnapshot;
-      const renderInfo = attachProducerRscAssetPrefix(info, snapshot);
-      const result = await provider.renderStream(renderInfo);
       const stylesheets = resolveServiceExposeStylesheets(
         snapshot,
         match.expose,
@@ -261,17 +320,21 @@ function deployment(
               : [];
           }),
         );
-      return composeProducerServiceRenderResult({
-        result,
-        info,
-        client: () => ({
-          name: match.remote.name,
-          expose: match.expose,
-          snapshot: structuredClone(snapshot!),
-          dependencies: dependencies(),
-        }),
-        stylesheets,
-        normalize: normalizeBridgeSSR,
+      return runWithServiceRequestStorage(info, async () => {
+        const renderInfo = attachProducerRscAssetPrefix(info, snapshot);
+        const result = await provider.renderStream!(renderInfo);
+        return composeProducerServiceRenderResult({
+          result,
+          info,
+          client: () => ({
+            name: match.remote.name,
+            expose: match.expose,
+            snapshot: structuredClone(snapshot!),
+            dependencies: dependencies(),
+          }),
+          stylesheets,
+          normalize: normalizeBridgeSSR,
+        });
       });
     },
   };
@@ -282,9 +345,6 @@ function deployment(
 export function createBridgeServiceMiddleware(
   options: BridgeServiceMiddlewareOptions,
 ) {
-  const forwardHeaderMatcher = createServiceProviderForwardHeaderMatcher(
-    options.forwardHeaders,
-  );
   const producer = deployment(options.manifest, options.module, {
     distDirectory: options.distDirectory,
     serverBundleDir: options.serverBundleDir,
@@ -294,6 +354,7 @@ export function createBridgeServiceMiddleware(
     ...producer,
     cache: options.cache,
     cors: options.cors,
+    forwardHeaders: options.forwardHeaders,
     authorize: options.authorize,
     onError: options.onError || console.error,
   });
@@ -302,12 +363,12 @@ export function createBridgeServiceMiddleware(
       await next();
       return;
     }
-    const invoke = async () => {
-      const request = await mergeForwardedHeadersIntoServiceRequest(
-        context.req.raw,
-        forwardHeaderMatcher,
-      );
-      return handler(request, { work: context.get('ssrWork') });
+    const invoke = () => {
+      const cacheScope = context.get(MF_SERVICE_CACHE_SCOPE_KEY);
+      return handler(context.req.raw, {
+        work: context.get('ssrWork'),
+        ...(cacheScope !== undefined ? { cacheScope } : {}),
+      });
     };
     const owner = getSSRUpdateOwner(options.ownerId);
     return owner ? runWithSSRUpdateOwner(owner, invoke) : invoke();
@@ -318,6 +379,12 @@ export function createBridgeServiceMiddleware(
 import type { ServiceRemote } from '../serviceRemotes';
 import type { ModuleFederationRuntimePlugin } from '@module-federation/enhanced/runtime';
 
+export { MF_SERVICE_CACHE_SCOPE_KEY };
+export type {
+  BridgeServiceAuthorizeOutcome,
+  BridgeServiceAuthorizeResult,
+  BridgeServiceRequestContext,
+};
 export type {
   ServiceProviderForwardHeaderPatterns,
   ServiceProviderForwardHeaders,

@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Manifest, moduleFederationPlugin } from '@module-federation/sdk';
 import type { BridgeServiceCacheOptions } from '@module-federation/bridge-react/service-node';
-import type { ServiceProviderForwardHeaderPatterns } from '../serviceProvider';
+import {
+  normalizeServiceProviderCacheOptions,
+  type ServiceProviderForwardHeaderPatterns,
+} from '../serviceProvider';
 
 export const EDGE_SERVICE_MANIFEST_SENTINEL =
   '__MODERN_MF_EDGE_MANIFEST_JSON__';
@@ -106,6 +109,7 @@ export function writeEdgeServiceProviderEntry(options: {
   });
 
   const manifestFileName = options.manifestFileName || 'mf-manifest.json';
+  const normalizedCache = normalizeServiceProviderCacheOptions(options.cache);
 
   const source = `${imports.join('\n')}
 
@@ -115,7 +119,7 @@ const providers = {
 ${providerLines.join('\n')}
 };
 const basePaths = ${JSON.stringify(options.basePaths)};
-const cache = ${options.cache ? JSON.stringify(options.cache) : 'undefined'};
+const cache = ${normalizedCache ? JSON.stringify(normalizedCache) : 'undefined'};
 const cors = ${options.cors !== undefined ? JSON.stringify(options.cors) : 'undefined'};
 const forwardHeaders = ${options.forwardHeaders !== undefined ? JSON.stringify(options.forwardHeaders) : 'undefined'};
 

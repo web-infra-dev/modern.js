@@ -331,11 +331,11 @@ importers:
         specifier: latest
         version: 3.12.0(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0)(react-dom@19.2.8(react@19.2.8))(react-server-dom-rspack@0.1.0(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
       '@module-federation/bridge-react':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.16.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.15.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.16.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.15.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
       '@module-federation/enhanced':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
       react:
         specifier: ^19.2.8
         version: 19.2.8
@@ -377,11 +377,11 @@ importers:
         specifier: latest
         version: 3.12.0(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0)(react-dom@19.2.8(react@19.2.8))(react-server-dom-rspack@0.1.0(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
       '@module-federation/bridge-react':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
       '@module-federation/enhanced':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
       react:
         specifier: ^19.2.8
         version: 19.2.8
@@ -417,11 +417,11 @@ importers:
         specifier: latest
         version: 3.12.0(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0)(react-dom@19.2.8(react@19.2.8))(react-server-dom-rspack@0.1.0(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
       '@module-federation/bridge-react':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.16.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.16.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
       '@module-federation/enhanced':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
       react:
         specifier: ^19.2.8
         version: 19.2.8
@@ -460,11 +460,11 @@ importers:
         specifier: latest
         version: 3.12.0(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0)(react-dom@19.2.8(react@19.2.8))(react-server-dom-rspack@0.1.0(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
       '@module-federation/bridge-react':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
       '@module-federation/enhanced':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
       react:
         specifier: ^19.2.8
         version: 19.2.8
@@ -1019,20 +1019,20 @@ importers:
         specifier: workspace:*
         version: link:../../toolkit/utils
       '@module-federation/bridge-react':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@module-federation/node':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
       '@module-federation/rsbuild-plugin':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rsbuild/core@2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(core-js@3.50.0))(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rsbuild/core@2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(core-js@3.50.0))(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
       '@module-federation/sdk':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710
       '@rsbuild/core':
         specifier: 2.3.9
-        version: 2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(core-js@3.50.0)
+        version: 2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(core-js@3.50.0)
       '@swc/core':
         specifier: 1.16.22
         version: 1.16.22(@swc/helpers@0.5.24)
@@ -1044,7 +1044,7 @@ importers:
         version: 2.7.0
       react-server-dom-rspack:
         specifier: 0.1.0
-        version: 0.1.0(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 0.1.0(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
       '@modern-js/rslib':
         specifier: workspace:*
@@ -1053,14 +1053,14 @@ importers:
         specifier: workspace:*
         version: link:../../server/server-runtime
       '@module-federation/enhanced':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
       '@module-federation/runtime-tools':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710
       '@rspack/core':
         specifier: npm:@rspack-canary/core@2.3.4-canary-24cae013-20261120083057
-        version: '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24)'
+        version: '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24)'
       '@scripts/rstest-config':
         specifier: workspace:*
         version: link:../../../scripts/rstest-config
@@ -1364,11 +1364,11 @@ importers:
         specifier: workspace:*
         version: link:../../toolkit/utils
       '@module-federation/bridge-react':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.23))))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.23))))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@module-federation/sdk':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710
       '@swc/core':
         specifier: 1.16.22
         version: 1.16.22(@swc/helpers@0.5.23)
@@ -1413,8 +1413,8 @@ importers:
         specifier: workspace:*
         version: link:../../../scripts/rslib
       '@module-federation/enhanced':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.23)))
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.23)))
       '@remix-run/web-fetch':
         specifier: ^4.1.3
         version: 4.4.2
@@ -3829,11 +3829,11 @@ importers:
         specifier: workspace:*
         version: link:../../../../packages/runtime/plugin-runtime
       '@module-federation/bridge-react':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@module-federation/enhanced':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
       i18next:
         specifier: 25.10.10
         version: 25.10.10(typescript@5.9.3)
@@ -3863,11 +3863,11 @@ importers:
   tests/integration/module-federation/library:
     dependencies:
       '@module-federation/bridge-react':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@module-federation/enhanced':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -3879,8 +3879,8 @@ importers:
         specifier: workspace:*
         version: link:../../../../packages/tsconfig
       '@module-federation/rsbuild-plugin':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rsbuild/core@2.1.13(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rsbuild/core@2.1.13(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
       '@rsbuild/plugin-react':
         specifier: 1.4.5
         version: 1.4.5(@rsbuild/core@2.1.13(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0))
@@ -3894,11 +3894,11 @@ importers:
         specifier: workspace:*
         version: link:../../../../packages/runtime/plugin-runtime
       '@module-federation/bridge-react':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@module-federation/enhanced':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -3925,11 +3925,11 @@ importers:
         specifier: workspace:*
         version: link:../../../../packages/runtime/plugin-runtime
       '@module-federation/bridge-react':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@module-federation/enhanced':
-        specifier: 0.0.0-feat-enhanced-runtime-unification-20261210140821
-        version: 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
+        specifier: 0.0.0-feat-enhanced-runtime-unification-20261215093710
+        version: 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
       i18next:
         specifier: 25.10.10
         version: 25.10.10(typescript@5.9.3)
@@ -7196,8 +7196,8 @@ packages:
     peerDependencies:
       webpack: ^5.0.0-beta.16
 
-  '@module-federation/bridge-react-webpack-plugin@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-btv8F6bdf6afTRGv/DDks8IHKSH1kEP46ahiq+tFyGpkCXTjq+huof2OSthQIa0pivPV1PUFLZguh4Ucc1IE7A==}
+  '@module-federation/bridge-react-webpack-plugin@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-OCc5aA8F8gpIZkcDUftdQjigeR68MDD6A9wOQYNeaOZvR9stZ0gcYBN6Iv9DxdFx3QkZg2jsxnG45jM1x5nnKg==}
 
   '@module-federation/bridge-react-webpack-plugin@2.0.0':
     resolution: {integrity: sha512-AVT/rZK6RHva6ZTYfsyQ8oP4xYNTws3OzqKW/YxWaLXwQ3oG9ZbF7fKl4jIKoMKuuy2L9MGVXS4CYPZy0s8fXg==}
@@ -7205,10 +7205,10 @@ packages:
   '@module-federation/bridge-react-webpack-plugin@2.9.2':
     resolution: {integrity: sha512-6ikuvP1639g8jzSxveDLz/BOk0VTIkO7aSuvrZgq0waB0h553zFtkTJAXQETezzO+s1taHGhEvFoCtl6DJWu6A==}
 
-  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-xgmOahcmPN5SuDto3Hm/Z5Spl/k2PvTBbSxhhz8raAgV1L/8kVqRIJOENIompa3+gr52nxr3zhZZGXYw9j37Qg==}
+  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-/mIDGXyYTsMEOPFzrLQK7KbKPOZ+SpbKxAZM2YzB18gp1BQMuEy0pJwwbQozLGykilwy8ZIfh2TBE3iUyOkKiw==}
     peerDependencies:
-      '@module-federation/enhanced': ^0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/enhanced': ^0.0.0-feat-enhanced-runtime-unification-20261215093710
       react: '>=16.9.0'
       react-dom: '>=16.9.0'
       react-router: ^6 || ^7
@@ -7245,14 +7245,14 @@ packages:
       react-router-dom:
         optional: true
 
-  '@module-federation/bridge-shared@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-hr3+Z79iZZgzMlO1CA8H9+2Ae8/CzGeV/4psGS1aQaSz/kXinaCkUVTOVpRNGguNsBlbvBgrQ3s263l/S6osiw==}
+  '@module-federation/bridge-shared@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-LH102OySITY69LEiYxDK2w+MsRpsirYZ6AGiU4pZCN+yUu3FVQghx0yh8m4UttpjHTqj/O0EY5oibaqFgFzXGA==}
 
   '@module-federation/bridge-shared@2.0.0':
     resolution: {integrity: sha512-kid2tyGOjX02da/kjjHtkw035M7NHiD8UGynBfZBi9mznAWUUReT0n8EHyvTIdBpj7S4AQKHpwppPCrg7Rv3ZA==}
 
-  '@module-federation/cli@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-bikz/OKxMVh8lFcd5A8Cwq54LJGEKSd+rN1KPh0BgzeogQW8V/l0Hg+IaI2iBVGC1ucUUHonWIdKi09aEaXIkA==}
+  '@module-federation/cli@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-NWaYHjXTQzPLqvY19SZ7Lbqso26ud1aOk4cODDHenJOo9D7s9Iq4u60iAkFJ8lPL+WRBjwKJWQPYwMSHR7fT6A==}
     engines: {node: '>=16.0.0'}
     hasBin: true
 
@@ -7277,8 +7277,8 @@ packages:
       react-dom:
         optional: true
 
-  '@module-federation/dts-plugin@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-r01lENNWLWG/FiO26ZVq4EfBhNrZAp808S326KvfBfje65DY9TMvWowVsWrOrt9E+mHJ0y7JDU0d7aES7mawBw==}
+  '@module-federation/dts-plugin@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-91J2Ir+T9Smki4u+HqvVCb7dkRuOHOgwHl7G1M2A4yAmOZF0qPEquf0lQwX8vgsu9Gm+XvDBv02rXV7PxNkxfA==}
     peerDependencies:
       typescript: ^4.9.0 || ^5.0.0 || ^6.0.0 || ^7.0.0
       vue-tsc: '>=1.0.24'
@@ -7304,8 +7304,8 @@ packages:
       vue-tsc:
         optional: true
 
-  '@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-2DkMSv72Py0rJ7TZw119kud08+3/NEAHg9i1Wzkg+CJ9nAUSmaJZQ5m5i0L4b+bGk1WAr+dzx7fRs6vP0J/d/w==}
+  '@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-h+7+kwzPJ36JxX8ypMMyZcZMP76M48v3M2LVU6hTr3nz21wM+R5QaUHCAYp7levq7lbpeSA7tGHpHdjgQ+WQIA==}
     hasBin: true
     peerDependencies:
       typescript: ^4.9.0 || ^5.0.0 || ^6.0.0 || ^7.0.0
@@ -7349,8 +7349,8 @@ packages:
       webpack:
         optional: true
 
-  '@module-federation/error-codes@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-ehBnHivjlsDkwcXbYCbevFsl7GqRlpgMxlG5Mygs47/cbnXHZ7ehsmp1QMCjxXqqEOqHcPgZrQoTDR3JRc8Kuw==}
+  '@module-federation/error-codes@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-VRQuPsuqQqXHtVQSwWvwtD6cyLHM2k8ZgkIVvjY+rTh9R6u8tuCUYNA3RSed+e1iJQoGKbw3HFmQbbA5R3T1NA==}
 
   '@module-federation/error-codes@2.0.0':
     resolution: {integrity: sha512-9oE+hXuPv2zej7AxJ5hOgeRqlPs98meooV2FiutTfftLAyy2N6+Kwmmz5NR9d9t91weJj8N0cSHFoyenNHKTVg==}
@@ -7358,10 +7358,10 @@ packages:
   '@module-federation/error-codes@2.9.2':
     resolution: {integrity: sha512-MTpKubqsJSBgnuw+2Pli1kHL4INeHD5cGnHL84oRANwQAWK7b6lN3ZZTmL3FL6lYn65ImineqZNqGWBv5GQVLQ==}
 
-  '@module-federation/inject-external-runtime-core-plugin@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-4D5Tg3yFk8jOobiBYiDQcbKCqXC/anJm+B0kF7V7gJxMQjYpWN3Jws0f+hS+h7xCu0ZUBz3ch6rb0gepjmCicA==}
+  '@module-federation/inject-external-runtime-core-plugin@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-Hbj85IYTlphzFbo/fgdcTJLKeempX8TKwHTC4XTZc/+IA7k3knspRqn2PshHLWaQgNOS+lXcxQSQap7IaRSeAA==}
     peerDependencies:
-      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261215093710
 
   '@module-federation/inject-external-runtime-core-plugin@2.0.0':
     resolution: {integrity: sha512-aZ6f4UU7KM5zBnHf3xsb2guqsfaEd6IlmuldbpED3JPk4ITwZk0DbvxRMr4prde7cfj8RH0nKMz2kmMncp+lIQ==}
@@ -7373,8 +7373,8 @@ packages:
     peerDependencies:
       '@module-federation/runtime-tools': 2.9.2
 
-  '@module-federation/managers@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-y6MGy3kMV+elnUMfrSOgh8MIjj241ks6bXtKFyHKiALYU57M1RczkxC7YKYOqjx2VobVuSWxqlinCo8C1vAvIw==}
+  '@module-federation/managers@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-VSsvIGWGru5Hg78WVIQ3p3ojtEl2scM7dde210iXA3Pm8tLSQ91kuWb2JCUnKMfjK2v7LZEz0xHIriCveCqniQ==}
 
   '@module-federation/managers@2.0.0':
     resolution: {integrity: sha512-ZmkRIujH+T3xvkmy04TNvviFH8xFOrNeKCLb4tlH4ifU/kLfjTu+PYO/KAEIsgtmrDnd52zTf22dg3ok85OAHA==}
@@ -7382,8 +7382,8 @@ packages:
   '@module-federation/managers@2.9.2':
     resolution: {integrity: sha512-VtSKLkT2EA1wqCMFXNiklC+XF+5bZPYY3sUQ9LCFHqKS7v7NOJDrwMV6Qtw3fxH4Y6Pe6P28MiU8D9dlzknCKQ==}
 
-  '@module-federation/manifest@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-TB/48Wi7a8dlAjUgTW2b2chvS6V8uQ4pE1fK2QwOkZg/f3BQyDW+DGqW9TGUMs4gMLq8wvZkCFpdHexxaszbqQ==}
+  '@module-federation/manifest@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-LWsSs2ym2FownvYU6pRyRKpZtj5IXXidVy4Pa/fdS2BL2s7NUJKkxFsKuxUqdwHF7jRPgr9iYTjNaLFFnZWvPA==}
 
   '@module-federation/manifest@2.0.0':
     resolution: {integrity: sha512-AXwYyGiDJdfP9MteKyIdJrLwG5tp4qKaq0uOPiWHilYN3/21G0DM7f30HgJqgx3WSTFSh7hcq0a3V3EZHH/9TA==}
@@ -7430,8 +7430,8 @@ packages:
       vue-tsc:
         optional: true
 
-  '@module-federation/node@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-Lzc+MCh2yRVkD8V7/I+6LHiwcv9iXTYvY5WG2p6tW//ggESQm3hwaERSYFWsXH63nKDdxAR3yoKGuhg5sho63A==}
+  '@module-federation/node@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-49zgjGqUnbYlvnh+LvRLcEoyuiF1h2FZrwJOr1hEpVlk1uRhvAAHVkvT2UHkj8zvOnGi5DLn7uaPSv13Q+g4Uw==}
     peerDependencies:
       webpack: ^5.40.0
     peerDependenciesMeta:
@@ -7454,8 +7454,8 @@ packages:
       webpack:
         optional: true
 
-  '@module-federation/rsbuild-plugin@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-nvcc7T4TRS+Czj/JDvY2L0O/pcwVUA+E+MNSyQulZ71Oa4w3nI0hjBMF89LcRk4fyAgzlbKb7dexKbVj9K5DeQ==}
+  '@module-federation/rsbuild-plugin@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-PlP+WiA7RVhrdaBpPx4X/MOXGQrj+OVfzrXp0pG7JwjAnTWd0mFdSsNQsBy8w5i1/BNK3r8LhXtuTvjdilqwLQ==}
     engines: {node: '>=16.0.0'}
     peerDependencies:
       '@rsbuild/core': ^1.3.21 || ^2.0.0-0
@@ -7481,8 +7481,8 @@ packages:
       '@rsbuild/core':
         optional: true
 
-  '@module-federation/rspack@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-hrKdijxyqpgnWP8czIWkn66fQfPApzOgzYrZR//Iyoi6fdiaN9bCgkpY1lm3tJ5BiDZx2f6iU/uSSlFMP8+Onw==}
+  '@module-federation/rspack@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-5oqRvYnP6EwmruGciG+4LZy3YZTqeLBBCAb2LxpbgcPm/5N0XI2Y+QfBE7qmM+2EUnD5dI04LjMff0Mrcrtelw==}
     peerDependencies:
       '@rspack/core': ^0.7.0 || ^1.0.0 || ^2.0.0-0
       typescript: ^4.9.0 || ^5.0.0 || ^6.0.0 || ^7.0.0
@@ -7517,8 +7517,8 @@ packages:
       vue-tsc:
         optional: true
 
-  '@module-federation/runtime-core@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-eEQ1GN9FaGMX49RiW9rWp0CfFuGBHQwDnyZ2pZtR6OzKDUVG/DMSNRpvI0Ubv38H4AxyemNgVajuO2ISFQXmJA==}
+  '@module-federation/runtime-core@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-IF9OqxHs97p+m5EkgB0HNcWdWBZBdx4g6vgzl8BkPgfcdu6/qtyZiTVF3vu/B/zvDHslrDCg5/VyMmDFZy3ptA==}
 
   '@module-federation/runtime-core@2.0.0':
     resolution: {integrity: sha512-UhIGUs7Mg+TwMI2lgaLnj4UehpoyXbR7HDb2+vLikgBulPmFtodeWfsxCgENEwKsIY1vS0lOun15lNOn1vo3Xg==}
@@ -7526,8 +7526,8 @@ packages:
   '@module-federation/runtime-core@2.9.2':
     resolution: {integrity: sha512-S9roTDqLtAWaaDBuug69ZnXXGEx0pUq/yG06J759bjRgfAg2P9+dWEv1q7rB2eMIp7HH4L6s3ColDRYdL6tJ9w==}
 
-  '@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-Vmigi3LhnrkCHV9esNrAvFHgQUgvJHecUqRu1dzi/ePMkHt2vw8DznGA0095LHg156MrVtBw2TtI80HCWzau+A==}
+  '@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-YsoPjXdJ7nYZ9GlqtlkVzY57MBrzVa3/DCuIu3R4XrwxZhMzFFuDk6Gg1TF9EQATtGW+GKzwn1Mru0iASvzm3A==}
 
   '@module-federation/runtime-tools@2.0.0':
     resolution: {integrity: sha512-eMDQN4hYpwvUnCNMjfQdtPVzYaO2DdauemHVc4HnyibgqijRzBwJh9bI2ph4R1xfYEm18+QmTrfXrRlaK2Xizw==}
@@ -7535,8 +7535,8 @@ packages:
   '@module-federation/runtime-tools@2.9.2':
     resolution: {integrity: sha512-rhOvimSLLnnocfOVUfAzH2xDq1pHMw4f/nSC+JQhSztEgP/1UslPPvcBcenx3B8/6CoYmBbGa2OIBTJ225ZHAg==}
 
-  '@module-federation/runtime@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-RbFY62OBE4nIGtlnRlygDrFF21DuVgLeFB8gjn9kr7IqMBSLkuYl6cMiYBl+4ZcR+9+8HNOcZHb7ii5zQ7cfWA==}
+  '@module-federation/runtime@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-TbckMP8Xaum2Ya/aeY6+vZkkdEcEmjwBdc1yOrLjaKjAcCco1aaYtKBJ1aCc6WlJKRza2+ZteJNNOZ8K+MavKw==}
 
   '@module-federation/runtime@2.0.0':
     resolution: {integrity: sha512-vPxQrmQNq3Z1T+1fkHEvFwTdJq9wuCLvdp/lpu9k2Oy7QP/Pj6QoQ/S7J5MCIAoRwj8Wj3z3ma21/DyHwLGvzA==}
@@ -7544,8 +7544,8 @@ packages:
   '@module-federation/runtime@2.9.2':
     resolution: {integrity: sha512-1lPZVy7TkMTTBMkkjgQt7jA+9FAx226yQqEz+X0lFAIbpxIWfpzNQLD+7IydEe83ZhDJpK3cv/9bn3jjQBZeqQ==}
 
-  '@module-federation/sdk@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-7KnYY+RHAVGQPhA8/3a2wJn/dCtcOPT7CSw9JHI6z4Kp+InsgEuEnm/OaTF4az3vHBt+dTy+hF5EI4f5QDfCDA==}
+  '@module-federation/sdk@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-fEojvZIeUkoMLcpjwR9xVfhfU6uPhECnVk3Torf299I0IXXuWm7QBtizjnOH9/pfF3mYUFojZ2JRwDHTRKKS4Q==}
 
   '@module-federation/sdk@2.0.0':
     resolution: {integrity: sha512-JYd1wTulsaoLT7HTk2oXL5y5797Z+H4mzxuUEKnSJo7R34RZSqehsqPSND7n0HT/1nf7uyn0Rb4qBfR3BVvdHQ==}
@@ -7553,8 +7553,8 @@ packages:
   '@module-federation/sdk@2.9.2':
     resolution: {integrity: sha512-ILtBFPuYpVcRA/Qay1lJ2hMtZI8fDE/v1n7xiN17e5qx5rSBR3FaamTsmRpN1hIt+gVnoa76CzOP/Y73d8hHNg==}
 
-  '@module-federation/third-party-dts-extractor@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-qcjhLMpu+G4lYElm46ULg65W7sKJlXarMngOfGFbBJnjo5baa6qm+mS5O7qenei89lY6X0+WtWUwgH1GiBGttQ==}
+  '@module-federation/third-party-dts-extractor@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-76wyICuQ8crCbJbgMZcvqielxrmc9412jHdVp1LMAgEdPZz2Gv+VMFRrv/aX67V3NX5hdjSPPY4DDoegThN9hQ==}
 
   '@module-federation/third-party-dts-extractor@2.0.0':
     resolution: {integrity: sha512-B99+Wkbd2xIodVTjNCeFtFC89Uh2/AtYkSESlz4+6Cec42wyqrGxyfYm4qRY0LhJI+YmZXLk/RTm85m15eBKKg==}
@@ -7562,8 +7562,8 @@ packages:
   '@module-federation/third-party-dts-extractor@2.9.2':
     resolution: {integrity: sha512-FKJVGx+/jIe16RfmwoyIDVMPAttIFJv6AJCLkKf05IRNvI3RJFqQ1tLP1YjcfGuumCbYuWGa4QKnMla7YjVpqg==}
 
-  '@module-federation/webpack-bundler-runtime@0.0.0-feat-enhanced-runtime-unification-20261210140821':
-    resolution: {integrity: sha512-8Ae9FyT5tmJMpZCK1GW+J3wCNZL2Ti2agACUA+7Z/kYyHPFtHwDyNfqqn8dhU1Fpjm/akBbVpmeBe4IJ9NipZQ==}
+  '@module-federation/webpack-bundler-runtime@0.0.0-feat-enhanced-runtime-unification-20261215093710':
+    resolution: {integrity: sha512-dBJkVaYmKkmxajl+zIomR6ydocpj3zL2vkhpOvRoBDZaswHfUR/bPpMxVgyLGZK38JayaOJI5e1NLiOypzdt0w==}
 
   '@module-federation/webpack-bundler-runtime@2.0.0':
     resolution: {integrity: sha512-XxiFR/A1G1fa9hTyylWNbs6yEU2hC7FqHAArFptD4U9qp/xyoLgqbK4M8LwltOAyAM8hRofcMdSyiRKVlWqAfQ==}
@@ -17413,6 +17413,18 @@ packages:
       utf-8-validate:
         optional: true
 
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   wsl-utils@0.1.0:
     resolution: {integrity: sha512-h3Fbisa2nKGPxCpm89Hk33lBLsnaGBvctQopaBSOW/uIs6FTe1ATyAnKFJrzVs9vpGdsTe73WF3V4lIsk4Gacw==}
     engines: {node: '>=18'}
@@ -21045,9 +21057,9 @@ snapshots:
       find-package-json: 1.2.0
       webpack: 5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))
 
-  '@module-federation/bridge-react-webpack-plugin@0.0.0-feat-enhanced-runtime-unification-20261210140821':
+  '@module-federation/bridge-react-webpack-plugin@0.0.0-feat-enhanced-runtime-unification-20261215093710':
     dependencies:
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
 
   '@module-federation/bridge-react-webpack-plugin@2.0.0':
     dependencies:
@@ -21059,11 +21071,11 @@ snapshots:
     dependencies:
       '@module-federation/sdk': 2.9.2
 
-  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
+  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@module-federation/bridge-shared': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/bridge-shared': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       acorn: 8.15.0
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -21071,11 +21083,11 @@ snapshots:
       react-router: 7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-router-dom: 7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
-  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.23))))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
+  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.23))))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@module-federation/bridge-shared': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.23)))
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/bridge-shared': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.23)))
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       acorn: 8.15.0
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -21083,11 +21095,11 @@ snapshots:
       react-router: 7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-router-dom: 7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
-  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.16.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.15.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)':
+  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.16.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.15.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)':
     dependencies:
-      '@module-federation/bridge-shared': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/bridge-shared': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       acorn: 8.15.0
       react: 19.2.8
       react-dom: 19.2.8(react@19.2.8)
@@ -21095,11 +21107,11 @@ snapshots:
       react-router: 7.15.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       react-router-dom: 7.16.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
 
-  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.16.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)':
+  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.16.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)':
     dependencies:
-      '@module-federation/bridge-shared': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/bridge-shared': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       acorn: 8.15.0
       react: 19.2.8
       react-dom: 19.2.8(react@19.2.8)
@@ -21107,11 +21119,11 @@ snapshots:
       react-router: 7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       react-router-dom: 7.16.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
 
-  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)':
+  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.2.8(react@19.2.8))(react-router-dom@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)':
     dependencies:
-      '@module-federation/bridge-shared': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/bridge-shared': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       acorn: 8.15.0
       react: 19.2.8
       react-dom: 19.2.8(react@19.2.8)
@@ -21119,11 +21131,11 @@ snapshots:
       react-router: 7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       react-router-dom: 7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
 
-  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
+  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@module-federation/bridge-shared': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/bridge-shared': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       acorn: 8.15.0
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -21152,14 +21164,14 @@ snapshots:
       react-router: 7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-router-dom: 7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
-  '@module-federation/bridge-shared@0.0.0-feat-enhanced-runtime-unification-20261210140821': {}
+  '@module-federation/bridge-shared@0.0.0-feat-enhanced-runtime-unification-20261215093710': {}
 
   '@module-federation/bridge-shared@2.0.0': {}
 
-  '@module-federation/cli@0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
+  '@module-federation/cli@0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
     dependencies:
-      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       commander: 11.1.0
       jiti: 2.4.2
     transitivePeerDependencies:
@@ -21219,17 +21231,17 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@module-federation/dts-plugin@0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
+  '@module-federation/dts-plugin@0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
     dependencies:
-      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/third-party-dts-extractor': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/third-party-dts-extractor': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       adm-zip: 0.6.1
-      isomorphic-ws: 5.0.0(ws@8.21.3(bufferutil@4.1.0)(utf-8-validate@5.0.10))
+      isomorphic-ws: 5.0.0(ws@8.23.1(bufferutil@4.1.0)(utf-8-validate@5.0.10))
       typescript: 5.9.3
       undici: 7.30.1
-      ws: 8.21.3(bufferutil@4.1.0)(utf-8-validate@5.0.10)
+      ws: 8.23.1(bufferutil@4.1.0)(utf-8-validate@5.0.10)
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -21299,19 +21311,19 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
+  '@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
     dependencies:
-      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/cli': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)
-      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/rspack': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/cli': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)
+      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/rspack': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       schema-utils: 4.5.0
       tapable: 2.3.0
     optionalDependencies:
@@ -21322,19 +21334,19 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.23)))':
+  '@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.23)))':
     dependencies:
-      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/cli': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)
-      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/rspack': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/cli': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)
+      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/rspack': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       schema-utils: 4.5.0
       tapable: 2.3.0
     optionalDependencies:
@@ -21345,19 +21357,19 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
+  '@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
     dependencies:
-      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/cli': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)
-      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/rspack': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/cli': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)
+      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/rspack': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       schema-utils: 4.5.0
       tapable: 2.3.0
     optionalDependencies:
@@ -21368,19 +21380,19 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)':
+  '@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)':
     dependencies:
-      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/cli': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)
-      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/rspack': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/cli': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)
+      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/rspack': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       schema-utils: 4.5.0
       tapable: 2.3.0
     optionalDependencies:
@@ -21526,15 +21538,15 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@module-federation/error-codes@0.0.0-feat-enhanced-runtime-unification-20261210140821': {}
+  '@module-federation/error-codes@0.0.0-feat-enhanced-runtime-unification-20261215093710': {}
 
   '@module-federation/error-codes@2.0.0': {}
 
   '@module-federation/error-codes@2.9.2': {}
 
-  '@module-federation/inject-external-runtime-core-plugin@0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)':
+  '@module-federation/inject-external-runtime-core-plugin@0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)':
     dependencies:
-      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261215093710
 
   '@module-federation/inject-external-runtime-core-plugin@2.0.0(@module-federation/runtime-tools@2.0.0)':
     dependencies:
@@ -21544,9 +21556,9 @@ snapshots:
     dependencies:
       '@module-federation/runtime-tools': 2.9.2
 
-  '@module-federation/managers@0.0.0-feat-enhanced-runtime-unification-20261210140821':
+  '@module-federation/managers@0.0.0-feat-enhanced-runtime-unification-20261215093710':
     dependencies:
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
 
   '@module-federation/managers@2.0.0':
     dependencies:
@@ -21558,11 +21570,11 @@ snapshots:
     dependencies:
       '@module-federation/sdk': 2.9.2
 
-  '@module-federation/manifest@0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
+  '@module-federation/manifest@0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
     dependencies:
-      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       acorn: 8.15.0
     transitivePeerDependencies:
       - bufferutil
@@ -21725,12 +21737,12 @@ snapshots:
       - utf-8-validate
       - webpack
 
-  '@module-federation/node@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
+  '@module-federation/node@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
     dependencies:
-      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
-      '@module-federation/runtime': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+      '@module-federation/runtime': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       encoding: 0.1.13
       node-fetch: 2.7.0(encoding@0.1.13)
       tapable: 2.3.0
@@ -21743,12 +21755,12 @@ snapshots:
       - utf-8-validate
       - vue-tsc
 
-  '@module-federation/node@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)':
+  '@module-federation/node@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)':
     dependencies:
-      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
-      '@module-federation/runtime': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
+      '@module-federation/runtime': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       encoding: 0.1.13
       node-fetch: 2.7.0(encoding@0.1.13)
       tapable: 2.3.0
@@ -21841,11 +21853,11 @@ snapshots:
       - utf-8-validate
       - vue-tsc
 
-  '@module-federation/rsbuild-plugin@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rsbuild/core@2.1.13(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)':
+  '@module-federation/rsbuild-plugin@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rsbuild/core@2.1.13(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)':
     dependencies:
-      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
-      '@module-federation/node': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
+      '@module-federation/node': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1)
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
     optionalDependencies:
       '@rsbuild/core': 2.1.13(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0)
     transitivePeerDependencies:
@@ -21856,13 +21868,13 @@ snapshots:
       - vue-tsc
       - webpack
 
-  '@module-federation/rsbuild-plugin@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rsbuild/core@2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(core-js@3.50.0))(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
+  '@module-federation/rsbuild-plugin@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rsbuild/core@2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(core-js@3.50.0))(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
     dependencies:
-      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
-      '@module-federation/node': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+      '@module-federation/node': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
     optionalDependencies:
-      '@rsbuild/core': 2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(core-js@3.50.0)
+      '@rsbuild/core': 2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(core-js@3.50.0)
     transitivePeerDependencies:
       - '@rspack/core'
       - bufferutil
@@ -21942,31 +21954,31 @@ snapshots:
       - vue-tsc
       - webpack
 
-  '@module-federation/rspack@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
+  '@module-federation/rspack@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
     dependencies:
-      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)
-      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24)'
+      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)
+      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24)'
     optionalDependencies:
       typescript: 5.9.3
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@module-federation/rspack@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
+  '@module-federation/rspack@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
     dependencies:
-      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)
-      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)
+      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       '@rspack/core': 2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.23)
     optionalDependencies:
       typescript: 5.9.3
@@ -21974,15 +21986,15 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@module-federation/rspack@0.0.0-feat-enhanced-runtime-unification-20261210140821(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
+  '@module-federation/rspack@0.0.0-feat-enhanced-runtime-unification-20261215093710(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
     dependencies:
-      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261210140821(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)
-      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261210140821(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261215093710(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)
+      '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261215093710(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       '@rspack/core': 2.3.7(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24)
     optionalDependencies:
       typescript: 5.9.3
@@ -22063,10 +22075,10 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@module-federation/runtime-core@0.0.0-feat-enhanced-runtime-unification-20261210140821':
+  '@module-federation/runtime-core@0.0.0-feat-enhanced-runtime-unification-20261215093710':
     dependencies:
-      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
 
   '@module-federation/runtime-core@2.0.0':
     dependencies:
@@ -22078,10 +22090,10 @@ snapshots:
       '@module-federation/error-codes': 2.9.2
       '@module-federation/sdk': 2.9.2
 
-  '@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821':
+  '@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710':
     dependencies:
-      '@module-federation/runtime': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/runtime': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261215093710
 
   '@module-federation/runtime-tools@2.0.0':
     dependencies:
@@ -22093,11 +22105,11 @@ snapshots:
       '@module-federation/runtime': 2.9.2
       '@module-federation/webpack-bundler-runtime': 2.9.2
 
-  '@module-federation/runtime@0.0.0-feat-enhanced-runtime-unification-20261210140821':
+  '@module-federation/runtime@0.0.0-feat-enhanced-runtime-unification-20261215093710':
     dependencies:
-      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/runtime-core': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/runtime-core': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
 
   '@module-federation/runtime@2.0.0':
     dependencies:
@@ -22111,13 +22123,13 @@ snapshots:
       '@module-federation/runtime-core': 2.9.2
       '@module-federation/sdk': 2.9.2
 
-  '@module-federation/sdk@0.0.0-feat-enhanced-runtime-unification-20261210140821': {}
+  '@module-federation/sdk@0.0.0-feat-enhanced-runtime-unification-20261215093710': {}
 
   '@module-federation/sdk@2.0.0': {}
 
   '@module-federation/sdk@2.9.2': {}
 
-  '@module-federation/third-party-dts-extractor@0.0.0-feat-enhanced-runtime-unification-20261210140821': {}
+  '@module-federation/third-party-dts-extractor@0.0.0-feat-enhanced-runtime-unification-20261215093710': {}
 
   '@module-federation/third-party-dts-extractor@2.0.0':
     dependencies:
@@ -22127,11 +22139,11 @@ snapshots:
 
   '@module-federation/third-party-dts-extractor@2.9.2': {}
 
-  '@module-federation/webpack-bundler-runtime@0.0.0-feat-enhanced-runtime-unification-20261210140821':
+  '@module-federation/webpack-bundler-runtime@0.0.0-feat-enhanced-runtime-unification-20261215093710':
     dependencies:
-      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/runtime': 0.0.0-feat-enhanced-runtime-unification-20261210140821
-      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/error-codes': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/runtime': 0.0.0-feat-enhanced-runtime-unification-20261215093710
+      '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261215093710
 
   '@module-federation/webpack-bundler-runtime@2.0.0':
     dependencies:
@@ -22759,9 +22771,9 @@ snapshots:
     transitivePeerDependencies:
       - '@module-federation/runtime-tools'
 
-  '@rsbuild/core@2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(core-js@3.50.0)':
+  '@rsbuild/core@2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(core-js@3.50.0)':
     dependencies:
-      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24)'
+      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24)'
       '@swc/helpers': 0.5.24
     optionalDependencies:
       core-js: 3.50.0
@@ -23459,11 +23471,11 @@ snapshots:
       '@rspack/binding-win32-ia32-msvc': '@rspack-canary/binding-win32-ia32-msvc@2.3.4-canary-24cae013-20261120083057'
       '@rspack/binding-win32-x64-msvc': '@rspack-canary/binding-win32-x64-msvc@2.3.4-canary-24cae013-20261120083057'
 
-  '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24)':
+  '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24)':
     dependencies:
       '@rspack/binding': '@rspack-canary/binding@2.3.4-canary-24cae013-20261120083057'
     optionalDependencies:
-      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261210140821
+      '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261215093710
       '@swc/helpers': 0.5.24
 
   '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24)':
@@ -28540,6 +28552,10 @@ snapshots:
     dependencies:
       ws: 8.21.3(bufferutil@4.1.0)(utf-8-validate@5.0.10)
 
+  isomorphic-ws@5.0.0(ws@8.23.1(bufferutil@4.1.0)(utf-8-validate@5.0.10)):
+    dependencies:
+      ws: 8.23.1(bufferutil@4.1.0)(utf-8-validate@5.0.10)
+
   iterate-object@1.3.5: {}
 
   jackspeak@3.4.3:
@@ -31363,9 +31379,9 @@ snapshots:
     optionalDependencies:
       react-dom: 19.3.1(react@19.3.1)
 
-  react-server-dom-rspack@0.1.0(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  react-server-dom-rspack@0.1.0(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
-      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261210140821)(@swc/helpers@0.5.24)'
+      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261215093710)(@swc/helpers@0.5.24)'
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
@@ -34068,6 +34084,11 @@ snapshots:
       utf-8-validate: 5.0.10
 
   ws@8.22.1(bufferutil@4.1.0)(utf-8-validate@5.0.10):
+    optionalDependencies:
+      bufferutil: 4.1.0
+      utf-8-validate: 5.0.10
+
+  ws@8.23.1(bufferutil@4.1.0)(utf-8-validate@5.0.10):
     optionalDependencies:
       bufferutil: 4.1.0
       utf-8-validate: 5.0.10
