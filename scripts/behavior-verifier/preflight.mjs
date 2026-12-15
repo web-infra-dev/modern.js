@@ -6,16 +6,12 @@ const help = `Usage
   node scripts/behavior-verifier/preflight.mjs --list [--suite <dir>] [--behavior <text>] [--format json|text|md]
 
 Options
-  --suite <dir>        Suite of <id>.md + <id>.json pairs (default: tests/behaviors/).
-                       ID is the relative path stem, including capability directories.
-                       Legacy behaviors.md + bindings.json suites are also supported.
-  --behaviors <file>   Read contracts from a legacy four-column table.
-  --bindings <file>    Read bindings from a legacy title-keyed map.
-                       With one override, the other side comes from <suite>/behaviors.md
-                       or <suite>/bindings.json if present, otherwise from the pairs.
-                       With both overrides, suite discovery is skipped.
-  --behavior <text>    Select IDs or titles containing this non-empty substring (Gate 0 or list).
-  --list               List contracts and current hosts, including unbound behaviors.
+  --suite <dir>        Directory of .md and .json pairs (default: tests/behaviors/).
+                       ID is the relative path without the extension, e.g. builder/disable-html.
+  --behavior <text>    Prefer an exact ID, otherwise match ID or title substrings.
+                       Verification of an exact ID reads only its contract and binding.
+  --list               Read the full suite and list contracts with their current hosts,
+                       including unbound behaviors. Apply --behavior after loading.
   --scan-integration   Inventory all integration hosts instead of running Gate 0.
                        Do not combine with --list. Findings are not gate failures.
   --format json|text   Print one JSON report (default) or a readable summary.
@@ -31,13 +27,13 @@ Exit codes
   1  Gate 0 failed, input was invalid or the command could not complete.
 
 Examples (from the repo root)
-  node scripts/behavior-verifier/preflight.mjs --behavior disable-html
+  node scripts/behavior-verifier/preflight.mjs --behavior builder/disable-html
   node scripts/behavior-verifier/preflight.mjs --list --format md
   node scripts/behavior-verifier/preflight.mjs --scan-integration --format text`;
 
 function listSuite({ behaviors, bindings }, pattern) {
-  const entries = matchingBehaviors(behaviors, bindings, pattern).map(
-    ({ id = null, title, form, must, mustNot }) => ({
+  const entries = matchingBehaviors(behaviors, pattern).map(
+    ({ id, title, form, must, mustNot }) => ({
       id,
       title,
       form,
@@ -47,8 +43,6 @@ function listSuite({ behaviors, bindings }, pattern) {
       testFile: bindings[title]?.modern?.testFile ?? null,
     }),
   );
-  // Directory suites already iterate in ID order. Legacy tables have no IDs.
-  if (!entries[0]?.id) entries.sort((a, b) => (a.title < b.title ? -1 : 1));
   return { ok: true, count: entries.length, behaviors: entries };
 }
 function formatList({ behaviors }) {
@@ -70,8 +64,6 @@ async function main() {
     options: {
       help: { type: 'boolean', short: 'h' },
       suite: { type: 'string' },
-      behaviors: { type: 'string' },
-      bindings: { type: 'string' },
       behavior: { type: 'string' },
       format: { type: 'string', default: 'json' },
       'scan-integration': { type: 'boolean' },
@@ -115,7 +107,7 @@ async function main() {
     );
     return;
   }
-  const { behaviors, bindings } = loadSuite(values);
+  const { behaviors, bindings } = loadSuite(values, values.behavior);
   const result = await preflightBindings(
     selectBehaviors(behaviors, bindings, values.behavior),
     bindings,

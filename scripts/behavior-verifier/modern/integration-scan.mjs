@@ -164,10 +164,7 @@ export function runnerExcludes(repoRoot) {
 }
 
 export function scanIntegrationCompatibility(repoRoot, options = {}) {
-  const { behaviors, bindings } = loadSuite(
-    { ...options, repoRoot },
-    { allowMissingTable: true },
-  );
+  const { behaviors, bindings } = loadSuite({ ...options, repoRoot });
   const root = path.resolve(repoRoot, 'tests/integration');
   const relative = file => path.relative(root, file);
   const excluded = runnerExcludes(repoRoot);

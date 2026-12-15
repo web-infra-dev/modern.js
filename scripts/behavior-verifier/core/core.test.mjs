@@ -10,11 +10,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { expect, it } from '@rstest/core';
-import {
-  loadBehaviorDoc,
-  loadBehaviors,
-  selectBehaviors,
-} from './behaviors.mjs';
+import { loadBehaviorDoc, selectBehaviors } from './behaviors.mjs';
 import {
   discoverBrowserMutants,
   discoverMutants,
@@ -22,30 +18,6 @@ import {
 import { readHitCount, wrapMutation } from './mutation-runtime.mjs';
 import { verifyBehavior } from './pipeline.mjs';
 import { formatJsonReport, formatTextReport } from './report.mjs';
-
-const table =
-  '| 要验证的行为 | 必须做到的（该干什么） | 绝不能出现的（不能干什么） | 适用形态 |\n| --- | --- | --- | --- |\n';
-const row = '| feature A | a\\|b | c | node |\n';
-it('parses four cells, unescapes pipes and requires unique, bound selections', () => {
-  const map = loadBehaviors(table + row + '| feature B | d | e | f |');
-  expect(map.get('feature A')).toEqual({
-    must: 'a|b',
-    mustNot: 'c',
-    form: 'node',
-  });
-  expect(() => loadBehaviors(table + row + row)).toThrow(/Duplicate/);
-  expect(() => loadBehaviors(table + '| only | three | columns |')).toThrow(
-    /Invalid behavior row/,
-  );
-  const bindings = { 'feature A': {} };
-  expect(selectBehaviors(map, bindings, 're A').map(e => e.title)).toEqual([
-    'feature A',
-  ]);
-  expect(() => selectBehaviors(map, bindings)).toThrow(/Missing binding/);
-  expect(() =>
-    selectBehaviors(map, { ...bindings, orphan: {} }, 're A'),
-  ).toThrow(/missing from/);
-});
 
 const doc =
   '# feature A\n\n- 适用形态：sample\n\n## 必须做到的\n\n- one\n- two\n\n## 绝不能出现的\n\nfirst\nsecond\n';

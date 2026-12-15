@@ -7,15 +7,10 @@ import { parseArgs } from 'node:util';
 const help = `Usage & Options
   node scripts/behavior-verifier/verify.mjs [options]
 
-  --suite <dir>        Suite of <id>.md + <id>.json pairs (default: tests/behaviors/).
-                       ID is the relative path stem, including capability directories.
-                       Legacy behaviors.md + bindings.json suites are also supported.
-  --behaviors <file>   Read contracts from a legacy four-column table.
-  --bindings <file>    Read bindings from a legacy title-keyed map.
-                       With one override, the other side comes from <suite>/behaviors.md
-                       or <suite>/bindings.json if present, otherwise from the pairs.
-                       With both overrides, suite discovery is skipped.
-  --behavior <text>    Select all IDs or titles containing this non-empty substring (default: all).
+  --suite <dir>        Directory of .md and .json pairs (default: tests/behaviors/).
+                       ID is the relative path without the extension, e.g. builder/disable-html.
+  --behavior <text>    Prefer an exact ID, otherwise match ID or title substrings.
+                       Verification of an exact ID reads only its contract and binding.
   --format json|text   Print one JSON report (default) or a readable receipt.
   --concurrency <N>    Run up to N mutants at once in Gate 4 (positive integer, default: 3).
   --preflight          Run Gate 0 only.
@@ -27,8 +22,7 @@ const help = `Usage & Options
   Exit codes: 0 = success or help, 1 = failed gate, invalid input or run error.
 
 Binding schema (<id>.json)
-  Each selected behavior needs a binding object. A legacy bindings.json or
-  --bindings file maps verbatim behavior titles to these same objects.
+  Each JSON file contains a single binding object for the adjacent .md file.
   Each binding requires modern and control. Optional: runtime (node
   by default, or browser), safety and matrix. Legacy flat keys are rejected:
   appDir, testFile, fixtureRoot, configFile, testNamePattern, ignoreUrls, allowErrors.
@@ -90,7 +84,7 @@ Gates, Output & Failure Codes
   MATRIX_VARIANT_FAILED      A named variant failed. Inspect its evidence.
 
 Examples (from the repo root)
-  node scripts/behavior-verifier/verify.mjs --behavior disable-html
+  node scripts/behavior-verifier/verify.mjs --behavior builder/disable-html
   node scripts/behavior-verifier/verify.mjs --preflight --format text
   node scripts/behavior-verifier/verify.mjs --suite ./my-suite
   node scripts/behavior-verifier/preflight.mjs --scan-integration --format text
@@ -99,13 +93,11 @@ Examples (from the repo root)
 let outputFormat = 'json';
 async function main() {
   const usage =
-    'Usage: verify.mjs [--suite dir] [--behaviors file] [--bindings file] [--behavior substring] [--format json|text] [--concurrency N] [--preflight|--no-preflight]';
+    'Usage: verify.mjs [--suite dir] [--behavior text] [--format json|text] [--concurrency N] [--preflight|--no-preflight]';
   const { values } = parseArgs({
     options: {
       help: { type: 'boolean', short: 'h' },
       suite: { type: 'string' },
-      behaviors: { type: 'string' },
-      bindings: { type: 'string' },
       behavior: { type: 'string' },
       format: { type: 'string', default: 'json' },
       concurrency: { type: 'string', default: '3' },
@@ -135,7 +127,7 @@ async function main() {
   );
   const { loadSuite } = await import('./modern/suite-paths.mjs');
   const { selectBehaviors } = await import('./core/behaviors.mjs');
-  const { behaviors, bindings } = loadSuite(values);
+  const { behaviors, bindings } = loadSuite(values, behavior);
   const selected = selectBehaviors(behaviors, bindings, behavior);
   if (!noPreflight) {
     const { formatPreflight, preflightBindings } =

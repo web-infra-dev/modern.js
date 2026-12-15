@@ -1,39 +1,5 @@
 import assert from 'node:assert/strict';
 
-export function loadBehaviors(markdown) {
-  const cells = line =>
-    line
-      .trim()
-      .slice(1, -1)
-      .split(/(?<!\\)\|/)
-      .map(cell => cell.trim().replaceAll('\\|', '|'));
-  const lines = markdown.split(/\r?\n/);
-  const header = lines.findIndex(
-    line =>
-      cells(line).join('|') ===
-      '要验证的行为|必须做到的（该干什么）|绝不能出现的（不能干什么）|适用形态',
-  );
-  assert.ok(header >= 0, 'Missing four-column behavior table in behaviors.md');
-  const separator = cells(lines[header + 1] ?? '');
-  assert.ok(
-    separator.length === 4 && separator.every(cell => /^:?-{3,}:?$/.test(cell)),
-    'Invalid behavior table separator',
-  );
-  const behaviors = new Map();
-  for (const line of lines.slice(header + 2)) {
-    if (!line.trim().startsWith('|')) break;
-    const columns = cells(line);
-    assert.ok(
-      columns.length === 4 && columns.every(Boolean),
-      `Invalid behavior row: ${line}`,
-    );
-    const [title, must, mustNot, form] = columns;
-    assert.ok(!behaviors.has(title), `Duplicate behavior: ${title}`);
-    behaviors.set(title, { must, mustNot, form });
-  }
-  return behaviors;
-}
-
 function stepFence(line, fence) {
   if (fence) {
     const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
@@ -46,20 +12,6 @@ function stepFence(line, fence) {
   if (open && (open[1][0] === '~' || !open[2].includes('`')))
     return { inFence: false, opened: true, fence: open[1] };
   return { inFence: false, opened: false, fence: undefined };
-}
-
-export function looksLikeBehaviorDoc(markdown) {
-  let fence;
-  for (const line of markdown.split(/\r?\n/)) {
-    const state = stepFence(line, fence);
-    fence = state.fence;
-    if (state.inFence || state.opened) continue;
-    if (
-      /^ {0,3}(?:- 适用形态：|## (?:必须做到的|绝不能出现的)[ \t]*$)/.test(line)
-    )
-      return true;
-  }
-  return false;
 }
 
 export function loadBehaviorDoc(markdown) {
@@ -121,22 +73,18 @@ export function loadBehaviorDoc(markdown) {
   };
 }
 
-export function matchingBehaviors(behaviors, bindings, pattern = '') {
-  for (const title of Object.keys(bindings))
-    assert.ok(
-      behaviors.has(title),
-      `Behavior missing from behaviors.md: ${title}`,
-    );
+export function matchingBehaviors(behaviors, pattern = '') {
   const selected = [];
   for (const [title, entry] of behaviors) {
-    if (!title.includes(pattern) && !entry.id?.includes(pattern)) continue;
-    selected.push({ title, ...entry });
+    if (entry.id === pattern) return [{ title, ...entry }];
+    if (entry.id.includes(pattern) || title.includes(pattern))
+      selected.push({ title, ...entry });
   }
   return selected;
 }
 
 export function selectBehaviors(behaviors, bindings, pattern = '') {
-  const selected = matchingBehaviors(behaviors, bindings, pattern);
+  const selected = matchingBehaviors(behaviors, pattern);
   assert.ok(selected.length, 'No matching behavior');
   for (const { title } of selected)
     assert.ok(Object.hasOwn(bindings, title), `Missing binding: ${title}`);
