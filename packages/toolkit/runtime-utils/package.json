@@ -61,6 +61,11 @@
     "./universal/request": {
       "types": "./dist/types/universal/request.d.ts",
       "modern:source": "./src/universal/request.ts",
+      "node": {
+        "module": "./dist/esm/universal/request.mjs",
+        "import": "./dist/esm-node/universal/request.mjs",
+        "require": "./dist/cjs/universal/request.js"
+      },
       "default": "./dist/esm/universal/request.mjs"
     },
     "./parsed": {
