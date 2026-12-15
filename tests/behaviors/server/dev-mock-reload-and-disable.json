@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/dev-server",
+    "testFile": "tests/integration/dev-server/tests/index.test.ts",
+    "testNamePattern": "reloads and disables HTTP mocks"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "routes: testDeepLinks",
+    "to": "watchOptions: { ignored: ['**/config/mock/index.ts', '**/modern-mock-*/index.ts'] }, routes: testDeepLinks"
+  },
+  "matrix": [
+    {
+      "name": "in-memory-app",
+      "configAppend": "dev: { writeToDisk: false }"
+    }
+  ]
+}

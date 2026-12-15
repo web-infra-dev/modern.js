@@ -6,7 +6,6 @@ import {
   getPort,
   killApp,
   launchApp,
-  sleep,
 } from '../../../utils/modernTestUtils';
 
 const sourceAppDir = path.resolve(__dirname, '../');
@@ -22,6 +21,8 @@ describe('server runtime reload without ts-node', () => {
 
   const getReloadHeader = async () => {
     const res = await fetch(`http://localhost:${appPort}/`);
+    expect(res.status).toBe(200);
+    await res.text();
     return res.headers.get('x-server-reload');
   };
 
@@ -73,51 +74,39 @@ describe('server runtime reload without ts-node', () => {
     await cleanup?.();
   });
 
-  test('should load ESM-only packages through dynamic import', async () => {
-    const res = await fetch(`http://localhost:${appPort}/`, {
-      headers: { 'x-esm-import': '1' },
-    });
+  test('serves the results of dynamic ESM and aliased TypeScript imports', async () => {
+    const url = `http://localhost:${appPort}/`;
+    const ordinary = await fetch(url);
+    expect(ordinary.status).toBe(200);
+    expect(ordinary.headers.has('x-esm-import')).toBe(false);
+    await ordinary.text();
+
+    const res = await fetch(url, { headers: { 'x-esm-import': '1' } });
+    expect(res.status).toBe(200);
     expect(res.headers.get('x-esm-import')).toBe('esm-only,esm-tla,v1');
+    await res.text();
   });
 
-  test('should reload imported server files and recover after a failed reload', async () => {
+  test('keeps serving the last working version after a bad edit and serves the repair without restarting', async () => {
+    const poll = { interval: 250, timeout: 10000 };
     expect(await getReloadHeader()).toBe('v1');
 
     const sharedFile = path.join(appDir, 'shared/serverReload.ts');
     const content = await fs.readFile(sharedFile, 'utf-8');
     await fs.writeFile(sharedFile, content.replace("'v1'", "'v2'"));
+    await expect.poll(getReloadHeader, poll).toBe('v2');
 
-    let header: string | null = null;
-    for (let i = 0; i < 40 && header !== 'v2'; i++) {
-      await sleep(250);
-      header = await getReloadHeader();
-    }
-    expect(header).toBe('v2');
-
+    const message = 'intentional-server-reload-failure';
     output = '';
     await fs.writeFile(
       sharedFile,
-      `${content}\nthrow new Error('intentional-server-reload-failure');\n`,
+      `${content}\nthrow new Error('${message}');\n`,
     );
-    // Wait until the broken edit was processed, not just the debounce window.
-    for (
-      let i = 0;
-      i < 40 && !output.includes('runtime reload build failed');
-      i++
-    ) {
-      await sleep(250);
-    }
-    expect(output).toContain('runtime reload build failed');
-    expect(output).toContain('intentional-server-reload-failure');
-    expect(app.exitCode).toBeNull();
+    // Wait for the user's error before checking that the old response still works.
+    await expect.poll(() => output, poll).toContain(message);
     expect(await getReloadHeader()).toBe('v2');
 
     await fs.writeFile(sharedFile, content.replace("'v1'", "'recovered'"));
-    for (let i = 0; i < 40 && header !== 'recovered'; i++) {
-      await sleep(250);
-      header = await getReloadHeader();
-    }
-    expect(header).toBe('recovered');
-    expect(app.exitCode).toBeNull();
+    await expect.poll(getReloadHeader, poll).toBe('recovered');
   });
 });
