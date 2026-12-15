@@ -1,21 +1,38 @@
-import { afterEach, describe, expect, it } from '@rstest/core';
+import { afterEach, describe, expect, it, rs } from '@rstest/core';
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import {
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import type { Manifest } from '@module-federation/sdk';
 import {
   createBridgeServiceMiddleware,
   createEdgeBridgeServiceIngressMiddleware,
   createStaticBridgeServiceProvider,
 } from './service';
+import { createLocalBundleResolver } from './localBundles';
+import serviceProviderPlugin from './serviceProviderPlugin';
 import { Hono, type ServerEnv } from '@modern-js/server-core';
 import { createSSRRequestCoordinator } from '@modern-js/server-core/node';
 
 const servers: Server[] = [];
+const tempDirs: string[] = [];
 afterEach(async () => {
+  rs.restoreAllMocks();
   for (const server of servers.splice(0)) {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+  for (const dir of tempDirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -1069,5 +1086,1012 @@ describe('Edge static Service Producer and Edge Service Ingress', () => {
     const [edgeMetaLine] = (await edgeRes.text()).trim().split('\n');
     const edgeMeta = JSON.parse(edgeMetaLine);
     expect(edgeMeta.stylesheets).toEqual([`${origin}/static/css/App.hash.css`]);
+  });
+});
+
+describe('Service Provider local dist/bundles direct loading', () => {
+  const makeLocalEntryCode = (label: string) => `
+    const helper = require('./helper.js');
+    module.exports = {
+      init() {},
+      get(expose) {
+        if (expose !== './App') throw Error('Unexpected expose: ' + expose);
+        return Promise.resolve(() => ({
+          default: () => ({
+            async renderStream(info) {
+              return {
+                protocol: ${JSON.stringify(protocol)},
+                hydration: 'progressive',
+                abort() {},
+                messages: new ReadableStream({
+                  start(output) {
+                    output.enqueue({
+                      type: 'html',
+                      html: '<div>' + ${JSON.stringify(label)} + ':' + helper.tag + ':' + JSON.stringify(info.headers || {}) + '</div>',
+                    });
+                    output.enqueue({
+                      type: 'ready',
+                      snapshot: { label: ${JSON.stringify(label)}, headers: info.headers || null },
+                    });
+                    output.enqueue({ type: 'done' });
+                    output.close();
+                  },
+                }),
+              };
+            },
+          }),
+        }));
+      },
+    };
+  `;
+
+  it('loads own SSR remoteEntry & sibling chunks from local dist/bundles when external CDN fetch throws ECONNRESET, keeping browser publicPath intact', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'mf-local-bundles-'));
+    tempDirs.push(tmpDir);
+    const distDir = path.join(tmpDir, 'dist');
+    const bundlesDir = path.join(distDir, 'bundles');
+    await mkdir(bundlesDir, { recursive: true });
+    await writeFile(
+      path.join(bundlesDir, 'helper.js'),
+      `module.exports = { tag: 'disk-helper' };`,
+      'utf8',
+    );
+    await writeFile(
+      path.join(bundlesDir, 'remoteEntry.js'),
+      makeLocalEntryCode('local-v1'),
+      'utf8',
+    );
+
+    const name = `local_cdn_service_${randomUUID().replaceAll('-', '')}`;
+    const cdnPublicPath = 'https://cdn.example.com/app/';
+    const cdnSsrPublicPath = 'https://cdn.example.com/app/bundles/';
+    const manifest: Manifest = {
+      id: name,
+      name,
+      metaData: {
+        name,
+        globalName: name,
+        type: 'app',
+        publicPath: cdnPublicPath,
+        ssrPublicPath: cdnSsrPublicPath,
+        serviceBaseUrl: 'https://service.internal.example/app/',
+        buildInfo: { buildVersion: 'cdn-local-v1', buildName: name },
+        remoteEntry: { name: 'browser-entry.js', path: '', type: 'global' },
+        ssrRemoteEntry: {
+          name: 'remoteEntry.js',
+          path: '',
+          type: 'commonjs-module',
+        },
+      },
+      exposes: [
+        {
+          id: `${name}:App`,
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: '_modern/mf/service/App',
+          assets: {
+            js: { sync: ['static/js/app.js'], async: [] },
+            css: { sync: ['static/css/app.css'], async: [] },
+          },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+
+    const fetchSpy = rs
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => {
+        const err = new Error('read ECONNRESET') as Error & { code?: string };
+        err.code = 'ECONNRESET';
+        throw err;
+      });
+
+    const middleware = createBridgeServiceMiddleware({
+      path: '/app/_modern/mf/service/App',
+      module: `${name}/App`,
+      manifest: { url: `${cdnPublicPath}mf-manifest.json`, data: manifest },
+      distDirectory: distDir,
+    });
+    try {
+      const response = await middleware(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request(
+              'https://service.internal.example/app/_modern/mf/service/App',
+              {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  protocol,
+                  request: {
+                    instanceId: 'local-1',
+                    identifierPrefix: 'local-p-',
+                    moduleName: `${name}/App`,
+                    url: 'https://host.example/app',
+                    props: {},
+                  },
+                }),
+              },
+            ),
+          },
+        },
+        async () => {
+          throw Error('Unexpected fallthrough');
+        },
+      );
+      expect(response?.status).toBe(200);
+      const frames = (await response!.text())
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+
+      expect(frames[0]).toMatchObject({
+        type: 'meta',
+        stylesheets: ['https://cdn.example.com/app/static/css/app.css'],
+        client: {
+          name,
+          expose: './App',
+          snapshot: {
+            publicPath: cdnPublicPath,
+            ssrPublicPath: cdnSsrPublicPath,
+            remoteEntry: 'browser-entry.js',
+          },
+        },
+      });
+      expect(frames).toContainEqual({
+        type: 'html',
+        html: '<div>local-v1:disk-helper:{}</div>',
+      });
+      expect(frames.at(-1)).toEqual({ type: 'done' });
+      // External CDN was never contacted.
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      await middleware.dispose();
+    }
+  });
+
+  it('rejects path traversal and symlink escapes, supports metaData.region, and never hijacks non-self remote URLs', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'mf-local-sec-'));
+    tempDirs.push(tmpDir);
+    const distDir = path.join(tmpDir, 'dist');
+    const bundlesDir = path.join(distDir, 'bundles');
+    await mkdir(bundlesDir, { recursive: true });
+    await writeFile(path.join(distDir, 'secret.js'), 'SECRET_DATA', 'utf8');
+    await writeFile(
+      path.join(bundlesDir, 'remoteEntry.js'),
+      'module.exports = {};',
+      'utf8',
+    );
+    await writeFile(
+      path.join(bundlesDir, 'chunk-eu.js'),
+      'module.exports = { eu: true };',
+      'utf8',
+    );
+    await symlink(
+      path.join(distDir, 'secret.js'),
+      path.join(bundlesDir, 'escaped-link.js'),
+    );
+
+    const manifest: Manifest = {
+      id: 'my_service',
+      name: 'my_service',
+      metaData: {
+        name: 'my_service',
+        globalName: 'my_service',
+        type: 'app',
+        publicPath: 'https://cdn.example.com/my-app/',
+        ssrPublicPath: 'https://cdn.example.com/my-app/bundles/',
+        serviceBaseUrl: 'https://service.example.com/my-app/',
+        buildInfo: { buildVersion: 'v1', buildName: 'my_service' },
+        remoteEntry: { name: 'browser.js', path: '', type: 'global' },
+        ssrRemoteEntry: {
+          name: 'remoteEntry.js',
+          path: '',
+          type: 'commonjs-module',
+        },
+        region: {
+          cn: 'https://cdn-cn.example.com/my-app/',
+          eu: {
+            publicPath: 'https://cdn-eu.example.com/my-app/',
+            ssrPublicPath: 'https://cdn-eu.example.com/my-app/bundles/',
+          },
+        },
+      } as Manifest['metaData'],
+      exposes: [],
+      shared: [],
+      remotes: [],
+    };
+
+    const resolver = createLocalBundleResolver({
+      distDirectory: distDir,
+      manifest,
+    });
+
+    // Own CDN & multi-region CDN bundle URLs resolve cleanly to local disk.
+    expect(
+      await resolver.resolve(
+        'https://cdn.example.com/my-app/bundles/remoteEntry.js?v=1',
+      ),
+    ).toMatch(/bundles\/remoteEntry\.js$/);
+    expect(
+      await resolver.resolve(
+        'https://cdn-cn.example.com/my-app/bundles/chunk-eu.js',
+      ),
+    ).toMatch(/bundles\/chunk-eu\.js$/);
+    expect(
+      await resolver.resolve(
+        'https://cdn-eu.example.com/my-app/bundles/chunk-eu.js',
+      ),
+    ).toMatch(/bundles\/chunk-eu\.js$/);
+
+    // Path traversal attempts & symlink escapes are strictly rejected.
+    expect(
+      await resolver.resolve(
+        'https://cdn.example.com/my-app/bundles/../secret.js',
+      ),
+    ).toBeUndefined();
+    expect(
+      await resolver.resolve(
+        'https://cdn.example.com/my-app/bundles/%2e%2e/secret.js',
+      ),
+    ).toBeUndefined();
+    expect(
+      await resolver.resolve(
+        'https://cdn.example.com/my-app/bundles/..%5csecret.js',
+      ),
+    ).toBeUndefined();
+    expect(
+      await resolver.resolve(
+        'https://cdn.example.com/my-app/bundles/escaped-link.js',
+      ),
+    ).toBeUndefined();
+
+    // Non-existent local files and other remotes' URLs return undefined (clean fallback).
+    expect(
+      await resolver.resolve(
+        'https://cdn.example.com/my-app/bundles/missing-chunk.js',
+      ),
+    ).toBeUndefined();
+    expect(
+      await resolver.resolve(
+        'https://cdn.example.com/other-app/bundles/remoteEntry.js',
+      ),
+    ).toBeUndefined();
+    expect(
+      await resolver.resolve(
+        'https://third-party.cdn.example/bundles/remoteEntry.js',
+      ),
+    ).toBeUndefined();
+  });
+
+  it('does not hijack nested remote dependencies to local disk while loading own entry locally', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'mf-local-nested-'));
+    tempDirs.push(tmpDir);
+    const distDir = path.join(tmpDir, 'dist');
+    const bundlesDir = path.join(distDir, 'bundles');
+    await mkdir(bundlesDir, { recursive: true });
+
+    let remoteRequested = 0;
+    const remoteServer = createServer((req, res) => {
+      if (req.url === '/other-remote/bundles/remoteEntry.js') {
+        remoteRequested++;
+        res.writeHead(200, { 'content-type': 'application/javascript' });
+        res.end('module.exports = { fromRemoteNetwork: true };');
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    servers.push(remoteServer);
+    remoteServer.listen(0, '127.0.0.1');
+    await once(remoteServer, 'listening');
+    const remoteOrigin = `http://127.0.0.1:${(remoteServer.address() as { port: number }).port}`;
+
+    const name = `parent_local_${randomUUID().replaceAll('-', '')}`;
+    await writeFile(
+      path.join(bundlesDir, 'remoteEntry.js'),
+      `module.exports = {
+        init() {},
+        get() {
+          return Promise.resolve(() => ({
+            default: () => ({
+              async renderStream() {
+                const nestedRes = await fetch(${JSON.stringify(`${remoteOrigin}/other-remote/bundles/remoteEntry.js`)});
+                const nestedText = await nestedRes.text();
+                return {
+                  protocol: ${JSON.stringify(protocol)},
+                  hydration: 'progressive',
+                  abort() {},
+                  messages: new ReadableStream({
+                    start(output) {
+                      output.enqueue({ type: 'html', html: '<div>nested:' + nestedText.includes('fromRemoteNetwork') + '</div>' });
+                      output.enqueue({ type: 'ready', snapshot: { ok: true } });
+                      output.enqueue({ type: 'done' });
+                      output.close();
+                    },
+                  }),
+                };
+              },
+            }),
+          }));
+        },
+      };`,
+      'utf8',
+    );
+
+    const manifest: Manifest = {
+      id: name,
+      name,
+      metaData: {
+        name,
+        globalName: name,
+        type: 'app',
+        publicPath: 'https://unreachable-cdn.invalid/self/',
+        ssrPublicPath: 'https://unreachable-cdn.invalid/self/bundles/',
+        serviceBaseUrl: 'https://self.invalid/',
+        buildInfo: { buildVersion: 'nested-v1', buildName: name },
+        remoteEntry: { name: 'browser.js', path: '', type: 'global' },
+        ssrRemoteEntry: {
+          name: 'remoteEntry.js',
+          path: '',
+          type: 'commonjs-module',
+        },
+      },
+      exposes: [
+        {
+          id: `${name}:App`,
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: '_modern/mf/service/App',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+
+    const middleware = createBridgeServiceMiddleware({
+      path: '/_modern/mf/service/App',
+      module: `${name}/App`,
+      manifest: {
+        url: 'https://unreachable-cdn.invalid/self/mf-manifest.json',
+        data: manifest,
+      },
+      distDirectory: distDir,
+    });
+    try {
+      const response = await middleware(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request('https://self.invalid/_modern/mf/service/App', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                protocol,
+                request: {
+                  instanceId: 'n-1',
+                  identifierPrefix: 'n-p-',
+                  moduleName: `${name}/App`,
+                  url: 'https://host.example/',
+                  props: {},
+                },
+              }),
+            }),
+          },
+        },
+        async () => {
+          throw Error('Unexpected fallthrough');
+        },
+      );
+      expect(response?.status).toBe(200);
+      expect(await response!.text()).toContain('<div>nested:true</div>');
+      expect(remoteRequested).toBe(1);
+    } finally {
+      await middleware.dispose();
+    }
+  });
+
+  it('serviceProviderPlugin reads local dist/bundles directly and reloads updated bundles in dev mode on manifest mtimeMs change', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'mf-sp-plugin-dev-'));
+    tempDirs.push(tmpDir);
+    const distDir = path.join(tmpDir, 'dist');
+    const bundlesDir = path.join(distDir, 'bundles');
+    await mkdir(bundlesDir, { recursive: true });
+    await writeFile(
+      path.join(bundlesDir, 'helper.js'),
+      `module.exports = { tag: 'hot' };`,
+      'utf8',
+    );
+    await writeFile(
+      path.join(bundlesDir, 'remoteEntry.js'),
+      makeLocalEntryCode('dev-v1'),
+      'utf8',
+    );
+
+    const name = `sp_plugin_dev_${randomUUID().replaceAll('-', '')}`;
+    const manifestPath = path.join(distDir, 'mf-manifest.json');
+    const manifest: Manifest = {
+      id: name,
+      name,
+      metaData: {
+        name,
+        globalName: name,
+        type: 'app',
+        publicPath: 'https://cdn.example.com/dev-app/',
+        ssrPublicPath: 'https://cdn.example.com/dev-app/bundles/',
+        serviceBaseUrl: 'https://service.dev.example/',
+        buildInfo: { buildVersion: 'dev-same-version', buildName: name },
+        remoteEntry: { name: 'browser.js', path: '', type: 'global' },
+        ssrRemoteEntry: {
+          name: 'remoteEntry.js',
+          path: '',
+          type: 'commonjs-module',
+        },
+      },
+      exposes: [
+        {
+          id: `${name}:App`,
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: '_modern/mf/service/App',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+    await writeFile(manifestPath, JSON.stringify(manifest), 'utf8');
+
+    rs.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('ECONNRESET: CDN must not be fetched');
+    });
+
+    const middlewares: Array<{ name: string; handler: any }> = [];
+    const serverContext: Record<string, any> = {
+      distDirectory: distDir,
+      middlewares,
+    };
+    let onPrepareFn!: () => void;
+    const plugin = serviceProviderPlugin({
+      manifestFileName: 'mf-manifest.json',
+      basePaths: ['/'],
+      forwardHeaders: ['cookie', 'x-gw-*'],
+    });
+    plugin.setup({
+      onPrepare: (fn: () => void) => {
+        onPrepareFn = fn;
+      },
+      getServerContext: () => serverContext,
+      updateServerContext: (patch: Record<string, unknown>) => {
+        Object.assign(serverContext, patch);
+      },
+    } as any);
+    onPrepareFn();
+    expect(middlewares).toHaveLength(1);
+    const runMiddleware = middlewares[0].handler;
+    const participant = serverContext.ssrUpdateParticipants[0];
+
+    const callRequest = () =>
+      runMiddleware(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request(
+              'https://service.dev.example/_modern/mf/service/App',
+              {
+                method: 'POST',
+                headers: {
+                  'content-type': 'application/json',
+                  Cookie: 'sid=dev-user',
+                  'X-Gw-Role': 'admin',
+                  'X-Secret': 'blocked',
+                },
+                body: JSON.stringify({
+                  protocol,
+                  request: {
+                    instanceId: 'dev-1',
+                    identifierPrefix: 'dev-p-',
+                    moduleName: `${name}/App`,
+                    url: 'https://host.example/',
+                    props: {},
+                  },
+                }),
+              },
+            ),
+          },
+        },
+        async () => {
+          throw Error('Unexpected fallthrough');
+        },
+      );
+
+    try {
+      const first = await callRequest();
+      expect(first?.status).toBe(200);
+      const firstText = await first!.text();
+      expect(firstText).toContain('dev-v1:hot:');
+      expect(firstText).toContain('\\"cookie\\":\\"sid=dev-user\\"');
+      expect(firstText).toContain('\\"x-gw-role\\":\\"admin\\"');
+      expect(firstText).not.toContain('x-secret');
+
+      // Simulate dev rebuild updating both remoteEntry.js and manifest mtimeMs.
+      await writeFile(
+        path.join(bundlesDir, 'remoteEntry.js'),
+        makeLocalEntryCode('dev-v2'),
+        'utf8',
+      );
+      await writeFile(manifestPath, JSON.stringify(manifest), 'utf8');
+      const futureTime = new Date(Date.now() + 5000);
+      await utimes(manifestPath, futureTime, futureTime);
+
+      const second = await callRequest();
+      expect(second?.status).toBe(200);
+      expect(await second!.text()).toContain('dev-v2:hot:');
+    } finally {
+      await participant.dispose();
+    }
+  });
+});
+
+describe('Service Provider forwardHeaders & cache isolation', () => {
+  async function createLocalHeaderTestFixture(options: {
+    forwardHeaders?: string[] | ((name: string) => boolean);
+    cache?: { maxAgeMs: number };
+    cors?: boolean | string | string[];
+  }) {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'mf-fwd-headers-'));
+    tempDirs.push(tmpDir);
+    const distDir = path.join(tmpDir, 'dist');
+    const bundlesDir = path.join(distDir, 'bundles');
+    await mkdir(bundlesDir, { recursive: true });
+
+    const name = `fwd_headers_${randomUUID().replaceAll('-', '')}`;
+    const counterKey = `__TEST_RENDER_COUNT_${name}`;
+    (globalThis as Record<string, unknown>)[counterKey] = 0;
+
+    await writeFile(
+      path.join(bundlesDir, 'remoteEntry.js'),
+      `module.exports = {
+        init() {},
+        get() {
+          return Promise.resolve(() => ({
+            default: () => ({
+              async renderStream(info) {
+                globalThis[${JSON.stringify(counterKey)}] = (globalThis[${JSON.stringify(counterKey)}] || 0) + 1;
+                const count = globalThis[${JSON.stringify(counterKey)}];
+                return {
+                  protocol: ${JSON.stringify(protocol)},
+                  hydration: 'progressive',
+                  abort() {},
+                  messages: new ReadableStream({
+                    start(output) {
+                      output.enqueue({
+                        type: 'html',
+                        html: '<div>render#' + count + '</div>',
+                      });
+                      output.enqueue({
+                        type: 'ready',
+                        snapshot: { count, headers: info.headers || null },
+                      });
+                      output.enqueue({ type: 'done' });
+                      output.close();
+                    },
+                  }),
+                };
+              },
+            }),
+          }));
+        },
+      };`,
+      'utf8',
+    );
+
+    const manifest: Manifest = {
+      id: name,
+      name,
+      metaData: {
+        name,
+        globalName: name,
+        type: 'app',
+        publicPath: 'https://cdn.example.com/fwd/',
+        ssrPublicPath: 'https://cdn.example.com/fwd/bundles/',
+        serviceBaseUrl: 'https://service.example.com/',
+        buildInfo: { buildVersion: 'fwd-v1', buildName: name },
+        remoteEntry: { name: 'browser.js', path: '', type: 'global' },
+        ssrRemoteEntry: {
+          name: 'remoteEntry.js',
+          path: '',
+          type: 'commonjs-module',
+        },
+      },
+      exposes: [
+        {
+          id: `${name}:App`,
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: '_modern/mf/service/App',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+
+    const middleware = createBridgeServiceMiddleware({
+      path: '/_modern/mf/service/App',
+      module: `${name}/App`,
+      manifest: {
+        url: 'https://cdn.example.com/fwd/mf-manifest.json',
+        data: manifest,
+      },
+      distDirectory: distDir,
+      forwardHeaders: options.forwardHeaders,
+      cache: options.cache,
+      cors: options.cors,
+    });
+
+    const invoke = async (params: {
+      outerHeaders?: Record<string, string>;
+      bodyHeaders?: Record<string, string>;
+      rawBody?: string;
+      method?: string;
+      signal?: AbortSignal;
+    }) => {
+      const body =
+        params.rawBody ??
+        JSON.stringify({
+          protocol,
+          request: {
+            instanceId: 'fwd-inst',
+            identifierPrefix: 'fwd-p-',
+            moduleName: `${name}/App`,
+            url: 'https://host.example/dashboard',
+            props: { page: 'home' },
+            ...(params.bodyHeaders !== undefined
+              ? { headers: params.bodyHeaders }
+              : {}),
+          },
+        });
+      const response = await middleware(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request(
+              'https://service.example.com/_modern/mf/service/App',
+              {
+                method: params.method || 'POST',
+                headers: {
+                  'content-type': 'application/json',
+                  ...params.outerHeaders,
+                },
+                ...(params.method === 'OPTIONS' ? {} : { body }),
+                signal: params.signal,
+              },
+            ),
+          },
+        },
+        async () => {
+          throw Error('Unexpected fallthrough');
+        },
+      );
+      return response!;
+    };
+
+    const cleanup = async () => {
+      await middleware.dispose();
+      delete (globalThis as Record<string, unknown>)[counterKey];
+    };
+
+    return {
+      invoke,
+      cleanup,
+      getRenderCount: () =>
+        globalThis[counterKey as keyof typeof globalThis] as number,
+    };
+  }
+
+  it('merges allowlisted exact & prefix-wildcard outer headers (lowercase) without leaking unlisted headers or overriding Body headers', async () => {
+    const fixture = await createLocalHeaderTestFixture({
+      forwardHeaders: ['cookie', 'accept-language', 'x-gw-*'],
+    });
+    try {
+      // 1. Merges matching exact + prefix wildcard headers and blocks unlisted X-Forbidden.
+      const res1 = await fixture.invoke({
+        outerHeaders: {
+          Cookie: 'sid=abc',
+          'Accept-Language': 'zh-CN,zh;q=0.9',
+          'X-Gw-Employee-Info': 'emp-007',
+          'X-Forbidden': 'top-secret',
+          'Content-Length': '999999',
+        },
+      });
+      expect(res1.status).toBe(200);
+      const frames1 = (await res1.text())
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      const ready1 = frames1.find(frame => frame.type === 'ready');
+      expect(ready1.snapshot.headers).toEqual({
+        'accept-language': 'zh-CN,zh;q=0.9',
+        cookie: 'sid=abc',
+        'x-gw-employee-info': 'emp-007',
+      });
+      expect(ready1.snapshot.headers).not.toHaveProperty('x-forbidden');
+
+      // 2. Body request.headers take precedence (case-insensitive) over outer headers.
+      const res2 = await fixture.invoke({
+        outerHeaders: {
+          Cookie: 'outer-cookie',
+          'Accept-Language': 'en-US',
+          'X-Gw-Employee-Info': 'outer-emp',
+        },
+        bodyHeaders: {
+          cookie: 'body-cookie',
+          'Accept-Language': 'ja-JP',
+        },
+      });
+      expect(res2.status).toBe(200);
+      const frames2 = (await res2.text())
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      const ready2 = frames2.find(frame => frame.type === 'ready');
+      expect(ready2.snapshot.headers).toEqual({
+        cookie: 'body-cookie',
+        'Accept-Language': 'ja-JP',
+        'x-gw-employee-info': 'outer-emp',
+      });
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('isolates serviceProvider.cache entries across differing forwarded outer headers (zero cross-user cache poisoning)', async () => {
+    const fixture = await createLocalHeaderTestFixture({
+      forwardHeaders: ['cookie', 'x-tt-env', 'x-gw-*'],
+      cache: { maxAgeMs: 60_000 },
+    });
+    try {
+      // User A (lane A) -> miss -> render #1
+      const resA1 = await fixture.invoke({
+        outerHeaders: {
+          Cookie: 'sid=user-A',
+          'x-tt-env': 'ppe_alpha',
+          'x-gw-tenant': 't1',
+        },
+      });
+      expect(resA1.status).toBe(200);
+      expect(resA1.headers.get('x-mf-bridge-cache')).toBe('miss');
+      const framesA1 = (await resA1.text())
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      expect(framesA1.find(f => f.type === 'ready').snapshot).toEqual({
+        count: 1,
+        headers: {
+          cookie: 'sid=user-A',
+          'x-gw-tenant': 't1',
+          'x-tt-env': 'ppe_alpha',
+        },
+      });
+
+      // User B (different cookie) -> MUST NOT hit User A's cache! -> miss -> render #2
+      const resB = await fixture.invoke({
+        outerHeaders: {
+          Cookie: 'sid=user-B',
+          'x-tt-env': 'ppe_alpha',
+          'x-gw-tenant': 't1',
+        },
+      });
+      expect(resB.status).toBe(200);
+      expect(resB.headers.get('x-mf-bridge-cache')).toBe('miss');
+      const framesB = (await resB.text())
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      expect(framesB.find(f => f.type === 'ready').snapshot).toEqual({
+        count: 2,
+        headers: {
+          cookie: 'sid=user-B',
+          'x-gw-tenant': 't1',
+          'x-tt-env': 'ppe_alpha',
+        },
+      });
+
+      // User A with different x-tt-env -> MUST NOT hit lane A cache! -> miss -> render #3
+      const resAEnv2 = await fixture.invoke({
+        outerHeaders: {
+          Cookie: 'sid=user-A',
+          'x-tt-env': 'ppe_beta',
+          'x-gw-tenant': 't1',
+        },
+      });
+      expect(resAEnv2.status).toBe(200);
+      expect(resAEnv2.headers.get('x-mf-bridge-cache')).toBe('miss');
+      expect(fixture.getRenderCount()).toBe(3);
+
+      // User A repeat (different outer header order) -> hits cache cleanly!
+      const resA2 = await fixture.invoke({
+        outerHeaders: {
+          'x-gw-tenant': 't1',
+          'x-tt-env': 'ppe_alpha',
+          Cookie: 'sid=user-A',
+        },
+      });
+      expect(resA2.status).toBe(200);
+      expect(resA2.headers.get('x-mf-bridge-cache')).toBe('hit');
+      const framesA2 = (await resA2.text())
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      expect(framesA2.find(f => f.type === 'ready').snapshot.count).toBe(1);
+      expect(fixture.getRenderCount()).toBe(3);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('keeps outer sensitive headers out of Loader when forwardHeaders is omitted, preserves invalid-JSON 400 (+ CORS) and supports predicate matcher', async () => {
+    // 1. Default behavior (forwardHeaders omitted): outer Cookie never enters Loader.
+    const defaultFixture = await createLocalHeaderTestFixture({});
+    try {
+      const res = await defaultFixture.invoke({
+        outerHeaders: { Cookie: 'sid=secret-cookie', 'x-gw-user': 'u1' },
+      });
+      expect(res.status).toBe(200);
+      const frames = (await res.text())
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      expect(frames.find(f => f.type === 'ready').snapshot.headers).toBeNull();
+    } finally {
+      await defaultFixture.cleanup();
+    }
+
+    // 2. Predicate matcher + invalid JSON 400 with CORS headers preserved.
+    const fnFixture = await createLocalHeaderTestFixture({
+      forwardHeaders: name => name === 'x-custom-trace',
+      cors: ['https://csr.example'],
+    });
+    try {
+      const badJson = await fnFixture.invoke({
+        outerHeaders: {
+          origin: 'https://csr.example',
+          'x-custom-trace': 'trace-1',
+        },
+        rawBody: '{not valid json',
+      });
+      expect(badJson.status).toBe(400);
+      expect(badJson.headers.get('access-control-allow-origin')).toBe(
+        'https://csr.example',
+      );
+
+      const good = await fnFixture.invoke({
+        outerHeaders: {
+          origin: 'https://csr.example',
+          'X-Custom-Trace': 'trace-99',
+          Cookie: 'not-allowed',
+        },
+      });
+      expect(good.status).toBe(200);
+      const frames = (await good.text())
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      expect(frames.find(f => f.type === 'ready').snapshot.headers).toEqual({
+        'x-custom-trace': 'trace-99',
+      });
+    } finally {
+      await fnFixture.cleanup();
+    }
+  });
+
+  it('supports forwardHeaders with cache isolation on Static/Edge Service Producer as well', async () => {
+    const manifest: Manifest = {
+      id: 'edge_fwd_app',
+      name: 'edge_fwd_app',
+      metaData: {
+        name: 'edge_fwd_app',
+        globalName: 'edge_fwd_app',
+        type: 'app',
+        publicPath: 'https://cdn.edge.example/',
+        serviceBaseUrl: 'https://edge.example/',
+        buildInfo: { buildVersion: 'edge-fwd-1', buildName: 'edge_fwd_app' },
+        remoteEntry: { name: 'remoteEntry.js', path: '', type: 'global' },
+      },
+      exposes: [
+        {
+          id: 'edge_fwd_app:App',
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: '_modern/mf/service/App',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+    let renders = 0;
+    const provider = createStaticBridgeServiceProvider({
+      manifest,
+      cache: { maxAgeMs: 60_000 },
+      forwardHeaders: ['cookie', 'x-gw-*'],
+      providers: {
+        './App': () => ({
+          render() {},
+          destroy() {},
+          async renderStream(info) {
+            renders++;
+            return {
+              stream: new ReadableStream({
+                start(controller) {
+                  controller.enqueue(
+                    new TextEncoder().encode(`<div>edge-${renders}</div>`),
+                  );
+                  controller.close();
+                },
+              }),
+              snapshot: Promise.resolve({
+                renders,
+                headers: info.headers || null,
+              }),
+              abort() {},
+            };
+          },
+        }),
+      },
+    });
+
+    const send = (cookie: string, gwUser: string) =>
+      provider.fetch(
+        new Request('https://edge.example/_modern/mf/service/App', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            Cookie: cookie,
+            'X-Gw-User': gwUser,
+            'X-Denied': 'nope',
+          },
+          body: JSON.stringify({
+            protocol,
+            request: {
+              instanceId: 'e1',
+              identifierPrefix: 'e1-',
+              moduleName: 'edge_fwd_app/App',
+              url: 'https://host.edge.example/',
+              props: {},
+            },
+          }),
+        }),
+      );
+
+    const r1 = await send('sid=1', 'alice');
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get('x-mf-bridge-cache')).toBe('miss');
+    const r1Frames = (await r1.text())
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(r1Frames.find(f => f.type === 'data').snapshot).toEqual({
+      renders: 1,
+      headers: { cookie: 'sid=1', 'x-gw-user': 'alice' },
+    });
+
+    const r2 = await send('sid=2', 'bob');
+    expect(r2.status).toBe(200);
+    expect(r2.headers.get('x-mf-bridge-cache')).toBe('miss');
+    expect(renders).toBe(2);
+
+    const r3 = await send('sid=1', 'alice');
+    expect(r3.status).toBe(200);
+    expect(r3.headers.get('x-mf-bridge-cache')).toBe('hit');
+    expect(renders).toBe(2);
   });
 });

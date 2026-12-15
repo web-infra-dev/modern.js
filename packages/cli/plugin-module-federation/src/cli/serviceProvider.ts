@@ -1,6 +1,7 @@
 import type { moduleFederationPlugin } from '@module-federation/sdk';
 import {
   addServiceProviderMetadata,
+  normalizeServiceProviderForwardHeaders,
   type ServiceProviderOptions,
 } from '../serviceProvider';
 
@@ -21,6 +22,8 @@ export function configureServiceProvider(
       throw Error('Service provider requires the Module Federation manifest.');
     return;
   }
+  // Validate serializable forwardHeaders policy early during configuration setup.
+  normalizeServiceProviderForwardHeaders(options?.forwardHeaders);
   const manifest: moduleFederationPlugin.PluginManifestOptions =
     typeof config.manifest === 'object' ? config.manifest : {};
   const additionalData = manifest.additionalData;

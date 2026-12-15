@@ -40,14 +40,28 @@ import {
   resolveServiceAssetPrefix,
   resolveServiceExposeStylesheets,
 } from './edgeService';
+import {
+  createServiceProviderForwardHeaderMatcher,
+  mergeForwardedHeadersIntoServiceRequest,
+  type ServiceProviderForwardHeaders,
+} from '../serviceProvider';
+import { createLocalBundlesRuntimePlugin } from './localBundles';
 
 export interface BridgeServiceMiddlewareOptions {
   ownerId?: string;
   path: string;
   manifest: string | { url: string; data: Manifest };
   module: string;
+  /** Local build output directory for direct-from-disk loading of this producer's own SSR bundles. */
+  distDirectory?: string;
+  /** Server bundle subdirectory relative to `distDirectory` (defaults to `'bundles'`). */
+  serverBundleDir?: string;
+  /** Prefer local disk reads for this producer's own SSR bundles when `distDirectory` is set. @default true */
+  localBundles?: boolean;
   cache?: BridgeServiceCacheOptions;
   cors?: boolean | string | string[];
+  /** Allowlist of outer HTTP headers to merge into `BridgeSSRRequest.headers` before caching/rendering. */
+  forwardHeaders?: ServiceProviderForwardHeaders;
   onError?: (error: Error) => void;
   authorize?: (request: Request) => void | Response | Promise<void | Response>;
 }
@@ -61,6 +75,11 @@ type Context = {
 function deployment(
   manifest: BridgeServiceMiddlewareOptions['manifest'],
   module: string,
+  localBundleOptions?: {
+    distDirectory?: string;
+    serverBundleDir?: string;
+    localBundles?: boolean;
+  },
 ) {
   const manifestUrl = typeof manifest === 'string' ? manifest : manifest.url;
   // Independent middleware instances may expose the same remote under several
@@ -90,6 +109,19 @@ function deployment(
         (module !== name && !module.startsWith(`${name}/`))
       )
         throw Error('Service module must belong to its configured manifest.');
+      const localBundlesPlugin =
+        localBundleOptions?.distDirectory &&
+        localBundleOptions.localBundles !== false
+          ? [
+              createLocalBundlesRuntimePlugin({
+                name,
+                distDirectory: localBundleOptions.distDirectory,
+                serverBundleDir: localBundleOptions.serverBundleDir,
+                manifest: data,
+                manifestUrl,
+              }),
+            ]
+          : [];
       runtime = createInstance({
         name: `modern_service_${name}_${owner}`,
         remotes: [{ name, entry: manifestUrl }],
@@ -98,6 +130,7 @@ function deployment(
         plugins: [
           nodeRuntimePlugin(),
           ssrOwnership(),
+          ...localBundlesPlugin,
           ...(typeof manifest === 'string'
             ? []
             : [
@@ -249,7 +282,14 @@ function deployment(
 export function createBridgeServiceMiddleware(
   options: BridgeServiceMiddlewareOptions,
 ) {
-  const producer = deployment(options.manifest, options.module);
+  const forwardHeaderMatcher = createServiceProviderForwardHeaderMatcher(
+    options.forwardHeaders,
+  );
+  const producer = deployment(options.manifest, options.module, {
+    distDirectory: options.distDirectory,
+    serverBundleDir: options.serverBundleDir,
+    localBundles: options.localBundles,
+  });
   const handler = createBridgeServiceHandler({
     ...producer,
     cache: options.cache,
@@ -262,8 +302,13 @@ export function createBridgeServiceMiddleware(
       await next();
       return;
     }
-    const invoke = () =>
-      handler(context.req.raw, { work: context.get('ssrWork') });
+    const invoke = async () => {
+      const request = await mergeForwardedHeadersIntoServiceRequest(
+        context.req.raw,
+        forwardHeaderMatcher,
+      );
+      return handler(request, { work: context.get('ssrWork') });
+    };
     const owner = getSSRUpdateOwner(options.ownerId);
     return owner ? runWithSSRUpdateOwner(owner, invoke) : invoke();
   };
@@ -273,6 +318,10 @@ export function createBridgeServiceMiddleware(
 import type { ServiceRemote } from '../serviceRemotes';
 import type { ModuleFederationRuntimePlugin } from '@module-federation/enhanced/runtime';
 
+export type {
+  ServiceProviderForwardHeaderPatterns,
+  ServiceProviderForwardHeaders,
+} from '../serviceProvider';
 export {
   createEdgeBridgeServiceIngressMiddleware,
   createStaticBridgeServiceProvider,
