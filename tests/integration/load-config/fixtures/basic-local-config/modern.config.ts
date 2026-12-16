@@ -1,9 +1,8 @@
 import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 
 export default applyBaseConfig({
-  output: {
-    distPath: {
-      root: 'dist/foo',
-    },
+  html: {
+    title: 'Project handbook',
+    meta: { description: 'Guides for contributors' },
   },
 });

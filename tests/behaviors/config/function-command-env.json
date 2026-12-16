@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/load-config/fixtures/config-function-params",
+    "fixtureRoot": "tests/integration/load-config",
+    "testFile": "tests/integration/load-config/tests/config-function-params.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "({ env, command }) =>\n  applyBaseConfig({ html: { title: titles[`${env}/${command}`] } })",
+    "to": "applyBaseConfig({})"
+  },
+  "matrix": [
+    {
+      "name": "in-memory-dev-output",
+      "configAppend": "dev: { writeToDisk: false }"
+    }
+  ]
+}
