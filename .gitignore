@@ -18,6 +18,7 @@ coverage/
 release/
 
 # git ignore for local test projects
+/.behavior-verifier-*/
 local-test-project/*/
 local-test-project/*
 

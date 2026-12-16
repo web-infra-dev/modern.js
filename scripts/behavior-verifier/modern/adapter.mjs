@@ -47,6 +47,7 @@ const modernKeys = [
   'appDir',
   'testFile',
   'fixtureRoot',
+  'buildInRepo',
   'configFile',
   'testNamePattern',
 ];
@@ -87,6 +88,12 @@ export function validateBinding(binding) {
     assert.ok(
       isSafeRelativePath(modern[key]),
       `Expected modern.${key} to be a relative path`,
+    );
+  if (modern.buildInRepo !== undefined)
+    assert.equal(
+      typeof modern.buildInRepo,
+      'boolean',
+      'Expected modern.buildInRepo to be a boolean',
     );
   if (modern.fixtureRoot !== undefined)
     assert.ok(
