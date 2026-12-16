@@ -1,4 +1,5 @@
-import { createDebugger, lodash } from '@modern-js/utils';
+import { createDebugger } from '@modern-js/utils';
+import { assign } from '@modern-js/utils/lodash';
 import type { PluginHook } from '../types';
 import type { PluginManager } from '../types/plugin';
 import type {
@@ -75,10 +76,7 @@ export function initPluginAPI<Extends extends ServerPluginExtends>({
   function updateServerContext(
     updateContext: DeepPartial<ServerContext<Extends>>,
   ) {
-    // Use the CommonJS `lodash` that the `@modern-js/utils` entry already
-    // loads. In a Node ESM process `@modern-js/utils/lodash` resolves to
-    // `lodash-es`, and Node then reads every `lodash-es` file at server start.
-    context = lodash.assign(context, updateContext);
+    context = assign(context, updateContext);
   }
 
   // TODO: Add type in next major version when remove `Proxy`
