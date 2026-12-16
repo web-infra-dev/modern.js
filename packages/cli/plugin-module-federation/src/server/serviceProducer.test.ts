@@ -1301,6 +1301,9 @@ describe('Service Provider local dist/bundles direct loading', () => {
         },
         region: {
           cn: 'https://cdn-cn.example.com/my-app/',
+          sg: 'cdn-sg.example.com/obj/eden-sg',
+          va: 'cdn-va.example.com',
+          jp: '//cdn-jp.example.com/my-app/',
           eu: {
             publicPath: 'https://cdn-eu.example.com/my-app/',
             ssrPublicPath: 'https://cdn-eu.example.com/my-app/bundles/',
@@ -1317,7 +1320,7 @@ describe('Service Provider local dist/bundles direct loading', () => {
       manifest,
     });
 
-    // Own CDN & multi-region CDN bundle URLs resolve cleanly to local disk.
+    // Own CDN & multi-region CDN bundle URLs (including bare hostnames & protocol-relative URLs) resolve cleanly to local disk.
     expect(
       await resolver.resolve(
         'https://cdn.example.com/my-app/bundles/remoteEntry.js?v=1',
@@ -1330,9 +1333,60 @@ describe('Service Provider local dist/bundles direct loading', () => {
     ).toMatch(/bundles[\\/]chunk-eu\.js$/);
     expect(
       await resolver.resolve(
+        'https://cdn-sg.example.com/obj/eden-sg/bundles/chunk-eu.js',
+      ),
+    ).toMatch(/bundles[\\/]chunk-eu\.js$/);
+    expect(
+      await resolver.resolve(
+        'https://cdn-va.example.com/my-app/bundles/chunk-eu.js',
+      ),
+    ).toMatch(/bundles[\\/]chunk-eu\.js$/);
+    expect(
+      await resolver.resolve('https://cdn-va.example.com/bundles/chunk-eu.js'),
+    ).toMatch(/bundles[\\/]chunk-eu\.js$/);
+    expect(
+      await resolver.resolve(
+        'https://cdn-jp.example.com/my-app/bundles/chunk-eu.js',
+      ),
+    ).toMatch(/bundles[\\/]chunk-eu\.js$/);
+    expect(
+      await resolver.resolve(
         'https://cdn-eu.example.com/my-app/bundles/chunk-eu.js',
       ),
     ).toMatch(/bundles[\\/]chunk-eu\.js$/);
+
+    // Also verify __CDN_PREFIX__ template expansion with bare region host/path values.
+    const placeholderResolver = createLocalBundleResolver({
+      distDirectory: distDir,
+      manifest: {
+        ...manifest,
+        metaData: {
+          ...manifest.metaData,
+          publicPath: 'https://__CDN_PREFIX__/ife/arena/cms_content/',
+          ssrPublicPath:
+            'https://__CDN_PREFIX__/ife/arena/cms_content/bundles/',
+          region: {
+            sg: 'sf16-cdn-tos.tiktokcdn-sg.com/obj/eden-sg',
+            cn: 'sf16-cdn-tos.bytedance.net/obj/eden-cn',
+          },
+        } as Manifest['metaData'],
+      },
+    });
+    expect(
+      await placeholderResolver.resolve(
+        'https://sf16-cdn-tos.tiktokcdn-sg.com/obj/eden-sg/ife/arena/cms_content/bundles/remoteEntry.js',
+      ),
+    ).toMatch(/bundles[\\/]remoteEntry\.js$/);
+    expect(
+      await placeholderResolver.resolve(
+        'https://sf16-cdn-tos.bytedance.net/obj/eden-cn/ife/arena/cms_content/bundles/chunk-eu.js',
+      ),
+    ).toMatch(/bundles[\\/]chunk-eu\.js$/);
+    expect(
+      await placeholderResolver.resolve(
+        'https://other-cdn.example.com/obj/eden-sg/ife/arena/cms_content/bundles/remoteEntry.js',
+      ),
+    ).toBeUndefined();
 
     // Path traversal attempts & symlink escapes are strictly rejected.
     expect(

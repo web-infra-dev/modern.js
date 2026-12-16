@@ -12,6 +12,11 @@ import { loadScriptNode, type Manifest } from '@module-federation/sdk';
 import { resolveServiceAssetPrefix } from './edgeService';
 
 const DEFAULT_SERVER_BUNDLE_DIR = 'bundles';
+const CDN_PREFIX_PLACEHOLDER = '__CDN_PREFIX__';
+const BARE_HOSTNAME_FIRST_SEGMENT_RE =
+  /^(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z]{2,})(?::\d+)?$/i;
+const LOCAL_HOST_PREFIX_RE =
+  /^(?:localhost|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?(?:\/|$)/i;
 
 export interface LocalBundleResolverOptions {
   distDirectory: string;
@@ -30,18 +35,42 @@ function ensureTrailingSlash(pathname: string): string {
   return pathname.endsWith('/') ? pathname : `${pathname}/`;
 }
 
+function isBareHostnamePrefix(value: string): boolean {
+  if (!value || value.startsWith('/') || value.startsWith('.')) return false;
+  if (/^https?:\/\//i.test(value)) return false;
+  const slashIndex = value.indexOf('/');
+  const firstSegment = slashIndex === -1 ? value : value.slice(0, slashIndex);
+  return BARE_HOSTNAME_FIRST_SEGMENT_RE.test(firstSegment);
+}
+
 function normalizeHttpPrefix(
   raw: string | undefined,
   assetOrigin: string | undefined,
+  allowBareHostname = false,
 ): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed || trimmed === 'auto') return undefined;
   try {
-    const resolved =
-      /^[a-z][a-z\d+.-]*:/i.test(trimmed) || !assetOrigin
-        ? trimmed
-        : resolveServiceAssetPrefix(trimmed, assetOrigin);
+    let resolved: string;
+    if (/^https?:\/\//i.test(trimmed)) {
+      resolved = trimmed;
+    } else if (trimmed.startsWith('//')) {
+      resolved = assetOrigin
+        ? resolveServiceAssetPrefix(trimmed, assetOrigin)
+        : `https:${trimmed}`;
+    } else if (allowBareHostname && isBareHostnamePrefix(trimmed)) {
+      const defaultScheme = LOCAL_HOST_PREFIX_RE.test(trimmed)
+        ? 'http://'
+        : 'https://';
+      resolved = `${defaultScheme}${trimmed}`;
+    } else if (/^[a-z][a-z\d+.-]*:/i.test(trimmed)) {
+      return undefined;
+    } else if (assetOrigin) {
+      resolved = resolveServiceAssetPrefix(trimmed, assetOrigin);
+    } else {
+      return undefined;
+    }
     const parsed = new URL(resolved);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return undefined;
@@ -77,35 +106,99 @@ function normalizeServerBundleDir(raw?: string): string {
   return normalized;
 }
 
+interface RegionPrefixContext {
+  assetOrigin: string | undefined;
+  bundleDir: string;
+  ssrRelativeSuffix: string | undefined;
+  publicPathPathname: string | undefined;
+  placeholderTemplates: ReadonlyArray<{
+    template: string;
+    isSsrPath: boolean;
+  }>;
+}
+
 function collectRegionPrefixes(
   region: unknown,
-  assetOrigin: string | undefined,
-  bundleDir: string,
-  ssrRelativeSuffix: string | undefined,
+  ctx: RegionPrefixContext,
   add: (prefix: string | undefined) => void,
   seen = new Set<unknown>(),
 ) {
   if (!region || typeof region !== 'object' || seen.has(region)) return;
   seen.add(region);
 
-  const handleString = (value: string, key?: string) => {
-    const base = normalizeHttpPrefix(value, assetOrigin);
-    if (!base) return;
+  const registerBase = (base: string, key?: string) => {
     if (key === 'ssrPublicPath') {
       add(base);
-      add(appendBundleDir(base, bundleDir));
+      add(appendBundleDir(base, ctx.bundleDir));
       return;
     }
     if (
-      (bundleDir && base.endsWith(`/${bundleDir}/`)) ||
-      (ssrRelativeSuffix && base.endsWith(`/${ssrRelativeSuffix}`))
+      (ctx.bundleDir && base.endsWith(`/${ctx.bundleDir}/`)) ||
+      (ctx.ssrRelativeSuffix && base.endsWith(`/${ctx.ssrRelativeSuffix}`))
     ) {
       add(base);
     }
-    add(appendBundleDir(base, bundleDir));
-    if (ssrRelativeSuffix) {
-      const resolved = new URL(ssrRelativeSuffix, base);
+    add(appendBundleDir(base, ctx.bundleDir));
+    if (ctx.ssrRelativeSuffix) {
+      const resolved = new URL(ctx.ssrRelativeSuffix, base);
       add(`${resolved.origin}${ensureTrailingSlash(resolved.pathname)}`);
+    }
+    if (ctx.publicPathPathname && ctx.publicPathPathname !== '/') {
+      const parsedBase = new URL(base);
+      if (parsedBase.pathname === '/') {
+        const withPublicPath = `${parsedBase.origin}${ensureTrailingSlash(ctx.publicPathPathname)}`;
+        add(appendBundleDir(withPublicPath, ctx.bundleDir));
+        if (ctx.ssrRelativeSuffix) {
+          const resolved = new URL(ctx.ssrRelativeSuffix, withPublicPath);
+          add(`${resolved.origin}${ensureTrailingSlash(resolved.pathname)}`);
+        }
+      }
+    }
+  };
+
+  const handleString = (value: string, key?: string) => {
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    const base = normalizeHttpPrefix(trimmed, ctx.assetOrigin, true);
+    if (base) {
+      registerBase(base, key);
+      if (trimmed.startsWith('//')) {
+        const httpsBase = normalizeHttpPrefix(`https:${trimmed}`, undefined);
+        if (httpsBase && httpsBase !== base) {
+          registerBase(httpsBase, key);
+        }
+      }
+    }
+    if (ctx.placeholderTemplates.length > 0) {
+      const hostReplacement = trimmed
+        .replace(/^https?:\/\//i, '')
+        .replace(/^\/\//, '')
+        .replace(/\/+$/, '');
+      if (hostReplacement && isBareHostnamePrefix(hostReplacement)) {
+        for (const { template, isSsrPath } of ctx.placeholderTemplates) {
+          const expanded = template.replaceAll(
+            CDN_PREFIX_PLACEHOLDER,
+            hostReplacement,
+          );
+          const expandedBase = normalizeHttpPrefix(
+            expanded,
+            ctx.assetOrigin,
+            true,
+          );
+          if (expandedBase) {
+            registerBase(expandedBase, isSsrPath ? 'ssrPublicPath' : key);
+          }
+          if (expanded.trim().startsWith('//')) {
+            const httpsExpanded = normalizeHttpPrefix(
+              `https:${expanded.trim()}`,
+              undefined,
+            );
+            if (httpsExpanded && httpsExpanded !== expandedBase) {
+              registerBase(httpsExpanded, isSsrPath ? 'ssrPublicPath' : key);
+            }
+          }
+        }
+      }
     }
   };
 
@@ -113,14 +206,7 @@ function collectRegionPrefixes(
     for (const item of region) {
       if (typeof item === 'string') handleString(item);
       else if (item && typeof item === 'object') {
-        collectRegionPrefixes(
-          item,
-          assetOrigin,
-          bundleDir,
-          ssrRelativeSuffix,
-          add,
-          seen,
-        );
+        collectRegionPrefixes(item, ctx, add, seen);
       }
     }
     return;
@@ -129,14 +215,7 @@ function collectRegionPrefixes(
   for (const [key, value] of Object.entries(region)) {
     if (typeof value === 'string') handleString(value, key);
     else if (value && typeof value === 'object') {
-      collectRegionPrefixes(
-        value,
-        assetOrigin,
-        bundleDir,
-        ssrRelativeSuffix,
-        add,
-        seen,
-      );
+      collectRegionPrefixes(value, ctx, add, seen);
     }
   }
 }
@@ -185,24 +264,38 @@ export function createLocalBundleResolver(
     if (prefix) prefixSet.add(prefix);
   };
 
-  const ssrBase = normalizeHttpPrefix(
+  const rawSsrPublicPath =
     'ssrPublicPath' in meta && typeof meta.ssrPublicPath === 'string'
       ? meta.ssrPublicPath
-      : undefined,
-    assetOrigin,
-  );
-  const pubBase = normalizeHttpPrefix(
+      : undefined;
+  const rawPublicPath =
     'publicPath' in meta && typeof meta.publicPath === 'string'
       ? meta.publicPath
-      : undefined,
-    assetOrigin,
-  );
+      : undefined;
+
+  const ssrBase =
+    rawSsrPublicPath && !rawSsrPublicPath.includes(CDN_PREFIX_PLACEHOLDER)
+      ? normalizeHttpPrefix(rawSsrPublicPath, assetOrigin)
+      : undefined;
+  const pubBase =
+    rawPublicPath && !rawPublicPath.includes(CDN_PREFIX_PLACEHOLDER)
+      ? normalizeHttpPrefix(rawPublicPath, assetOrigin)
+      : undefined;
   const serviceBase = normalizeHttpPrefix(meta.serviceBaseUrl, assetOrigin);
 
   let ssrRelativeSuffix: string | undefined;
   if (ssrBase && pubBase && ssrBase.startsWith(pubBase)) {
     const suffix = ssrBase.slice(pubBase.length);
     if (suffix) ssrRelativeSuffix = suffix;
+  }
+  const publicPathPathname = pubBase ? new URL(pubBase).pathname : undefined;
+  const placeholderTemplates: Array<{ template: string; isSsrPath: boolean }> =
+    [];
+  if (rawPublicPath?.includes(CDN_PREFIX_PLACEHOLDER)) {
+    placeholderTemplates.push({ template: rawPublicPath, isSsrPath: false });
+  }
+  if (rawSsrPublicPath?.includes(CDN_PREFIX_PLACEHOLDER)) {
+    placeholderTemplates.push({ template: rawSsrPublicPath, isSsrPath: true });
   }
 
   if (ssrBase) {
@@ -241,9 +334,13 @@ export function createLocalBundleResolver(
   if (meta.region !== undefined) {
     collectRegionPrefixes(
       meta.region,
-      assetOrigin,
-      bundleDir,
-      ssrRelativeSuffix,
+      {
+        assetOrigin,
+        bundleDir,
+        ssrRelativeSuffix,
+        publicPathPathname,
+        placeholderTemplates,
+      },
       addPrefix,
     );
   }
