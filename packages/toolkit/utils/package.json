@@ -78,6 +78,11 @@
     },
     "./lodash": {
       "types": "./dist/compiled/lodash/index.d.ts",
+      "node": {
+        "require": "./dist/compiled/lodash/index.js",
+        "module": "./dist/compiled/lodash/index.mjs",
+        "import": "./dist/compiled/lodash/index.node.mjs"
+      },
       "import": "./dist/compiled/lodash/index.mjs",
       "default": "./dist/compiled/lodash/index.js"
     },
