@@ -18,8 +18,8 @@ const App = () => (
           </div>
         }
       />
-      <Route path="/a" element={<div>A</div>} />
-      <Route path="/b" element={<div>B</div>} />
+      <Route path="/a" element={<main>A</main>} />
+      <Route path="/b" element={<main>B</main>} />
     </Routes>
   </BrowserRouter>
 );
