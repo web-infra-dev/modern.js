@@ -1,5 +1,21 @@
 # @modern-js/app-tools
 
+## 3.16.1
+
+### Patch Changes
+
+- Updated dependencies [da347ba]
+  - @modern-js/server-core@3.16.1
+  - @modern-js/plugin-data-loader@3.16.1
+  - @modern-js/prod-server@3.16.1
+  - @modern-js/server@3.16.1
+  - @modern-js/server-utils@3.16.1
+  - @modern-js/builder@3.16.1
+  - @modern-js/i18n-utils@3.16.1
+  - @modern-js/plugin@3.16.1
+  - @modern-js/types@3.16.1
+  - @modern-js/utils@3.16.1
+
 ## 3.16.0
 
 ### Minor Changes

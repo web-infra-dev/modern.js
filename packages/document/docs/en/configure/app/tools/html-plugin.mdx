@@ -38,6 +38,8 @@ const defaultOptions = {
 SSR Application does not enable the `minify.removeComments` configuration, otherwise the SSR rendering will fail.
 :::
 
+Set `tools.htmlPlugin` to `true` to explicitly enable HTML generation. If an entry has a custom `Document`, Modern.js still uses it to generate that entry’s HTML.
+
 The configs of [html-rspack-plugin](https://github.com/rstackjs/html-rspack-plugin) can be modified through `tools.htmlPlugin`.
 
 import RsbuildConfig from '@site-docs-en/components/rsbuild-config-tooltip';

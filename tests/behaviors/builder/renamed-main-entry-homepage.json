@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/main-entry-name",
+    "testFile": "tests/integration/main-entry-name/tests/index.test.ts",
+    "testNamePattern": "serves the renamed main entry at the root URL"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "mainEntryName: 'portal',",
+    "to": "mainEntryName: '',"
+  },
+  "matrix": [
+    {
+      "name": "flat-html-output",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

@@ -1,3 +1,5 @@
+import { getUser } from '@service/user';
+
 export const get = () => {
-  return 'hello';
+  return getUser() ? 'hello' : '';
 };

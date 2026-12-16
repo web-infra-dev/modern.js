@@ -1,9 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { traverse } from '@babel/core';
-import { loadBehaviors } from '../core/behaviors.mjs';
 import { inspectTest, member, parse } from './static-rules.mjs';
-import { resolveSuitePaths } from './suite-paths.mjs';
+import { loadSuite } from './suite-paths.mjs';
 
 const output = name =>
   name.startsWith('dist') ||
@@ -164,11 +163,8 @@ export function runnerExcludes(repoRoot) {
     );
 }
 
-export function scanIntegrationCompatibility(
-  repoRoot,
-  bindings,
-  table = resolveSuitePaths({ repoRoot }).behaviors,
-) {
+export function scanIntegrationCompatibility(repoRoot, options = {}) {
+  const { behaviors, bindings } = loadSuite({ ...options, repoRoot });
   const root = path.resolve(repoRoot, 'tests/integration');
   const relative = file => path.relative(root, file);
   const excluded = runnerExcludes(repoRoot);
@@ -176,11 +172,9 @@ export function scanIntegrationCompatibility(
     behavior,
     app: relative(path.resolve(repoRoot, modern.appDir)),
   }));
-  const unboundBehaviors = existsSync(table)
-    ? [...loadBehaviors(readFileSync(table, 'utf8')).keys()].filter(
-        title => !Object.hasOwn(bindings, title),
-      )
-    : [];
+  const unboundBehaviors = [...behaviors.keys()].filter(
+    title => !Object.hasOwn(bindings, title),
+  );
   const result = {
     emptyShellDirs: [],
     ready: [],

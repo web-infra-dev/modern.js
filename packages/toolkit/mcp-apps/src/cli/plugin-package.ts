@@ -32,7 +32,7 @@ export function resolveMcpPath(rawPrefix?: string | string[]): string {
 export interface PluginPackageOptions {
   /** Source package directory relative to the app root. Defaults to 'plugin'. */
   directory?: string;
-  /** Files or directories relative to the source package. Defaults to no extra resources. */
+  /** Additional source files or directories. The standard skills directory is always included when present. */
   resources?: string[];
 }
 
@@ -99,8 +99,8 @@ export async function buildPluginPackage(
   )
     throw new Error('Plugin source and output directories must not overlap');
 
-  // Only copy package declarations and their namespaced resources, never app secrets.
-  const files: string[] = [];
+  // Copy package declarations, standard skills and explicitly selected resources.
+  const files = new Set<string>();
   async function collect(filename: string) {
     const stat = await fs.lstat(path.join(source, filename));
     if (stat.isSymbolicLink())
@@ -110,7 +110,7 @@ export async function buildPluginPackage(
     if (stat.isDirectory()) {
       for (const child of await fs.readdir(path.join(source, filename)))
         await collect(path.join(filename, child));
-    } else if (stat.isFile()) files.push(filename);
+    } else if (stat.isFile()) files.add(filename);
     else throw new Error(`Unsupported plugin package file: ${filename}`);
   }
   await collect('plugin.json');
@@ -125,6 +125,17 @@ export async function buildPluginPackage(
     !plugin.version.trim()
   )
     throw new Error('plugin.json requires non-empty name and version fields');
+  const skills = await fs
+    .lstat(path.join(source, 'skills'))
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return undefined;
+    });
+  if (skills) {
+    if (!skills.isDirectory() && !skills.isSymbolicLink())
+      throw new Error('Plugin skills must be a directory');
+    await collect('skills');
+  }
   const resources = options.resources ?? [];
   if (!Array.isArray(resources))
     throw new Error('Plugin resources must be an array of relative paths');

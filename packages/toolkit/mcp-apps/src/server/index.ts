@@ -56,7 +56,8 @@ export function createFetchHandler(
       origin &&
       ![
         new URL(request.url).origin,
-        requestOrigin(request),
+        // Forwarded hosts resolve public resource URLs, not allowed request origins.
+        requestOrigin(request, false),
         ...(options.allowedOrigins ?? []),
       ].includes(origin)
     )

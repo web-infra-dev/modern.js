@@ -520,7 +520,12 @@ export const documentPlugin = (): CliPlugin<AppTools> => ({
     api.config(() => {
       return {
         tools: {
-          bundlerChain: (chain: RspackChain) => {
+          bundlerChain: (chain: RspackChain, { target }) => {
+            // HTML is generated only for the web target, so the Document is
+            // never rendered in the other compilations, such as the server one.
+            if (target !== 'web') {
+              return;
+            }
             chain
               .plugin('modernjs-document-child-compiler')
               .use(ModernJsDocumentChildCompilerPlugin, []);

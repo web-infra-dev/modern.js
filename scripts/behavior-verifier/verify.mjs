@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -7,22 +7,23 @@ import { parseArgs } from 'node:util';
 const help = `Usage & Options
   node scripts/behavior-verifier/verify.mjs [options]
 
-  --suite <dir>        Suite directory (default: tests/behaviors/ in the repo).
-  --behaviors <file>   Override the suite's behaviors.md.
-  --bindings <file>    Override the suite's bindings.json.
-  --behavior <text>    Select all titles containing this substring (default: all).
+  --suite <dir>        Directory of .md and .json pairs (default: tests/behaviors/).
+                       ID is the relative path without the extension, e.g. builder/disable-html.
+  --behavior <text>    Prefer an exact ID, otherwise match ID or title substrings.
+                       Verification of an exact ID reads only its contract and binding.
   --format json|text   Print one JSON report (default) or a readable receipt.
   --concurrency <N>    Run up to N mutants at once in Gate 4 (positive integer, default: 3).
   --preflight          Run Gate 0 only.
   --no-preflight       Skip Gate 0. Do not combine with --preflight.
   -h, --help           Print this help without loading the suite.
-  CLI paths resolve against cwd. In bindings.json, appDir, testFile and
-  fixtureRoot resolve against the repo root, not the suite directory.
+  CLI paths resolve against cwd. Binding appDir, testFile and fixtureRoot
+  resolve against the repo root, not the suite directory.
+  Use preflight.mjs --list to inventory contracts and their current hosts.
   Exit codes: 0 = success or help, 1 = failed gate, invalid input or run error.
 
-Bindings Schema (bindings.json)
-  Keys are verbatim behavior titles from behaviors.md. Each selected title needs
-  a binding. Each binding requires modern and control. Optional: runtime (node
+Binding schema (<id>.json)
+  Each JSON file contains a single binding object for the adjacent .md file.
+  Each binding requires modern and control. Optional: runtime (node
   by default, or browser), safety and matrix. Legacy flat keys are rejected:
   appDir, testFile, fixtureRoot, configFile, testNamePattern, ignoreUrls, allowErrors.
 
@@ -47,10 +48,8 @@ Bindings Schema (bindings.json)
            config object or the object returned by its config function.
 
   {
-    "Emits a client entry": {
-      "modern": { "appDir": "tests/app", "testFile": "tests/app/entry.test.ts" },
-      "control": { "type": "none" }
-    }
+    "modern": { "appDir": "tests/app", "testFile": "tests/app/entry.test.ts" },
+    "control": { "type": "none" }
   }
 
 Gates, Output & Failure Codes
@@ -85,7 +84,7 @@ Gates, Output & Failure Codes
   MATRIX_VARIANT_FAILED      A named variant failed. Inspect its evidence.
 
 Examples (from the repo root)
-  node scripts/behavior-verifier/verify.mjs --behavior enableAsyncEntry
+  node scripts/behavior-verifier/verify.mjs --behavior builder/disable-html
   node scripts/behavior-verifier/verify.mjs --preflight --format text
   node scripts/behavior-verifier/verify.mjs --suite ./my-suite
   node scripts/behavior-verifier/preflight.mjs --scan-integration --format text
@@ -94,13 +93,11 @@ Examples (from the repo root)
 let outputFormat = 'json';
 async function main() {
   const usage =
-    'Usage: verify.mjs [--suite dir] [--behaviors file] [--bindings file] [--behavior substring] [--format json|text] [--concurrency N] [--preflight|--no-preflight]';
+    'Usage: verify.mjs [--suite dir] [--behavior text] [--format json|text] [--concurrency N] [--preflight|--no-preflight]';
   const { values } = parseArgs({
     options: {
       help: { type: 'boolean', short: 'h' },
       suite: { type: 'string' },
-      behaviors: { type: 'string' },
-      bindings: { type: 'string' },
       behavior: { type: 'string' },
       format: { type: 'string', default: 'json' },
       concurrency: { type: 'string', default: '3' },
@@ -128,16 +125,10 @@ async function main() {
       concurrency >= 1,
     usage,
   );
-  const { resolveSuitePaths } = await import('./modern/suite-paths.mjs');
-  const { loadBehaviors, selectBehaviors } =
-    await import('./core/behaviors.mjs');
-  const paths = resolveSuitePaths(values);
-  const bindings = JSON.parse(readFileSync(paths.bindings, 'utf8'));
-  const selected = selectBehaviors(
-    loadBehaviors(readFileSync(paths.behaviors, 'utf8')),
-    bindings,
-    behavior,
-  );
+  const { loadSuite } = await import('./modern/suite-paths.mjs');
+  const { selectBehaviors } = await import('./core/behaviors.mjs');
+  const { behaviors, bindings } = loadSuite(values, behavior);
+  const selected = selectBehaviors(behaviors, bindings, behavior);
   if (!noPreflight) {
     const { formatPreflight, preflightBindings } =
       await import('./modern/preflight.mjs');

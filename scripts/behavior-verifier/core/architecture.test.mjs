@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from '@rstest/core';
@@ -32,9 +32,4 @@ it('keeps host vocabulary and module references out of every core implementation
         token.toLowerCase(),
       );
   }
-});
-
-it('keeps suite data out of the verifier directory', () => {
-  for (const name of ['behaviors.md', 'bindings.json'])
-    expect(existsSync(path.resolve(dir, '..', name)), name).toBe(false);
 });
