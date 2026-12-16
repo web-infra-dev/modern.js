@@ -43,9 +43,11 @@ export class StatsCache {
     const hash = cachedHash[filename];
     const size = cachedSize[filename];
 
-    // Two writes can both be observed just after truncation. Chokidar may
-    // throttle the following write events, so an empty snapshot cannot
-    // prove that the contents are unchanged.
+    // An editor save truncates the file and then writes it. Chokidar drops
+    // change events within 50 ms of the previous one, so often only the
+    // truncate event arrives and the cache keeps an empty snapshot. Always
+    // treat an empty file as changed; the reload debounce reads the final
+    // contents.
     if (stats.size === 0 || stats.size !== size) {
       return true;
     }
