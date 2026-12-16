@@ -1,6 +1,11 @@
+import type { InternalRuntimeContext as PluginRuntime } from '@modern-js/plugin';
 import { renderSSRStream } from '@modern-js/render/ssr';
 import { storage } from '@modern-js/runtime-utils/node';
+import { SSR_HYDRATION_ID_PREFIX } from '@modern-js/utils/universal/constants';
+import { ESCAPED_SHELL_STREAM_END_MARK } from '../../../common';
 import { RenderLevel } from '../../constants';
+import type { TInternalRuntimeContext } from '../../context';
+import type { RuntimeExtends } from '../../plugin/types';
 import { enqueueFromEntries, hasDeferredResolvers } from './deferredScript';
 import { DeferredScriptOutputCoordinator } from './deferredScriptOutputCoordinator';
 import {
@@ -15,6 +20,7 @@ import { getTemplates } from './template';
 
 export const createReadableStreamFromElement: CreateReadableStreamFromElement =
   async (request, rootElement, options) => {
+    request.signal.throwIfAborted();
     let shellChunkStatus = ShellChunkStatus.START;
     const splitAtShellEndMark = createShellEndMarkSplitter();
     const {
@@ -26,17 +32,46 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
       rscRoot,
     } = options;
 
-    const { shellBefore, shellAfter } = await getTemplates(htmlTemplate, {
-      renderLevel: RenderLevel.SERVER_RENDER,
-      runtimeContext,
-      ssrConfig,
-      request,
-      config,
-      entryName,
-    });
+    const forceStreamToString = Boolean(
+      typeof process !== 'undefined' && process.env?.MODERN_JS_STREAM_TO_STRING,
+    );
+
+    const internalRuntimeContext = (runtimeContext as TInternalRuntimeContext)
+      ?._internalContext as PluginRuntime<RuntimeExtends> | undefined;
+    const extenders =
+      internalRuntimeContext?.hooks?.extendStreamSSR?.call() || [];
+
+    for (const extender of extenders) {
+      extender.init?.({
+        rootElement,
+        forceStream2String: forceStreamToString,
+        shellEndMarker: ESCAPED_SHELL_STREAM_END_MARK,
+        identifierPrefix: SSR_HYDRATION_ID_PREFIX,
+        nonce: config.nonce,
+        request,
+        work: options.work,
+        runtimeContext,
+      });
+    }
+
+    let processedRootElement = rootElement;
+    for (const extender of extenders) {
+      if (extender.modifyRootElement) {
+        processedRootElement = extender.modifyRootElement(processedRootElement);
+      }
+    }
+
+    let stopped = false;
+    const stopExtenders = (reason?: unknown) => {
+      if (stopped) return;
+      stopped = true;
+      for (const extender of extenders) {
+        extender.abort?.(reason);
+      }
+    };
 
     try {
-      const readableOriginal = await renderSSRStream(rootElement, {
+      const readableOriginal = await renderSSRStream(processedRootElement, {
         request,
         nonce: config.nonce,
         rscRoot: rscRoot!,
@@ -44,6 +79,26 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
         onError(error: unknown) {
           options.onError?.(error);
         },
+      });
+
+      let styledComponentsStyleTags = '';
+      let bootstrapScripts = '';
+      for (const extender of extenders) {
+        bootstrapScripts += extender.getBootstrapScripts?.() || '';
+        if (extender.getStyleTags) {
+          styledComponentsStyleTags += extender.getStyleTags();
+        }
+      }
+
+      const { shellBefore, shellAfter } = await getTemplates(htmlTemplate, {
+        renderLevel: RenderLevel.SERVER_RENDER,
+        runtimeContext,
+        ssrConfig,
+        request,
+        config,
+        entryName,
+        styledComponentsStyleTags,
+        bootstrapScripts,
       });
 
       // If rendering the shell is successful, that Promise will resolve.
@@ -58,10 +113,6 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
       // However, when a crawler visits your page, or if you're generating the pages at the build time,
       // you might want to let all of the content load first and then produce the final HTML output instead of revealing it progressively.
       // from: https://react.dev/reference/react-dom/server/renderToReadableStream#handling-different-errors-in-different-ways
-      const forceStreamToString = Boolean(
-        typeof process !== 'undefined' &&
-        process.env?.MODERN_JS_STREAM_TO_STRING,
-      );
       const { waitForAllReady } = resolveStreamingMode(
         request,
         forceStreamToString,
@@ -72,7 +123,15 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
         await readableOriginal.allReady;
       }
 
-      const reader = readableOriginal.getReader();
+      let composedStream: ReadableStream<Uint8Array> =
+        readableOriginal as unknown as ReadableStream<Uint8Array>;
+      for (const extender of extenders) {
+        if (extender.processReadableStream) {
+          composedStream = extender.processReadableStream(composedStream);
+        }
+      }
+
+      const reader = composedStream.getReader();
       let coordinator: DeferredScriptOutputCoordinator | undefined;
 
       const stream = new ReadableStream({
@@ -193,6 +252,7 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
               if (!isClosed) push();
             } catch (error) {
               coordinator?.abort();
+              stopExtenders(error);
               if (!isClosed) {
                 isClosed = true;
                 try {
@@ -207,14 +267,24 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
         },
         cancel(reason) {
           coordinator?.abort();
+          stopExtenders(reason);
           reader.cancel(reason).catch(() => {
             // Ignore cancellation errors
           });
         },
       });
       return stream;
-    } catch {
+    } catch (error) {
+      stopExtenders(error);
       // Don't log error in `onShellError` callback, since it has been logged in `onError` callback
+      const { shellBefore, shellAfter } = await getTemplates(htmlTemplate, {
+        renderLevel: RenderLevel.CLIENT_RENDER,
+        runtimeContext,
+        ssrConfig,
+        request,
+        config,
+        entryName,
+      });
       const fallbackHtml = `${shellBefore}${shellAfter}`;
       const stream = getReadableStreamFromString(fallbackHtml);
       return stream;

@@ -55,7 +55,10 @@ export const isUseRsc = (config: any): boolean => {
 export const isServiceWorker = (config: any): boolean => {
   const { output, deploy } = config;
 
-  if (deploy?.worker?.ssr && (output?.ssg || isSSR(config))) {
+  if (
+    deploy?.worker?.ssr &&
+    (output?.ssg || isSSR(config) || isUseRsc(config))
+  ) {
     return true;
   }
 

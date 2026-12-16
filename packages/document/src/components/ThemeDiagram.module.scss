@@ -1,0 +1,23 @@
+.wrap {
+  margin: 22px 0 26px;
+}
+
+.lightImg,
+.darkImg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+
+.darkImg {
+  display: none;
+}
+
+:global(.dark) .lightImg {
+  display: none;
+}
+
+:global(.dark) .darkImg {
+  display: block;
+}

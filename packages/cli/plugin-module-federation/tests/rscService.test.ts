@@ -1,0 +1,862 @@
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import React from 'react';
+import { renderToReadableStream } from 'react-dom/server.edge';
+import { describe, expect, it, rs } from '@rstest/core';
+import {
+  SERVICE_WORKER_ENVIRONMENT_NAME,
+  createBuilder,
+} from '@modern-js/builder';
+import { builtinModuleFederationPlugin } from '@modern-js/plugin-module-federation';
+import { moduleFederationConfigPlugin } from '@modern-js/plugin-module-federation/config-plugin';
+import { createStaticBridgeServiceProvider } from '@modern-js/plugin-module-federation/service';
+import { moduleFederationSSRPlugin } from '@modern-js/plugin-module-federation/ssr-plugin';
+import { createBridgeRscServerComponent } from '@module-federation/bridge-react/rsc-server';
+import { fetchBridgeService } from '@module-federation/bridge-react/service-edge';
+
+function makeMockChain(
+  target: string,
+  addedPlugins?: Array<{ name: string; args: unknown[] }>,
+) {
+  const outputValues = new Map<string, unknown>();
+  return {
+    outputValues,
+    chain: {
+      get: (key: string) => (key === 'target' ? target : undefined),
+      target: rs.fn(),
+      externals: rs.fn(),
+      watchOptions: rs.fn(),
+      ignoreWarnings: rs.fn(),
+      plugin: (name: string) => ({
+        use: (_Plugin: unknown, args: unknown[] = []) => {
+          addedPlugins?.push({ name, args });
+        },
+      }),
+      optimization: {
+        delete: rs.fn(),
+        splitChunks: { entries: () => undefined },
+        usedExports: rs.fn(),
+      },
+      output: {
+        get: (key: string) => outputValues.get(key),
+        set: (key: string, value: unknown) => outputValues.set(key, value),
+        chunkLoadingGlobal: rs.fn(),
+        uniqueName: rs.fn(),
+        publicPath: rs.fn(),
+        chunkFilename: rs.fn(),
+      },
+    },
+  };
+}
+
+const collectStream = async (stream: ReadableStream<any>) => {
+  const out: any[] = [];
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) return out;
+      out.push(next.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+};
+
+describe('RSC Service App dual-sided compilation & WinterTC runtime', () => {
+  it('generates zero-server-code type-checked client shell, Layers.ssr -> server-entry wrapper, preload/subpath preservation, and RSC shared boundaries', async () => {
+    const ts = require('typescript') as typeof import('typescript');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-rsc-service-'));
+    try {
+      const srcDir = path.join(tmpDir, 'src');
+      fs.mkdirSync(srcDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(srcDir, 'ProductList.tsx'),
+        `import React from 'react';
+const secret = 'SERVER_ONLY_SECRET_DB_TOKEN';
+function Inner(props: { category: string; count?: number }) {
+  return <section>{secret}:{props.category}</section>;
+}
+export default React.memo(Inner);\n`,
+        'utf8',
+      );
+      fs.writeFileSync(path.join(srcDir, 'init.ts'), 'export const ok = 1;\n');
+      fs.writeFileSync(path.join(srcDir, 'Tools.ts'), 'export const t = 1;\n');
+
+      const state: any = {
+        originPluginOptions: {
+          config: {
+            name: 'product_list_rsc',
+            exposes: {
+              './ProductList': {
+                import: [
+                  'core-js/stable',
+                  './src/init.ts?target=rsc',
+                  './src/ProductList.tsx?rsc',
+                ],
+                isService: true,
+              },
+              './SubpathImport': { import: '#Product?rsc', isService: true },
+              './Tools': {
+                import: ['./src/init.ts', './src/Tools.ts'],
+                name: 'tools_chunk',
+                isService: false,
+              },
+            },
+            shared: {
+              react: {
+                import: 'react',
+                packageName: 'react',
+                singleton: true,
+              },
+              'react-server-dom-rspack': { singleton: true },
+              'react-server-dom-rspack/client.browser': { singleton: true },
+            },
+          },
+          serviceProvider: { origin: 'https://product-list.workers.dev' },
+        },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: path.join(tmpDir, 'dist'),
+      };
+
+      const chainCallbacks: Array<(chain: any) => void> = [];
+      await moduleFederationConfigPlugin(state).setup!({
+        getConfig: () => ({
+          server: { ssr: false, rsc: true },
+          deploy: { worker: { ssr: true } },
+        }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, '.modern-js'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: (cb: (chain: any) => void) =>
+          chainCallbacks.push(cb),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+
+      // 1. Client shell has 0 server bytes, preserves #Subpath type import, and passes strict tsc
+      const csrExposePath = state.csrConfig.exposes['./ProductList'];
+      const csrSource = fs.readFileSync(csrExposePath, 'utf8');
+      expect(csrSource).toContain('@module-federation/bridge-react/rsc-client');
+      expect(csrSource).toContain('isService: true');
+      expect(csrSource).not.toMatch(/^import\s+(?!type\b).*ProductList/m);
+      expect(csrSource).not.toContain('SERVER_ONLY_SECRET_DB_TOKEN');
+      expect(
+        fs.readFileSync(state.csrConfig.exposes['./SubpathImport'], 'utf8'),
+      ).toContain('import type * as TargetModule from "#Product";');
+      expect(state.csrConfig.exposes['./Tools']).toEqual({
+        import: ['./src/init.ts', './src/Tools.ts'],
+        name: 'tools_chunk',
+      });
+
+      const reactTypesDir = path.dirname(
+        require.resolve('@types/react/package.json', { paths: [process.cwd()] }),
+      );
+      const reactDomTypesDir = path.dirname(
+        require.resolve('@types/react-dom/package.json', {
+          paths: [process.cwd()],
+        }),
+      );
+      const bridgePkgDir = path.dirname(
+        require.resolve('@module-federation/bridge-react/package.json', {
+          paths: [process.cwd()],
+        }),
+      );
+      const program = ts.createProgram([csrExposePath], {
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+        jsx: ts.JsxEmit.ReactJSX,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+        paths: {
+          react: [path.join(reactTypesDir, 'index.d.ts')],
+          'react/jsx-runtime': [path.join(reactTypesDir, 'jsx-runtime.d.ts')],
+          'react-dom/client': [path.join(reactDomTypesDir, 'client.d.ts')],
+          '@module-federation/bridge-react/rsc-client': [
+            path.join(bridgePkgDir, 'dist/rsc-client.d.ts'),
+          ],
+        },
+      });
+      expect(
+        ts.getPreEmitDiagnostics(program, program.getSourceFile(csrExposePath)),
+      ).toEqual([]);
+
+      // 2. Server wrapper & 'use server-entry' module
+      const ssrExposePath = state.ssrConfig.exposes['./ProductList'];
+      const ssrSource = fs.readFileSync(ssrExposePath, 'utf8');
+      expect(ssrSource).toContain('@module-federation/bridge-react/rsc-server');
+      expect(ssrSource).toContain('https://product-list.workers.dev/');
+      expect(ssrSource).toContain('const CONTAINER_NAME = "product_list_rsc"');
+      expect(ssrSource).toContain('resolveRscEntryCssFiles');
+      const entryRel = ssrSource.match(/from\s+"(\.\/mf-rsc-entry-[^"]+)"/)![1];
+      const entrySource = fs.readFileSync(
+        path.join(path.dirname(ssrExposePath), `${entryRel}.tsx`),
+        'utf8',
+      );
+      expect(entrySource.startsWith("'use server-entry';")).toBe(true);
+      expect(entrySource).toContain('import "core-js/stable";');
+      expect(entrySource).toMatch(/import ".*\/src\/init\.ts\?target=rsc";/);
+      expect(entrySource).toMatch(/ProductList\.tsx\?rsc"/);
+
+      // 3. Shared boundaries: excludes react-server-dom-rspack, pairs react-dom without leaking react.import
+      expect(state.csrConfig.shared['react-server-dom-rspack']).toBeUndefined();
+      expect(state.csrConfig.shared.react.import).toBe('react');
+      expect(state.csrConfig.shared['react-dom'].import).toBeUndefined();
+      expect(state.csrConfig.shared['react-dom'].packageName).toBeUndefined();
+      expect(state.csrConfig.shared['react-dom'].singleton).toBe(true);
+      expect(state.ssrConfig.shared['react-server-dom-rspack']).toBeUndefined();
+
+      // 4. Chain wiring
+      const added: Array<{ name: string; args: unknown[] }> = [];
+      chainCallbacks[0](makeMockChain('web', added).chain);
+      expect(added.map(p => p.name)).toContain(
+        'modern-mf-rsc-container-runtime',
+      );
+      chainCallbacks[0](makeMockChain('web-worker').chain);
+      expect(
+        fs.readFileSync(state.edgeServiceEntryPath, 'utf8'),
+      ).toContain('mf-rsc-server-');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('serves RSC html+flight, flight-only refresh, cache hits, and Producer assetPrefix through createStaticBridgeServiceProvider', async () => {
+    const encoder = new TextEncoder();
+    const observedPrefixes: string[] = [];
+    const htmlRenderCount = rs.fn();
+
+    const rscProvider = createBridgeRscServerComponent({
+      isService: true,
+      renderRscStream(info) {
+        const prefix = (info as unknown as Record<symbol, unknown>)[
+          Symbol.for('modern-js.mf.rsc.asset-prefix')
+        ];
+        if (typeof prefix === 'string') observedPrefixes.push(prefix);
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                JSON.stringify({ title: `Item:${info.props.category}` }),
+              ),
+            );
+            controller.close();
+          },
+        });
+      },
+      decodeRscStream: stream =>
+        new Response(stream)
+          .json()
+          .then(data => React.createElement('article', null, data.title)),
+      async renderHtmlStream(element, info) {
+        htmlRenderCount();
+        return {
+          stream: await renderToReadableStream(element, {
+            identifierPrefix: info.identifierPrefix,
+            signal: info.signal,
+          }),
+        };
+      },
+      stylesheets: ['https://rsc-edge.example/static/css/product.css'],
+    });
+
+    const serviceProvider = createStaticBridgeServiceProvider({
+      manifest: {
+        id: 'product_rsc',
+        name: 'product_rsc',
+        metaData: {
+          name: 'product_rsc',
+          publicPath: '/',
+          serviceBaseUrl: 'https://rsc-edge.example',
+          buildInfo: { buildVersion: 'rsc-v1' },
+          remoteEntry: { name: 'remoteEntry.abc.js', path: '' },
+        },
+        exposes: [
+          {
+            id: 'product_rsc:ProductList',
+            name: 'ProductList',
+            path: './ProductList',
+            render: 'bridge',
+            isService: true,
+            servicePath: '_modern/mf/service/ProductList',
+            assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+          },
+        ],
+        shared: [],
+        remotes: [],
+      } as any,
+      providers: { './ProductList': rscProvider },
+      cache: { maxAgeMs: 60_000 },
+    });
+
+    const cacheStatuses: string[] = [];
+    const customFetch: typeof fetch = async (input, init) => {
+      const response = await serviceProvider.fetch(new Request(input, init));
+      cacheStatuses.push(response.headers.get('x-mf-bridge-cache') || '');
+      return response;
+    };
+
+    const full = await fetchBridgeService(
+      {
+        instanceId: 'slot-1',
+        identifierPrefix: 'mf-1-',
+        url: 'https://host.example/',
+        props: { category: 'books' },
+        acceptMode: 'html+flight',
+        signal: new AbortController().signal,
+      },
+      {
+        url: 'https://rsc-edge.example/_modern/mf/service/ProductList',
+        fetch: customFetch,
+      },
+    );
+    expect(full.mode).toBe('rsc');
+    expect(full.hydration).toBe('progressive');
+    const fullMsgs = await collectStream(full.messages);
+    expect(
+      fullMsgs.some(m => m.type === 'html' && m.html.includes('Item:books')),
+    ).toBe(true);
+    expect(fullMsgs.some(m => m.type === 'flight')).toBe(true);
+    expect(observedPrefixes).toEqual(['https://rsc-edge.example/']);
+    expect(htmlRenderCount).toHaveBeenCalledTimes(1);
+
+    const reqFlight = () =>
+      fetchBridgeService(
+        {
+          instanceId: 'slot-1',
+          identifierPrefix: 'mf-1-',
+          url: 'https://host.example/',
+          props: { category: 'music' },
+          acceptMode: 'flight',
+          signal: new AbortController().signal,
+        },
+        {
+          url: 'https://rsc-edge.example/_modern/mf/service/ProductList',
+          fetch: customFetch,
+        },
+      );
+    const flightMsgs = await collectStream((await reqFlight()).messages);
+    expect(flightMsgs.some(m => m.type === 'html')).toBe(false);
+    expect(htmlRenderCount).toHaveBeenCalledTimes(1);
+    const cachedMsgs = await collectStream((await reqFlight()).messages);
+    expect(cacheStatuses).toEqual(['miss', 'miss', 'hit']);
+    expect(cachedMsgs).toEqual(flightMsgs);
+  });
+
+  it('auto-injects paired react/react-dom on pure RSC Host and guards against container entry name collisions', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-rsc-host-'));
+    try {
+      fs.writeFileSync(
+        path.join(tmpDir, 'package.json'),
+        JSON.stringify({
+          name: 'pure-rsc-host',
+          dependencies: { react: '^19.3.1', 'react-dom': '^19.3.1' },
+        }),
+      );
+      const hostState: any = {
+        originPluginOptions: {
+          config: {
+            name: 'rsc_host',
+            remotes: {
+              product_rsc: 'product_rsc@https://product.workers.dev/mf-manifest.json',
+            },
+          },
+        },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: path.join(tmpDir, 'dist'),
+      };
+      const hostChainCallbacks: Array<(chain: any, utils: any) => void> = [];
+      await moduleFederationConfigPlugin(hostState).setup!({
+        getConfig: () => ({ server: { ssr: { mode: 'stream' }, rsc: true } }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, '.modern-js'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: (cb: any) => hostChainCallbacks.push(cb),
+        _internalServerPlugins: rs.fn(),
+        _internalRuntimePlugins: rs.fn(),
+      } as any);
+
+      expect(hostState.csrConfig.shared.react).toBeDefined();
+      expect(hostState.csrConfig.shared['react-dom']).toBeDefined();
+      expect(hostState.ssrConfig.shared?.react).toBeUndefined();
+
+      hostState.ssrConfig.name = 'custom_ssr_host';
+      hostState.workerConfig.name = 'different_worker_name';
+      const pluginUseCalls: Array<{ name: string; args: unknown[] }> = [];
+      const { chain } = makeMockChain('node', pluginUseCalls);
+      for (const cb of hostChainCallbacks) cb(chain, { target: 'node', CHAIN_ID: {} });
+      expect(
+        pluginUseCalls.find(c => c.name === 'modern-mf-rsc-server-runtime-init')
+          ?.args,
+      ).toEqual(['custom_ssr_host']);
+
+      const registeredBuilderPlugins: any[] = [];
+      await moduleFederationSSRPlugin({
+        originPluginOptions: { config: { name: 'main' } },
+        userConfig: { ssr: true },
+        csrConfig: { name: 'main' },
+        ssrConfig: {
+          name: 'main',
+          filename: 'remoteEntry.js',
+          library: { type: 'commonjs-module', name: 'main' },
+        },
+        edgeServiceEntryPath: '/tmp/mf-service-provider-entry.ts',
+        edgeServiceEntryName: 'mf-service-provider',
+        rscServiceExposeKeys: ['./Widget'],
+        rscServerAnchorPath: '/tmp/mf-rsc-server-anchor.ts',
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: path.join(tmpDir, 'dist'),
+      } as any).setup!({
+        getConfig: () => ({
+          server: { ssr: { mode: 'stream' }, rsc: true },
+          deploy: { worker: { ssr: true } },
+        }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, '.modern-js'),
+          metaName: 'modern-js',
+        }),
+        config: (cb: () => any) => {
+          const res = cb();
+          if (res?.builderPlugins) registeredBuilderPlugins.push(...res.builderPlugins);
+        },
+        modifyBundlerChain: rs.fn(),
+        _internalRuntimePlugins: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+        onAfterBuild: rs.fn(),
+        onDevCompileDone: rs.fn(),
+      } as any);
+
+      let modifyRspackFn: ((config: any, utils: any) => any) | undefined;
+      for (const bp of registeredBuilderPlugins) {
+        bp.setup({
+          modifyEnvironmentConfig: rs.fn(),
+          modifyBundlerChain: rs.fn(),
+          modifyRspackConfig: (fn: any) => {
+            modifyRspackFn = fn;
+          },
+          processAssets: rs.fn(),
+          onAfterCreateCompiler: rs.fn(),
+          onBeforeDevCompile: rs.fn(),
+          onDevCompileDone: rs.fn(),
+        });
+      }
+      expect(() =>
+        modifyRspackFn!(
+          { entry: { main: { import: ['/app/src/routes/page.tsx'] } }, output: {} },
+          { target: 'web-worker', environment: { name: 'workerSSR' } },
+        ),
+      ).toThrow(/collides with an existing application entry/i);
+
+      const nodeCfg = modifyRspackFn!(
+        { entry: { main: { import: ['/app/src/routes/page.tsx'] } }, output: {} },
+        { target: 'node', environment: { name: 'node' } },
+      );
+      expect(nodeCfg.entry.main.import).toEqual([
+        '/app/src/routes/page.tsx',
+        '/tmp/mf-rsc-server-anchor.ts',
+      ]);
+      expect(nodeCfg.entry.main.layer).toBe('server-side-rendering');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('uses static ESM export analysis so non-factory components wrap as RSC Service while manual Bridge providers skip wrapping', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-rsc-ast-'));
+    try {
+      const srcDir = path.join(tmpDir, 'src');
+      fs.mkdirSync(srcDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, 'package.json'),
+        JSON.stringify({
+          name: 'ast-rsc-test',
+          imports: { '#ManualSubpath': './src/ManualProvider.ts' },
+        }),
+      );
+      fs.writeFileSync(
+        path.join(tmpDir, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: { baseUrl: '.', paths: { '@/*': ['./src/*'] } },
+        }),
+      );
+
+      const files: Record<string, string> = {
+        'TypeOnlyImport.tsx': `import type { createBridgeRscServerComponent } from '@module-federation/bridge-react/rsc-server';
+export default function TypeOnlyImport() { return <section>ok</section>; }\n`,
+        'StringLiteralComp.tsx': `export default function StringLiteralComp() { return 'import { createBridgeRscServerComponent } from "@module-federation/bridge-react/rsc-server"'; }\n`,
+        'LocalHocComp.tsx': `const withHoc = (C: any) => C; export default withHoc(function Comp() { return <div />; });\n`,
+        'ManualProvider.ts': `import { createBridgeRscServerComponent as createProvider } from '@module-federation/bridge-react/rsc-server';
+const provider = (createProvider({ isService: true } as any) as unknown);
+export { provider as default };\n`,
+        'ReExportedProvider.ts': `export { default } from './ManualProvider';\n`,
+        'factory.ts': `export { createBridgeRscServerComponent as make } from '@module-federation/bridge-react/rsc-server';\n`,
+        'FromReExportedFactory.ts': `import { make } from './factory'; export default make({ isService: true } as any);\n`,
+        'NamespaceProvider.ts': `import * as Bridge from '@module-federation/bridge-react/server';
+export default Bridge.createBridgeComponent({ rootComponent: () => null });\n`,
+        'RuntimeMfServerProvider.ts': `import { createModernBridgeComponent } from '@modern-js/runtime/mf/server';
+export default createModernBridgeComponent({ rootComponent: () => null });\n`,
+      };
+      for (const [name, content] of Object.entries(files)) {
+        fs.writeFileSync(path.join(srcDir, name), content);
+      }
+
+      const state: any = {
+        originPluginOptions: {
+          config: {
+            name: 'ast_rsc',
+            exposes: {
+              './TypeOnly': './src/TypeOnlyImport.tsx',
+              './StrLit': './src/StringLiteralComp.tsx',
+              './Hoc': './src/LocalHocComp.tsx',
+              './Manual': { import: './src/ManualProvider.ts', isService: true },
+              './ReExport': { import: './src/ReExportedProvider.ts', isService: true },
+              './ReExportFactory': { import: './src/FromReExportedFactory.ts', isService: true },
+              './NamespaceManual': { import: './src/NamespaceProvider.ts', isService: true },
+              './RuntimeMfManual': { import: './src/RuntimeMfServerProvider.ts', isService: true },
+              './SubpathManual': { import: '#ManualSubpath', isService: true },
+              './AliasManual': { import: '@/ManualProvider', isService: true },
+            },
+          },
+          serviceProvider: { origin: 'https://ast.example.com' },
+        },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: path.join(tmpDir, 'dist'),
+      };
+
+      await moduleFederationConfigPlugin(state).setup!({
+        getConfig: () => ({ server: { ssr: true, rsc: true } }),
+        getAppContext: () => ({
+          appDirectory: tmpDir,
+          distDirectory: path.join(tmpDir, 'dist'),
+          internalDirectory: path.join(tmpDir, '.modern-js'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+      } as any);
+
+      expect(state.rscServiceExposeKeys).toEqual([
+        './TypeOnly',
+        './StrLit',
+        './Hoc',
+      ]);
+      expect(state.csrConfig.exposes['./Manual']).toEqual({
+        import: './src/ManualProvider.ts',
+      });
+      expect(state.csrConfig.exposes['./ReExport']).toEqual({
+        import: './src/ReExportedProvider.ts',
+      });
+      expect(state.csrConfig.exposes['./ReExportFactory']).toEqual({
+        import: './src/FromReExportedFactory.ts',
+      });
+      expect(state.csrConfig.exposes['./NamespaceManual']).toEqual({
+        import: './src/NamespaceProvider.ts',
+      });
+      expect(state.csrConfig.exposes['./RuntimeMfManual']).toEqual({
+        import: './src/RuntimeMfServerProvider.ts',
+      });
+      expect(state.csrConfig.exposes['./SubpathManual']).toEqual({
+        import: '#ManualSubpath',
+      });
+      expect(state.csrConfig.exposes['./AliasManual']).toEqual({
+        import: '@/ManualProvider',
+      });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('compiles a real Edge Worker RSC Service Producer in strict pnpm layout with 0 server bytes in browser bundles, 0 Node/eval in Worker bundle, and serves html+flight and flight streams', async () => {
+    const repoRoot = path.resolve(__dirname, '../../../..');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-rsc-pnpm-build-'));
+    const linkDep = (name: string, target: string) => {
+      const dest = path.join(tmpDir, 'node_modules', name);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      if (!fs.existsSync(dest)) fs.symlinkSync(target, dest);
+    };
+    const findPkgDir = (pkgName: string, roots: string[]): string => {
+      for (const root of roots) {
+        const candidate = path.join(root, 'node_modules', pkgName);
+        if (fs.existsSync(candidate)) return candidate;
+      }
+      throw new Error(`Could not locate ${pkgName} for strict pnpm RSC test`);
+    };
+
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const pkgDir = path.resolve(__dirname, '..');
+      const runtimeDir = path.join(repoRoot, 'packages/runtime/plugin-runtime');
+      const renderDir = path.join(repoRoot, 'packages/runtime/render');
+      const searchRoots = [runtimeDir, pkgDir, renderDir, repoRoot];
+
+      fs.writeFileSync(
+        path.join(tmpDir, 'package.json'),
+        JSON.stringify({
+          name: 'rsc-strict-pnpm-producer',
+          private: true,
+          dependencies: {
+            '@modern-js/runtime': 'workspace:*',
+            react: '^19.3.1',
+            'react-dom': '^19.3.1',
+            'react-server-dom-rspack': '0.1.0',
+          },
+        }),
+      );
+
+      // Strict pnpm isolation: neither @modern-js/render nor @module-federation/bridge-react in app/node_modules
+      linkDep('@modern-js/runtime', runtimeDir);
+      linkDep('@modern-js/plugin-module-federation', pkgDir);
+      for (const dep of [
+        'react',
+        'react-dom',
+        'react-server-dom-rspack',
+        '@swc/helpers',
+      ]) {
+        linkDep(dep, findPkgDir(dep, searchRoots));
+      }
+      expect(
+        fs.existsSync(path.join(tmpDir, 'node_modules', '@modern-js/render')),
+      ).toBe(false);
+      expect(
+        fs.existsSync(
+          path.join(tmpDir, 'node_modules', '@module-federation/bridge-react'),
+        ),
+      ).toBe(false);
+
+      const srcDir = path.join(tmpDir, 'src');
+      fs.mkdirSync(srcDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(srcDir, 'Counter.tsx'),
+        `'use client';
+import React, { useState } from 'react';
+export const CLIENT_MARKER = 'CLIENT_INTERACTIVE_COUNTER_MARKER';
+export function Counter({ initial = 0 }: { initial?: number }) {
+  const [count, setCount] = useState(initial);
+  return <button type="button" data-marker={CLIENT_MARKER} onClick={() => setCount(c => c + 1)}>Count:{count}</button>;
+}\n`,
+      );
+      fs.writeFileSync(
+        path.join(srcDir, 'ProductList.tsx'),
+        `import React, { Suspense } from 'react';
+import { Counter } from './Counter';
+const SERVER_ONLY_SECRET = 'SERVER_ONLY_SECRET_DB_TOKEN_9999';
+async function AsyncDetail({ category }: { category: string }) {
+  return <p data-secret-len={SERVER_ONLY_SECRET.length}>Detail:{category}</p>;
+}
+export default async function ProductList({ category = 'books' }: { category?: string }) {
+  return (
+    <section data-testid="real-rsc-product">
+      <h2>Catalog:{category}</h2>
+      <Counter initial={1} />
+      <Suspense fallback={<span>Loading...</span>}><AsyncDetail category={category} /></Suspense>
+    </section>
+  );
+}\n`,
+      );
+      fs.writeFileSync(
+        path.join(srcDir, 'index.tsx'),
+        `export default function App() { return null; }\n`,
+      );
+
+      const modernConfig: any = {
+        server: { ssr: false, rsc: true },
+        deploy: { worker: { ssr: true } },
+        output: { minify: false, assetPrefix: 'https://rsc-real.example/' },
+        moduleFederation: {
+          config: {
+            name: 'rsc_real_producer',
+            filename: 'remoteEntry.js',
+            dts: false,
+            exposes: { './ProductList': './src/ProductList.tsx' },
+            shared: {
+              react: { singleton: true },
+              'react-dom': { singleton: true },
+              'react-server-dom-rspack': { singleton: true },
+            },
+          },
+          serviceProvider: { origin: 'https://rsc-real.example' },
+        },
+      };
+      const appContext = {
+        appDirectory: tmpDir,
+        distDirectory: path.join(tmpDir, 'dist'),
+        internalDirectory: path.join(tmpDir, 'node_modules', '.modern-js'),
+        metaName: 'modern-js',
+      };
+
+      const chainHooks: Array<(chain: any, utils: any) => void> = [];
+      const collectedBuilderPlugins: any[] = [];
+      const afterBuildHooks: Array<() => Promise<void> | void> = [];
+      await builtinModuleFederationPlugin().setup!({
+        getConfig: () => modernConfig,
+        getAppContext: () => appContext,
+        config: (cb: () => any) => {
+          const cfg = cb();
+          if (cfg?.builderPlugins) collectedBuilderPlugins.push(...cfg.builderPlugins);
+        },
+        modifyBundlerChain: (cb: any) => chainHooks.push(cb),
+        _internalRuntimePlugins: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+        onAfterBuild: (cb: any) => afterBuildHooks.push(cb),
+        onDevCompileDone: rs.fn(),
+        addWatchFiles: rs.fn(),
+        isPluginExists: () => false,
+      } as any);
+
+      const generatedEntries = fs
+        .readdirSync(appContext.internalDirectory)
+        .filter(name => name.startsWith('mf-rsc-entry-'));
+      expect(
+        fs.readFileSync(
+          path.join(appContext.internalDirectory, generatedEntries[0]),
+          'utf8',
+        ),
+      ).toContain('@modern-js/runtime/rsc/server');
+
+      const builder = await createBuilder({
+        cwd: tmpDir,
+        internalDirectory: appContext.internalDirectory,
+        config: {
+          mode: 'production',
+          server: { rsc: true },
+          output: { minify: false, assetPrefix: 'https://rsc-real.example/' },
+          environments: {
+            client: {
+              source: { entry: { index: path.join(srcDir, 'index.tsx') } },
+              output: { target: 'web' },
+            },
+            [SERVICE_WORKER_ENVIRONMENT_NAME]: {
+              source: { entry: { index: path.join(srcDir, 'index.tsx') } },
+              output: { target: 'web-worker', distPath: { root: 'dist/worker' } },
+            },
+          },
+        },
+      });
+      builder.addPlugins([
+        {
+          name: 'test:mf-chain-bridge',
+          setup(api: any) {
+            api.modifyBundlerChain((chain: any, utils: any) => {
+              for (const hook of chainHooks) hook(chain, utils);
+            });
+          },
+        },
+        ...collectedBuilderPlugins,
+      ]);
+
+      await builder.build();
+      for (const hook of afterBuildHooks) await hook();
+
+      const distDir = path.join(tmpDir, 'dist');
+      const browserJsFiles: string[] = [];
+      const walkBrowserJs = (dir: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (entry.name !== 'worker' && entry.name !== 'bundles')
+              walkBrowserJs(full);
+          } else if (entry.name.endsWith('.js')) {
+            browserJsFiles.push(full);
+          }
+        }
+      };
+      walkBrowserJs(distDir);
+      let foundClientCounterChunk = false;
+      for (const file of browserJsFiles) {
+        const content = fs.readFileSync(file, 'utf8');
+        expect(content).not.toContain('SERVER_ONLY_SECRET_DB_TOKEN_9999');
+        if (
+          file.includes(`${path.sep}async${path.sep}`) &&
+          content.includes('CLIENT_INTERACTIVE_COUNTER_MARKER')
+        ) {
+          foundClientCounterChunk = true;
+        }
+      }
+      expect(foundClientCounterChunk).toBe(true);
+
+      const workerBundlePath = path.join(distDir, 'worker', 'mf-service-provider.js');
+      const workerCode = fs.readFileSync(workerBundlePath, 'utf8');
+      expect(workerCode).not.toMatch(/['"]node:(?:fs|stream|crypto)['"]/);
+      expect(workerCode).not.toMatch(/\bBuffer\.from\b|\bBuffer\.alloc\b/);
+      expect(workerCode).not.toMatch(/\beval\s*\(/);
+
+      const workerMod = createRequire(workerBundlePath)(workerBundlePath);
+      const workerFetch: (req: Request) => Promise<Response> =
+        workerMod.fetch || workerMod.default?.fetch;
+
+      const fullRes = await fetchBridgeService(
+        {
+          instanceId: 'real-rsc-1',
+          identifierPrefix: 'mf-real-',
+          url: 'https://host.example/',
+          props: { category: 'books' },
+          acceptMode: 'html+flight',
+          signal: new AbortController().signal,
+        },
+        {
+          url: 'https://rsc-real.example/_modern/mf/service/ProductList',
+          fetch: (input, init) => workerFetch(new Request(input, init)),
+        },
+      );
+      const fullMsgs = await collectStream(fullRes.messages);
+      const htmlText = fullMsgs
+        .filter(m => m.type === 'html')
+        .map(m => m.html)
+        .join('');
+      expect(htmlText).toContain('Catalog:');
+      expect(htmlText).toContain('Detail:');
+      expect(fullMsgs.some(m => m.type === 'flight')).toBe(true);
+      expect(fullMsgs.findIndex(m => m.type === 'ready')).toBeGreaterThan(
+        fullMsgs.findIndex(m => m.type === 'html'),
+      );
+
+      const flightRes = await fetchBridgeService(
+        {
+          instanceId: 'real-rsc-2',
+          identifierPrefix: 'mf-real-',
+          url: 'https://host.example/',
+          props: { category: 'vinyl' },
+          acceptMode: 'flight',
+          signal: new AbortController().signal,
+        },
+        {
+          url: 'https://rsc-real.example/_modern/mf/service/ProductList',
+          fetch: (input, init) => workerFetch(new Request(input, init)),
+        },
+      );
+      const flightMsgs = await collectStream(flightRes.messages);
+      expect(flightMsgs.some(m => m.type === 'html')).toBe(false);
+      expect(
+        flightMsgs
+          .filter(m => m.type === 'flight')
+          .map(m => m.data)
+          .join(''),
+      ).toContain('vinyl');
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});

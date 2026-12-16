@@ -1,0 +1,1122 @@
+import fs from 'fs';
+import path from 'path';
+import {
+  isEdgeWorkerOnlyConfig,
+  isWebTarget,
+  isWebWorkerTarget,
+  skipByTarget,
+  resolveInternalPlugin,
+  resolveUniversalInternalPlugin,
+} from './utils';
+import {
+  EDGE_SERVICE_ENTRY_NAME,
+  writeEdgeServiceProviderEntry,
+} from './edgeServiceEntry';
+import {
+  RscContainerRuntimePlugin,
+  RscServerRuntimeInitPlugin,
+  prepareRscServiceExposes,
+  sanitizeRscSharedConfig,
+} from './rscServiceExposes';
+import {
+  applyAutoShared,
+  createPackageVersionResolver,
+  resolveSharedRequiredVersions,
+} from './sharedConfig';
+import {
+  moduleFederationPlugin,
+  encodeName,
+  getManifestFileName,
+} from '@module-federation/sdk';
+import { PluginOptions } from '../types';
+import { PLUGIN_IDENTIFIER } from '../constant';
+import {
+  autoDeleteSplitChunkCacheGroups,
+  addDataFetchExposes,
+} from '@module-federation/rsbuild-plugin/utils';
+import { SERVER_BUNDLE_DIRECTORY, logger } from '@modern-js/utils';
+import { isDev } from './utils';
+import { markRootExposes } from './rootExposes';
+import { SERVICE_INGRESS_PREFIX } from '../servicePath';
+import { serviceRemotes } from '../serviceRemotes';
+import { configureServiceProvider } from './serviceProvider';
+import {
+  normalizeServiceProviderCacheOptions,
+  normalizeServiceProviderForwardHeaders,
+  serviceProviderBasePaths,
+} from '../serviceProvider';
+import { configureServiceRuntimePlugins } from './serviceRuntimePlugins';
+import { createDevManifestPublication } from './devManifest';
+import {
+  type BrowserSerializedServicePolicy,
+  createServicePrefetchBootstrapScript,
+} from './servicePrefetchBootstrap';
+import {
+  resolveDiscoveryOptions,
+  writeDiscoveryRuntimePlugin,
+} from './discovery';
+
+import type { InternalModernPluginOptions } from '../types';
+import type { Rspack, RspackChain } from '@rsbuild/core';
+import type {
+  FederationAppConfig as AppUserConfig,
+  FederationCliPlugin,
+} from '../types/cli';
+
+// Clone containers without dropping function-valued MF options.
+export function cloneConfig<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(cloneConfig) as T;
+  if (
+    value &&
+    typeof value === 'object' &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, cloneConfig(item)]),
+    ) as T;
+  }
+  return value;
+}
+
+export type ConfigType = Rspack.Configuration;
+
+type RuntimePluginEntry = NonNullable<
+  moduleFederationPlugin.ModuleFederationPluginOptions['runtimePlugins']
+>[number];
+
+const resolvePackageFile = (
+  packageName: string,
+  esmRelativePath: string,
+  cjsRelativePath: string,
+): string => {
+  const packageEntry = require.resolve(packageName);
+  let packageRoot = path.dirname(packageEntry);
+  while (!fs.existsSync(path.join(packageRoot, 'package.json'))) {
+    const parentDir = path.dirname(packageRoot);
+    if (parentDir === packageRoot) {
+      throw new Error(
+        `Unable to resolve package root for ${packageName} from ${packageEntry}`,
+      );
+    }
+    packageRoot = parentDir;
+  }
+
+  return require.resolve(
+    path.join(
+      packageRoot,
+      process.env.MODERN_LIB_FORMAT === 'esm'
+        ? esmRelativePath
+        : cjsRelativePath,
+    ),
+  );
+};
+
+const resolveNodeRuntimePlugin = (): string =>
+  resolvePackageFile(
+    '@module-federation/node',
+    'dist/src/runtimePlugin.mjs',
+    'dist/src/runtimePlugin.js',
+  );
+
+const resolveNodeRecordRemoteHashPlugin = (): string =>
+  resolvePackageFile(
+    '@module-federation/node',
+    'dist/src/recordDynamicRemoteEntryHashPlugin.mjs',
+    'dist/src/recordDynamicRemoteEntryHashPlugin.js',
+  );
+
+export function setEnv(enableSSR: boolean) {
+  if (enableSSR) {
+    process.env['MF_SSR_PRJ'] = 'true';
+  }
+}
+
+export const getMFConfig = async (
+  userConfig: PluginOptions,
+): Promise<moduleFederationPlugin.ModuleFederationPluginOptions> => {
+  const { config, configPath } = userConfig;
+  if (config) {
+    return config;
+  }
+  const mfConfigPath = path.resolve(
+    configPath || 'module-federation.config.ts',
+  );
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { createJiti } = require('jiti');
+  const jit = createJiti(mfConfigPath, {
+    interopDefault: true,
+    moduleCache: false,
+  });
+  const configModule = await jit.import(mfConfigPath);
+
+  const resolvedConfig = (
+    configModule &&
+    typeof configModule === 'object' &&
+    'default' in configModule
+      ? (configModule as { default: unknown }).default
+      : configModule
+  ) as moduleFederationPlugin.ModuleFederationPluginOptions;
+
+  if (!resolvedConfig.name && userConfig.name) {
+    return { ...resolvedConfig, name: userConfig.name };
+  }
+  return resolvedConfig;
+};
+
+const injectRuntimePlugins = (
+  runtimePlugin: RuntimePluginEntry,
+  runtimePlugins: RuntimePluginEntry[],
+): void => {
+  const pluginName =
+    typeof runtimePlugin === 'string' ? runtimePlugin : runtimePlugin[0];
+
+  const hasPlugin = runtimePlugins.some(existingPlugin => {
+    if (typeof existingPlugin === 'string') {
+      return existingPlugin === pluginName;
+    }
+
+    return existingPlugin[0] === pluginName;
+  });
+
+  if (!hasPlugin) {
+    runtimePlugins.push(runtimePlugin);
+  }
+};
+
+const initBaseMFConfig = (
+  mfConfig: moduleFederationPlugin.ModuleFederationPluginOptions,
+): RuntimePluginEntry[] => {
+  mfConfig.bridge ||= {};
+  mfConfig.bridge.enableBridgeRouter ??= false;
+  if (mfConfig.remoteType === undefined) {
+    mfConfig.remoteType = 'script';
+  }
+  if (!mfConfig.name) {
+    throw new Error(`${PLUGIN_IDENTIFIER} mfConfig.name can not be empty!`);
+  }
+  mfConfig.shareStrategy ??= 'loaded-first';
+  return [...(mfConfig.runtimePlugins || [])] as RuntimePluginEntry[];
+};
+
+const toEagerWorkerShared = (
+  shared: moduleFederationPlugin.Shared | undefined,
+): moduleFederationPlugin.Shared | undefined => {
+  if (!shared) return shared;
+  const toEagerEntry = (cfg: unknown) =>
+    typeof cfg === 'string'
+      ? { requiredVersion: cfg, eager: true }
+      : cfg && typeof cfg === 'object' && !Array.isArray(cfg)
+        ? { ...(cfg as Record<string, unknown>), eager: true }
+        : cfg;
+  if (Array.isArray(shared)) {
+    return shared.map(item => {
+      if (typeof item === 'string') return { [item]: { eager: true } };
+      if (item && typeof item === 'object') {
+        return Object.fromEntries(
+          Object.entries(item).map(([k, v]) => [k, toEagerEntry(v)]),
+        );
+      }
+      return item;
+    }) as moduleFederationPlugin.Shared;
+  }
+  return Object.fromEntries(
+    Object.entries(shared).map(([pkg, cfg]) => [pkg, toEagerEntry(cfg)]),
+  ) as moduleFederationPlugin.Shared;
+};
+
+export const patchMFConfig = (
+  mfConfig: moduleFederationPlugin.ModuleFederationPluginOptions,
+  isServer: boolean,
+) => {
+  addDataFetchExposes(mfConfig.exposes, isServer);
+  const runtimePlugins = initBaseMFConfig(mfConfig);
+
+  if (isServer) {
+    injectRuntimePlugins(resolveNodeRuntimePlugin(), runtimePlugins);
+    injectRuntimePlugins(
+      [resolveInternalPlugin('../server/serviceRuntimePlugin'), {}],
+      runtimePlugins,
+    );
+    if (isDev()) {
+      injectRuntimePlugins(resolveNodeRecordRemoteHashPlugin(), runtimePlugins);
+    }
+    mfConfig.library = {
+      ...mfConfig.library,
+      type: mfConfig.library?.type || 'commonjs-module',
+      name: mfConfig.library?.name || mfConfig.name,
+    };
+  }
+
+  mfConfig.runtimePlugins = runtimePlugins;
+
+  if (!isServer) {
+    if (mfConfig.library?.type === 'commonjs-module') {
+      mfConfig.library.type = 'global';
+    }
+    return mfConfig;
+  }
+
+  if (mfConfig.experiments?.externalRuntime) {
+    mfConfig.experiments = {
+      ...mfConfig.experiments,
+      externalRuntime: false,
+    };
+  }
+  mfConfig.dts = false;
+  mfConfig.dev = false;
+
+  return mfConfig;
+};
+
+export const patchWorkerMFConfig = (
+  mfConfig: moduleFederationPlugin.ModuleFederationPluginOptions,
+) => {
+  const runtimePlugins = initBaseMFConfig(mfConfig);
+  injectRuntimePlugins(
+    [
+      resolveUniversalInternalPlugin('../server/edgeServiceRuntimePlugin'),
+      { name: mfConfig.name },
+    ],
+    runtimePlugins,
+  );
+  mfConfig.runtimePlugins = runtimePlugins;
+  delete mfConfig.exposes;
+  delete mfConfig.library;
+  mfConfig.shared = toEagerWorkerShared(mfConfig.shared);
+  mfConfig.manifest = false;
+  if (
+    mfConfig.experiments?.externalRuntime ||
+    mfConfig.experiments?.provideExternalRuntime
+  ) {
+    mfConfig.experiments = {
+      ...mfConfig.experiments,
+      ...(mfConfig.experiments.externalRuntime
+        ? { externalRuntime: false }
+        : {}),
+      ...(mfConfig.experiments.provideExternalRuntime
+        ? { provideExternalRuntime: false }
+        : {}),
+    };
+  }
+  mfConfig.dts = false;
+  mfConfig.dev = false;
+
+  return mfConfig;
+};
+
+export const setDefaultOptimizationTarget = (
+  mfConfig: moduleFederationPlugin.ModuleFederationPluginOptions,
+  enableSSR: boolean,
+  isServer: boolean,
+  autoOptimization = true,
+  isWorker = false,
+) => {
+  if (!autoOptimization) {
+    return;
+  }
+
+  mfConfig.experiments ||= {};
+  mfConfig.experiments.optimization ||= {};
+  mfConfig.experiments.optimization.target ??=
+    enableSSR && isWorker
+      ? 'webworker'
+      : enableSSR && isServer
+        ? 'node'
+        : 'web';
+};
+
+function patchIgnoreWarning(chain: RspackChain) {
+  const ignoreWarnings = chain.get('ignoreWarnings') || [];
+  const ignoredMsgs = [
+    'external script',
+    'process.env.WS_NO_BUFFER_UTIL',
+    `Can't resolve 'utf-8-validate`,
+  ];
+  ignoreWarnings.push(warning => {
+    if (ignoredMsgs.some(msg => warning.message.includes(msg))) {
+      return true;
+    }
+    return false;
+  });
+  chain.ignoreWarnings(ignoreWarnings);
+}
+
+export function addMyTypes2Ignored(
+  chain: RspackChain,
+  mfConfig: moduleFederationPlugin.ModuleFederationPluginOptions,
+) {
+  const watchOptions = chain.get(
+    'watchOptions',
+  ) as Rspack.Configuration['watchOptions'];
+  if (!watchOptions || !watchOptions.ignored) {
+    chain.watchOptions({
+      ignored: /[\\/](?:\.git|node_modules|@mf-types)[\\/]/,
+    });
+    return;
+  }
+  const ignored = watchOptions.ignored;
+  const DEFAULT_IGNORED_GLOB = '**/@mf-types/**';
+
+  if (Array.isArray(ignored)) {
+    if (
+      mfConfig.dts !== false &&
+      typeof mfConfig.dts === 'object' &&
+      typeof mfConfig.dts.consumeTypes === 'object' &&
+      mfConfig.dts.consumeTypes.remoteTypesFolder
+    ) {
+      chain.watchOptions({
+        ...watchOptions,
+        ignored: ignored.concat(
+          `**/${mfConfig.dts.consumeTypes.remoteTypesFolder}/**`,
+        ),
+      });
+    } else {
+      chain.watchOptions({
+        ...watchOptions,
+        ignored: ignored.concat(DEFAULT_IGNORED_GLOB),
+      });
+    }
+
+    return;
+  }
+
+  if (typeof ignored !== 'string') {
+    chain.watchOptions({
+      ...watchOptions,
+      ignored: /[\\/](?:\.git|node_modules|@mf-types)[\\/]/,
+    });
+    return;
+  }
+
+  chain.watchOptions({
+    ...watchOptions,
+    ignored: [ignored, DEFAULT_IGNORED_GLOB],
+  });
+}
+export function patchBundlerConfig(options: {
+  chain: RspackChain;
+  isServer: boolean;
+  modernjsConfig: AppUserConfig;
+  mfConfig: moduleFederationPlugin.ModuleFederationPluginOptions;
+  enableSSR: boolean;
+  port?: number;
+}) {
+  const { chain, modernjsConfig, isServer, mfConfig, enableSSR, port } =
+    options;
+
+  chain.optimization.delete('runtimeChunk');
+
+  patchIgnoreWarning(chain);
+
+  if (!chain.output.get('chunkLoadingGlobal')) {
+    chain.output.chunkLoadingGlobal(`chunk_${mfConfig.name}`);
+  }
+  if (!chain.output.get('uniqueName')) {
+    chain.output.uniqueName(mfConfig.name!);
+  }
+
+  const splitChunkConfig = chain.optimization.splitChunks.entries();
+  if (!isServer) {
+    autoDeleteSplitChunkCacheGroups(mfConfig, splitChunkConfig);
+  }
+
+  if (
+    !isServer &&
+    enableSSR &&
+    splitChunkConfig &&
+    typeof splitChunkConfig === 'object' &&
+    splitChunkConfig.cacheGroups
+  ) {
+    const previousChunks = splitChunkConfig.chunks;
+    splitChunkConfig.chunks = 'async';
+    if (previousChunks && previousChunks !== 'async') {
+      logger.warn(
+        `splitChunks.chunks = "${previousChunks}" is not allowed with stream SSR mode; forcing "async"`,
+      );
+    }
+  }
+
+  if (
+    isDev() &&
+    port !== undefined &&
+    chain.output.get('publicPath') === 'auto'
+  ) {
+    const publicPath = `http://localhost:${port}/`;
+    chain.output.publicPath(publicPath);
+  }
+
+  if (isServer && enableSSR) {
+    const uniqueName = mfConfig.name || chain.output.get('uniqueName');
+    const chunkFileName = chain.output.get('chunkFilename');
+    if (
+      typeof chunkFileName === 'string' &&
+      uniqueName &&
+      !chunkFileName.includes(uniqueName)
+    ) {
+      const suffix = `${encodeName(uniqueName)}-[contenthash].js`;
+      chain.output.chunkFilename(chunkFileName.replace('.js', suffix));
+    }
+  }
+
+  if (
+    modernjsConfig.deploy?.microFrontend &&
+    Object.keys(mfConfig.exposes || {}).length
+  ) {
+    logger.info(
+      'optimization.usedExports is set to "global" to avoid tree shaking issues in micro frontend mode.',
+    );
+    chain.optimization.usedExports('global');
+  }
+}
+
+export const moduleFederationConfigPlugin = (
+  userConfig: InternalModernPluginOptions,
+): FederationCliPlugin => ({
+  name: '@modern-js/builtin-module-federation-config',
+  pre: ['@modern-js/plugin-initialize'],
+  post: ['@modern-js/plugin-module-federation'],
+  setup: async api => {
+    const modernjsConfig = api.getConfig();
+    const isEdgeWorkerOnly = isEdgeWorkerOnlyConfig(modernjsConfig);
+    const isRscEnabled = Boolean(modernjsConfig?.server?.rsc);
+    const mfConfig = await getMFConfig(userConfig.originPluginOptions);
+    const { appDirectory, internalDirectory, metaName } = api.getAppContext();
+    const rawAssetPrefix = modernjsConfig.output?.assetPrefix;
+    const configuredServiceOrigin =
+      userConfig.originPluginOptions.serviceProvider?.origin;
+    let buildRscAssetPrefix: string | undefined;
+    if (
+      typeof rawAssetPrefix === 'string' &&
+      /^[a-z][a-z\d+.-]*:/i.test(rawAssetPrefix)
+    ) {
+      buildRscAssetPrefix = rawAssetPrefix;
+    } else if (configuredServiceOrigin) {
+      const pathPart =
+        typeof rawAssetPrefix === 'string' &&
+        rawAssetPrefix &&
+        rawAssetPrefix !== 'auto'
+          ? rawAssetPrefix
+          : '/';
+      buildRscAssetPrefix = new URL(pathPart, `${configuredServiceOrigin}/`)
+        .href;
+    }
+    const preparedRscExposes = isRscEnabled
+      ? prepareRscServiceExposes({
+          exposes: mfConfig.exposes,
+          appDirectory,
+          internalDirectory,
+          metaName,
+          containerName: mfConfig.name,
+          defaultIsService: Boolean(
+            userConfig.originPluginOptions.serviceProvider ||
+            modernjsConfig.deploy?.worker?.ssr,
+          ),
+          buildAssetPrefix: buildRscAssetPrefix,
+        })
+      : undefined;
+    if (
+      !preparedRscExposes &&
+      mfConfig.exposes &&
+      Object.keys(mfConfig.exposes).length
+    ) {
+      mfConfig.exposes = markRootExposes(
+        mfConfig.exposes,
+        appDirectory,
+        metaName,
+      );
+    }
+    const csrConfig = userConfig.csrConfig || cloneConfig(mfConfig);
+    const ssrConfig = userConfig.ssrConfig || cloneConfig(mfConfig);
+    const workerConfig = userConfig.workerConfig || cloneConfig(mfConfig);
+    const resolveVersion = appDirectory
+      ? createPackageVersionResolver(appDirectory)
+      : undefined;
+    const autoShared = userConfig.originPluginOptions.autoShared;
+    if (autoShared) {
+      for (const cfg of [csrConfig, ssrConfig, workerConfig]) {
+        cfg.shared = applyAutoShared(
+          cfg.shared,
+          autoShared,
+          appDirectory,
+          resolveVersion,
+        );
+      }
+    } else if (appDirectory && !isRscEnabled) {
+      for (const cfg of [csrConfig, ssrConfig, workerConfig]) {
+        cfg.shared = resolveSharedRequiredVersions(
+          cfg.shared,
+          appDirectory,
+          resolveVersion,
+        );
+      }
+    }
+    const services = userConfig.originPluginOptions.services || {};
+    const remotes = serviceRemotes(mfConfig.remotes);
+    const discovery = resolveDiscoveryOptions(
+      userConfig.originPluginOptions.discovery,
+      appDirectory,
+    );
+    const isRscConsumerHost = Boolean(
+      (mfConfig.remotes &&
+        (Array.isArray(mfConfig.remotes)
+          ? mfConfig.remotes.length > 0
+          : Object.keys(mfConfig.remotes).length > 0)) ||
+      Object.keys(services).length > 0 ||
+      discovery.enabled,
+    );
+    if (preparedRscExposes || isRscEnabled) {
+      if (preparedRscExposes) {
+        csrConfig.exposes = preparedRscExposes.csrExposes;
+        ssrConfig.exposes = preparedRscExposes.ssrExposes;
+        userConfig.rscServiceExposeKeys = preparedRscExposes.rscExposeKeys;
+        userConfig.rscServerAnchorPath = preparedRscExposes.serverAnchorPath;
+      }
+      csrConfig.shared = sanitizeRscSharedConfig(csrConfig.shared, {
+        appDirectory,
+        ensureReactPair: Boolean(preparedRscExposes) || isRscConsumerHost,
+        resolveVersion,
+      });
+      for (const cfg of [ssrConfig, workerConfig]) {
+        cfg.shared = sanitizeRscSharedConfig(cfg.shared, {
+          appDirectory,
+          isServerOrWorker: true,
+          resolveVersion,
+        });
+      }
+    }
+    if (
+      !isEdgeWorkerOnly &&
+      typeof userConfig.originPluginOptions.ssr === 'object' &&
+      userConfig.originPluginOptions.ssr.cacheUpdates
+    ) {
+      if (csrConfig.manifest === false || ssrConfig.manifest === false) {
+        throw new Error(
+          '[Modern.js Module Federation] moduleFederation.ssr.cacheUpdates requires manifest generation and cannot be combined with manifest: false.',
+        );
+      }
+      ssrConfig.runtimePlugins ||= [];
+      injectRuntimePlugins(
+        resolveInternalPlugin('./mfRuntimePlugins/ssr-ownership'),
+        ssrConfig.runtimePlugins,
+      );
+      csrConfig.runtimePlugins ||= [];
+      injectRuntimePlugins(
+        resolveInternalPlugin('./mfRuntimePlugins/ssr-release'),
+        csrConfig.runtimePlugins,
+      );
+      if (isDev()) {
+        userConfig.devManifestPublication = createDevManifestPublication();
+      }
+      if (isDev() && csrConfig.dev !== false) {
+        csrConfig.dev = {
+          ...(typeof csrConfig.dev === 'object' ? csrConfig.dev : {}),
+          disableLiveReload: true,
+        };
+      }
+    }
+    let hasNodeBuild = false;
+    let hasWorkerBuild = false;
+    const developmentOrigin = () => {
+      if (!isDev()) return undefined;
+      const port = api.getAppContext().port ?? modernjsConfig.server?.port;
+      if (!port)
+        throw Error(
+          'The Service provider dev server port has not been resolved.',
+        );
+      let host = modernjsConfig.dev?.host || 'localhost';
+      if (host === '0.0.0.0' || host === '::') host = 'localhost';
+      if (host.includes(':') && !host.startsWith('[')) host = `[${host}]`;
+      return `${modernjsConfig.dev?.https ? 'https' : 'http'}://${host}:${port}`;
+    };
+    if (mfConfig.exposes && Object.keys(mfConfig.exposes).length) {
+      const provider = userConfig.originPluginOptions.serviceProvider;
+      for (const config of [csrConfig, ssrConfig])
+        configureServiceProvider(
+          config,
+          provider,
+          modernjsConfig.server?.baseUrl,
+          developmentOrigin,
+          () => (hasNodeBuild || hasWorkerBuild) && enableSSR,
+          () => hasWorkerBuild && enableSSR,
+        );
+      if (csrConfig.manifest !== false && !isEdgeWorkerOnly) {
+        const normalizedForwardHeaders = normalizeServiceProviderForwardHeaders(
+          provider?.forwardHeaders,
+        );
+        const normalizedCache = normalizeServiceProviderCacheOptions(
+          provider?.cache,
+        );
+        const serverBundleDir = modernjsConfig.output?.distPath?.server;
+        api._internalServerPlugins(({ plugins }) => {
+          plugins.push({
+            name: resolveInternalPlugin('../server/serviceProviderPlugin'),
+            options: {
+              manifestFileName: getManifestFileName(csrConfig.manifest)
+                .manifestFileName,
+              basePaths: serviceProviderBasePaths(
+                modernjsConfig.server?.baseUrl,
+              ),
+              ...(serverBundleDir ? { serverBundleDir } : {}),
+              ...(provider?.localBundles !== undefined
+                ? { localBundles: provider.localBundles }
+                : {}),
+              cache: normalizedCache,
+              ...(provider?.cors !== undefined ? { cors: provider.cors } : {}),
+              ...(normalizedForwardHeaders !== undefined
+                ? { forwardHeaders: normalizedForwardHeaders }
+                : {}),
+            },
+          });
+          return { plugins };
+        });
+      }
+    }
+    if (discovery.enabled) {
+      if (discovery.resolverPath) {
+        const watched = discovery.resolverPath;
+        api.addWatchFiles(() => [watched]);
+      }
+      api._internalRuntimePlugins(({ entrypoint, plugins }) => {
+        const currentAppContext = api.getAppContext();
+        const pluginPath = writeDiscoveryRuntimePlugin({
+          appDirectory: currentAppContext.appDirectory,
+          internalDirectory: currentAppContext.internalDirectory,
+          metaName: currentAppContext.metaName,
+          resolverPath: discovery.resolverPath,
+        });
+        plugins.push({
+          name: 'mfDiscovery',
+          path: pluginPath,
+          config: {
+            autoRoutes: discovery.autoRoutes,
+            ...(discovery.strategy !== undefined
+              ? { strategy: discovery.strategy }
+              : {}),
+            ...(discovery.snapshot !== undefined
+              ? { snapshot: discovery.snapshot }
+              : {}),
+            ...(discovery.idleTimeoutMs !== undefined
+              ? { idleTimeoutMs: discovery.idleTimeoutMs }
+              : {}),
+            ...(discovery.maxDepth !== undefined
+              ? { maxDepth: discovery.maxDepth }
+              : {}),
+            ...(discovery.timeoutMs !== undefined
+              ? { timeoutMs: discovery.timeoutMs }
+              : {}),
+          },
+        });
+        return { entrypoint, plugins };
+      });
+    }
+    if (
+      !isEdgeWorkerOnly &&
+      typeof userConfig.originPluginOptions.ssr === 'object' &&
+      userConfig.originPluginOptions.ssr.cacheUpdates
+    ) {
+      const application = userConfig.originPluginOptions.ssr.application;
+      userConfig.devManifestPublication?.setSSRReady(false);
+      api._internalServerPlugins(({ plugins }) => {
+        plugins.push({
+          name: resolveInternalPlugin('../server/updatePlugin'),
+          options: {
+            name: ssrConfig.name,
+            remotes,
+            application,
+            ...(isDev() && {
+              devCheckPaths: serviceProviderBasePaths(
+                modernjsConfig.server?.baseUrl,
+              ),
+            }),
+            ...(userConfig.devManifestPublication && {
+              canPrepareSSRResources: (stats: unknown) =>
+                userConfig.devManifestPublication!.isReadyFor(stats),
+              devBuild: {
+                publisher: () => ({
+                  name: ssrConfig.name,
+                  entry: new URL(
+                    getManifestFileName(csrConfig.manifest).manifestFileName,
+                    `${developmentOrigin()}/`,
+                  ).href,
+                }),
+                setReady: (ready: boolean) => {
+                  userConfig.devManifestPublication!.setSSRReady(ready);
+                  userConfig.devManifestReady =
+                    ready && userConfig.devManifestPublication!.ready;
+                },
+                registerRecover: (recover?: () => Promise<void>) => {
+                  userConfig.recoverDevSSR = recover;
+                },
+              },
+            }),
+          },
+        });
+        return { plugins };
+      });
+    }
+    const rawServicePrefetch = userConfig.originPluginOptions.servicePrefetch;
+    const browserServices: Record<string, BrowserSerializedServicePolicy> =
+      Object.fromEntries(
+        Object.entries(services).map(([id, policy]) => [
+          id,
+          {
+            ...(policy.timeoutMs !== undefined
+              ? { timeoutMs: policy.timeoutMs }
+              : {}),
+            ...(policy.direct !== undefined ? { direct: policy.direct } : {}),
+            ...(policy.credentials !== undefined
+              ? { credentials: policy.credentials }
+              : {}),
+            ...(policy.headers !== undefined
+              ? { headers: policy.headers }
+              : {}),
+          },
+        ]),
+      );
+    if (
+      remotes.length ||
+      Object.keys(services).length ||
+      discovery.enabled ||
+      Boolean(rawServicePrefetch)
+    ) {
+      const runtimePlugins = isEdgeWorkerOnly
+        ? undefined
+        : configureServiceRuntimePlugins(api, mfConfig.runtimePlugins);
+      userConfig.waitForServiceRuntimePlugins = runtimePlugins?.waitForBuild;
+      ssrConfig.runtimePlugins ||= [];
+      injectRuntimePlugins(
+        [
+          resolveInternalPlugin('../server/serviceRuntimePlugin'),
+          { name: ssrConfig.name },
+        ],
+        ssrConfig.runtimePlugins,
+      );
+      csrConfig.runtimePlugins ||= [];
+      injectRuntimePlugins(
+        [
+          require.resolve('@module-federation/bridge-react/service-runtime-plugin'),
+          {
+            ingressPath: SERVICE_INGRESS_PREFIX,
+            services: browserServices,
+          },
+        ],
+        csrConfig.runtimePlugins,
+      );
+      if (!isEdgeWorkerOnly) {
+        api._internalServerPlugins(({ plugins }) => {
+          plugins.push({
+            name: resolveInternalPlugin('../server/servicePlugin'),
+            options: {
+              name: ssrConfig.name,
+              remotes,
+              services,
+              allowDynamicRemotes: discovery.enabled,
+              runtimePluginsFile: runtimePlugins?.filename,
+              waitForRuntimePlugins: runtimePlugins?.waitForBuild,
+              origin: userConfig.originPluginOptions.serviceOrigin,
+            },
+          });
+          return { plugins };
+        });
+      }
+    }
+    userConfig.ssrConfig = ssrConfig;
+    userConfig.csrConfig = csrConfig;
+    userConfig.workerConfig = workerConfig;
+    const enableSSR = Boolean(
+      userConfig.userConfig?.ssr ??
+      (Boolean(modernjsConfig?.server?.ssr) ||
+        Boolean(modernjsConfig?.deploy?.worker?.ssr) ||
+        Boolean(modernjsConfig?.server?.rsc)),
+    );
+
+    api.modifyBundlerChain(chain => {
+      const target = chain.get('target');
+      if (skipByTarget(target)) {
+        return;
+      }
+      preparedRscExposes?.ensureFiles();
+      const isWeb = isWebTarget(target);
+      const isWorker = isWebWorkerTarget(target);
+      if (isWorker) {
+        hasWorkerBuild = true;
+        if (isRscEnabled && (remotes.length || discovery.enabled)) {
+          chain
+            .plugin('modern-mf-rsc-server-runtime-init')
+            .use(RscServerRuntimeInitPlugin, [workerConfig.name || 'modern']);
+        }
+        addMyTypes2Ignored(chain, workerConfig);
+        setDefaultOptimizationTarget(
+          workerConfig,
+          enableSSR,
+          false,
+          userConfig.originPluginOptions.autoOptimization,
+          true,
+        );
+        patchWorkerMFConfig(workerConfig);
+
+        chain.optimization.delete('runtimeChunk');
+        patchIgnoreWarning(chain);
+        if (!chain.output.get('chunkLoadingGlobal')) {
+          chain.output.chunkLoadingGlobal(`chunk_${workerConfig.name}`);
+        }
+        if (!chain.output.get('uniqueName')) {
+          chain.output.uniqueName(workerConfig.name!);
+        }
+        // Keep Edge Worker bundles self-contained (no importScripts dynamic chunk loading).
+        if (chain.output.get('asyncChunks') === undefined) {
+          chain.output.set('asyncChunks', false);
+        }
+        // Preserve node:async_hooks as a runtime external (e.g. Cloudflare Workers nodejs_als).
+        const existingExternals = chain.get('externals');
+        const edgeAsyncHooksExternal = {
+          'node:async_hooks': 'node:async_hooks',
+          async_hooks: 'node:async_hooks',
+        };
+        if (Array.isArray(existingExternals)) {
+          chain.externals([...existingExternals, edgeAsyncHooksExternal]);
+        } else if (existingExternals) {
+          chain.externals([existingExternals, edgeAsyncHooksExternal]);
+        } else {
+          chain.externals([edgeAsyncHooksExternal]);
+        }
+
+        const currentAppContext = api.getAppContext();
+        userConfig.workerDistOutputDir =
+          chain.output.get('path') ||
+          path.resolve(
+            currentAppContext.distDirectory ||
+              path.join(currentAppContext.appDirectory, 'dist'),
+            modernjsConfig.output?.distPath?.worker || 'worker',
+          );
+
+        const workerExposes = ssrConfig.exposes || mfConfig.exposes;
+        const hasExposes = Boolean(
+          workerExposes &&
+          (Array.isArray(workerExposes)
+            ? workerExposes.length > 0
+            : Object.keys(workerExposes).length > 0),
+        );
+        if (enableSSR && hasExposes && workerExposes) {
+          const normalizedForwardHeaders =
+            normalizeServiceProviderForwardHeaders(
+              userConfig.originPluginOptions.serviceProvider?.forwardHeaders,
+            );
+          const normalizedCache = normalizeServiceProviderCacheOptions(
+            userConfig.originPluginOptions.serviceProvider?.cache,
+          );
+          userConfig.edgeServiceEntryPath = writeEdgeServiceProviderEntry({
+            appDirectory: currentAppContext.appDirectory,
+            internalDirectory: currentAppContext.internalDirectory,
+            cliDirectory: __dirname,
+            exposes: workerExposes,
+            basePaths: serviceProviderBasePaths(modernjsConfig.server?.baseUrl),
+            manifestFileName: getManifestFileName(csrConfig.manifest)
+              .manifestFileName,
+            cache: normalizedCache,
+            cors: userConfig.originPluginOptions.serviceProvider?.cors,
+            forwardHeaders: normalizedForwardHeaders,
+          });
+          userConfig.edgeServiceEntryName = EDGE_SERVICE_ENTRY_NAME;
+        }
+        return;
+      }
+
+      if (!isWeb) {
+        hasNodeBuild = true;
+        if (isRscEnabled && (remotes.length || discovery.enabled)) {
+          chain
+            .plugin('modern-mf-rsc-server-runtime-init')
+            .use(RscServerRuntimeInitPlugin, [ssrConfig.name || 'modern']);
+        }
+      }
+      addMyTypes2Ignored(chain, !isWeb ? ssrConfig : csrConfig);
+
+      const targetMFConfig = !isWeb ? ssrConfig : csrConfig;
+      setDefaultOptimizationTarget(
+        targetMFConfig,
+        enableSSR,
+        !isWeb,
+        userConfig.originPluginOptions.autoOptimization,
+      );
+      patchMFConfig(targetMFConfig, !isWeb);
+
+      if (
+        modernjsConfig.source?.enableAsyncEntry !== true &&
+        targetMFConfig.experiments?.asyncStartup !== false
+      ) {
+        targetMFConfig.experiments ||= {};
+        targetMFConfig.experiments.asyncStartup = true;
+      }
+
+      patchBundlerConfig({
+        chain,
+        isServer: !isWeb,
+        modernjsConfig,
+        mfConfig,
+        enableSSR,
+        port: api.getAppContext().port ?? modernjsConfig.server?.port,
+      });
+
+      if (isWeb) {
+        if (userConfig.rscServiceExposeKeys?.length && csrConfig.name) {
+          chain
+            .plugin('modern-mf-rsc-container-runtime')
+            .use(RscContainerRuntimePlugin, [csrConfig.name]);
+        }
+        userConfig.distOutputDir =
+          chain.output.get('path') || api.getAppContext().distDirectory;
+      } else if (enableSSR) {
+        userConfig.userConfig ||= {};
+        userConfig.userConfig.ssr ||= {};
+        if (userConfig.userConfig.ssr === true) {
+          userConfig.userConfig.ssr = {};
+        }
+        userConfig.userConfig.ssr.distOutputDir =
+          chain.output.get('path') ||
+          path.resolve(
+            api.getAppContext().distDirectory,
+            modernjsConfig.output?.distPath?.server || SERVER_BUNDLE_DIRECTORY,
+          );
+      }
+    });
+    api.config(() => {
+      const devServerConfig = modernjsConfig.tools?.devServer;
+      const corsWarnMsgs = [
+        'View https://module-federation.io/guide/troubleshooting/other.html#cors-warn for more details.',
+      ];
+      if (
+        typeof devServerConfig !== 'object' ||
+        !('headers' in devServerConfig)
+      ) {
+        corsWarnMsgs.unshift(
+          'Detect devServer.headers is empty, mf modern plugin will add default cors header: devServer.headers["Access-Control-Allow-Headers"] = "*". It is recommended to specify an allowlist of trusted origins instead.',
+        );
+      }
+
+      const exposes = userConfig.csrConfig?.exposes;
+      const hasExposes =
+        exposes && Array.isArray(exposes)
+          ? exposes.length > 0
+          : Object.keys(exposes ?? {}).length > 0;
+      const lazyCompilationDisabledByPlugin =
+        hasExposes && modernjsConfig?.dev?.lazyCompilation !== false;
+
+      if (corsWarnMsgs.length > 1 && hasExposes) {
+        logger.warn(corsWarnMsgs.join('\n'));
+      }
+      if (lazyCompilationDisabledByPlugin) {
+        logger.warn(
+          'Detected exposes in the Module Federation config. The Modern.js v3 Module Federation plugin will set dev.lazyCompilation to false for producer apps.',
+        );
+      }
+
+      const corsHeaders = hasExposes
+        ? {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods':
+              'GET, POST, PUT, DELETE, PATCH, OPTIONS',
+            'Access-Control-Allow-Headers': '*',
+          }
+        : undefined;
+
+      const currentMetaName = api.getAppContext().metaName;
+      let hasMetaRuntimeMf = currentMetaName === 'modern-js';
+      if (!hasMetaRuntimeMf) {
+        try {
+          require.resolve(`@${currentMetaName}/runtime/package.json`, {
+            paths: [appDirectory],
+          });
+          hasMetaRuntimeMf = true;
+        } catch {
+          hasMetaRuntimeMf = false;
+        }
+      }
+      let fallbackModernRuntimeMf: string | undefined;
+      if (!hasMetaRuntimeMf) {
+        try {
+          fallbackModernRuntimeMf = require.resolve('@modern-js/runtime/mf', {
+            paths: [appDirectory, __dirname],
+          });
+        } catch {
+          fallbackModernRuntimeMf = '@modern-js/runtime/mf';
+        }
+      }
+
+      const prefetchOpts =
+        typeof rawServicePrefetch === 'object' && rawServicePrefetch !== null
+          ? rawServicePrefetch
+          : undefined;
+      const shouldInjectServicePrefetch =
+        !enableSSR &&
+        rawServicePrefetch !== false &&
+        prefetchOpts?.enabled !== false &&
+        (Boolean(rawServicePrefetch) ||
+          remotes.length > 0 ||
+          Object.keys(services).length > 0 ||
+          discovery.enabled);
+      const servicePrefetchTag = shouldInjectServicePrefetch
+        ? {
+            tag: 'script',
+            head: true,
+            append: true,
+            attrs: { 'data-mf-service-prefetch': '' },
+            children: createServicePrefetchBootstrapScript({
+              ingressPath: SERVICE_INGRESS_PREFIX,
+              ...(prefetchOpts?.ttlMs !== undefined
+                ? { ttlMs: prefetchOpts.ttlMs }
+                : {}),
+              ...(prefetchOpts?.routerBasename !== undefined
+                ? { routerBasename: prefetchOpts.routerBasename }
+                : {}),
+              remotes: remotes.map(remote => ({
+                name: remote.name,
+                ...(remote.alias ? { alias: remote.alias } : {}),
+              })),
+              services: browserServices,
+              routes: prefetchOpts?.routes || [],
+            }),
+          }
+        : undefined;
+
+      return {
+        ...(fallbackModernRuntimeMf
+          ? {
+              resolve: {
+                alias: {
+                  [`@${currentMetaName}/runtime/mf$`]: fallbackModernRuntimeMf,
+                },
+              },
+            }
+          : {}),
+        ...(servicePrefetchTag
+          ? {
+              html: {
+                tags: [servicePrefetchTag],
+              },
+            }
+          : {}),
+        tools: {
+          devServer: {
+            headers: corsHeaders,
+          },
+        },
+        source: {
+          enableAsyncEntry: modernjsConfig.source?.enableAsyncEntry ?? true,
+        },
+        dev: {
+          assetPrefix: modernjsConfig?.dev?.assetPrefix
+            ? modernjsConfig.dev.assetPrefix
+            : 'auto',
+          lazyCompilation: hasExposes
+            ? false
+            : modernjsConfig?.dev?.lazyCompilation,
+        },
+      };
+    });
+  },
+});
+
+export default moduleFederationConfigPlugin;
+
+export { isEdgeWorkerOnlyConfig, isWebTarget, isWebWorkerTarget, skipByTarget };

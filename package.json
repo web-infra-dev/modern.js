@@ -26,7 +26,7 @@
     "prepare": "npm run prepare-build && npm run prepare:hooks",
     "prepare:hooks": "rs hooks",
     "prepare-build-continue": "turbo run build --filter=\"@modern-js/*\" --filter=!@modern-js/main-doc --filter=!@modern-js/bundle-diff-benchmark --continue --concurrency=4 || echo 'Build completed with some failures, continuing...'",
-    "build:required": "turbo run build --filter=@modern-js/builder --filter=@modern-js/bff-core --filter=@modern-js/utils --filter=@modern-js/i18n-utils --filter=@modern-js/runtime-utils --filter=@modern-js/render",
+    "build:required": "turbo run build --filter=@modern-js/builder --filter=@modern-js/bff-core --filter=@modern-js/utils --filter=@modern-js/i18n-utils --filter=@modern-js/runtime-utils --filter=@modern-js/plugin-module-federation --filter=@modern-js/render --filter=@modern-js/runtime",
     "check": "rs check",
     "lint": "rs lint",
     "format": "rs fmt",
@@ -78,6 +78,7 @@
   },
   "pnpm": {
     "overrides": {
+      "@rspack/core": "npm:@rspack-canary/core@2.3.4-canary-24cae013-20261120083057",
       "micromatch": "^4.0.8",
       "read-yaml-file>js-yaml": "3.15.2",
       "@remix-run/router": ">=1.23.2",

@@ -83,6 +83,71 @@ type Compilation = Rspack.Compilation;
 const debug = createDebugger('document');
 
 const entryName2DocCode = new Map<string, string>();
+let tempEntrySequence = 0;
+const pendingEntryWrites = new Map<string, Promise<void>>();
+const TRANSIENT_RENAME_ERROR_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+
+async function renameWithWindowsRetry(
+  tmpPath: string,
+  filePath: string,
+  maxAttempts = 20,
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await fs.rename(tmpPath, filePath);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (
+        !code ||
+        !TRANSIENT_RENAME_ERROR_CODES.has(code) ||
+        attempt >= maxAttempts
+      ) {
+        throw error;
+      }
+      await new Promise(resolve =>
+        setTimeout(resolve, Math.min(attempt * 5, 50)),
+      );
+    }
+  }
+}
+
+export async function writeDocumentEntryAtomically(
+  filePath: string,
+  content: string,
+): Promise<void> {
+  const key = path.resolve(filePath);
+  const previous = pendingEntryWrites.get(key) ?? Promise.resolve();
+  const current = previous
+    .catch(() => {})
+    .then(async () => {
+      await fs.ensureDir(path.dirname(filePath));
+      try {
+        const existing = await fs.readFile(filePath, 'utf-8');
+        if (existing === content) {
+          return;
+        }
+      } catch {
+        // Entry file does not exist yet; proceed with atomic write.
+      }
+      const tmpPath = `${filePath}.${process.pid}.${++tempEntrySequence}.tmp`;
+      try {
+        await fs.writeFile(tmpPath, content, 'utf-8');
+        await renameWithWindowsRetry(tmpPath, filePath);
+      } catch (error) {
+        await fs.remove(tmpPath).catch(() => {});
+        throw error;
+      }
+    });
+  pendingEntryWrites.set(key, current);
+  try {
+    await current;
+  } finally {
+    if (pendingEntryWrites.get(key) === current) {
+      pendingEntryWrites.delete(key);
+    }
+  }
+}
 
 const CONSTANTS = {
   GLOBAL_DOC_RENDERERS: '__MODERN_DOC_RENDERERS__',
@@ -406,7 +471,13 @@ const processChildCompilation = async (
                     : asset?.buffer?.().toString?.() || '';
 
               if (!code) {
-                const errorMsg = `Document child compiler produced empty output for entry "${entryName}". Please check your Document component for syntax errors.`;
+                const compilationErrors = (childCompilation.errors || [])
+                  .map(e => (e instanceof Error ? e.message : String(e)))
+                  .filter(Boolean);
+                const detail = compilationErrors.length
+                  ? ` Child compilation errors:\n${compilationErrors.join('\n')}`
+                  : '';
+                const errorMsg = `Document child compiler produced empty output for entry "${entryName}". Please check your Document component for syntax errors.${detail}`;
                 logger.error(errorMsg);
                 reject(new Error(errorMsg));
                 return;
@@ -437,11 +508,8 @@ const processChildCompilation = async (
     };
 
     try {
-      fs.ensureFile(tempEntry)
-        .then(() => {
-          const entryCode = generateEntryCode(docPath, entryName);
-          return fs.writeFile(tempEntry, entryCode);
-        })
+      const entryCode = generateEntryCode(docPath, entryName);
+      writeDocumentEntryAtomically(tempEntry, entryCode)
         .then(finalize)
         .catch((e: unknown) => {
           const err = e as Error;
@@ -520,7 +588,16 @@ export const documentPlugin = (): CliPlugin<AppTools> => ({
     api.config(() => {
       return {
         tools: {
-          bundlerChain: (chain: RspackChain) => {
+          bundlerChain: (
+            chain: RspackChain,
+            {
+              isServer,
+              isWebWorker,
+            }: { isServer?: boolean; isWebWorker?: boolean } = {},
+          ) => {
+            if (isServer || isWebWorker) {
+              return;
+            }
             chain
               .plugin('modernjs-document-child-compiler')
               .use(ModernJsDocumentChildCompilerPlugin, []);

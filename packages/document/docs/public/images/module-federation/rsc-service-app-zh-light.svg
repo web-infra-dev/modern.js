@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1084" height="336" viewBox="0 0 1084 336">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
+  </style>
+  <defs>
+    <pattern id="modrsc-zh-light-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.8" fill="#e4e4e7" />
+    </pattern>
+    <marker id="modrsc-zh-light-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#71717a" />
+    </marker>
+    <marker id="modrsc-zh-light-arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#2563eb" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1084" height="336" rx="10" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
+  <rect x="1" y="1" width="1082" height="334" rx="9" fill="url(#modrsc-zh-light-grid)" />
+  
+  <text x="32" y="38" font-size="14" font-weight="600" fill="#18181b">Modern.js RSC Service App 编译期双端拆分与跨类型宿主消费</text>
+
+  <!-- Producer Zone -->
+  <rect x="32" y="56" width="528" height="256" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.3" stroke-dasharray="5 4" />
+  <text x="48" y="80" font-size="11.5" font-weight="600" fill="#1d4ed8">生产者（server.rsc: true · Node 或 Edge Worker）</text>
+
+  <!-- Source box -->
+  <rect x="48" y="96" width="496" height="62" rx="7" fill="#f4f4f5" stroke="#18181b" stroke-width="1.2" />
+  <text x="296" y="121" text-anchor="middle" font-size="12.5" font-weight="600" fill="#18181b">直接暴露 Server Component</text>
+  <text x="296" y="143" text-anchor="middle" class="mono" font-size="10.5" fill="#1d4ed8">exposes: { "./ProductList": "./src/exports/ProductList.tsx" }</text>
+
+  <!-- Split arrows -->
+  <line x1="170" y1="158" x2="170" y2="190" stroke="#2563eb" stroke-width="1.4" marker-end="url(#modrsc-zh-light-arrow-blue)" />
+  <line x1="422" y1="158" x2="422" y2="190" stroke="#71717a" stroke-width="1.4" marker-end="url(#modrsc-zh-light-arrow)" />
+
+  <!-- Server Output -->
+  <rect x="48" y="196" width="240" height="98" rx="7" fill="#eff6ff" stroke="#2563eb" stroke-width="1.25" />
+  <text x="168" y="221" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1d4ed8">服务端产物（自动生成）</text>
+  <text x="168" y="242" text-anchor="middle" font-size="10.5" font-weight="500" fill="#18181b">Service App 端点（Node / Worker）</text>
+  <text x="168" y="270" text-anchor="middle" font-size="10" fill="#52525b">保留数据库与密钥 · HTML + Flight</text>
+
+  <!-- Client Output -->
+  <rect x="304" y="196" width="240" height="98" rx="7" fill="#f4f4f5" stroke="#18181b" stroke-width="1.2" />
+  <text x="424" y="221" text-anchor="middle" font-size="12.5" font-weight="600" fill="#18181b">客户端壳产物（零服务端代码）</text>
+  <text x="424" y="242" text-anchor="middle" font-size="10.5" font-weight="500" fill="#52525b">仅 import type，不打包服务端逻辑</text>
+  <text x="424" y="270" text-anchor="middle" font-size="10" fill="#71717a">水合与纯 Flight 状态保留更新</text>
+
+  <!-- Bridge Arrow across gap x=560..692 (132px, center=626) -->
+  <line x1="560" y1="184" x2="686" y2="184" stroke="#2563eb" stroke-width="1.6" marker-end="url(#modrsc-zh-light-arrow-blue)" />
+  <text x="623" y="168" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1d4ed8">HTTP / Binding</text>
+  <text x="623" y="203" text-anchor="middle" font-size="10" fill="#71717a">HTML + Flight 流</text>
+
+  <!-- Consumer Zone -->
+  <rect x="692" y="56" width="360" height="256" rx="8" fill="#ffffff" stroke="#a1a1aa" stroke-width="1.2" stroke-dasharray="5 4" />
+  <text x="708" y="80" font-size="11.5" font-weight="600" fill="#52525b">任意类型宿主均可直接消费</text>
+
+  <!-- Host 1: RSC Host -->
+  <rect x="708" y="96" width="328" height="94" rx="7" fill="#eff6ff" stroke="#2563eb" stroke-width="1.25" />
+  <text x="872" y="121" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1d4ed8">RSC Server Component 宿主</text>
+  <text x="872" y="143" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#1d4ed8">&lt;ReactRemote id="product/ProductList" /&gt;</text>
+  <text x="872" y="170" text-anchor="middle" font-size="10.5" fill="#52525b">标记 "use client"，支持可序列化 id 与 props</text>
+
+  <!-- Host 2: Classic Host -->
+  <rect x="708" y="204" width="328" height="90" rx="7" fill="#f4f4f5" stroke="#18181b" stroke-width="1.2" />
+  <text x="872" y="229" text-anchor="middle" font-size="12.5" font-weight="600" fill="#18181b">经典非 RSC 宿主（SSR 或纯 CSR）</text>
+  <text x="872" y="251" text-anchor="middle" class="mono" font-size="10" fill="#52525b">createReactRemote / &lt;ReactRemote /&gt;</text>
+  <text x="872" y="277" text-anchor="middle" font-size="10.5" fill="#71717a">可与普通 Service App 同页并排渲染</text>
+
+</svg>

@@ -1,0 +1,43 @@
+import { PackageManagerTabs } from '@theme';
+
+# Migrating from the Legacy Plugin
+
+If your project previously used the external `@module-federation/modern-js-v3` plugin, follow the steps below to remove it and switch to the new imports.
+
+## Remove the Legacy Plugin
+
+Uninstall `@module-federation/modern-js-v3` and remove `moduleFederationPlugin()` from `modern.config.ts`:
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+// Remove: import { moduleFederationPlugin } from '@module-federation/modern-js-v3';
+
+export default defineConfig({
+  plugins: [appTools()],
+});
+```
+
+## Install and Update Imports
+
+Install `@module-federation/enhanced`:
+
+<PackageManagerTabs command="add @module-federation/enhanced" />
+
+Update your imports as follows:
+
+| Usage                            | Legacy Plugin Import                      | Built-in Import                                                                                                          |
+| :------------------------------- | :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
+| Config helper                    | `@module-federation/modern-js-v3`         | `@module-federation/enhanced` (`createModuleFederationConfig`)                                                           |
+| Runtime loading & registration   | `@module-federation/modern-js-v3/runtime` | `@module-federation/enhanced/runtime` (`loadRemote`, `registerRemotes`)                                                  |
+| App export & unified consumption | `@module-federation/bridge-react`, etc.   | `@modern-js/runtime/mf` (`createModernBridgeComponent`, `createModernReactRemote`, `createReactRemote`, `<ReactRemote>`) |
+
+## Incremental Migration
+
+If you need to keep `@module-federation/modern-js-v3` enabled temporarily while migrating in stages, disable built-in MF explicitly in `modern.config.ts` (enabling both at once throws a startup error):
+
+```ts title="modern.config.ts"
+export default defineConfig({
+  moduleFederation: false,
+  plugins: [appTools(), moduleFederationPlugin()],
+});
+```

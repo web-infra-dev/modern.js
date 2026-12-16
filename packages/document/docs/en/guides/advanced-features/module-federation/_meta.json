@@ -1,0 +1,24 @@
+[
+  "introduce",
+  "producer",
+  "consumer",
+  "application",
+  {
+    "type": "dir",
+    "name": "ssr",
+    "label": "Server-Side Rendering",
+    "collapsed": false
+  },
+  {
+    "type": "dir",
+    "name": "service-app",
+    "label": "Service App",
+    "collapsed": false
+  },
+  "discovery",
+  "i18n",
+  "deploy",
+  "configuration",
+  "api",
+  "migration"
+]

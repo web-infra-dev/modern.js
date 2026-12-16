@@ -1,0 +1,56 @@
+# Configuration
+
+This page lists all `moduleFederation` options in `modern.config.ts`. Most projects need no explicit configuration here — set these options only when customizing the config file path, SSR cache updates, Service Apps, or dynamic discovery.
+
+## Enable Modes
+
+| Value             | Behavior                                                                                    |
+| :---------------- | :------------------------------------------------------------------------------------------ |
+| Omitted (default) | Automatically enabled when `module-federation.config.ts` exists at the project root         |
+| `true`            | Force-enables built-in MF and errors if the config file is missing                          |
+| `false`           | Explicitly disables built-in MF (for incremental migration while keeping the legacy plugin) |
+| Object            | Enables built-in MF with the framework options below                                        |
+
+## Options Reference
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  moduleFederation: {
+    name: 'host',
+    ssr: {
+      cacheUpdates: true,
+    },
+    discovery: './src/discovery.ts',
+  },
+  plugins: [appTools()],
+});
+```
+
+| Option             | Type                             | Default                         | Description                                                                                                                                                                                                                                                       |
+| :----------------- | :------------------------------- | :------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`             | `string`                         | —                               | Container name when no `module-federation.config.ts` exists (such as a pure dynamic `discovery` host)                                                                                                                                                             |
+| `config`           | `ModuleFederationOptions`        | —                               | Inline Module Federation options (takes precedence over the config file)                                                                                                                                                                                          |
+| `configPath`       | `string`                         | `'module-federation.config.ts'` | Custom path to the MF config file (relative to project root)                                                                                                                                                                                                      |
+| `ssr`              | `boolean \| object`              | Follows `server.ssr`            | Controls MF SSR integration; object supports `{ distOutputDir, cacheUpdates, application }`. See [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic) and [Cache Updates](/guides/advanced-features/module-federation/ssr/cache-update) |
+| `fetchServerQuery` | `Record<string, string>`         | —                               | Extra query parameters appended when client code calls remote server data functions                                                                                                                                                                               |
+| `autoOptimization` | `boolean`                        | `true`                          | Automatically configures dual-target optimization settings                                                                                                                                                                                                        |
+| `autoShared`       | `boolean \| { react?: boolean }` | `false`                         | Opt-in preset that shares `react`, `react-dom`, and `react-dom/client` as singletons with unified `requiredVersion`                                                                                                                                               |
+| `serviceProvider`  | `object`                         | —                               | Producer Service App hosting options (`origin`, `paths`, `cache` including `maxAgeMs`, `varyHeaders`, `maxEntries`, `maxBytes`, `maxEntryBytes`, plus `cors`, `forwardHeaders`, `localBundles`). See [Service App](/guides/advanced-features/module-federation/service-app/basic) |
+| `services`         | `Record<string, object>`         | —                               | Host Service App policies (`timeoutMs`, `forwardHeaders`, `serviceHeaders`, plus opt-in `direct`, `credentials`, and browser-safe `headers` for CSR hosts). See [Service App](/guides/advanced-features/module-federation/service-app/basic)                            |
+| `servicePrefetch`  | `boolean \| object`              | `false`                         | Early CSR Service App streaming prefetch in HTML `<head>` (`enabled`, `ttlMs`, `routerBasename`, `routes`), firing Service requests in parallel with host JS download. See [Service App](/guides/advanced-features/module-federation/service-app/basic)                  |
+| `serviceOrigin`    | `string`                         | —                               | Public host origin for ingress checks when behind a TLS-terminating or host-rewriting proxy                                                                                                                                                                              |
+| `discovery`        | `string \| object`               | —                               | Runtime dynamic application discovery (`resolver`, `autoRoutes`, `strategy`, `snapshot`, `idleTimeoutMs`, `maxDepth`, `timeoutMs`). See [Dynamic Application Discovery](/guides/advanced-features/module-federation/discovery)                                     |
+
+:::tip Bridge Metadata Collection in Manifest
+
+Modern.js enables `manifest.collectBridgeMetadata: true` by default for producers with `exposes` so `mf-manifest.json` automatically tags Bridge and Service App exports. For large projects that do not use Bridge or Service Apps, you can explicitly disable static scanning in `module-federation.config.ts` via `manifest: { collectBridgeMetadata: false }`.
+
+:::
+
+## Related
+
+- [Configure Producer](/guides/advanced-features/module-federation/producer)
+- [Configure Consumer](/guides/advanced-features/module-federation/consumer)
+- [API](/guides/advanced-features/module-federation/api)

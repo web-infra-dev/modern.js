@@ -1,0 +1,15 @@
+.weather-scene,
+.bulletin,
+.current-weather {
+  display: block;
+}
+
+.weather-card {
+  border-radius: 15px;
+}
+
+.location-icon {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+}

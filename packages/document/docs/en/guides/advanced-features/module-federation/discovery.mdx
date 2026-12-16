@@ -1,0 +1,252 @@
+import ThemeDiagram from '@site/src/components/ThemeDiagram';
+
+# Dynamic Application Discovery
+
+This guide covers using `moduleFederation.discovery` to discover remote applications from cloud configuration or a deployment platform at runtime, automatically mount their routes, and compose nested applications — without hardcoding `remotes` or rebuilding the host. Independently deployed remote components, application modules, and [Service Apps](/guides/advanced-features/module-federation/service-app/basic) plug straight into an existing site with streaming SSR, progressive 3-stage discovery, and browser hydration support.
+
+## Enable Configuration
+
+Configure `moduleFederation.discovery` in `modern.config.ts`. For a pure dynamic host, you do not need a separate `module-federation.config.ts` — specifying `name` and `discovery` automatically initializes default `react` / `react-dom` singleton sharing:
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  moduleFederation: {
+    name: 'portal_host',
+    // Shorthand: point to your runtime data source module (autoRoutes: true, strategy: 'matched-then-idle')
+    discovery: './src/discovery.ts',
+  },
+  plugins: [appTools()],
+});
+```
+
+Expand `discovery` to an object when you need to customize the discovery strategy, snapshot slimming mode, route installation, recursion depth, or timeout budgets:
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  moduleFederation: {
+    name: 'portal_host',
+    discovery: {
+      resolver: './src/discovery.ts',
+      autoRoutes: true, // Default: true. Set false to consume metadata manually.
+      strategy: 'matched-then-idle', // Default: 'matched-then-idle'. Also supports 'on-demand' | 'eager'.
+      snapshot: {
+        assetsMode: 'sync', // Default: 'sync'. Also supports 'all' | 'none'.
+        includeShared: false, // Default: false. Retain non-empty shared preload entries when needed.
+      },
+      idleTimeoutMs: 2000, // Default: 2000ms. requestIdleCallback timeout for Stage 2 background completion.
+      maxDepth: 8, // Default: 8. Circuit breaker against runaway nesting.
+      timeoutMs: 15000, // Default: 15000ms. Per-discovery timeout budget.
+    },
+  },
+  plugins: [appTools()],
+});
+```
+
+## Provide Application Data
+
+Your data source module exports a default `load(ctx)` function returning `{ routes, moduleInfo }`. Modern.js does not couple you to any specific deployment backend — `load(ctx)` can fetch an API, read a configuration service, or connect to a deployment endpoint powered by `@module-federation/sdk`.
+
+**Production recommendation (with Deployment SDK):**
+
+When your backend exposes a standard HTTP discovery endpoint via `createDiscoveryHandler` from `@module-federation/sdk`, use `createHttpDeploymentClient` on the consumer side. It automatically forwards `ctx.phase`, `ctx.sid`, and `ctx.priority` (`fetch(..., { priority, signal })`), leverages immutable CDN caching on `sid`-bound GET requests, and wires transactional lifecycle, SSR hydration, and HTTP `409` expiration checks out of the box:
+
+```ts title="src/discovery.ts"
+import { createHttpDeploymentClient } from '@module-federation/sdk';
+import type { DiscoveryContext } from '@modern-js/runtime/mf';
+
+const client = createHttpDeploymentClient({
+  endpoint: '/api/deployments/discover',
+  source: 'portal',
+});
+
+export default function load(ctx: DiscoveryContext) {
+  return client.getApplications(ctx);
+}
+
+// Wire transactional commit/discard and SSR dehydrate/hydrate lifecycle
+export const lifecycle = client.lifecycle;
+```
+
+:::tip Building the Backend Discovery Service
+
+You can stand up a complete deployment discovery backend with slim snapshot projection, progressive phases, and immutable CDN caching in ~30 lines with `@module-federation/sdk`; see [Build a Dynamic App Deployment Platform with Deployment SDK](https://module-federation.io/guide/deployment/deployment-sdk.html). If your host reads snapshots in-process (e.g. direct KV/DB reads without HTTP), use `createDeploymentClient` instead.
+
+:::
+
+**Custom data source (direct `fetch` or internal platform API):**
+
+Custom resolvers can inspect `ctx.phase` (`'initial' | 'completion' | 'route' | 'eager'`), `ctx.priority` (`'low' | 'high'`), and `ctx.sid`, or optionally export dedicated `loadCompletion(ctx)` and `loadRoute(ctx)` hooks (falling back to the default `load(ctx)` when omitted):
+
+```ts title="src/discovery.ts"
+import type {
+  DiscoveryContext,
+  DiscoveryLoadResult,
+} from '@modern-js/runtime/mf';
+
+export default async function load(
+  ctx: DiscoveryContext,
+): Promise<DiscoveryLoadResult> {
+  const query = new URLSearchParams({
+    pathname: ctx.pathname,
+    phase: ctx.phase,
+  });
+  if (ctx.sid) query.set('sid', ctx.sid);
+
+  const res = await fetch(`/api/apps?${query}`, {
+    signal: ctx.signal,
+    ...(ctx.priority ? { priority: ctx.priority } : {}),
+  } as RequestInit);
+  return res.json();
+  // Returned shape:
+  // {
+  //   sid: 'portal-2026-01',
+  //   hasCompletion: ctx.phase === 'initial',
+  //   routes: [
+  //     // Matched route: full MF addressing (RemoteRoute)
+  //     {
+  //       route: 'shop/*',
+  //       title: 'Shop',
+  //       moduleName: 'shop_app',
+  //       expose: './App',
+  //       versionOrUrl: 'https://cdn.example.com/shop/v1/mf-manifest.json',
+  //       discoverChildren: true,
+  //       props: { region: 'us' },
+  //     },
+  //     // Unmatched sibling route: lightweight navigation skeleton (RouteSkeleton)
+  //     {
+  //       route: 'billing/*',
+  //       title: 'Billing',
+  //     },
+  //   ],
+  //   moduleInfo: { /* optional standard or slim GlobalModuleInfo snapshot */ },
+  // }
+}
+```
+
+## Progressive Discovery and Snapshot Projection
+
+When a host mounts many sibling sub-applications at the same level, dehydrating full module snapshots for every unmatched app into initial SSR HTML and eagerly registering all remotes increases first-paint payload size and startup work.
+
+By default, Modern.js enables the `matched-then-idle` progressive strategy with sync-only slim snapshot projection:
+
+1. **Initial match and route skeletons**: Initial SSR dehydration and page loads return full addressing and slim module snapshots only for the matched route chain and its transitive static dependencies (keeping sync JS/CSS assets while stripping async chunk lists, type artifact fields, and empty shared entries). Unmatched siblings are projected into lightweight navigation skeletons (`RouteSkeleton`) carrying only route and display metadata, without eager remote registration.
+2. **Background idle completion**: After hydration, Modern.js schedules a single low-priority background completion request during idle time to index the remaining siblings in Store memory without eagerly registering remotes. When served by the Deployment SDK discovery handler, snapshot-ID-pinned GET completion requests can be cached long-term at the CDN edge.
+3. **Instant navigation and priority race**: Clicking an unresolved skeleton route updates the browser URL and active navigation immediately inside a unified Suspense fallback shell:
+   - If background completion has finished, resolution hits memory with zero wait and lazily registers that remote;
+   - If idle completion is still queued, the callback is cancelled and completion is immediately escalated to high priority;
+   - If low-priority completion is already in flight, it stays running while a concurrent high-priority single-route request races alongside it, activating whichever finishes first (with snapshot version consistency protection via `onSnapshotExpired`).
+
+Comparing the three built-in strategies:
+
+| Strategy (`strategy`) | Initial Payload | Subsequent Resolution | Best For |
+| :--- | :--- | :--- | :--- |
+| `'matched-then-idle'` (default) | Matched route + sibling skeletons + matched slim snapshot | Idle background indexing; early clicks escalate or race a single-route fetch | Most multi-app portals and consoles |
+| `'on-demand'` | Same as above (matched chain and skeletons) | Skips background completion; resolves single routes on navigation or `prefetch` | Very large portals where a session visits only a few apps |
+| `'eager'` | Full routes and module snapshots upfront | All routes ready on first paint | Small shells or legacy static feeds without phased support |
+
+## Nested Applications
+
+When a child application (`App A`) is exported via Modern.js's [`createModernBridgeComponent`](/guides/advanced-features/module-federation/application), **`App A` needs no `moduleFederation.discovery` configuration or code changes** to host another dynamic child application (`App B`):
+
+<ThemeDiagram
+  light="/images/module-federation/discovery-nesting-en-light.svg"
+  dark="/images/module-federation/discovery-nesting-en-dark.svg"
+  alt="Zero-edit multi-layer dynamic application discovery and root layout route merge priority"
+/>
+
+- **Recursive resolution & mount isolation**: When the host matches a route declaring `discoverChildren: true`, the root discovery store recursively resolves child routes and forwards `mountId` plus the shared store handle to the child app. Repeated mounts of the same remote stay isolated by `mountId`.
+- **Route merge precedence**: Exact routes (such as `route: 'for'` or `route: 'for/b'`) and wildcard subtrees (`route: 'for/*'`) are preserved verbatim without forcing a trailing `/*`. Existing exact static routes in the host are never shadowed by dynamic routes.
+
+:::note Legacy Bridge & Pure CSR Producers
+
+If a legacy remote's manifest omits `exposes[i].render`, pass `render: 'bridge'` on the `RemoteRoute`. For pure client-only producers that lack `ssrRemoteEntry` and are not Service Apps, Modern.js symmetrically applies `noSSR: true` on both server and client to prevent Node execution errors and hydration mismatches.
+
+:::
+
+## Read Routes & Prefetch in Components
+
+Use the `useDiscovery()` Hook inside React components to inspect discovered routes or preload a target path (inside route Data Loaders, access the same instance via `context.discovery`; see [API](/guides/advanced-features/module-federation/api#usediscovery)).
+
+Under progressive strategies, items returned by `getRoutesForMount('root')` may be unresolved `RouteSkeleton` entries before completion finishes. Prefer `item.title ?? item.route` for navigation labels, and call `discovery.prefetch(to)` on hover to resolve route metadata and warm `sync` JS/CSS assets via `preloadRemote`:
+
+```tsx title="src/routes/layout.tsx"
+import { useDiscovery } from '@modern-js/runtime/mf';
+import { Link, Outlet } from '@modern-js/runtime/router';
+
+export default function Layout() {
+  const discovery = useDiscovery();
+  const rootRoutes = discovery.getRoutesForMount('root');
+
+  return (
+    <div>
+      <nav>
+        {rootRoutes.map(item => {
+          const to = `/${item.route.replace(/\/?\*$/, '')}`;
+          const label =
+            item.title ?? ('moduleName' in item ? item.moduleName : item.route);
+          return (
+            <Link
+              key={item.route}
+              to={to}
+              // Prefetch target route metadata and warm sync JS/CSS assets on hover
+              onMouseEnter={() => void discovery.prefetch(to)}
+            >
+              {label}
+            </Link>
+          );
+        })}
+      </nav>
+      <main>
+        <Outlet />
+      </main>
+    </div>
+  );
+}
+```
+
+## Custom Render Placement
+
+To render discovered remotes inside a drawer, sidebar panel, or custom slot rather than automatically mounting them in the root `layout.tsx` `<Outlet />`, set `discovery.autoRoutes` to `false` in `modern.config.ts` and render manually with `useDiscovery()` (calling `ensureRouteResolved(pathname)` when resolving a skeleton route) and `createModernReactRemote`.
+
+## Handle Expired Versions
+
+When a deployment updates mid-session and your loader throws a `SnapshotExpiredError` (created via `createSnapshotExpiredError`, or thrown directly by `@module-federation/sdk` with code `MF_DEPLOYMENT_SNAPSHOT_EXPIRED`), Modern.js discards staged state and invokes your optional `onSnapshotExpired` handler:
+
+```ts title="src/discovery.ts"
+import type { SnapshotExpiredEvent } from '@modern-js/runtime/mf';
+
+export async function onSnapshotExpired(
+  event: SnapshotExpiredEvent,
+): Promise<'reload' | 'defer'> {
+  // 'reload': refresh the page cleanly (protected by a built-in reload-loop guard)
+  // 'defer': keep the current committed view without interrupting the user
+  return event.reloadCount < 1 ? 'reload' : 'defer';
+}
+```
+
+## Performance Optimization
+
+### Load Nested Child Configurations on Demand
+
+For deeply nested trees, prefer Layered Delivery on your deployment backend: visiting `/a` fetches only the top layer without transferring child metadata under `/b/*`. Nested child configurations load lazily only when users navigate into `/b/c`.
+
+### Reduce Initial Payload for Many Sibling Apps
+
+When a single shell hosts many sibling sub-applications, initial payload weight comes primarily from unmatched module snapshots (typically 5–20 KB raw per app). Combine the built-in capabilities according to your scale:
+
+1. **Keep default progressive discovery and sync snapshot projection**: The default `matched-then-idle` strategy with sync-only projection serializes only the matched chain's slim snapshot and lightweight sibling skeletons into initial SSR HTML, preserving parallel sync preloading and zero-wait transitions after idle completion.
+2. **Use on-demand resolution with hover prefetch for very large portals**: When a shell exposes hundreds or thousands of siblings, switch `strategy` to `'on-demand'` to skip background completion and warm routes on demand with `useDiscovery().prefetch(to)`.
+3. **Offload reads with CDN caching**: When using `createDiscoveryHandler` from the Deployment SDK, `sid`-pinned GET completion and single-route responses automatically include immutable cache headers (or private cache headers when per-tenant context is configured).
+4. **Dedicated RBAC menu APIs (optional)**: If sidebar navigation is already served by a separate permission-aware menu service, your discovery endpoint can still clip responses by `ctx.pathname` to return only the matched route and its module snapshot.
+
+## Further Reading
+
+- [Dynamic Application Discovery End-to-End Demo (`2heal1/app-federation-demo`)](https://github.com/2heal1/app-federation-demo): Live open-source project pairing a Cloudflare Workers + KV control plane and release console with a zero-static-remote Streaming SSR Modern.js host and multi-layer nested remotes
+- [Build a Dynamic App Deployment Platform with Deployment SDK](https://module-federation.io/guide/deployment/deployment-sdk.html)
+- [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic)
+- [Service App](/guides/advanced-features/module-federation/service-app/basic)
+- [API](/guides/advanced-features/module-federation/api)
