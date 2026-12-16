@@ -94,7 +94,10 @@
     "overrides": {
       "dts-packer>resolve": "1.20.0",
       "tsm>esbuild": "0.17.19",
-      "vite>esbuild": "0.17.19"
+      "vite>esbuild": "0.17.19",
+      "@svgr/plugin-svgo>svgo": "3.3.5",
+      "cosmiconfig@8>js-yaml": "4.3.3",
+      "@rollup/pluginutils@5>picomatch": "4.0.4"
     },
     "peerDependencyRules": {
       "allowedVersions": {
