@@ -1,5 +1,22 @@
 # @modern-js/plugin-bff
 
+## 3.17.0
+
+### Patch Changes
+
+- Updated dependencies [82fb29d]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/builder@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/server-core@3.17.0
+  - @modern-js/create-request@3.17.0
+  - @modern-js/bff-core@3.17.0
+  - @modern-js/server-utils@3.17.0
+
 ## 3.16.1
 
 ### Patch Changes

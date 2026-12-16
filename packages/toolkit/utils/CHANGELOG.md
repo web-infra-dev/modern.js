@@ -1,5 +1,25 @@
 # @modern-js/utils
 
+## 3.17.0
+
+### Patch Changes
+
+- 626f9f8: fix(utils): rebuild the prebundled execa and glob so they include cross-spawn 7.0.6 and brace-expansion 1.1.21. glob stays on 7.2.0.
+
+  fix(utils): 重新预打包 execa 和 glob，使其内置的 cross-spawn 升至 7.0.6、brace-expansion 升至 1.1.21。glob 仍保持 7.2.0。
+
+- 2b3359b: refactor: move `getServerCombinedModuleFile` to `@modern-js/utils`, so the runtime CLI that writes the combined server loader module and app-tools that adds it to the server build resolve the path with the same function
+
+  refactor: 将 `getServerCombinedModuleFile` 移到 `@modern-js/utils`，写入合并后的 server loader 模块的 runtime CLI 与把它加入服务端构建的 app-tools 使用同一个函数计算路径
+
+- 2b3359b: refactor: keep a single implementation of two rules that were written more than once. String SSR and stream SSR now share one `serializeErrors`, and app-tools and the runtime CLI share the new `isStreamSSRConfig` helper from `@modern-js/utils`. Also remove two unreferenced copies of `formatPath` and `replaceWithAlias`
+
+  refactor: 合并写了多份的两条规则。String SSR 与 Stream SSR 共用同一个 `serializeErrors`；app-tools 与 runtime 的 CLI 共用 `@modern-js/utils` 新增的 `isStreamSSRConfig`。同时删除没有任何引用的 `formatPath` 和 `replaceWithAlias` 副本
+
+- 2be0440: perf(utils): `@modern-js/utils/lodash` resolves to a single file when Node.js imports it as ESM, so the server and the CLI of an ESM project no longer read every `lodash-es` file at startup. Bundlers and CommonJS resolve the same files as before
+
+  perf(utils): Node.js 以 ESM 方式加载 `@modern-js/utils/lodash` 时解析到单个文件，ESM 项目的服务端和 CLI 启动时不再逐个读取全部 `lodash-es` 文件。打包器与 CommonJS 解析到的文件不变
+
 ## 3.16.1
 
 ## 3.16.0
