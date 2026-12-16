@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { match } from 'minimatch';
+import { Minimatch } from 'minimatch';
 import { isPathInsideDirectory } from '../../helpers/utils';
 
 const hiddenDirectory = '**/.*/**';
@@ -31,7 +31,9 @@ export interface TreeNode {
 export class DependencyTree {
   private readonly tree: Map<string, TreeNode>;
 
-  private readonly ignore: string[];
+  // Compiled once. `update()` tests every path of `require.cache` against
+  // these rules, and compiling a glob costs far more than matching it.
+  private readonly ignore: Minimatch[];
 
   private readonly mockPathFromCommonRoot: string;
 
@@ -40,7 +42,9 @@ export class DependencyTree {
     private readonly mockRoot: string,
   ) {
     this.tree = new Map<string, TreeNode>();
-    this.ignore = [...defaultIgnores];
+    this.ignore = defaultIgnores.map(
+      rule => new Minimatch(rule, { dot: true }),
+    );
     // Only discard the climb out of the app: ../.private/mocks stays .private/mocks.
     this.mockPathFromCommonRoot = path
       .relative(appRoot, mockRoot)
@@ -102,10 +106,10 @@ export class DependencyTree {
       !filename ||
       this.ignore.some(rule => {
         const candidate =
-          rule === hiddenDirectory
+          rule.pattern === hiddenDirectory
             ? this.pathForHiddenDirectoryRule(filename)
             : filename;
-        return match([candidate], rule, { dot: true }).length > 0;
+        return rule.match(candidate);
       })
     );
   }
