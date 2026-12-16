@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "pure-esm-project",
-  "version": "2.66.12",
+  "version": "2.66.13",
   "type": "module",
   "scripts": {
     "dev": "modern dev",

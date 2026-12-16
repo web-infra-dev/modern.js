@@ -3,6 +3,7 @@ import {
   useHostStyles,
   type UseAppOptions,
 } from '@modelcontextprotocol/ext-apps/react';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { App } from '@modelcontextprotocol/ext-apps';
 import { createElement, useReducer, type ComponentType } from 'react';
 import {
@@ -26,7 +27,14 @@ export type McpViewProps<T extends object = Record<string, unknown>> = Omit<
   'mcpApp'
 > & { mcpApp: App };
 
+export interface McpErrorViewProps {
+  result: CallToolResult;
+  mcpApp: App;
+}
+
 export interface McpViewOptions {
+  /** Render tool failures without treating their output as successful card props. */
+  errorView?: ComponentType<McpErrorViewProps>;
   /** URL pages can render after the host handshake, before receiving a tool result. */
   bootstrap?: 'result' | 'connected';
 }
@@ -101,12 +109,24 @@ export function createMcpView<P extends object>(
     if (error) return createElement('p', { role: 'alert' }, error.message);
     if (cancelled)
       return createElement('p', { role: 'status' }, 'Tool cancelled');
-    if (result?.isError)
-      return createElement('p', { role: 'alert' }, 'Tool execution failed');
     // Both modes require the SDK handshake. Directly opened URL apps may never
     // receive a tool result, so connected mode can render before business data arrives.
     if (!app || !isConnected || (!result && bootstrap !== 'connected'))
       return null;
+    if (result?.isError) {
+      if (options.errorView)
+        return createElement(options.errorView, { result, mcpApp: app });
+      const message = result.content
+        .filter(item => item.type === 'text')
+        .map(item => item.text)
+        .filter(text => text.trim())
+        .join('\n');
+      return createElement(
+        'p',
+        { role: 'alert' },
+        message || 'Tool execution failed',
+      );
+    }
     return createElement(View, { ...viewProps, mcpApp: app } as P);
   };
 }

@@ -1,9 +1,13 @@
+import path from 'node:path';
 import { match } from 'minimatch';
+import { isPathInsideDirectory } from '../../helpers/utils';
+
+const hiddenDirectory = '**/.*/**';
 
 export const defaultIgnores = [
   '**/coverage/**',
   '**/node_modules/**',
-  '**/.*/**',
+  hiddenDirectory,
   '**/*.d.ts',
   '**/*.log',
 ];
@@ -29,9 +33,20 @@ export class DependencyTree {
 
   private readonly ignore: string[];
 
-  constructor() {
+  private readonly mockPathFromCommonRoot: string;
+
+  constructor(
+    private readonly appRoot: string,
+    private readonly mockRoot: string,
+  ) {
     this.tree = new Map<string, TreeNode>();
     this.ignore = [...defaultIgnores];
+    // Only discard the climb out of the app: ../.private/mocks stays .private/mocks.
+    this.mockPathFromCommonRoot = path
+      .relative(appRoot, mockRoot)
+      .split(path.sep)
+      .filter(part => part !== '..')
+      .join(path.sep);
   }
 
   public getNode(path: string) {
@@ -82,17 +97,29 @@ export class DependencyTree {
     }
   }
 
-  private shouldIgnore(path: string): boolean {
+  private shouldIgnore(filename: string): boolean {
     return (
-      !path ||
-      Boolean(
-        this.ignore.find(
-          rule =>
-            match([path], rule, {
-              dot: true,
-            }).length > 0,
-        ),
-      )
+      !filename ||
+      this.ignore.some(rule => {
+        const candidate =
+          rule === hiddenDirectory
+            ? this.pathForHiddenDirectoryRule(filename)
+            : filename;
+        return match([candidate], rule, { dot: true }).length > 0;
+      })
     );
+  }
+
+  private pathForHiddenDirectoryRule(filename: string): string {
+    if (isPathInsideDirectory(filename, this.appRoot)) {
+      return path.relative(this.appRoot, filename);
+    }
+    if (isPathInsideDirectory(filename, this.mockRoot)) {
+      return path.join(
+        this.mockPathFromCommonRoot,
+        path.relative(this.mockRoot, filename),
+      );
+    }
+    return filename;
   }
 }
