@@ -187,9 +187,20 @@ export const TASKS: TaskConfig[] = [
       'p-map',
       'rollup',
       'find-up',
-      '@svgr/core',
+      {
+        name: '@svgr/core',
+        externals: {
+          // cosmiconfig only loads typescript for .ts config files.
+          typescript: 'typescript',
+        },
+      },
       '@svgr/plugin-jsx',
-      '@svgr/plugin-svgo',
+      {
+        name: '@svgr/plugin-svgo',
+        externals: {
+          typescript: 'typescript',
+        },
+      },
       {
         name: 'rollup-plugin-dts',
         externals: {
