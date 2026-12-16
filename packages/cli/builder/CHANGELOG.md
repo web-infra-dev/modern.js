@@ -1,5 +1,19 @@
 # @modern-js/builder
 
+## 3.17.0
+
+### Patch Changes
+
+- 82fb29d: fix(builder): generate entry HTML with the configured Document when `tools.htmlPlugin` is `true`
+
+  fix(builder): 修复显式设置 `tools.htmlPlugin: true` 时构建失败的问题，使入口 HTML 仍按配置的 Document 生成
+
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/utils@3.17.0
+
 ## 3.16.1
 
 ### Patch Changes

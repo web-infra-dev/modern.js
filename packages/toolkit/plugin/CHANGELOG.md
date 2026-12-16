@@ -1,5 +1,19 @@
 # @modern-js/plugin-v2
 
+## 3.17.0
+
+### Patch Changes
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/types@3.17.0
+
 ## 3.16.1
 
 ### Patch Changes

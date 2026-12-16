@@ -1,5 +1,17 @@
 # @integration-test/image-component
 
+## 2.66.14
+
+### Patch Changes
+
+- Updated dependencies [b32320c]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b6943a]
+  - @modern-js/runtime@3.17.0
+  - @modern-js/image@3.17.0
+
 ## 2.66.13
 
 ### Patch Changes

@@ -1,5 +1,19 @@
 # ssg-fixtures-nested-routes
 
+## 2.66.14
+
+### Patch Changes
+
+- Updated dependencies [b32320c]
+- Updated dependencies [3600660]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b6943a]
+  - @modern-js/runtime@3.17.0
+  - @modern-js/app-tools@3.17.0
+  - @modern-js/plugin-ssg@3.17.0
+
 ## 2.66.13
 
 ### Patch Changes
