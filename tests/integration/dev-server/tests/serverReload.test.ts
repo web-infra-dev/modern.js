@@ -13,7 +13,7 @@ const sourceAppDir = path.resolve(__dirname, '../');
 // This fixture does not install ts-node, so the server files go through the
 // built-in TypeScript runtime.
 describe('server runtime reload without ts-node', () => {
-  let app: ChildProcess;
+  let app: ChildProcess | undefined;
   let output = '';
   let appPort: number;
   let appDir: string;
@@ -26,7 +26,9 @@ describe('server runtime reload without ts-node', () => {
     return res.headers.get('x-server-reload');
   };
 
-  beforeAll(async () => {
+  // A retry after a failed edit must start with both the file and runtime at v1.
+  beforeEach(async () => {
+    output = '';
     // Exercise a normal app directory inside a hidden worktree parent, even in CI.
     worktreesDir = await fs.mkdtemp(
       path.resolve(sourceAppDir, '../../.worktrees-'),
@@ -70,10 +72,11 @@ describe('server runtime reload without ts-node', () => {
     });
   });
 
-  afterAll(async () => {
+  afterEach(async () => {
     try {
       if (app) await killApp(app);
     } finally {
+      app = undefined;
       if (worktreesDir) {
         await fs.rm(worktreesDir, {
           recursive: true,

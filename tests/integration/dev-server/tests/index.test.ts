@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import path from 'path';
 import fs from 'fs-extra';
@@ -141,10 +142,21 @@ describe('dev', () => {
   let appPort: number;
   let page: Page;
   let browser: Browser;
+  const caller = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('<title>API consumer</title>');
+  });
   let callerPort: number;
+
   beforeAll(async () => {
+    caller.listen(0, '127.0.0.1');
+    await once(caller, 'listening');
+    const address = caller.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Expected a TCP address for the CORS caller');
+    }
+    callerPort = address.port;
     appPort = await getPort();
-    callerPort = await getPort();
     app = await launchApp(
       appDir,
       appPort,
@@ -222,13 +234,6 @@ describe('dev', () => {
   });
 
   test('only the allowed origin can read a cross-origin JSON POST', async () => {
-    const caller = createServer((_req, res) => {
-      res.writeHead(200, { 'Content-Type': 'text/html' });
-      res.end('<title>API consumer</title>');
-    });
-    await new Promise<void>((resolve, reject) => {
-      caller.once('error', reject).listen(callerPort, '127.0.0.1', resolve);
-    });
     const postFrom = async (host: string) => {
       const source = `http://${host}:${callerPort}`;
       expect((await page.goto(source))?.status()).toBe(200);
@@ -249,18 +254,11 @@ describe('dev', () => {
         `http://localhost:${appPort}/api/cors`,
       );
     };
-    try {
-      expect(await postFrom('localhost')).toEqual({
-        status: 200,
-        data: { result: 'ok' },
-      });
-      expect(await postFrom('127.0.0.1')).toEqual({ error: 'TypeError' });
-    } finally {
-      caller.closeAllConnections();
-      await new Promise<void>((resolve, reject) =>
-        caller.close(err => (err ? reject(err) : resolve())),
-      );
-    }
+    expect(await postFrom('localhost')).toEqual({
+      status: 200,
+      data: { result: 'ok' },
+    });
+    expect(await postFrom('127.0.0.1')).toEqual({ error: 'TypeError' });
   });
 
   const homepageHeader = async (port: number) => {
@@ -296,8 +294,16 @@ describe('dev', () => {
   });
 
   afterAll(async () => {
-    await killApp(app);
-    await page.close();
-    await browser.close();
+    try {
+      await browser?.close();
+    } finally {
+      if (caller.listening) {
+        caller.closeAllConnections();
+        await new Promise<void>((resolve, reject) =>
+          caller.close(err => (err ? reject(err) : resolve())),
+        );
+      }
+      if (app) await killApp(app);
+    }
   });
 });

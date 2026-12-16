@@ -23,6 +23,12 @@ function runContinuousTask(argv, stdOut, options = {}) {
     });
 
     let didResolve = false;
+    let startupStderr = '';
+    instance.stderr.on('data', chunk => {
+      if (!didResolve) {
+        startupStderr = (startupStderr + chunk).slice(-8192);
+      }
+    });
 
     function handleStdout(data) {
       const message = data.toString();
@@ -56,11 +62,15 @@ function runContinuousTask(argv, stdOut, options = {}) {
       reject(error);
     });
 
-    instance.on('close', () => {
+    instance.on('close', (code, signal) => {
       instance.stdout.removeListener('data', handleStdout);
       if (!didResolve) {
         didResolve = true;
-        resolve();
+        reject(
+          new Error(
+            `Server exited before readiness (${signal || `exit code ${code}`}, expected ${options.waitMessage})\n${startupStderr}`,
+          ),
+        );
       }
     });
   });

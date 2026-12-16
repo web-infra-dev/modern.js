@@ -43,7 +43,10 @@ export class StatsCache {
     const hash = cachedHash[filename];
     const size = cachedSize[filename];
 
-    if (stats.size !== size) {
+    // Two writes can both be observed just after truncation. Chokidar may
+    // throttle the following write events, so an empty snapshot cannot
+    // prove that the contents are unchanged.
+    if (stats.size === 0 || stats.size !== size) {
       return true;
     }
 
