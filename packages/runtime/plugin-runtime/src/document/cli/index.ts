@@ -13,6 +13,7 @@ import {
   createDebugger,
   findExists,
   getEntryOptions,
+  isStreamSSRConfig,
   isUseRsc,
   logger,
 } from '@modern-js/utils';
@@ -226,10 +227,7 @@ const isStreamingEntry = (
     config.server?.ssrByEntries,
     packageName,
   );
-  if (!ssr) {
-    return false;
-  }
-  return typeof ssr === 'boolean' ? ssr : ssr.mode !== 'string';
+  return isStreamSSRConfig(ssr);
 };
 
 export const getDocumentByEntryName = function (

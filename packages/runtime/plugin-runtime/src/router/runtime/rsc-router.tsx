@@ -2,6 +2,7 @@ import {
   ElementsContext,
   createFromReadableStream,
 } from '@modern-js/render/client';
+import { CSSLinks } from '@modern-js/render/css-links';
 import {
   type DataStrategyMatch,
   type DataStrategyResult,
@@ -15,7 +16,6 @@ import {
 } from '@modern-js/runtime-utils/router';
 import React from 'react';
 import type { PayloadRoute, ServerPayload } from '../../core/context';
-import { CSSLinks } from './CSSLinks';
 import type {
   LazyComponentDescriptor,
   ModernRouteObject,
