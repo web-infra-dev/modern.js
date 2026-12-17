@@ -151,6 +151,11 @@
       "types": "./dist/types/mf/update.d.ts",
       "import": "./dist/esm/mf/update.mjs",
       "require": "./dist/cjs/mf/update.js"
+    },
+    "./data-loader": {
+      "types": "./dist/types/data-loader.d.ts",
+      "import": "./dist/esm/data-loader.mjs",
+      "require": "./dist/cjs/data-loader.js"
     }
   },
   "typesVersions": {
@@ -235,6 +240,9 @@
       ],
       "mf/update": [
         "./dist/types/mf/update.d.ts"
+      ],
+      "data-loader": [
+        "./dist/types/data-loader.d.ts"
       ]
     }
   },

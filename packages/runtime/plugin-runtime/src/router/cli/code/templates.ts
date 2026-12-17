@@ -329,16 +329,18 @@ export const fileSystemRoutes = async ({
         errors.push(route.error);
         error = `error_${errors.length - 1}`;
       }
-      if (route.loader || route.data) {
-        loaders.push(route.loader);
+      const standaloneClientData =
+        !ssrMode && !route.loader && !route.data ? route.clientData : undefined;
+      if (route.loader || route.data || standaloneClientData) {
+        loaders.push(route.loader || standaloneClientData);
         const loaderId = loaders.length - 1;
         loader = `loader_${loaderId}`;
-        const inline = Boolean(route.data);
+        const inline = Boolean(route.data || standaloneClientData);
         loadersMap[loader] = {
           loaderId,
           routeId: route.id!,
           inValidSSRRoute: route.inValidSSRRoute,
-          filePath: route.data || route.loader,
+          filePath: route.data || route.loader || standaloneClientData!,
           clientData: Boolean(route.clientData),
           route,
           inline,
@@ -433,7 +435,7 @@ export const fileSystemRoutes = async ({
     if (
       route.type === 'nested' &&
       route._component &&
-      (route.loader || route.data)
+      (route.loader || route.data || (!ssrMode && route.clientData))
     ) {
       finalRoute.shouldRevalidate = `createShouldRevalidate("${route.id}", routeModuleCache)`;
     }
