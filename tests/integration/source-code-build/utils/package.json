@@ -24,7 +24,7 @@
   "exports": {
     ".": {
       "source": "./src/index.ts",
-      "default": "./dist/index.js"
+      "default": "./prebuilt.cjs"
     },
     "./common": {
       "source": "./src/common/index.ts",
