@@ -59,6 +59,7 @@ export type FederationAPI = Pick<
     appDirectory: string;
     distDirectory: string;
     internalDirectory?: string;
+  entrypoints?: Array<{ entryName: string; isMainEntry?: boolean }>;
     port?: number;
     metaName: string;
   };

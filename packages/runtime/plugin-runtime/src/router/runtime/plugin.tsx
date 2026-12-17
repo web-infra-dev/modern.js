@@ -68,6 +68,19 @@ export const routerPlugin = (
         const isMemoryRouter = Boolean(
           context._internalMemoryRoute ?? mergedRouterConfig.memory,
         );
+        if (
+          !isMemoryRouter &&
+          context.application &&
+          context.application.basename === undefined
+        ) {
+          const { serverBase = [], basename = '' } = mergedRouterConfig;
+          const pathname =
+            typeof location !== 'undefined' ? location.pathname : '/';
+          context.application.basename = resolveDefaultBasename(
+            selectBasePathFromList(serverBase, pathname),
+            context._internalRouterBaseName || basename || '',
+          );
+        }
         // In some scenarios, the initial pathname and the current pathname do not match.
         // We add a configuration to support the page to reload.
         if (
@@ -148,12 +161,8 @@ export const routerPlugin = (
         });
         api.onDispose(releaseRouter);
 
-        const selectBasePath = (pathname: string) => {
-          const match = serverBase.find(baseUrl =>
-            isSegmentPrefix(pathname, baseUrl),
-          );
-          return match || '/';
-        };
+        const selectBasePath = (pathname: string) =>
+          selectBasePathFromList(serverBase, pathname);
 
         const RouterWrapper = (props: any) => {
           const routerResult = useRouterCreation(
@@ -236,6 +245,29 @@ function isSegmentPrefix(pathname: string, base: string) {
   return p === b || p.startsWith(`${b}/`);
 }
 
+function selectBasePathFromList(serverBase: string[], pathname: string) {
+  let match: string | undefined;
+  let matchLen = -1;
+  for (const baseUrl of serverBase) {
+    if (isSegmentPrefix(pathname, baseUrl)) {
+      const len = normalizeBase(baseUrl).length;
+      if (len > matchLen) {
+        match = baseUrl;
+        matchLen = len;
+      }
+    }
+  }
+  return match || '/';
+}
+
+function resolveDefaultBasename(
+  selectedBase: string,
+  fallbackBasename: string,
+) {
+  const baseUrl = selectedBase.replace(/^\/*/, '/');
+  return baseUrl === '/' ? urlJoin(baseUrl, fallbackBasename) : baseUrl;
+}
+
 function useRouterCreation(props: any, options: UseRouterCreationOptions) {
   const {
     api,
@@ -256,15 +288,12 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     runtimeContext._internalMemoryRoute ??
     memory;
 
-  const baseUrl = selectBasePath(location.pathname).replace(/^\/*/, '/');
   const defaultBasename =
     scope?.basename ??
-    (baseUrl === '/'
-      ? urlJoin(
-          baseUrl,
-          runtimeContext._internalRouterBaseName || basename || '',
-        )
-      : baseUrl);
+    resolveDefaultBasename(
+      selectBasePath(location.pathname),
+      runtimeContext._internalRouterBaseName || basename || '',
+    );
 
   const currentBrowserPath = `${location.pathname}${location.search}${location.hash}`;
   const normalizedMemory = normalizeMemoryRouterConfig(

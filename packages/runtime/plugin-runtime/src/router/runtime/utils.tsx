@@ -107,10 +107,29 @@ export function getRouteObjects(
 
   for (const route of routes) {
     if (route.type === 'nested') {
+      const rawLoader = route.loader;
+      const wrappedLoader =
+        typeof rawLoader === 'function'
+          ? (args: any) => {
+              const wrappers = (
+                globalThis as unknown as Record<symbol, unknown>
+              )[Symbol.for('__modern_route_loader_wrappers__')] as
+                | WeakMap<
+                    (...args: any[]) => unknown,
+                    (a: any) => Promise<unknown>
+                  >
+                | undefined;
+              const wrapped = wrappers?.get(rawLoader);
+              if (wrapped) {
+                return wrapped(args);
+              }
+              return rawLoader(args);
+            }
+          : rawLoader;
       const nestedRouteObject = {
         path: route.path,
         id: route.id,
-        loader: route.loader,
+        loader: wrappedLoader,
         action: route.action,
         hasErrorBoundary: route.hasErrorBoundary,
         shouldRevalidate: route.shouldRevalidate,

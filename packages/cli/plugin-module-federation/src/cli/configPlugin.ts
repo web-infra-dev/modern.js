@@ -54,7 +54,9 @@ import {
 import {
   resolveDiscoveryOptions,
   writeDiscoveryRuntimePlugin,
+  writeEarlyDiscoveryAfterInit,
 } from './discovery';
+import { attachModernRouteDataAggregators } from './routeDataAggregators';
 
 import type { InternalModernPluginOptions } from '../types';
 import type { Rspack, RspackChain } from '@rsbuild/core';
@@ -936,6 +938,93 @@ export const moduleFederationConfigPlugin = (
       addMyTypes2Ignored(chain, !isWeb ? ssrConfig : csrConfig);
 
       const targetMFConfig = !isWeb ? ssrConfig : csrConfig;
+      if (isWeb) {
+        const currentAppContext = api.getAppContext();
+        if (!preparedRscExposes) {
+          attachModernRouteDataAggregators({
+            appDirectory: currentAppContext.appDirectory,
+            internalDirectory: currentAppContext.internalDirectory,
+            metaName: currentAppContext.metaName,
+            entrypoints: currentAppContext.entrypoints,
+            exposes: csrConfig.exposes,
+          });
+        }
+        if (!enableSSR) {
+          const isEarlyRuntimeObject = (
+            value: unknown,
+          ): value is moduleFederationPlugin.EarlyRuntimeOptions =>
+            typeof value === 'object' && value !== null;
+
+          const userEarlyRuntime = userConfig.originPluginOptions.earlyRuntime;
+          const csrEarlyRuntime = csrConfig.earlyRuntime;
+          if (userEarlyRuntime === false || csrEarlyRuntime === false) {
+            csrConfig.earlyRuntime = false;
+          } else {
+            const baseObj =
+              isEarlyRuntimeObject(csrEarlyRuntime) ||
+              isEarlyRuntimeObject(userEarlyRuntime)
+                ? {
+                    ...(isEarlyRuntimeObject(csrEarlyRuntime)
+                      ? csrEarlyRuntime
+                      : {}),
+                    ...(isEarlyRuntimeObject(userEarlyRuntime)
+                      ? userEarlyRuntime
+                      : {}),
+                  }
+                : undefined;
+            let resolved:
+              | boolean
+              | string
+              | moduleFederationPlugin.EarlyRuntimeOptions
+              | undefined;
+            if (baseObj) {
+              resolved =
+                typeof userEarlyRuntime === 'string'
+                  ? { ...baseObj, afterInit: userEarlyRuntime }
+                  : !baseObj.afterInit && typeof csrEarlyRuntime === 'string'
+                    ? { ...baseObj, afterInit: csrEarlyRuntime }
+                    : baseObj;
+            } else if (typeof userEarlyRuntime === 'string') {
+              resolved = userEarlyRuntime;
+            } else if (typeof csrEarlyRuntime === 'string') {
+              resolved = csrEarlyRuntime;
+            } else if (userEarlyRuntime === true || csrEarlyRuntime === true) {
+              resolved = true;
+            }
+
+            const hasExplicitAfterInit =
+              typeof resolved === 'string' ||
+              (isEarlyRuntimeObject(resolved) && Boolean(resolved.afterInit));
+
+            if (
+              !hasExplicitAfterInit &&
+              discovery.enabled &&
+              discovery.prefetch !== false
+            ) {
+              const rawBaseUrl = modernjsConfig.server?.baseUrl;
+              const routerBasename =
+                (typeof rawServicePrefetch === 'object' &&
+                rawServicePrefetch !== null
+                  ? rawServicePrefetch.routerBasename
+                  : undefined) ||
+                (typeof rawBaseUrl === 'string' || Array.isArray(rawBaseUrl)
+                  ? rawBaseUrl
+                  : '/');
+              const afterInit = writeEarlyDiscoveryAfterInit({
+                appDirectory: currentAppContext.appDirectory,
+                internalDirectory: currentAppContext.internalDirectory,
+                resolverPath: discovery.resolverPath,
+                routerBasename,
+              });
+              csrConfig.earlyRuntime = isEarlyRuntimeObject(resolved)
+                ? { ...resolved, afterInit }
+                : { afterInit };
+            } else if (resolved !== undefined) {
+              csrConfig.earlyRuntime = resolved;
+            }
+          }
+        }
+      }
       setDefaultOptimizationTarget(
         targetMFConfig,
         enableSSR,
@@ -1036,6 +1125,7 @@ export const moduleFederationConfigPlugin = (
         }
       }
       let fallbackModernRuntimeMf: string | undefined;
+      let fallbackModernRuntimeDataLoader: string | undefined;
       if (!hasMetaRuntimeMf) {
         try {
           fallbackModernRuntimeMf = require.resolve('@modern-js/runtime/mf', {
@@ -1043,6 +1133,21 @@ export const moduleFederationConfigPlugin = (
           });
         } catch {
           fallbackModernRuntimeMf = '@modern-js/runtime/mf';
+        }
+        const dataLoaderSpecifier = [
+          '@modern-js',
+          'runtime',
+          'data-loader',
+        ].join('/');
+        try {
+          fallbackModernRuntimeDataLoader = require.resolve(
+            dataLoaderSpecifier,
+            {
+              paths: [appDirectory, __dirname],
+            },
+          );
+        } catch {
+          fallbackModernRuntimeDataLoader = dataLoaderSpecifier;
         }
       }
 
@@ -1088,6 +1193,12 @@ export const moduleFederationConfigPlugin = (
               resolve: {
                 alias: {
                   [`@${currentMetaName}/runtime/mf$`]: fallbackModernRuntimeMf,
+                  ...(fallbackModernRuntimeDataLoader
+                    ? {
+                        [`@${currentMetaName}/runtime/data-loader$`]:
+                          fallbackModernRuntimeDataLoader,
+                      }
+                    : {}),
                 },
               },
             }

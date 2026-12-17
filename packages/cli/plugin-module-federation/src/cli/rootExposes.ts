@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+export const MODERN_MF_ROOT_QUERY = '?modern-mf-root';
+
 /** Only candidate Modern root modules get a separate compiler resource identity. */
 export function markRootExposes<T>(
   exposes: T,

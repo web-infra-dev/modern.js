@@ -225,7 +225,9 @@ export const generateCode = async (
           routes: markedRoutes,
         });
 
-        warnStandaloneClientData(routes);
+        if (ssrMode) {
+          warnStandaloneClientData(routes);
+        }
 
         if (mfEnabled) {
           // The expose loader consumes the final graph, never the pre-hook tree.
