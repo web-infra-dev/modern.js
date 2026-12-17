@@ -1,6 +1,6 @@
 {
   "name": "@scripts/release-node",
-  "version": "2.66.13",
+  "version": "2.66.14",
   "private": true,
   "scripts": {
     "dev": "tsc --watch",

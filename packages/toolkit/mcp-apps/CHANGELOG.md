@@ -1,5 +1,21 @@
 # @modern-js/mcp-apps
 
+## 3.17.0
+
+### Patch Changes
+
+- 846f371: fix(mcp-apps): display tool error text and support custom error views for local and federated cards
+
+  fix(mcp-apps): 展示工具失败文本并支持本地及联邦卡片自定义错误视图
+
+- 1200231: fix(mcp-apps): resolve public UI resource origins from sanitized forwarded hosts without extending the MCP Origin allowlist
+
+  fix(mcp-apps): 从已清理的转发主机头还原 UI 资源公开地址，同时保持 MCP Origin 允许范围不变
+
+- c3d9202: fix(mcp-apps): automatically include the standard skills directory and supporting files in plugin packages
+
+  fix(mcp-apps): 自动将标准 skills 目录及配套文件包含在插件包中
+
 ## 3.16.1
 
 ## 3.16.0
