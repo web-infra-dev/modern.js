@@ -93,6 +93,12 @@ export interface DiscoveryOptions {
   maxDepth?: number;
   /** Timeout in milliseconds for a discovery run. @default 15000 */
   timeoutMs?: number;
+  /**
+   * When `true`, reject `sid` drift with `SnapshotExpiredError`.
+   * When `false` (default), adopt the latest routes/`moduleInfo` and advance `sid`.
+   * @default false
+   */
+  strictSid?: boolean;
 }
 
 export interface AutoSharedOptions {

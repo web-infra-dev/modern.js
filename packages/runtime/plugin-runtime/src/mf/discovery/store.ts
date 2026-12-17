@@ -199,6 +199,7 @@ export function createDiscoveryStore(
     rootBasename = '/',
     maxDepth = DEFAULT_MAX_DEPTH,
     timeoutMs: defaultTimeoutMs = DEFAULT_TIMEOUT_MS,
+    strictSid = false,
     maxReloads = DEFAULT_MAX_RELOADS,
     reloadWindowMs = DEFAULT_RELOAD_WINDOW_MS,
     getInstance: resolveInstance = () => getInstance(),
@@ -442,7 +443,9 @@ export function createDiscoveryStore(
       });
     }
 
-    assertSidMatches(mount, rawResult.sid);
+    if (strictSid) {
+      assertSidMatches(mount, rawResult.sid);
+    }
 
     const validatedRoutes = validateRemoteRoutes(
       rawResult.routes,
@@ -455,7 +458,7 @@ export function createDiscoveryStore(
     // addGlobalSnapshot or instance.registerRemotes for unvisited siblings.
     mergeRoutesIntoMount(mount, validatedRoutes);
     indexModuleInfo(rawResult.moduleInfo);
-    if (mount.sid === undefined && rawResult.sid !== undefined) {
+    if (rawResult.sid !== undefined) {
       mount.sid = rawResult.sid;
     }
   };
@@ -862,7 +865,7 @@ export function createDiscoveryStore(
           );
         }
 
-        if (existingMount) {
+        if (strictSid && existingMount) {
           assertSidMatches(existingMount, rawResult.sid);
         }
 
@@ -1219,8 +1222,7 @@ export function createDiscoveryStore(
 
     let committedChildMount: MountState | undefined;
     let nextChildMatch:
-      | { route: RemoteRoute; matchedBasename: string }
-      | undefined;
+      { route: RemoteRoute; matchedBasename: string } | undefined;
 
     try {
       const childCtx: DiscoveryContext = {
@@ -1257,7 +1259,7 @@ export function createDiscoveryStore(
         lifecycle.onCommit?.(transactionId);
         return;
       }
-      if (existingChild) {
+      if (strictSid && existingChild) {
         assertSidMatches(existingChild, rawChild.sid);
       }
 

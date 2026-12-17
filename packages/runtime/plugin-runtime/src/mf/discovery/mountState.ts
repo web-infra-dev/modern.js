@@ -8,11 +8,7 @@ import type {
 } from './types';
 
 export type CompletionStatus =
-  | 'idle'
-  | 'scheduled'
-  | 'in-flight'
-  | 'completed'
-  | 'failed';
+  'idle' | 'scheduled' | 'in-flight' | 'completed' | 'failed';
 
 export interface TargetRecord {
   routes: DiscoveredRoute[];
@@ -139,7 +135,7 @@ export function upsertMountLayer(
     mount.parentMountId = layer.parentMountId;
     mount.consumer = layer.consumer;
     mount.basename = layer.basename;
-    if (mount.sid === undefined && layer.sid !== undefined) {
+    if (layer.sid !== undefined) {
       mount.sid = layer.sid;
     }
     if (layer.hasCompletion !== undefined) {

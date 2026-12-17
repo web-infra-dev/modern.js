@@ -18,6 +18,7 @@ export interface ResolvedDiscoverySetup {
   idleTimeoutMs?: number;
   maxDepth?: number;
   timeoutMs?: number;
+  strictSid?: boolean;
 }
 
 export function resolveDiscoveryOptions(
@@ -55,6 +56,7 @@ export function resolveDiscoveryOptions(
     idleTimeoutMs: opts.idleTimeoutMs,
     maxDepth: opts.maxDepth,
     timeoutMs: opts.timeoutMs,
+    strictSid: opts.strictSid,
   };
 }
 

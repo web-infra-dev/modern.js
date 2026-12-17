@@ -533,13 +533,51 @@ describe('MF applications discovery store', () => {
     expect(discarded).toHaveLength(1);
     expect(discarded).not.toContain(committed[0]);
 
-    // Subsequent nested discovery on existing child mount with drifted sid triggers expiration!
+    // Subsequent nested discovery on existing child mount with drifted sid advances child sid by default without reloading
     grandchildShouldFail = false;
     childSid = 'child-sid-2';
-    await expect(store.ensureRouteResolved('/shop/dept/other')).rejects.toThrow(
-      /sid changed from "child-sid-1" to "child-sid-2"/,
+    const resolved = await store.ensureRouteResolved('/shop/dept/other');
+    expect(resolved?.moduleName).toBe('shop');
+    const childCtx = store
+      .dehydrate()
+      ?.contexts.find(ctx => ctx.consumer?.moduleName === 'shop');
+    expect(childCtx?.sid).toBe('child-sid-2');
+    expect(reloadFn).not.toHaveBeenCalled();
+
+    // Explicit strictSid: true + onSnapshotExpired returning 'reload' preserves expiration reload
+    const strictReloadFn = rs.fn();
+    let strictChildSid = 'child-sid-1';
+    const strictStore = createDiscoveryStore({
+      isBrowser: true,
+      strategy: 'on-demand',
+      strictSid: true,
+      reloadPage: strictReloadFn,
+      getInstance: () => createMockMFInstance() as any,
+      resolver: {
+        default: async ctx => {
+          if (ctx.consumer?.moduleName === 'shop') {
+            return {
+              sid: strictChildSid,
+              routes: [makeRoute('dept/*', 'dept')],
+            };
+          }
+          return { routes: [] };
+        },
+        onSnapshotExpired: async () => 'reload',
+      },
+    });
+    strictStore.hydrate(
+      makeHydratedState({
+        pathname: '/',
+        routes: [makeRoute('shop/*', 'shop', { discoverChildren: true })],
+      }),
     );
-    expect(reloadFn).toHaveBeenCalledTimes(1);
+    await strictStore.ensureRouteResolved('/shop/dept/1');
+    strictChildSid = 'child-sid-2';
+    await expect(
+      strictStore.ensureRouteResolved('/shop/dept/2'),
+    ).rejects.toThrow(/sid changed from "child-sid-1" to "child-sid-2"/);
+    expect(strictReloadFn).toHaveBeenCalledTimes(1);
   });
 
   it('handles snapshot expiration with defer, reload, and SSR immediate rejection', async () => {
@@ -577,6 +615,23 @@ describe('MF applications discovery store', () => {
     expect(deferred.target.pathname).toBe('/shop');
     expect(reloadFn).not.toHaveBeenCalled();
 
+    // Default when onSnapshotExpired is omitted is 'defer' (never reload under SW HTML shells)
+    const browserDefaultStore = createDiscoveryStore({
+      isBrowser: true,
+      reloadPage: reloadFn,
+      resolver: {
+        default: async () => {
+          throw expiredErr;
+        },
+      },
+    });
+    const defaultDeferred = await browserDefaultStore.discover({
+      pathname: '/shop',
+    });
+    expect(defaultDeferred.target.pathname).toBe('/shop');
+    expect(reloadFn).not.toHaveBeenCalled();
+
+    // Explicit onSnapshotExpired returning 'reload' triggers reloadPage
     const browserReloadStore = createDiscoveryStore({
       isBrowser: true,
       reloadPage: reloadFn,
@@ -584,6 +639,7 @@ describe('MF applications discovery store', () => {
         default: async () => {
           throw expiredErr;
         },
+        onSnapshotExpired: async () => 'reload',
       },
     });
     await expect(
@@ -975,7 +1031,76 @@ describe('MF applications discovery store', () => {
   });
 
   it.each(['completion', 'route'] as const)(
-    'triggers onSnapshotExpired when %s phase returns a drifted sid',
+    'adopts latest snapshot and advances mount sid by default when %s phase returns a drifted sid',
+    async phase => {
+      const reloadFn = rs.fn();
+      const idle = createControllableIdle();
+      const seenSids: Array<string | undefined> = [];
+      let currentSid = 'sid-v2';
+
+      const store = createDiscoveryStore({
+        isBrowser: true,
+        strategy: phase === 'completion' ? 'matched-then-idle' : 'on-demand',
+        reloadPage: reloadFn,
+        scheduleIdle: idle.scheduleIdle,
+        cancelIdle: idle.cancelIdle,
+        resolver: {
+          default: async ctx => {
+            seenSids.push(ctx.sid);
+            if (ctx.pathname.startsWith('/billing')) {
+              return {
+                sid: currentSid,
+                routes: [makeRoute('billing/*', 'billing')],
+              };
+            }
+            return {
+              sid: currentSid,
+              routes: [makeRoute('orders/*', 'orders'), { route: 'billing/*' }],
+            };
+          },
+          onSnapshotExpired: async () => 'reload',
+        },
+      });
+
+      store.hydrate(
+        makeHydratedState({
+          sid: 'sid-v1',
+          hasCompletion: phase === 'completion',
+          routes: [
+            makeRoute('shop/*', 'shop'),
+            { route: 'orders/*' },
+            { route: 'billing/*' },
+          ],
+        }),
+      );
+
+      if (phase === 'completion') {
+        idle.flush();
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(
+          store
+            .getRoutesForMount('root')
+            .some(r => r.route === 'orders/*' && 'moduleName' in r),
+        ).toBe(true);
+      } else {
+        const resolved = await store.ensureRouteResolved('/orders/1');
+        expect(resolved?.moduleName).toBe('orders');
+      }
+
+      expect(store.getMountContext('root')?.sid).toBe('sid-v2');
+      expect(seenSids).toEqual(['sid-v1']);
+      expect(reloadFn).not.toHaveBeenCalled();
+
+      // Subsequent request carries advanced sid-v2
+      currentSid = 'sid-v2';
+      const billing = await store.ensureRouteResolved('/billing/1');
+      expect(billing?.moduleName).toBe('billing');
+      expect(seenSids).toEqual(['sid-v1', 'sid-v2']);
+    },
+  );
+
+  it.each(['completion', 'route'] as const)(
+    'triggers onSnapshotExpired when strictSid is true and %s phase returns a drifted sid',
     async phase => {
       const reloadFn = rs.fn();
       const idle = createControllableIdle();
@@ -987,6 +1112,7 @@ describe('MF applications discovery store', () => {
       const store = createDiscoveryStore({
         isBrowser: true,
         strategy: phase === 'completion' ? 'matched-then-idle' : 'on-demand',
+        strictSid: true,
         reloadPage: reloadFn,
         scheduleIdle: idle.scheduleIdle,
         cancelIdle: idle.cancelIdle,

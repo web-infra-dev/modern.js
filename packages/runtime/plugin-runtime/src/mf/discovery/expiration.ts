@@ -142,7 +142,7 @@ export function createSnapshotExpirationHandler(options: {
           consumer: ctx.consumer,
           reloadCount,
         })
-      : 'reload';
+      : 'defer';
 
     if (decision === 'defer') {
       emit(ctx, 'deferred', error.message);

@@ -40,8 +40,7 @@ function attachServerDiscoveryBindings(
   },
 ) {
   let buildDynamicRoutes:
-    | ReturnType<typeof createServerDynamicRoutesBuilder>
-    | undefined;
+    ReturnType<typeof createServerDynamicRoutesBuilder> | undefined;
 
   api.modifyRoutes((routes: RouteObject[]) => {
     const activeStore = options.getStore();
@@ -108,8 +107,7 @@ export const mfDiscoveryPlugin = (
         return undefined;
       }
       const rawRequest = context.ssrContext?.request?.raw as
-        | Request
-        | undefined;
+        Request | undefined;
       const urlString =
         rawRequest?.url ||
         context.application?.initialUrl ||
@@ -127,6 +125,7 @@ export const mfDiscoveryPlugin = (
           context.application?.basename || context.ssrContext?.baseUrl || '/',
         maxDepth: config.maxDepth,
         timeoutMs: config.timeoutMs,
+        strictSid: config.strictSid,
         request: rawRequest,
         getLocation: () => ({
           pathname: parsedUrl.pathname,

@@ -133,12 +133,14 @@ describe('moduleFederation.discovery public CLI setup', () => {
         strategy: 'on-demand',
         snapshot: { assetsMode: 'none', includeShared: true },
         idleTimeoutMs: 3500,
+        strictSid: true,
       },
       expectedConfig: {
         autoRoutes: true,
         strategy: 'on-demand',
         snapshot: { assetsMode: 'none', includeShared: true },
         idleTimeoutMs: 3500,
+        strictSid: true,
       },
     },
   ])(

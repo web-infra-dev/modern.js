@@ -704,6 +704,9 @@ export const moduleFederationConfigPlugin = (
             ...(discovery.timeoutMs !== undefined
               ? { timeoutMs: discovery.timeoutMs }
               : {}),
+            ...(discovery.strictSid !== undefined
+              ? { strictSid: discovery.strictSid }
+              : {}),
           },
         });
         return { entrypoint, plugins };
