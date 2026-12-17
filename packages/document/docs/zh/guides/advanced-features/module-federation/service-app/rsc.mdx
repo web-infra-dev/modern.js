@@ -110,6 +110,7 @@ export default defineConfig({
 
 - **零服务端代码泄漏**：框架在编译期将同一个 expose 拆分为服务端 RSC Service 入口与客户端桥接壳——客户端壳文件仅对目标模块执行 `import type`，不打包任何 Server Component 实现或服务端依赖。
 - **自动识别与按项覆盖**：配置了 `serviceProvider` 或 `deploy.worker.ssr: true` 时，RSC 项目的 `exposes` 默认按 RSC Service App 导出；如需显式排除某一项，可写对象形式 `{ import: './src/components/Button.tsx', isService: false }`。
+- 如果为暴露模块设置了 `layer`，生成的浏览器端和服务端包装模块都会保留该配置。此功能需要打包工具支持为每个暴露模块单独设置层。
 
 ## 在宿主中消费
 

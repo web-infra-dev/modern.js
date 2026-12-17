@@ -110,6 +110,7 @@ Key compile-time guarantees:
 
 - **Zero server code leaks**: Modern.js splits each expose into a server RSC Service entry and a client bridge shell that uses `import type` only — server implementations and credentials never enter browser bundles.
 - **Automatic opt-in with per-expose overrides**: When `serviceProvider` or `deploy.worker.ssr: true` is configured, exposes in an RSC project default to RSC Service Apps. Opt out an individual expose via `{ import: './src/components/Button.tsx', isService: false }`.
+- If you set `layer` on an expose, the generated browser and server wrappers keep that layer. This requires a bundler with per-expose layer support.
 
 ## Consume in Any Host
 
