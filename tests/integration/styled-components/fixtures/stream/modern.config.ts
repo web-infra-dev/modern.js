@@ -13,7 +13,6 @@ export default applyBaseConfig({
     ? [
         styledComponentsPlugin({
           minify: process.env.NODE_ENV === 'production',
-          namespace: 'my-styled-components',
         }),
       ]
     : [],

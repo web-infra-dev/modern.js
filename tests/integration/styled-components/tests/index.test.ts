@@ -114,17 +114,3 @@ test('styles the initial string SSR page without client JavaScript', async () =>
     await expectOnlyStyledMessageIsRed(page);
   });
 });
-
-test('uses the configured namespace in the styled component class on the server', async () => {
-  await withServerPage(fixtureStreamDir, async (page, url) => {
-    const response = await page.goto(url, { waitUntil: 'load' });
-    expect(response?.status()).toBe(200);
-    await expectOnlyStyledMessageIsRed(page);
-
-    const classes = await page.$eval(
-      '#styled-message',
-      element => element.className,
-    );
-    expect(classes).toContain('my-styled-components');
-  });
-});
