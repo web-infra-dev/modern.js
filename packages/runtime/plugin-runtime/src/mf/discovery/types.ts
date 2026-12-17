@@ -27,8 +27,10 @@ export const INTERNAL_STORE_KEY = '__modern_mf_discovery_store__';
 
 export type DiscoveryStrategy = 'matched-then-idle' | 'on-demand' | 'eager';
 
-export interface DiscoverySnapshotOptions
-  extends Pick<ProjectModuleInfoOptions, 'assetsMode' | 'includeShared'> {}
+export interface DiscoverySnapshotOptions extends Pick<
+  ProjectModuleInfoOptions,
+  'assetsMode' | 'includeShared'
+> {}
 
 export interface DiscoveryRuntimePluginConfig {
   resolver?: DiscoveryResolverModule;
@@ -38,6 +40,12 @@ export interface DiscoveryRuntimePluginConfig {
   idleTimeoutMs?: number;
   maxDepth?: number;
   timeoutMs?: number;
+  /**
+   * When `true`, reject `sid` drift with `SnapshotExpiredError`.
+   * When `false` (default), merge the latest routes/`moduleInfo` and advance `mount.sid`.
+   * @default false
+   */
+  strictSid?: boolean;
   fallback?: React.ReactNode | false;
 }
 
@@ -267,6 +275,12 @@ export interface DiscoveryStoreOptions {
   rootBasename?: string;
   maxDepth?: number;
   timeoutMs?: number;
+  /**
+   * When `true`, reject `sid` drift with `SnapshotExpiredError`.
+   * When `false` (default), merge the latest routes/`moduleInfo` and advance `mount.sid`.
+   * @default false
+   */
+  strictSid?: boolean;
   maxReloads?: number;
   reloadWindowMs?: number;
   getInstance?: () => ModuleFederation | null | undefined;

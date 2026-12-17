@@ -19,13 +19,20 @@ function createMockMFInstance() {
   }> = [];
   return {
     options: { remotes },
-    registerRemotes: rs.fn((items: typeof remotes) => {
-      for (const item of items) {
-        if (!remotes.some(existing => existing.name === item.name)) {
-          remotes.push(item);
+    registerRemotes: rs.fn(
+      (items: typeof remotes, opts?: { force?: boolean }) => {
+        for (const item of items) {
+          const idx = remotes.findIndex(
+            existing => existing.name === item.name,
+          );
+          if (idx === -1) {
+            remotes.push(item);
+          } else if (opts?.force) {
+            remotes[idx] = item;
+          }
         }
-      }
-    }),
+      },
+    ),
   };
 }
 
@@ -533,13 +540,51 @@ describe('MF applications discovery store', () => {
     expect(discarded).toHaveLength(1);
     expect(discarded).not.toContain(committed[0]);
 
-    // Subsequent nested discovery on existing child mount with drifted sid triggers expiration!
+    // Subsequent nested discovery on existing child mount with drifted sid advances child sid by default without reloading
     grandchildShouldFail = false;
     childSid = 'child-sid-2';
-    await expect(store.ensureRouteResolved('/shop/dept/other')).rejects.toThrow(
-      /sid changed from "child-sid-1" to "child-sid-2"/,
+    const resolved = await store.ensureRouteResolved('/shop/dept/other');
+    expect(resolved?.moduleName).toBe('shop');
+    const childCtx = store
+      .dehydrate()
+      ?.contexts.find(ctx => ctx.consumer?.moduleName === 'shop');
+    expect(childCtx?.sid).toBe('child-sid-2');
+    expect(reloadFn).not.toHaveBeenCalled();
+
+    // Explicit strictSid: true + onSnapshotExpired returning 'reload' preserves expiration reload
+    const strictReloadFn = rs.fn();
+    let strictChildSid = 'child-sid-1';
+    const strictStore = createDiscoveryStore({
+      isBrowser: true,
+      strategy: 'on-demand',
+      strictSid: true,
+      reloadPage: strictReloadFn,
+      getInstance: () => createMockMFInstance() as any,
+      resolver: {
+        default: async ctx => {
+          if (ctx.consumer?.moduleName === 'shop') {
+            return {
+              sid: strictChildSid,
+              routes: [makeRoute('dept/*', 'dept')],
+            };
+          }
+          return { routes: [] };
+        },
+        onSnapshotExpired: async () => 'reload',
+      },
+    });
+    strictStore.hydrate(
+      makeHydratedState({
+        pathname: '/',
+        routes: [makeRoute('shop/*', 'shop', { discoverChildren: true })],
+      }),
     );
-    expect(reloadFn).toHaveBeenCalledTimes(1);
+    await strictStore.ensureRouteResolved('/shop/dept/1');
+    strictChildSid = 'child-sid-2';
+    await expect(
+      strictStore.ensureRouteResolved('/shop/dept/2'),
+    ).rejects.toThrow(/sid changed from "child-sid-1" to "child-sid-2"/);
+    expect(strictReloadFn).toHaveBeenCalledTimes(1);
   });
 
   it('handles snapshot expiration with defer, reload, and SSR immediate rejection', async () => {
@@ -577,6 +622,23 @@ describe('MF applications discovery store', () => {
     expect(deferred.target.pathname).toBe('/shop');
     expect(reloadFn).not.toHaveBeenCalled();
 
+    // Default when onSnapshotExpired is omitted is 'defer' (never reload under SW HTML shells)
+    const browserDefaultStore = createDiscoveryStore({
+      isBrowser: true,
+      reloadPage: reloadFn,
+      resolver: {
+        default: async () => {
+          throw expiredErr;
+        },
+      },
+    });
+    const defaultDeferred = await browserDefaultStore.discover({
+      pathname: '/shop',
+    });
+    expect(defaultDeferred.target.pathname).toBe('/shop');
+    expect(reloadFn).not.toHaveBeenCalled();
+
+    // Explicit onSnapshotExpired returning 'reload' triggers reloadPage
     const browserReloadStore = createDiscoveryStore({
       isBrowser: true,
       reloadPage: reloadFn,
@@ -584,6 +646,7 @@ describe('MF applications discovery store', () => {
         default: async () => {
           throw expiredErr;
         },
+        onSnapshotExpired: async () => 'reload',
       },
     });
     await expect(
@@ -975,7 +1038,76 @@ describe('MF applications discovery store', () => {
   });
 
   it.each(['completion', 'route'] as const)(
-    'triggers onSnapshotExpired when %s phase returns a drifted sid',
+    'adopts latest snapshot and advances mount sid by default when %s phase returns a drifted sid',
+    async phase => {
+      const reloadFn = rs.fn();
+      const idle = createControllableIdle();
+      const seenSids: Array<string | undefined> = [];
+      let currentSid = 'sid-v2';
+
+      const store = createDiscoveryStore({
+        isBrowser: true,
+        strategy: phase === 'completion' ? 'matched-then-idle' : 'on-demand',
+        reloadPage: reloadFn,
+        scheduleIdle: idle.scheduleIdle,
+        cancelIdle: idle.cancelIdle,
+        resolver: {
+          default: async ctx => {
+            seenSids.push(ctx.sid);
+            if (ctx.pathname.startsWith('/billing')) {
+              return {
+                sid: currentSid,
+                routes: [makeRoute('billing/*', 'billing')],
+              };
+            }
+            return {
+              sid: currentSid,
+              routes: [makeRoute('orders/*', 'orders'), { route: 'billing/*' }],
+            };
+          },
+          onSnapshotExpired: async () => 'reload',
+        },
+      });
+
+      store.hydrate(
+        makeHydratedState({
+          sid: 'sid-v1',
+          hasCompletion: phase === 'completion',
+          routes: [
+            makeRoute('shop/*', 'shop'),
+            { route: 'orders/*' },
+            { route: 'billing/*' },
+          ],
+        }),
+      );
+
+      if (phase === 'completion') {
+        idle.flush();
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(
+          store
+            .getRoutesForMount('root')
+            .some(r => r.route === 'orders/*' && 'moduleName' in r),
+        ).toBe(true);
+      } else {
+        const resolved = await store.ensureRouteResolved('/orders/1');
+        expect(resolved?.moduleName).toBe('orders');
+      }
+
+      expect(store.getMountContext('root')?.sid).toBe('sid-v2');
+      expect(seenSids).toEqual(['sid-v1']);
+      expect(reloadFn).not.toHaveBeenCalled();
+
+      // Subsequent request carries advanced sid-v2
+      currentSid = 'sid-v2';
+      const billing = await store.ensureRouteResolved('/billing/1');
+      expect(billing?.moduleName).toBe('billing');
+      expect(seenSids).toEqual(['sid-v1', 'sid-v2']);
+    },
+  );
+
+  it.each(['completion', 'route'] as const)(
+    'triggers onSnapshotExpired when strictSid is true and %s phase returns a drifted sid',
     async phase => {
       const reloadFn = rs.fn();
       const idle = createControllableIdle();
@@ -987,6 +1119,7 @@ describe('MF applications discovery store', () => {
       const store = createDiscoveryStore({
         isBrowser: true,
         strategy: phase === 'completion' ? 'matched-then-idle' : 'on-demand',
+        strictSid: true,
         reloadPage: reloadFn,
         scheduleIdle: idle.scheduleIdle,
         cancelIdle: idle.cancelIdle,
@@ -1173,5 +1306,175 @@ describe('MF applications discovery store', () => {
     browserStore.hydrate(ssrState);
     expect(browserIdleSpy).not.toHaveBeenCalled();
     expect(browserLoadSpy).not.toHaveBeenCalled();
+  });
+
+  it('prevents out-of-order concurrent responses from regressing sid or overwriting newer routes while allowing sequential rollbacks', async () => {
+    const deferredA = createDeferred<{
+      sid: string;
+      routes: DiscoveredRoute[];
+    }>();
+    const deferredB = createDeferred<{
+      sid: string;
+      routes: DiscoveredRoute[];
+    }>();
+    const seenCalls: Array<{ pathname: string; sid?: string }> = [];
+
+    const store = createDiscoveryStore({
+      isBrowser: true,
+      strategy: 'on-demand',
+      getInstance: () => createMockMFInstance() as any,
+      resolver: {
+        default: async ctx => {
+          seenCalls.push({ pathname: ctx.pathname, sid: ctx.sid });
+          if (
+            ctx.pathname === '/a' &&
+            seenCalls.filter(c => c.pathname === '/a').length === 1
+          ) {
+            return deferredA.promise;
+          }
+          if (ctx.pathname === '/b') {
+            return deferredB.promise;
+          }
+          // Retry of /a with sid=s2 or subsequent /c
+          if (ctx.pathname === '/a') {
+            // Even if a lagging replica/mock still returns stale s1 with outdated b@v1,
+            // store must NOT regress sid from s2 to s1 or overwrite b@v2!
+            return {
+              sid: 's1',
+              routes: [
+                makeRoute('a/*', 'appA', {
+                  versionOrUrl: 'https://cdn.example.com/a-v1.js',
+                }),
+                makeRoute('b/*', 'appB', {
+                  versionOrUrl: 'https://cdn.example.com/b-v1.js',
+                }),
+              ],
+            };
+          }
+          return {
+            sid: 's1',
+            routes: [
+              makeRoute('c/*', 'appC', {
+                versionOrUrl: 'https://cdn.example.com/c-rollback.js',
+              }),
+            ],
+          };
+        },
+      },
+    });
+
+    store.hydrate(
+      makeHydratedState({
+        sid: 's1',
+        routes: [
+          makeRoute('home/*', 'home'),
+          { route: 'a/*' },
+          { route: 'b/*' },
+          { route: 'c/*' },
+        ],
+      }),
+    );
+
+    // Fire /a and /b concurrently while mount.sid is s1
+    const pendingA = store.ensureRouteResolved('/a');
+    const pendingB = store.ensureRouteResolved('/b');
+    expect(seenCalls).toEqual([
+      { pathname: '/a', sid: 's1' },
+      { pathname: '/b', sid: 's1' },
+    ]);
+
+    // /b finishes FIRST with newer snapshot s2 (b-v2.js)
+    deferredB.resolve({
+      sid: 's2',
+      routes: [
+        makeRoute('b/*', 'appB', {
+          versionOrUrl: 'https://cdn.example.com/b-v2.js',
+        }),
+      ],
+    });
+    expect((await pendingB)?.versionOrUrl).toBe(
+      'https://cdn.example.com/b-v2.js',
+    );
+    expect(store.getMountContext('root')?.sid).toBe('s2');
+
+    // /a finishes SECOND with stale s1 (and stale b-v1.js)
+    deferredA.resolve({
+      sid: 's1',
+      routes: [
+        makeRoute('a/*', 'appA', {
+          versionOrUrl: 'https://cdn.example.com/a-v1.js',
+        }),
+        makeRoute('b/*', 'appB', {
+          versionOrUrl: 'https://cdn.example.com/b-v1.js',
+        }),
+      ],
+    });
+    expect((await pendingA)?.versionOrUrl).toBe(
+      'https://cdn.example.com/a-v1.js',
+    );
+
+    // Retry of /a carried updated sid=s2, mount.sid stayed s2, and b/* stayed b-v2.js!
+    expect(seenCalls[2]).toEqual({ pathname: '/a', sid: 's2' });
+    expect(store.getMountContext('root')?.sid).toBe('s2');
+    expect(store.getResolvedRouteSync('root', 'b/*')?.versionOrUrl).toBe(
+      'https://cdn.example.com/b-v2.js',
+    );
+
+    // Next sequential request carries s2; if server intentionally rolled back to s1, sequential request adopts s1
+    await store.ensureRouteResolved('/c');
+    expect(seenCalls[3]).toEqual({ pathname: '/c', sid: 's2' });
+    expect(store.getMountContext('root')?.sid).toBe('s1');
+  });
+
+  it('merges and force-updates already-registered remote entries when a newer snapshot updates an application mid-session', async () => {
+    const instance = createMockMFInstance();
+    let currentSid = 's1';
+    let currentShopEntry = 'https://cdn.example.com/shop-1.js';
+
+    const store = createDiscoveryStore({
+      isBrowser: true,
+      strategy: 'matched-then-idle',
+      scheduleIdle: () => 1,
+      getInstance: () => instance as any,
+      resolver: {
+        default: async () => ({
+          sid: currentSid,
+          routes: [
+            makeRoute('shop/*', 'shop', {
+              versionOrUrl: currentShopEntry,
+            }),
+          ],
+        }),
+      },
+    });
+
+    // 1. Discover /shop/a -> registers shop-1.js
+    const first = await store.discover({ pathname: '/shop/a' });
+    expect(first.contexts[0].sid).toBe('s1');
+    expect(first.contexts[0].matchedRoute?.versionOrUrl).toBe(
+      'https://cdn.example.com/shop-1.js',
+    );
+    expect(instance.options.remotes).toEqual([
+      { name: 'shop', entry: 'https://cdn.example.com/shop-1.js' },
+    ]);
+
+    // 2. Sub-app publishes shop-2.js under s2 -> discover /shop/b merges and force-updates remote without MODULE_CONFLICT
+    currentSid = 's2';
+    currentShopEntry = 'https://cdn.example.com/shop-2.js';
+    const second = await store.discover({ pathname: '/shop/b' });
+    expect(second.contexts[0].sid).toBe('s2');
+    expect(second.contexts[0].matchedRoute?.versionOrUrl).toBe(
+      'https://cdn.example.com/shop-2.js',
+    );
+    expect(instance.registerRemotes).toHaveBeenLastCalledWith(
+      [{ name: 'shop', entry: 'https://cdn.example.com/shop-2.js' }],
+      { force: true },
+    );
+    expect(instance.options.remotes).toEqual([
+      { name: 'shop', entry: 'https://cdn.example.com/shop-2.js' },
+    ]);
+    expect(store.getResolvedRouteSync('root', 'shop/*')?.versionOrUrl).toBe(
+      'https://cdn.example.com/shop-2.js',
+    );
   });
 });
