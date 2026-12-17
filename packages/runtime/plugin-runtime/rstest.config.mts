@@ -27,6 +27,7 @@ export default {
         'tests/router/prefetch.test.tsx',
         'tests/router/memoryRouter.test.tsx',
         'tests/router/memoryRouter.node.test.tsx',
+        'tests/router/deferredData.node.test.tsx',
       ],
       extends: commonConfig,
       plugins: [
@@ -54,7 +55,10 @@ export default {
       output: {
         bundleDependencies: ['@modern-js/render', 'react-server-dom-rspack'],
       },
-      include: ['tests/router/memoryRouter.node.test.tsx'],
+      include: [
+        'tests/router/memoryRouter.node.test.tsx',
+        'tests/router/deferredData.node.test.tsx',
+      ],
       extends: commonConfig,
       tools: {
         rspack: config => {
