@@ -405,15 +405,69 @@ function normalizeLaunchArgs(args) {
   ];
 }
 
+async function configurePerturbation(browser) {
+  const latencyMs =
+    positiveTimeout(process.env.BEHAVIOR_PERTURB_LATENCY_MS) ?? 0;
+  const staggerMs =
+    positiveTimeout(process.env.BEHAVIOR_PERTURB_STAGGER_MS) ?? 0;
+  const cpuRate = Number(process.env.BEHAVIOR_PERTURB_CPU_RATE);
+  if (!latencyMs && !staggerMs && !(cpuRate > 1)) return;
+  let failure;
+  await instrumentPages(
+    browser,
+    async page => {
+      const session = await page.createCDPSession();
+      if (cpuRate > 1)
+        await session.send('Emulation.setCPUThrottlingRate', { rate: cpuRate });
+      if (!latencyMs && !staggerMs) return;
+      let seq = 0;
+      session.on('Fetch.requestPaused', async ({ requestId, resourceType }) => {
+        try {
+          if (['XHR', 'Fetch', 'Script'].includes(resourceType)) {
+            const ms = latencyMs + (seq++ % 6) * staggerMs;
+            await new Promise(resolve => setTimeout(resolve, ms).unref());
+          }
+          await session.send('Fetch.continueRequest', { requestId });
+        } catch (error) {
+          if (
+            !page.isClosed() &&
+            error.name !== 'TargetCloseError' &&
+            !/Target closed|Session closed|Connection closed/i.test(
+              error.message,
+            )
+          )
+            failure ??= error;
+        }
+      });
+      await session.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+    },
+    () => {
+      if (failure) throw failure;
+    },
+  );
+}
+
 async function instrument(method, args) {
   const effectiveArgs = method === 'launch' ? normalizeLaunchArgs(args) : args;
   const browser = await puppeteer[method](...effectiveArgs);
-  const file = process.env.BEHAVIOR_SAFETY_FILE;
-  if (file) await instrumentPages(browser, page => observe(page, file));
-  const dir = process.env.BEHAVIOR_BROWSER_COVERAGE_DIR;
-  if (dir) await captureBrowserCoverage(browser, dir);
-  else await configureMutationPages(browser);
-  return browser;
+  try {
+    const marker = process.env.BEHAVIOR_BROWSER_USED_FILE;
+    if (marker) writeFileSync(marker, '1');
+    await configurePerturbation(browser);
+    const file = process.env.BEHAVIOR_SAFETY_FILE;
+    if (file) await instrumentPages(browser, page => observe(page, file));
+    const dir = process.env.BEHAVIOR_BROWSER_COVERAGE_DIR;
+    if (dir) await captureBrowserCoverage(browser, dir);
+    else await configureMutationPages(browser);
+    return browser;
+  } catch (error) {
+    try {
+      await (method === 'connect' ? browser.disconnect() : browser.close());
+    } catch {
+      // Preserve the original instrumentation failure.
+    }
+    throw error;
+  }
 }
 
 const wrapped = {

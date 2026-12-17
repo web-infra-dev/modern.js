@@ -139,6 +139,7 @@ describe.each(['default', 'relative', 'absolute'])(
 
 describe('dev', () => {
   let app: unknown;
+  let isolated: Awaited<ReturnType<typeof createIsolatedTestApp>>;
   let appPort: number;
   let page: Page;
   let browser: Browser;
@@ -157,8 +158,11 @@ describe('dev', () => {
     }
     callerPort = address.port;
     appPort = await getPort();
+    isolated = await createIsolatedTestApp(appDir, {
+      prefix: 'isolated-dev-server-dev-',
+    });
     app = await launchApp(
-      appDir,
+      isolated.appDir,
       appPort,
       {},
       {
@@ -295,15 +299,22 @@ describe('dev', () => {
 
   afterAll(async () => {
     try {
-      await browser?.close();
-    } finally {
-      if (caller.listening) {
-        caller.closeAllConnections();
-        await new Promise<void>((resolve, reject) =>
-          caller.close(err => (err ? reject(err) : resolve())),
-        );
+      try {
+        await browser?.close();
+      } finally {
+        if (caller.listening) {
+          caller.closeAllConnections();
+          await new Promise<void>((resolve, reject) =>
+            caller.close(err => (err ? reject(err) : resolve())),
+          );
+        }
       }
-      if (app) await killApp(app);
+    } finally {
+      try {
+        if (app) await killApp(app);
+      } finally {
+        await isolated?.cleanup();
+      }
     }
   });
 });

@@ -1,4 +1,4 @@
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import {
   copyFileSync,
   mkdirSync,
@@ -12,7 +12,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, it } from '@rstest/core';
+import { expect, it, rs } from '@rstest/core';
 import { readHitCount, wrapMutation } from '../core/mutation-runtime.mjs';
 import { readSafetyEvidence } from './adapter.mjs';
 import { browserOptions } from './browser-coverage.mjs';
@@ -34,7 +34,7 @@ const map = {
 
 // Load a fresh copy of the actual CJS shim just as prepare() does. Only the
 // probe's own directory is writable. The server never contacts another origin.
-async function withBrowser(mode, fn) {
+async function withBrowser(mode, fn, connect = false) {
   const dir = mkdtempSync(path.join(tmpdir(), 'verifier-chromium-'));
   const safety = path.join(dir, 'safety.jsonl');
   const marker = path.join(dir, 'hits');
@@ -90,6 +90,10 @@ async function withBrowser(mode, fn) {
   });
   const env = {
     BEHAVIOR_SAFETY_FILE: safety,
+    BEHAVIOR_BROWSER_USED_FILE: path.join(dir, 'used'),
+    BEHAVIOR_PERTURB_LATENCY_MS: mode === 'timing' ? '200' : undefined,
+    BEHAVIOR_PERTURB_STAGGER_MS: mode === 'timing' ? '150' : undefined,
+    BEHAVIOR_PERTURB_CPU_RATE: mode === 'timing' ? '4' : undefined,
     BEHAVIOR_BROWSER_COVERAGE_DIR: mode === 'coverage' ? coverage : undefined,
     LAYER3_MUTATION_SPEC: mode === 'hits' ? JSON.stringify(spec) : undefined,
   };
@@ -126,7 +130,10 @@ async function withBrowser(mode, fn) {
     );
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    browser = await require(shim).launch(await browserOptions());
+    browser = connect
+      ? await require(shim).connect()
+      : await require(shim).launch(await browserOptions());
+    expect(read(env.BEHAVIOR_BROWSER_USED_FILE)).toBe('1');
     await fn({
       browser,
       origin: `http://127.0.0.1:${server.address().port}`,
@@ -289,3 +296,123 @@ probe(
       expect(read(safety)).toBe('');
     }),
 );
+
+probe('delays scripts and staggers subsequent fetches', () =>
+  withBrowser('timing', async ({ browser, origin }) => {
+    const page = await browser.newPage();
+    const start = performance.now();
+    await page.goto(origin);
+    expect(performance.now() - start).toBeGreaterThanOrEqual(190);
+    const durations = await page.evaluate(async () => {
+      const times = [];
+      for (const url of ['/status/200/a', '/status/200/b']) {
+        const start = performance.now();
+        await fetch(url);
+        times.push(performance.now() - start);
+      }
+      return times;
+    });
+    expect(durations[0]).toBeGreaterThanOrEqual(340);
+    expect(durations[1]).toBeGreaterThanOrEqual(490);
+  }),
+);
+
+it('instruments connected pages and continues documents without delay', async () => {
+  const session = Object.assign(new EventEmitter(), { send: rs.fn() });
+  const page = Object.assign(new EventEmitter(), {
+    isClosed: () => false,
+    browser: () => browser,
+    createCDPSession: () => session,
+  });
+  const browser = Object.assign(new EventEmitter(), {
+    pages: () => [page],
+    newPage: () => page,
+    close() {},
+    disconnect() {},
+  });
+  const connect = rs
+    .spyOn(require('puppeteer'), 'connect')
+    .mockResolvedValue(browser);
+  try {
+    await withBrowser(
+      'timing',
+      async ({ close }) => {
+        expect(session.send).toHaveBeenCalledWith(
+          'Emulation.setCPUThrottlingRate',
+          { rate: 4 },
+        );
+        expect(session.send).toHaveBeenCalledWith('Fetch.enable', {
+          patterns: [{ urlPattern: '*' }],
+        });
+        session.emit('Fetch.requestPaused', {
+          resourceType: 'Document',
+          requestId: 'doc',
+        });
+        expect(session.send).toHaveBeenCalledWith('Fetch.continueRequest', {
+          requestId: 'doc',
+        });
+        const [pause] = session.listeners('Fetch.requestPaused');
+        const timer = rs
+          .spyOn(globalThis, 'setTimeout')
+          .mockImplementation(resolve => {
+            resolve();
+            return { unref() {} };
+          });
+        try {
+          for (const resourceType of [
+            'XHR',
+            'Fetch',
+            'Script',
+            'XHR',
+            'Fetch',
+            'Script',
+            'XHR',
+          ])
+            await pause({ resourceType, requestId: resourceType });
+          expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([
+            200, 350, 500, 650, 800, 950, 200,
+          ]);
+          session.send.mockRejectedValueOnce(new Error('Session closed'));
+          await pause({ resourceType: 'Script', requestId: 'closed' });
+          const error = new Error('unexpected continuation failure');
+          session.send.mockRejectedValueOnce(error);
+          await pause({ resourceType: 'Fetch', requestId: 'failed' });
+          await expect(close()).rejects.toBe(error);
+        } finally {
+          timer.mockRestore();
+        }
+      },
+      true,
+    );
+  } finally {
+    connect.mockRestore();
+  }
+});
+
+it.each([
+  ['launch', 'close'],
+  ['connect', 'disconnect'],
+])('releases the browser after %s setup fails', async (method, cleanup) => {
+  const error = new Error('instrumentation failed');
+  const browser = Object.assign(new EventEmitter(), {
+    newPage() {},
+    pages: rs.fn().mockRejectedValue(error),
+    close: rs.fn(),
+    disconnect: rs.fn(),
+  });
+  browser[cleanup].mockRejectedValue(new Error('cleanup failed'));
+  const acquire = rs
+    .spyOn(require('puppeteer'), method)
+    .mockResolvedValue(browser);
+  try {
+    await expect(
+      withBrowser('timing', () => {}, method === 'connect'),
+    ).rejects.toBe(error);
+    expect(browser[cleanup]).toHaveBeenCalledTimes(1);
+    expect(
+      browser[cleanup === 'close' ? 'disconnect' : 'close'],
+    ).not.toHaveBeenCalled();
+  } finally {
+    acquire.mockRestore();
+  }
+});

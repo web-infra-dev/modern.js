@@ -1,7 +1,12 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { traverse } from '@babel/core';
-import { inspectTest, member, parse } from './static-rules.mjs';
+import {
+  effectiveProperty,
+  inspectTest,
+  member,
+  parse,
+} from './static-rules.mjs';
 import { loadSuite } from './suite-paths.mjs';
 
 const output = name =>
@@ -65,17 +70,61 @@ function configEdges(ast, add) {
 // Resolve the simple literal paths actually passed to the lifecycle helpers.
 // Multiple configs in the same directory, or many unrelated tests sharing one
 // fixtureRoot, do not by themselves constitute a cross-project test.
-function appArgument(p, dir) {
-  if (!p?.node) return;
-  if (p.isIdentifier()) p = p.scope.getBinding(p.node.name)?.path.get('init');
-  if (
-    !p?.isCallExpression() ||
-    !['join', 'resolve'].includes(member(p.node.callee))
-  )
+function appArgument(p, dir, depth = 0) {
+  if (!p?.node || depth > 5) return;
+  if (p.isIdentifier()) {
+    if (p.node.name === '__dirname') return dir;
+    const binding = p.scope.getBinding(p.node.name);
+    if (binding?.constant && binding.path.isVariableDeclarator())
+      return appArgument(binding.path.get('init'), dir, depth + 1);
     return;
-  const [base, ...rest] = p.node.arguments;
-  if (base?.name === '__dirname' && rest.every(n => n.type === 'StringLiteral'))
-    return path.resolve(dir, ...rest.map(n => n.value));
+  }
+  if (!p.isCallExpression()) return;
+  const method = member(p.node.callee);
+  if (!['join', 'resolve'].includes(method)) return;
+  const [base, ...rest] = p.get('arguments');
+  const root = appArgument(base, dir, depth + 1);
+  if (!root || !rest.every(arg => arg.isStringLiteral())) return;
+  return path[method](root, ...rest.map(arg => arg.node.value));
+}
+
+const incidentalCalls = new Set([
+  'path',
+  'console',
+  'logger',
+  'expect',
+  'assert',
+  'JSON',
+  'describe',
+  'test',
+  'it',
+]);
+
+export function referencesApp(file, app) {
+  let found = false;
+  const dir = path.dirname(file);
+  traverse(parse(readFileSync(file, 'utf8')), {
+    'CallExpression|OptionalCallExpression'(p) {
+      let callee = p.node.callee;
+      while (callee.object || callee.callee)
+        callee = callee.object ?? callee.callee;
+      if (incidentalCalls.has(callee.name)) return;
+      if (
+        p.get('arguments').some(arg => {
+          if (appArgument(arg, dir) === app) return true;
+          return (
+            arg.resolve().isObjectExpression() &&
+            effectiveProperty(arg, 'cwd', value => appArgument(value, dir)) ===
+              app
+          );
+        })
+      ) {
+        found = true;
+        p.stop();
+      }
+    },
+  });
+  return found;
 }
 
 function testPatterns(ast, file, apps, edge, redline) {
@@ -246,12 +295,13 @@ export function scanIntegrationCompatibility(repoRoot, options = {}) {
       try {
         const ast = parse(readFileSync(file, 'utf8'));
         for (const { code, rule, line } of inspectTest(file, ast, repoRoot))
-          item.redlineE2eFix.push({
-            code,
-            file: relative(file),
-            line,
-            message: rule,
-          });
+          if (code === 'INTERNAL_COUPLING' || code === 'FORBIDDEN_TEST_PATTERN')
+            item.redlineE2eFix.push({
+              code,
+              file: relative(file),
+              line,
+              message: rule,
+            });
         if (test) {
           const pattern = excluded(file);
           if (pattern)

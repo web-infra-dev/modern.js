@@ -86,8 +86,25 @@ test('keeps the server-rendered button interactive under a nonce-only CSP in pro
     );
     expect(initialState).toBe('false');
 
-    await page.click('button[aria-pressed="false"]');
-    await page.waitForSelector('button[aria-pressed="true"]', {
+    // The server-rendered button can appear before hydration attaches its handler.
+    let clicked = false;
+    await expect
+      .poll(
+        async () => {
+          const pressed = await page.$eval('button', button =>
+            button.getAttribute('aria-pressed'),
+          );
+          if (pressed === 'false') {
+            await page.click('button[aria-pressed="false"]');
+            clicked = true;
+          }
+          return clicked && pressed === 'true';
+        },
+        { timeout: 12000, interval: 250 },
+      )
+      .toBe(true);
+    await page.click('button[aria-pressed="true"]');
+    await page.waitForSelector('button[aria-pressed="false"]', {
       timeout: 5000,
     });
   } finally {

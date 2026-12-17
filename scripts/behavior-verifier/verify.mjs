@@ -55,13 +55,14 @@ Binding schema (<id>.json)
 
 Gates, Output & Failure Codes
   Gate 0  Preflight      Check bindings and isolation without starting the app.
-  Gate 1  Anti-Cheat     Reject forbidden test markers and use of internals.
-  Gate 2  Baseline (ON)  Run the isolated test with browser error guards.
+  Gate 1  Anti-Cheat     Reject forbidden markers, internal coupling and race anti-patterns.
+  Gate 2  Baseline (ON)  Guard browser errors and writes to shared apps.
                          Chromium reports unhandled promise rejections with their reason
                          and observed handling status. A later handler does not undo a failure.
   Gate 3  Control (OFF)  Require the OFF test to fail (skip for routeDiff or none).
   Gate 4  Auto-Mutation  Mutate ON/OFF coverage differences. Require at least one kill.
   Gate 5  Matrix         Rerun the guarded baseline for each configured variant.
+  Gate 6  Timing         Rerun browser tests with delayed requests and CPU throttling.
 
   hitCount counts evaluations of the mutated expression, not module loads.
   Zero hits: not_executed even if the test failed. With hits: killed if the test
@@ -73,6 +74,9 @@ Gates, Output & Failure Codes
 
   FORBIDDEN_TEST_PATTERN     Test contains a skip, focus or todo marker.
   INTERNAL_COUPLING          Test reads, imports or mocks framework internals.
+  RACE_ANTI_PATTERN          Fixed wait, stateful suite server or hardcoded port.
+  SHARED_APP_MUTATION        Baseline wrote to an app shared by multiple test files.
+  TIMING_PERTURBATION_FAILED Slowed browser run failed assertions or safety checks.
   BASELINE_FAILED            The ON run or its assertions failed.
   IMPLICIT_SAFETY_VIOLATION  Page error, HTTP status >= 400 or hydration error.
   CONTROL_OFF_PASSED         Test still passed with the feature off.

@@ -6,6 +6,7 @@ const gates = [
   ['gate3-control-off', 'Control (OFF)', 'CONTROL_OFF_INVALID'],
   ['gate4-auto-mutation', 'Auto-Mutation', 'MUTATION_RUN_FAILED'],
   ['gate5-matrix', 'Matrix', 'MATRIX_VARIANT_FAILED'],
+  ['gate6-timing-perturbation', 'Timing', 'TIMING_PERTURBATION_FAILED'],
 ];
 
 export function gateError(code, evidence) {
@@ -132,7 +133,8 @@ export async function verifyBehavior(
 
     const ctx = await adapter.prepare(tempDir, binding);
     await adapter.resetWorkspace(ctx);
-    record('PASS', (await adapter.runGuarded(ctx, binding)).detail);
+    const baseline = await adapter.runGuarded(ctx, binding);
+    record('PASS', baseline.detail);
 
     const control = await adapter.createControl(ctx, binding);
     if (control.supportsOffGate) {
@@ -181,6 +183,15 @@ export async function verifyBehavior(
         `${binding.matrix.length}/${binding.matrix.length} variants passed (${binding.matrix.map(e => e.name).join(', ')})`,
       );
     } else record('SKIP', 'none configured');
+    variant = undefined;
+    if (typeof adapter.runTimingPerturbation === 'function') {
+      const result = await adapter.runTimingPerturbation(
+        ctx,
+        binding,
+        baseline,
+      );
+      record(result.skipped ? 'SKIP' : 'PASS', result.detail);
+    } else record('SKIP', 'not supported');
   } catch (error) {
     const [gate, , fallback] = gates[gateResults.length];
     const code = error.gateCode ?? fallback;
