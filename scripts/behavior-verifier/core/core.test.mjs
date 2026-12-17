@@ -387,7 +387,7 @@ function fake(overrides = {}) {
 }
 const run = (overrides, b = binding) =>
   verifyBehavior('slot', behavior, b, fake(overrides), { concurrency: 2 });
-it('runs five gates, preserves discovery order across workers, and reports execution evidence', async () => {
+it('runs six gates, preserves discovery order across workers, and reports execution evidence', async () => {
   let release;
   const secondFinished = new Promise(resolve => {
     release = resolve;
@@ -395,6 +395,10 @@ it('runs five gates, preserves discovery order across workers, and reports execu
   const slots = new Set();
   const finished = [];
   const result = await run({
+    runTimingPerturbation(_ctx, _binding, baseline) {
+      expect(baseline.detail).toBe('guard passed');
+      return { detail: 'timing passed' };
+    },
     async runMutant(slot, _b, _m, i) {
       slots.add(slot);
       if (i === 0) await secondFinished;
@@ -407,7 +411,7 @@ it('runs five gates, preserves discovery order across workers, and reports execu
       };
     },
   });
-  expect(result.gates.map(g => g.status)).toEqual(Array(5).fill('PASS'));
+  expect(result.gates.map(g => g.status)).toEqual(Array(6).fill('PASS'));
   expect(slots.size).toBe(2);
   expect(finished[0]).toBe(1);
   expect(result.mutants.map(m => [m.mutantId, m.status])).toEqual([
@@ -433,6 +437,7 @@ it.each([
     'PASS',
     'SKIP',
     g4,
+    'SKIP',
     'SKIP',
   ]);
 });
@@ -485,6 +490,15 @@ it.each([
       },
     },
   ],
+  [
+    6,
+    'TIMING_PERTURBATION_FAILED',
+    {
+      runTimingPerturbation() {
+        throw new Error('slow run failed');
+      },
+    },
+  ],
 ])('stops at Gate %i with %s', async (gate, code, overrides) => {
   const r = await run(overrides);
   expect(r.ok).toBe(false);
@@ -493,4 +507,15 @@ it.each([
   expect(r.failure).toMatchObject({ code, gate: r.gates.at(-1).gate });
   expect(formatTextReport(r)).toContain(code);
   expect(JSON.parse(formatJsonReport([r])).ok).toBe(false);
+});
+
+it('reports an adapter timing skip', async () => {
+  const result = await run({
+    runTimingPerturbation: () => ({ skipped: true, detail: 'unused' }),
+  });
+  expect(result.gates.at(-1)).toMatchObject({
+    gate: 'gate6-timing-perturbation',
+    status: 'SKIP',
+    detail: 'unused',
+  });
 });

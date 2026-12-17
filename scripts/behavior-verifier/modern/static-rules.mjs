@@ -15,6 +15,45 @@ const repo = fileURLToPath(new URL('../../../', import.meta.url));
 export const member = node =>
   node?.computed ? node.property.value : node?.property?.name;
 
+// A spread without the key preserves the previous value. An unknown spread
+// can override it, so only a later explicit property can restore certainty.
+export function effectiveProperty(arg, key, readValue, previous, depth = 0) {
+  if (!arg?.node || depth > 10) return;
+  const resolved = arg.resolve();
+  const { confident, value } = resolved.evaluate();
+  if (confident) {
+    return value && typeof value === 'object' && Object.hasOwn(value, key)
+      ? value[key]
+      : previous;
+  }
+  if (!resolved.isObjectExpression()) return;
+  let result = previous;
+  for (const prop of resolved.get('properties')) {
+    if (prop.isSpreadElement()) {
+      result = effectiveProperty(
+        prop.get('argument'),
+        key,
+        readValue,
+        result,
+        depth + 1,
+      );
+    } else if (prop.node.computed) {
+      result = undefined;
+    } else if (propKey(prop.node) === key) {
+      result = prop.isObjectProperty()
+        ? readValue(prop.get('value'))
+        : undefined;
+    }
+  }
+  return result;
+}
+
+function listenPort(arg) {
+  const value = arg?.evaluate().value;
+  if (typeof value === 'number' || typeof value === 'string') return value;
+  return effectiveProperty(arg, 'port', p => p.evaluate().value);
+}
+
 export function inspectTest(testFile, source, root = repo) {
   const packages = path.join(root, 'packages') + path.sep;
   const violations = [];
@@ -40,14 +79,77 @@ export function inspectTest(testFile, source, root = repo) {
     }
   }
 
+  const suites = new Map();
+  const roles = new WeakMap();
+  function checkRace(p, name, importSource) {
+    const { callee } = p.node;
+    const method = member(callee);
+    const fn = method ?? name;
+    const race = rule => report(p.node, 'RACE_ANTI_PATTERN', rule);
+    if (
+      ['sleep', 'setTimeout'].includes(fn) &&
+      (callee.name ||
+        ['globalThis', 'window', 'global', 'timers'].includes(
+          callee.object?.name,
+        ) ||
+        /^(?:node:)?timers(?:\/promises)?$/.test(importSource))
+    )
+      race('fixed timing wait');
+
+    const launch = ['launchApp', 'modernServe'].includes(fn);
+    if (launch || method === 'listen') {
+      const arg = p.get('arguments')[launch ? 1 : 0];
+      const port = launch ? arg?.evaluate().value : listenPort(arg);
+      if (
+        (Number.isInteger(port) && port > 0) ||
+        (typeof port === 'string' && /^[1-9]\d*$/.test(port))
+      )
+        race('hardcoded port');
+    }
+
+    if (['describe', 'beforeAll', 'test', 'it'].includes(name))
+      roles.set(p.node, name);
+    const server =
+      launch || method === 'listen' || fn === 'runModernCommandDev';
+    if (
+      !server &&
+      ![
+        'copyFile',
+        'copyFileSync',
+        'cp',
+        'cpSync',
+        'writeFile',
+        'writeFileSync',
+        'outputFile',
+        'outputJSON',
+        'appendFile',
+        'appendFileSync',
+        'rename',
+        'renameSync',
+      ].includes(fn)
+    )
+      return;
+    const owner = p.findParent(q => roles.has(q.node));
+    const role = roles.get(owner?.node);
+    if (server ? role !== 'beforeAll' : !['test', 'it'].includes(role)) return;
+    const suite = owner.findParent(
+      q => roles.get(q.node) === 'describe' || q.isProgram(),
+    ).node;
+    if (!suites.has(suite)) suites.set(suite, {});
+    const state = suites.get(suite);
+    if (server) state.launch ??= p.node;
+    else state.writes = true;
+  }
+
   function checkCall(p) {
     const { callee } = p.node;
     let root = callee;
     while (root.object || root.callee || root.tag) {
       root = root.object ?? root.callee ?? root.tag;
     }
-    const imported = p.scope.getBinding(root.name)?.path.node.imported;
-    const name = imported?.name ?? root.name;
+    const binding = p.scope.getBinding(root.name)?.path;
+    const name = binding?.node.imported?.name ?? root.name;
+    checkRace(p, name, binding?.parent.source?.value);
     const source = p.get('arguments')[0];
     if (
       member(callee) === 'mock' &&
@@ -104,6 +206,9 @@ export function inspectTest(testFile, source, root = repo) {
       }
     },
   });
+  for (const { launch, writes } of suites.values())
+    if (launch && writes)
+      report(launch, 'RACE_ANTI_PATTERN', 'stateful beforeAll server');
   return violations;
 }
 

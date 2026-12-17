@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
+  watch,
   readdirSync,
   readFileSync,
   writeFileSync,
@@ -15,6 +17,7 @@ import { readHitCount, realPath } from '../core/mutation-runtime.mjs';
 import { gateError } from '../core/pipeline.mjs';
 import { capture } from './browser-coverage.mjs';
 import { checkControlBuild } from './builder-hook.mjs';
+import { referencesApp } from './integration-scan.mjs';
 import { collectBundled } from './node-coverage.mjs';
 import { runTest } from './runner.mjs';
 import { inspectTest, appendConfig } from './static-rules.mjs';
@@ -212,8 +215,140 @@ export function readSafetyEvidence(file) {
   return evidence;
 }
 
+function testFiles(root, { excludeFixtures = false } = {}) {
+  const files = [];
+  function visit(dir) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const { name } = entry;
+      const file = path.join(dir, name);
+      if (entry.isDirectory()) {
+        if (
+          ['node_modules', '.output', '.vercel'].includes(name) ||
+          name.startsWith('dist') ||
+          name.startsWith('.isolated') ||
+          (excludeFixtures && name === 'fixtures')
+        )
+          continue;
+        visit(file);
+      } else if (entry.isFile() && /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name))
+        files.push(file);
+    }
+  }
+  visit(root);
+  return files;
+}
+
+function sharedApp({ appDir, fixtureRoot = appDir, testFile }) {
+  const app = path.resolve(repo, appDir);
+  const fixture = path.resolve(repo, fixtureRoot);
+  const bound = path.resolve(repo, testFile);
+  const consumesApp = file => file !== bound && referencesApp(file, app);
+  return (
+    testFiles(app).some(consumesApp) ||
+    (fixture !== app &&
+      testFiles(fixture, { excludeFixtures: true }).some(consumesApp))
+  );
+}
+
+function fingerprint(file) {
+  const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  return stat && `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
+function snapshot(app) {
+  const files = new Map();
+  function visit(relative) {
+    const dir = path.join(app, relative);
+    const stamp = fingerprint(dir);
+    if (!stamp) return;
+    files.set(relative, stamp);
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(relative, entry.name);
+      if (entry.name === 'node_modules') {
+        for (const cache of ['.modern-js', '.cache'])
+          visit(path.join(file, cache));
+      } else if (entry.isDirectory()) visit(file);
+      else files.set(file, fingerprint(path.join(app, file)));
+    }
+  }
+  visit('');
+  return files;
+}
+
+export async function guardSharedApp(app, modern, run, watchApp = watch) {
+  if (!sharedApp(modern)) return run();
+  const before = snapshot(app);
+  const changes = new Set();
+  let watcher;
+  try {
+    watcher = watchApp(app, { recursive: true }, (_, file) => {
+      const relative = path.relative(app, path.resolve(app, file ?? ''));
+      if (
+        relative === '..' ||
+        relative.startsWith('..' + path.sep) ||
+        path.isAbsolute(relative)
+      )
+        return;
+      const target = path.join(app, relative);
+      // FSEvents can report the root by basename and replay pre-watch writes.
+      if (relative === path.basename(app) && !existsSync(target)) return;
+      const parts = relative.split(path.sep);
+      const modules = parts.indexOf('node_modules');
+      if (
+        modules !== -1 &&
+        !['.modern-js', '.cache'].includes(parts[modules + 1])
+      )
+        return;
+      if (before.has(relative)) {
+        if (before.get(relative) === fingerprint(target)) return;
+      } else if (!existsSync(target)) {
+        // A transient write changes its parent. A replayed deletion does not.
+        let parent = path.dirname(relative);
+        while (parent !== '.' && !existsSync(path.join(app, parent)))
+          parent = path.dirname(parent);
+        if (parent === '.') parent = '';
+        // Unrelated dependency changes cannot corroborate a missing cache entry.
+        if (path.basename(parent) === 'node_modules') return;
+        if (before.get(parent) === fingerprint(path.join(app, parent))) return;
+      }
+      changes.add(relative);
+    });
+    // Some platforms report unavailable watches asynchronously.
+    watcher.on('error', () => watcher.close());
+  } catch {
+    // Fall back to snapshots when recursive watching is unavailable.
+  }
+  let result;
+  let failure;
+  try {
+    result = await run();
+  } catch (error) {
+    failure = error;
+  } finally {
+    watcher?.close();
+  }
+  const after = snapshot(app);
+  for (const file of [...before.keys(), ...after.keys()])
+    if (before.get(file) !== after.get(file)) changes.add(file);
+  if (changes.size)
+    throw gateError('SHARED_APP_MUTATION', {
+      testFile: modern.testFile,
+      appDir: modern.appDir,
+      mutatedPaths: [...changes].slice(0, 20),
+      ...(failure && {
+        baselineFailure: {
+          message: failure.message,
+          evidence: failure.evidence,
+        },
+      }),
+    });
+  if (failure) throw failure;
+  return result;
+}
+
 export class ModernHostAdapter {
-  inspectionPassDetail = '0 internal coupling, 0 .skip, 0 mocks';
+  inspectionPassDetail =
+    '0 internal coupling, 0 .skip, 0 mocks, 0 race anti-patterns';
   safetyNote = '（+ 全局零异常/零4xx5xx/零Hydration守卫）';
   validateBinding = validateBinding;
   prepare = prepare;
@@ -231,12 +366,40 @@ export class ModernHostAdapter {
   }
 
   async runGuarded(ctx, binding, variant) {
+    if (variant !== undefined) return this.runWithSafety(ctx, {}, variant);
+    const marker = path.join(ctx.temp, 'browser-used');
+    writeFileSync(marker, '');
+    const result = await guardSharedApp(ctx.app, binding.modern, () =>
+      this.runWithSafety(ctx, { BEHAVIOR_BROWSER_USED_FILE: marker }),
+    );
+    return { ...result, usedBrowser: read(marker) === '1' };
+  }
+
+  async runTimingPerturbation(ctx, binding, baseline) {
+    if (!baseline?.usedBrowser)
+      return { skipped: true, detail: 'no browser used' };
+    await this.resetWorkspace(ctx);
+    try {
+      return await this.runWithSafety(ctx, {
+        BEHAVIOR_PERTURB_LATENCY_MS: '1200',
+        BEHAVIOR_PERTURB_STAGGER_MS: '350',
+        BEHAVIOR_PERTURB_CPU_RATE: '4',
+      });
+    } catch (error) {
+      throw gateError('TIMING_PERTURBATION_FAILED', {
+        testFile: binding.modern.testFile,
+        ...(error.evidence ?? { message: error.message }),
+      });
+    }
+  }
+
+  async runWithSafety(ctx, env, variant) {
     const safetyFile = path.join(ctx.temp, 'safety.json');
     writeFileSync(safetyFile, '');
     const { failed, passed, output } = await runTest(
       ctx.testRoot,
       ctx.target,
-      { BEHAVIOR_SAFETY_FILE: safetyFile },
+      { ...env, BEHAVIOR_SAFETY_FILE: safetyFile },
       ctx.testNamePattern,
     );
     const evidence = readSafetyEvidence(safetyFile);

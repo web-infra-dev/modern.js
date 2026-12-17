@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   existsSync,
@@ -14,13 +15,14 @@ import { pathToFileURL } from 'node:url';
 import { parseSync } from '@babel/core';
 import { expect, it, rs } from '@rstest/core';
 import { selectBehaviors } from '../core/behaviors.mjs';
-import { validateBinding } from './adapter.mjs';
+import { guardSharedApp, validateBinding } from './adapter.mjs';
 import builderPlugin from './browser-builder-plugin.mjs';
 import {
   checkControlBuild,
   instrumentBuilder,
   targetsBuilder,
 } from './builder-hook.mjs';
+import { referencesApp } from './integration-scan.mjs';
 import { collectBundled } from './node-coverage.mjs';
 import {
   preflightBindings,
@@ -670,6 +672,319 @@ it('does not mistake page close for browser teardown, or count generated tests a
     expect(scan().redlineE2eFix[0].redlineE2eFix.map(f => f.code)).toEqual([
       'BROWSER_NOT_CLOSED',
     ]);
-    write(testFile, launch + 'b?.close()');
+    write(testFile, launch + 'b?.close(); sleep(100)');
     expect(scan().redlineE2eFix).toEqual([]);
+  }));
+
+it.each([
+  [
+    'fixed timing wait',
+    `import * as t from 'node:timers';
+    import wait from 'node:timers/promises';
+    import {setTimeout as delay} from 'timers/promises';
+    import clock from 'timers';
+    global.setTimeout(fn); t.setTimeout(fn); wait.setTimeout(5); delay(5); clock?.setTimeout(fn)`,
+    5,
+  ],
+  [
+    'fixed timing wait',
+    'sleep(5); setTimeout(fn); window.setTimeout?.(fn); globalThis?.setTimeout(fn); timers.setTimeout(fn)',
+    5,
+  ],
+  [
+    'hardcoded port',
+    "const port='3000';launchApp(dir,port);modernServe(dir,'3000');server.listen({port:3000});server.listen({port:'3000',host})",
+    4,
+  ],
+  [
+    'hardcoded port',
+    'const port=3000; launchApp(dir,port); modernServe(dir,port+1); server?.listen(8080)',
+    3,
+  ],
+  [
+    'stateful beforeAll server',
+    "describe('d',()=>{it('changes',()=>fs.writeFileSync(file,data));beforeAll(()=>runModernCommandDev(dir))})",
+    1,
+  ],
+  ...['copyFile', 'copyFileSync', 'cp', 'cpSync'].map(method => [
+    'stateful beforeAll server',
+    `describe('d',()=>{beforeAll(()=>server.listen(0));test('writes',()=>fs.${method}(src,dest))})`,
+    1,
+  ]),
+])('flags %s', (rule, source, count) => {
+  const errors = inspectTest(testFile, source);
+  expect(errors).toHaveLength(count);
+  for (const error of errors)
+    expect(error).toMatchObject({ code: 'RACE_ANTI_PATTERN', rule });
+});
+
+it('keeps independent suites, dynamic ports and browser setup clean', () => {
+  expect(
+    inspectTest(
+      testFile,
+      `
+    import clock from 'unrelated';
+    clock.setTimeout(fn); server.listen({port:0}); server.listen({port}); modernServe(dir,'0'); launchApp(dir,'3000x');
+    server.listen(0); server.listen(port); launchApp(dir,await getPort()); socket.setTimeout(500);
+    describe('outer',()=>{
+      beforeAll(()=>modernServe(dir,port));
+      describe('inner',()=>{
+        beforeAll(()=>puppeteer.launch());
+        test('writes',()=>fs.outputFile(file,data));
+      });
+    });
+  `,
+    ),
+  ).toEqual([]);
+});
+
+it('rejects timing waits during preflight', () =>
+  temporary(async root => {
+    const { check } = sample(root, {
+      source:
+        "describe('outer',()=>describe('inner',()=>it('works',()=>sleep(10))))",
+    });
+    expect((await check(unexpected)).failures[0].checks[0].code).toBe(
+      'RACE_ANTI_PATTERN',
+    );
+  }));
+
+it('guards writes only for tests sharing the same app', () =>
+  temporary(async root => {
+    const { write } = sample(root);
+    const app = path.join(root, appDir);
+    const modern = {
+      appDir: app,
+      fixtureRoot: path.join(root, fixture),
+      testFile: path.join(root, testFile),
+    };
+    const run = () =>
+      guardSharedApp(app, modern, () => write(appDir + '/out', 'data'));
+    await run();
+    const other = fixture + '/tests/nested/other.spec.mts';
+    write(fixture + '/fixtures/unrelated/tests/index.test.ts', 'INVALID !');
+    write(appDir + '/dist-build/nested.test.ts', '');
+    write(
+      other,
+      `
+      path.resolve(__dirname,'../../fixtures/app');
+      const unused = path.join(__dirname,'../../fixtures/app');
+      devHomepage(path.resolve(__dirname,'../../fixtures/app-other'));
+    `,
+    );
+    await run();
+    write(
+      other,
+      `
+      const fixtures = path.resolve(__dirname,'../../fixtures');
+      const appDir = path.join(fixtures,'app');
+      const alias = appDir;
+      devHomepage(alias);
+    `,
+    );
+    await expect(run()).rejects.toMatchObject({
+      gateCode: 'SHARED_APP_MUTATION',
+      evidence: { mutatedPaths: expect.arrayContaining(['out']) },
+    });
+    const { createIsolatedTestApp } = createRequire(import.meta.url)(
+      '../../../tests/utils/modernTestUtils.js',
+    );
+    await guardSharedApp(app, modern, async () => {
+      const isolated = await createIsolatedTestApp(app);
+      try {
+        writeFileSync(path.join(isolated.appDir, 'out'), 'changed');
+      } finally {
+        await isolated.cleanup();
+      }
+    });
+    write(other, '');
+    const local = appDir + '/test/nested/local.test.ts';
+    write(local, "test('unrelated',()=>expect(1).toBe(1))");
+    await run();
+    write(
+      local,
+      `
+      const app = path.resolve(__dirname, '../..');
+      console.log(app); logger.info(app); JSON.stringify(app);
+      path.basename(app); assert.ok(app); expect(app).toBe(app);
+    `,
+    );
+    await run();
+    write(local, "launchApp(path.resolve(__dirname, '../..'), port)");
+    await expect(
+      guardSharedApp(app, modern, () =>
+        write(appDir + '/node_modules/.cache/build', 'x'),
+      ),
+    ).rejects.toMatchObject({ gateCode: 'SHARED_APP_MUTATION' });
+  }));
+
+it('distinguishes stale deletions from transient writes and preserves baseline failures', () =>
+  temporary(async root => {
+    const { write } = sample(root);
+    const app = path.join(root, appDir);
+    const modern = { appDir: app, testFile: path.join(root, testFile) };
+    write(
+      appDir + '/nested/local.test.ts',
+      "modernBuild(path.resolve(__dirname,'..'))",
+    );
+    const transient = path.join(app, 'nested', 'temp');
+    const createAndDelete = () => {
+      writeFileSync(transient, 'temporary');
+      rmSync(transient);
+    };
+    let replay;
+    const watchApp = (_app, _options, callback) => {
+      replay = () => callback('rename', path.relative(app, transient));
+      return { on() {}, close() {} };
+    };
+    createAndDelete();
+    await guardSharedApp(app, modern, () => replay(), watchApp);
+    await expect(
+      guardSharedApp(
+        app,
+        modern,
+        () => {
+          createAndDelete();
+          replay();
+          throw Object.assign(new Error('BASELINE_FAILED'), {
+            evidence: { output: 'failed assertion' },
+          });
+        },
+        watchApp,
+      ),
+    ).rejects.toMatchObject({
+      gateCode: 'SHARED_APP_MUTATION',
+      evidence: {
+        mutatedPaths: expect.arrayContaining([path.relative(app, transient)]),
+        baselineFailure: {
+          message: 'BASELINE_FAILED',
+          evidence: { output: 'failed assertion' },
+        },
+      },
+    });
+  }));
+
+it.each([
+  ['server.listen({ port: 3000, ...{ port: 0 } })', false],
+  ['server.listen({ port: 0, ...{ port: 3000 } })', true],
+  [
+    'const opts = { port: 3000, host: process.env.HOST }; server.listen(opts)',
+    true,
+  ],
+  ['const opts = { port: 3000, ...dynamic }; server.listen(opts)', false],
+  [
+    'const opts = { host: dynamic }; server.listen({ port: 3000, ...opts })',
+    true,
+  ],
+  ['server.listen({ port: 3000, ...{ port: dynamic } })', false],
+  ['server.listen({ ...dynamic, port: 3000 })', true],
+])('checks the effective listen port in %s', (source, rejected) => {
+  expect(inspectTest(testFile, source).map(v => v.rule)).toEqual(
+    rejected ? ['hardcoded port'] : [],
+  );
+});
+
+it.each(['.cache', '.modern-js'])(
+  'ignores replayed deletions from a missing %s directory',
+  cache =>
+    temporary(async root => {
+      const { write } = sample(root);
+      const app = path.join(root, appDir);
+      const modern = { appDir: app, testFile: path.join(root, testFile) };
+      write(
+        appDir + '/tests/local.test.ts',
+        "launchApp(path.resolve(__dirname,'..'),port)",
+      );
+      const dir = path.join('node_modules', cache);
+      const gone = path.join(dir, 'gone');
+      write(path.join(appDir, gone), 'old');
+      rmSync(path.join(app, dir), { recursive: true });
+      let replay;
+      const watchApp = (_app, _options, callback) => {
+        replay = () => callback('rename', gone);
+        return { on() {}, close() {} };
+      };
+      await guardSharedApp(
+        app,
+        modern,
+        () => {
+          replay();
+          write(appDir + '/node_modules/unrelated/index.js', '');
+          replay();
+        },
+        watchApp,
+      );
+      await expect(
+        guardSharedApp(
+          app,
+          modern,
+          () => write(path.join(appDir, gone), 'new'),
+          watchApp,
+        ),
+      ).rejects.toMatchObject({
+        gateCode: 'SHARED_APP_MUTATION',
+        evidence: { mutatedPaths: expect.arrayContaining([gone]) },
+      });
+    }),
+);
+
+it.each([
+  "runModernCommandDev(['serve'], undefined, { cwd: app })",
+  'const options = {cwd:app}; spawn(cmd, [], options)',
+  'fs.readdirSync(app)',
+  'modernDeploy(app)',
+])('recognizes app consumption in %s', call =>
+  temporary(root => {
+    sample(root, {
+      source: `const app=path.resolve(__dirname,'../fixtures/app'); ${call}`,
+    });
+    expect(
+      referencesApp(path.join(root, testFile), path.join(root, appDir)),
+    ).toBe(true);
+  }),
+);
+
+it.each([
+  ['{ cwd: app, ...{ cwd: other } }', false],
+  ['{ ...{ cwd: app } }', true],
+  ['{ cwd: app, ...dynamic }', false],
+  ['{ ...dynamic, cwd: app }', true],
+])('checks the effective cwd in %s', (options, expected) =>
+  temporary(root => {
+    sample(root, {
+      source: `
+        const app = path.resolve(__dirname, '../fixtures/app');
+        const other = path.resolve(__dirname, '../fixtures/other');
+        spawn(cmd, [], ${options});
+      `,
+    });
+    expect(
+      referencesApp(path.join(root, testFile), path.join(root, appDir)),
+    ).toBe(expected);
+  }),
+);
+
+it('resolves stable let paths for sharing and MULTI_APP but skips reassigned paths', () =>
+  temporary(root => {
+    const { write } = sample(root);
+    write('tests/behaviors/README.md', 'Empty suite');
+    const other = fixture + '/fixtures/other';
+    write(other + '/modern.config.ts', 'export default {}');
+    const file = path.join(root, testFile);
+    const source = `
+      let first = path.resolve(__dirname,'../fixtures/app');
+      let second = path.resolve(__dirname,'../fixtures/other');
+    `;
+    const calls = 'modernBuild(first); modernBuild(second)';
+    const codes = () =>
+      scanIntegrationCompatibility(root).redlineE2eFix.flatMap(item =>
+        item.redlineE2eFix.map(v => v.code),
+      );
+    write(testFile, source + calls);
+    expect(referencesApp(file, path.join(root, appDir))).toBe(true);
+    expect(referencesApp(file, path.join(root, other))).toBe(true);
+    expect(codes()).toContain('MULTI_APP');
+    write(testFile, source + 'second = getApp();' + calls);
+    expect(referencesApp(file, path.join(root, other))).toBe(false);
+    expect(codes()).not.toContain('MULTI_APP');
   }));
