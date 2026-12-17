@@ -1,3 +1,3 @@
-export function getAliasMessage(): string {
+export default function AliasMessage(): string {
   return 'Alias module works!';
 }
