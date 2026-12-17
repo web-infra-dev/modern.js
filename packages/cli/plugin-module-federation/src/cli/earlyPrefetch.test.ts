@@ -537,4 +537,371 @@ export default createRoot();
       delete (globalThis as Record<string, unknown>).__FEDERATION__;
     })();
   });
+
+  it('reads __MODERN_DISCOVERY_DATA__ contexts from window and DOM script, prefers rootCtx.basename, and keeps mounts.root fallback', async () => {
+    const dir = createTempApp();
+    const out = writeEarlyDiscoveryAfterInit({
+      appDirectory: dir,
+      internalDirectory: path.join(dir, '.modern-js'),
+      routerBasename: '/fallback',
+    });
+    const code = readFileSync(out, 'utf8');
+    const evalBody = code
+      .replace(/^import .*$/gm, '')
+      .replace('const __resolver = undefined;', '')
+      .replace(
+        'export default function earlyDiscoveryAfterInit',
+        'function earlyDiscoveryAfterInit',
+      );
+    const makeRunner = (opts: {
+      pathname: string;
+      globalData?: unknown;
+      scriptText?: string | null;
+      resolverMod?: any;
+      findKey?: (...args: any[]) => string | undefined;
+      prefetchFn: (...args: any[]) => any;
+    }) =>
+      new Function(
+        'window',
+        'document',
+        '__findModuleInfoKey',
+        'prefetch',
+        '__resolver',
+        `${evalBody}\nreturn earlyDiscoveryAfterInit;`,
+      )(
+        {
+          location: { pathname: opts.pathname, search: '' },
+          ...(opts.globalData !== undefined
+            ? { __MODERN_DISCOVERY_DATA__: opts.globalData }
+            : {}),
+        },
+        {
+          getElementById: (id: string) =>
+            id === '__MODERN_DISCOVERY_DATA__' && opts.scriptText != null
+              ? { textContent: opts.scriptText }
+              : null,
+        },
+        opts.findKey ?? (() => undefined),
+        opts.prefetchFn,
+        opts.resolverMod,
+      );
+
+    try {
+      // 1) window.__MODERN_DISCOVERY_DATA__ with contexts array & rootCtx.basename override
+      const resolverLoad = rs.fn(async () => ({ routes: [] }));
+      const regCalls: any[] = [];
+      const prefetchCalls: any[] = [];
+      const fromWindow = makeRunner({
+        pathname: '/custom/shop/detail',
+        globalData: {
+          version: 1,
+          target: { pathname: '/custom/shop/detail', search: '' },
+          contexts: [
+            {
+              mountId: 'nested',
+              basename: '/ignored',
+              routes: [
+                {
+                  route: '/shop/*',
+                  moduleName: 'wrong',
+                  expose: './App',
+                  versionOrUrl: 'https://cdn.example/wrong.js',
+                },
+              ],
+            },
+            {
+              mountId: 'root',
+              basename: '/custom/',
+              routes: [
+                {
+                  route: '/shop/*',
+                  moduleName: 'shop',
+                  expose: './App',
+                  versionOrUrl: 'https://cdn.example/shop.js',
+                },
+              ],
+            },
+          ],
+          moduleInfo: { 'shop:1.0.0': { modules: [] } },
+        },
+        resolverMod: { load: resolverLoad },
+        prefetchFn: (o: any) => prefetchCalls.push(o),
+      });
+      await fromWindow({
+        instance: { registerRemotes: (r: any) => regCalls.push(r) },
+      });
+      expect(resolverLoad).not.toHaveBeenCalled();
+      expect(regCalls).toEqual([
+        [{ name: 'shop', alias: 'shop', entry: 'https://cdn.example/shop.js' }],
+      ]);
+      expect(prefetchCalls).toEqual([
+        expect.objectContaining({
+          id: 'shop/App',
+          basename: '/custom/shop',
+        }),
+      ]);
+
+      // 2) DOM <script id="__MODERN_DISCOVERY_DATA__"> with contexts array
+      prefetchCalls.length = 0;
+      const fromScript = makeRunner({
+        pathname: '/fallback/orders',
+        scriptText: JSON.stringify({
+          version: 1,
+          contexts: [
+            {
+              mountId: 'root',
+              basename: '',
+              routes: [
+                {
+                  route: '/orders/*',
+                  moduleName: 'orders',
+                  expose: './App',
+                  versionOrUrl: 'https://cdn.example/orders.js',
+                },
+              ],
+            },
+          ],
+        }),
+        prefetchFn: (o: any) => prefetchCalls.push(o),
+      });
+      await fromScript({ instance: { registerRemotes: () => {} } });
+      expect(prefetchCalls).toEqual([
+        expect.objectContaining({
+          id: 'orders/App',
+          basename: '/fallback/orders',
+        }),
+      ]);
+
+      // 3) Backward-compatible mounts.root fallback
+      prefetchCalls.length = 0;
+      const fromLegacy = makeRunner({
+        pathname: '/fallback/legacy',
+        scriptText: JSON.stringify({
+          version: 1,
+          mounts: {
+            root: {
+              routes: [
+                {
+                  route: '/legacy/*',
+                  moduleName: 'legacy',
+                  expose: './App',
+                  versionOrUrl: 'https://cdn.example/legacy.js',
+                },
+              ],
+            },
+          },
+        }),
+        prefetchFn: (o: any) => prefetchCalls.push(o),
+      });
+      await fromLegacy({ instance: { registerRemotes: () => {} } });
+      expect(prefetchCalls).toEqual([
+        expect.objectContaining({
+          id: 'legacy/App',
+          basename: '/fallback/legacy',
+        }),
+      ]);
+    } finally {
+      delete (globalThis as Record<string, unknown>).__MODERN_EARLY_DISCOVERY__;
+      delete (globalThis as Record<string, unknown>).__FEDERATION__;
+    }
+  });
+
+  it('merges generated afterInit into earlyRuntime objects without afterInit and respects user precedence', async () => {
+    // 1) User object with runtimePackages (no afterInit) -> keeps runtimePackages and appends afterInit
+    const res1 = await runConfigPluginWebBuild({
+      pluginOptions: {
+        name: 'csr_host',
+        config: { name: 'csr_host' },
+        discovery: './discovery.ts',
+        earlyRuntime: {
+          runtimePackages: ['@vmok/runtime', '@vmok/kit/runtime'],
+          filename: 'static/js/early.js',
+        },
+      },
+    });
+    expect(res1.csrConfig.earlyRuntime).toEqual(
+      expect.objectContaining({
+        runtimePackages: ['@vmok/runtime', '@vmok/kit/runtime'],
+        filename: 'static/js/early.js',
+        afterInit: expect.stringContaining('mf-early-discovery-after-init.mjs'),
+      }),
+    );
+
+    // 2) earlyRuntime: true -> enables discovery afterInit when discovery is enabled
+    const res2 = await runConfigPluginWebBuild({
+      pluginOptions: {
+        name: 'csr_host',
+        config: { name: 'csr_host' },
+        discovery: './discovery.ts',
+        earlyRuntime: true,
+      },
+    });
+    expect(res2.csrConfig.earlyRuntime).toEqual({
+      afterInit: expect.stringContaining('mf-early-discovery-after-init.mjs'),
+    });
+
+    // 3) Both csrConfig.earlyRuntime and userEarlyRuntime objects -> merges (user wins) + appends afterInit
+    const res3 = await runConfigPluginWebBuild({
+      pluginOptions: {
+        name: 'csr_host',
+        config: {
+          name: 'csr_host',
+          earlyRuntime: {
+            runtimePackages: ['@vmok/runtime'],
+            filename: 'static/js/from-csr.js',
+            htmlInjectId: 'mf-slot',
+          },
+        },
+        discovery: './discovery.ts',
+        earlyRuntime: {
+          filename: 'static/js/from-user.js',
+        },
+      },
+    });
+    expect(res3.csrConfig.earlyRuntime).toEqual({
+      runtimePackages: ['@vmok/runtime'],
+      filename: 'static/js/from-user.js',
+      htmlInjectId: 'mf-slot',
+      afterInit: expect.stringContaining('mf-early-discovery-after-init.mjs'),
+    });
+
+    // 4) Explicit string afterInit -> preserved without generating discovery afterInit (and merges csrConfig object)
+    const res4 = await runConfigPluginWebBuild({
+      pluginOptions: {
+        name: 'csr_host',
+        config: {
+          name: 'csr_host',
+          earlyRuntime: { runtimePackages: ['@vmok/runtime'] },
+        },
+        discovery: './discovery.ts',
+        earlyRuntime: './src/custom-early.ts',
+      },
+    });
+    expect(res4.csrConfig.earlyRuntime).toEqual({
+      runtimePackages: ['@vmok/runtime'],
+      afterInit: './src/custom-early.ts',
+    });
+
+    // 5) Explicit string afterInit with no csrConfig object -> stays string
+    const res5 = await runConfigPluginWebBuild({
+      pluginOptions: {
+        name: 'csr_host',
+        config: { name: 'csr_host' },
+        discovery: './discovery.ts',
+        earlyRuntime: './src/custom-early.ts',
+      },
+    });
+    expect(res5.csrConfig.earlyRuntime).toBe('./src/custom-early.ts');
+
+    // 6) Explicit object afterInit -> preserved without overwriting
+    const res6 = await runConfigPluginWebBuild({
+      pluginOptions: {
+        name: 'csr_host',
+        config: {
+          name: 'csr_host',
+          earlyRuntime: {
+            runtimePackages: ['@vmok/runtime'],
+            afterInit: './src/csr-early.ts',
+          },
+        },
+        discovery: './discovery.ts',
+        earlyRuntime: { afterInit: './src/user-early.ts' },
+      },
+    });
+    expect(res6.csrConfig.earlyRuntime).toEqual({
+      runtimePackages: ['@vmok/runtime'],
+      afterInit: './src/user-early.ts',
+    });
+
+    // 7) csrConfig.earlyRuntime === false -> always stays false
+    const res7 = await runConfigPluginWebBuild({
+      pluginOptions: {
+        name: 'csr_host',
+        config: { name: 'csr_host', earlyRuntime: false },
+        discovery: './discovery.ts',
+        earlyRuntime: { runtimePackages: ['@vmok/runtime'] },
+      },
+    });
+    expect(res7.csrConfig.earlyRuntime).toBe(false);
+  });
+
+  it('supports server.baseUrl string[] in configPlugin and matches longest segment prefix at runtime', async () => {
+    const { csrConfig } = await runConfigPluginWebBuild({
+      pluginOptions: {
+        name: 'csr_host',
+        config: { name: 'csr_host' },
+        discovery: './discovery.ts',
+      },
+      modernConfig: {
+        server: { baseUrl: ['/app', '/app/v2'] },
+      },
+    });
+    const afterInit = (csrConfig.earlyRuntime as { afterInit: string })
+      .afterInit;
+    const code = readFileSync(afterInit, 'utf8');
+    expect(code).toContain('["/app","/app/v2"]');
+
+    const evalBody = code
+      .replace(/^import .*$/gm, '')
+      .replace('const __resolver = undefined;', '')
+      .replace(
+        'export default function earlyDiscoveryAfterInit',
+        'function earlyDiscoveryAfterInit',
+      );
+    const runAt = async (pathname: string) => {
+      const seenBasenames: string[] = [];
+      const prefetchCalls: any[] = [];
+      const fn = new Function(
+        'window',
+        'document',
+        '__findModuleInfoKey',
+        'prefetch',
+        '__resolver',
+        `${evalBody}\nreturn earlyDiscoveryAfterInit;`,
+      )(
+        { location: { pathname, search: '' } },
+        { getElementById: () => null },
+        () => undefined,
+        (o: any) => prefetchCalls.push(o),
+        {
+          load: async (ctx: { basename: string }) => {
+            seenBasenames.push(ctx.basename);
+            return {
+              routes: [
+                {
+                  route: '/shop/*',
+                  moduleName: 'shop',
+                  expose: './App',
+                  versionOrUrl: 'https://cdn.example/shop.js',
+                },
+              ],
+            };
+          },
+        },
+      );
+      await fn({ instance: { registerRemotes: () => {} } });
+      delete (globalThis as Record<string, unknown>).__MODERN_EARLY_DISCOVERY__;
+      return {
+        seenBasename: seenBasenames[0],
+        matchedBasename: prefetchCalls[0]?.basename,
+      };
+    };
+
+    expect(await runAt('/app/v2/shop/list')).toEqual({
+      seenBasename: '/app/v2',
+      matchedBasename: '/app/v2/shop',
+    });
+    expect(await runAt('/app/shop/list')).toEqual({
+      seenBasename: '/app',
+      matchedBasename: '/app/shop',
+    });
+    expect(await runAt('/app2/shop/list')).toEqual({
+      seenBasename: '/',
+      matchedBasename: undefined,
+    });
+    expect(await runAt('/shop/list')).toEqual({
+      seenBasename: '/',
+      matchedBasename: '/shop',
+    });
+  });
 });

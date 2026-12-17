@@ -950,30 +950,78 @@ export const moduleFederationConfigPlugin = (
           });
         }
         if (!enableSSR) {
+          const isEarlyRuntimeObject = (
+            value: unknown,
+          ): value is moduleFederationPlugin.EarlyRuntimeOptions =>
+            typeof value === 'object' && value !== null;
+
           const userEarlyRuntime = userConfig.originPluginOptions.earlyRuntime;
-          if (userEarlyRuntime === false || csrConfig.earlyRuntime === false) {
+          const csrEarlyRuntime = csrConfig.earlyRuntime;
+          if (userEarlyRuntime === false || csrEarlyRuntime === false) {
             csrConfig.earlyRuntime = false;
-          } else if (userEarlyRuntime !== undefined) {
-            csrConfig.earlyRuntime = userEarlyRuntime;
-          } else if (
-            csrConfig.earlyRuntime === undefined &&
-            discovery.enabled &&
-            discovery.prefetch !== false
-          ) {
-            const rawBaseUrl = modernjsConfig.server?.baseUrl;
-            const routerBasename =
-              (typeof rawServicePrefetch === 'object' &&
-              rawServicePrefetch !== null
-                ? rawServicePrefetch.routerBasename
-                : undefined) ||
-              (typeof rawBaseUrl === 'string' ? rawBaseUrl : '/');
-            const afterInit = writeEarlyDiscoveryAfterInit({
-              appDirectory: currentAppContext.appDirectory,
-              internalDirectory: currentAppContext.internalDirectory,
-              resolverPath: discovery.resolverPath,
-              routerBasename,
-            });
-            csrConfig.earlyRuntime = { afterInit };
+          } else {
+            const baseObj =
+              isEarlyRuntimeObject(csrEarlyRuntime) ||
+              isEarlyRuntimeObject(userEarlyRuntime)
+                ? {
+                    ...(isEarlyRuntimeObject(csrEarlyRuntime)
+                      ? csrEarlyRuntime
+                      : {}),
+                    ...(isEarlyRuntimeObject(userEarlyRuntime)
+                      ? userEarlyRuntime
+                      : {}),
+                  }
+                : undefined;
+            let resolved:
+              | boolean
+              | string
+              | moduleFederationPlugin.EarlyRuntimeOptions
+              | undefined;
+            if (baseObj) {
+              resolved =
+                typeof userEarlyRuntime === 'string'
+                  ? { ...baseObj, afterInit: userEarlyRuntime }
+                  : !baseObj.afterInit && typeof csrEarlyRuntime === 'string'
+                    ? { ...baseObj, afterInit: csrEarlyRuntime }
+                    : baseObj;
+            } else if (typeof userEarlyRuntime === 'string') {
+              resolved = userEarlyRuntime;
+            } else if (typeof csrEarlyRuntime === 'string') {
+              resolved = csrEarlyRuntime;
+            } else if (userEarlyRuntime === true || csrEarlyRuntime === true) {
+              resolved = true;
+            }
+
+            const hasExplicitAfterInit =
+              typeof resolved === 'string' ||
+              (isEarlyRuntimeObject(resolved) && Boolean(resolved.afterInit));
+
+            if (
+              !hasExplicitAfterInit &&
+              discovery.enabled &&
+              discovery.prefetch !== false
+            ) {
+              const rawBaseUrl = modernjsConfig.server?.baseUrl;
+              const routerBasename =
+                (typeof rawServicePrefetch === 'object' &&
+                rawServicePrefetch !== null
+                  ? rawServicePrefetch.routerBasename
+                  : undefined) ||
+                (typeof rawBaseUrl === 'string' || Array.isArray(rawBaseUrl)
+                  ? rawBaseUrl
+                  : '/');
+              const afterInit = writeEarlyDiscoveryAfterInit({
+                appDirectory: currentAppContext.appDirectory,
+                internalDirectory: currentAppContext.internalDirectory,
+                resolverPath: discovery.resolverPath,
+                routerBasename,
+              });
+              csrConfig.earlyRuntime = isEarlyRuntimeObject(resolved)
+                ? { ...resolved, afterInit }
+                : { afterInit };
+            } else if (resolved !== undefined) {
+              csrConfig.earlyRuntime = resolved;
+            }
           }
         }
       }

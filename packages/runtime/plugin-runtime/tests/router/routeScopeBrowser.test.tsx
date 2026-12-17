@@ -199,7 +199,11 @@ it('supports extended BridgeMemoryRoute initialEntries, initialIndex, and state 
     memoryRoute: {
       initialEntries: [
         '/home',
-        { pathname: '/detail/42', search: '?tab=specs', state: { from: 'card' } },
+        {
+          pathname: '/detail/42',
+          search: '?tab=specs',
+          state: { from: 'card' },
+        },
       ],
       initialIndex: 1,
     },
@@ -914,3 +918,85 @@ it.each([
     }
   },
 );
+
+it('sets context.application.basename in browser routerPlugin onBeforeRender before downstream plugins run', async () => {
+  const runBeforeRender = async (opts: {
+    pathname: string;
+    serverBase?: string[];
+    basename?: string;
+    initialAppBasename?: string;
+    memory?: boolean;
+  }) => {
+    window.history.replaceState(null, '', opts.pathname);
+    let observed: string | undefined;
+    const context: any = {
+      application: {
+        output: 'document',
+        definition: {},
+        ...(opts.initialAppBasename !== undefined
+          ? { basename: opts.initialAppBasename }
+          : {}),
+      },
+      ...(opts.memory ? { _internalMemoryRoute: { entryPath: '/' } } : {}),
+    };
+    const runtime = createRuntime(
+      [
+        routerPlugin({
+          serverBase: opts.serverBase,
+          basename: opts.basename,
+        }),
+        {
+          name: 'downstream-observer',
+          setup: api => {
+            api.onBeforeRender(ctx => {
+              observed = ctx.application?.basename;
+            });
+          },
+        },
+      ],
+      {},
+      context,
+    );
+    await runtime.hooks.onBeforeRender.call(context);
+    return observed;
+  };
+
+  // Prefers longest matching segment prefix from serverBase
+  expect(
+    await runBeforeRender({
+      pathname: '/app/v2/shop',
+      serverBase: ['/app', '/app/v2'],
+    }),
+  ).toBe('/app/v2');
+  // Does not match partial segment (/app vs /app2); falls back to router.basename
+  expect(
+    await runBeforeRender({
+      pathname: '/app2/shop',
+      serverBase: ['/app'],
+      basename: '/portal',
+    }),
+  ).toBe('/portal');
+  // Falls back to '/' when neither matches
+  expect(
+    await runBeforeRender({
+      pathname: '/other',
+      serverBase: ['/app'],
+    }),
+  ).toBe('/');
+  // Does not overwrite pre-populated context.application.basename
+  expect(
+    await runBeforeRender({
+      pathname: '/app/shop',
+      serverBase: ['/app'],
+      initialAppBasename: '/preset',
+    }),
+  ).toBe('/preset');
+  // Leaves basename undefined for memory router
+  expect(
+    await runBeforeRender({
+      pathname: '/app/shop',
+      serverBase: ['/app'],
+      memory: true,
+    }),
+  ).toBeUndefined();
+});

@@ -92,14 +92,16 @@ export function writeEarlyDiscoveryAfterInit(options: {
   appDirectory: string;
   internalDirectory?: string;
   resolverPath?: string;
-  routerBasename?: string;
+  routerBasename?: string | string[];
 }): string {
   const dir =
     options.internalDirectory ||
     path.join(options.appDirectory, 'node_modules', '.modern-js');
   const filePath = path.join(dir, 'mf-early-discovery-after-init.mjs');
   const normalizedResolver = options.resolverPath?.replace(/\\/g, '/');
-  const basename = options.routerBasename || '/';
+  const configuredBasename = Array.isArray(options.routerBasename)
+    ? options.routerBasename
+    : options.routerBasename || '/';
 
   const resolverImport = normalizedResolver
     ? `import * as __resolver from ${JSON.stringify(normalizedResolver)};\n`
@@ -129,6 +131,25 @@ function __normBase(raw) {
   if (!raw || raw === '/') return '/';
   const clean = '/' + String(raw).replace(/^\\/+|\\/+$/g, '');
   return clean === '/' ? '/' : clean;
+}
+
+function __selectBasename(pathname, configured) {
+  if (!Array.isArray(configured)) {
+    return __normBase(configured);
+  }
+  const p = pathname || '/';
+  let best = '/';
+  let bestLen = 0;
+  for (const raw of configured) {
+    if (typeof raw !== 'string') continue;
+    const base = __normBase(raw);
+    if (base === '/') continue;
+    if ((p === base || p.startsWith(base + '/')) && base.length > bestLen) {
+      best = base;
+      bestLen = base.length;
+    }
+  }
+  return best;
 }
 
 function __splitSegs(raw) {
@@ -198,20 +219,41 @@ export default function earlyDiscoveryAfterInit({ instance }) {
   }
   const pathname = window.location.pathname || '/';
   const search = window.location.search || '';
-  const basename = ${JSON.stringify(basename)};
+  let basename = __selectBasename(pathname, ${JSON.stringify(configuredBasename)});
 
   let discoveryPromise;
-  const hydratedEl = document.getElementById('__MODERN_DISCOVERY_DATA__');
-  if (hydratedEl && hydratedEl.textContent) {
-    try {
-      const parsed = JSON.parse(hydratedEl.textContent);
-      if (parsed && parsed.version === 1 && parsed.mounts && parsed.mounts.root) {
-        discoveryPromise = Promise.resolve({
-          routes: parsed.mounts.root.routes || [],
-          moduleInfo: parsed.moduleInfo,
-        });
+  let parsed;
+  const globalData = window.__MODERN_DISCOVERY_DATA__;
+  if (globalData && typeof globalData === 'object') {
+    parsed = globalData;
+  } else {
+    const hydratedEl =
+      document && typeof document.getElementById === 'function'
+        ? document.getElementById('__MODERN_DISCOVERY_DATA__')
+        : null;
+    if (hydratedEl && hydratedEl.textContent) {
+      try {
+        const json = JSON.parse(hydratedEl.textContent);
+        if (json && typeof json === 'object') {
+          parsed = json;
+        }
+      } catch {}
+    }
+  }
+  if (parsed && parsed.version === 1) {
+    const rootCtx = Array.isArray(parsed.contexts)
+      ? parsed.contexts.find((c) => c && c.mountId === 'root')
+      : undefined;
+    const rootEntry = rootCtx || (parsed.mounts && parsed.mounts.root);
+    if (rootEntry) {
+      if (rootCtx && typeof rootCtx.basename === 'string' && rootCtx.basename.trim()) {
+        basename = __normBase(rootCtx.basename);
       }
-    } catch {}
+      discoveryPromise = Promise.resolve({
+        routes: Array.isArray(rootEntry.routes) ? rootEntry.routes : [],
+        moduleInfo: parsed.moduleInfo,
+      });
+    }
   }
 
   if (!discoveryPromise && __resolver) {
