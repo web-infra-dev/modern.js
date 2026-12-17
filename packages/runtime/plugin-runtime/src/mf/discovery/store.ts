@@ -24,8 +24,10 @@ import {
 import {
   type MountState,
   type StagedLayer,
+  advanceMountSid,
   buildDiscoveredContext,
   getEffectiveMountRoutes,
+  isStaleConcurrentSid,
   mergeRoutesIntoMount,
   upsertMountLayer,
 } from './mountState';
@@ -33,6 +35,7 @@ import {
   dehydrateDiscoveryState,
   hydrateDiscoveryState,
 } from './serialization';
+import { mergeGlobalModuleInfo } from './snapshot';
 import type {
   ApplicationRef,
   DiscoverOptions,
@@ -239,15 +242,19 @@ export function createDiscoveryStore(
   let txCounter = 0;
   let disposed = false;
 
-  const indexModuleInfo = (moduleInfo?: GlobalModuleInfo) => {
+  const indexModuleInfo = (
+    moduleInfo?: GlobalModuleInfo,
+    mergeOptions?: { preserveExisting?: boolean },
+  ) => {
     if (moduleInfo && typeof moduleInfo === 'object') {
-      Object.assign(indexedModuleInfo, moduleInfo);
+      mergeGlobalModuleInfo(indexedModuleInfo, moduleInfo, mergeOptions);
       hasIndexedModuleInfo = true;
     }
   };
 
   const activator = createModuleActivator({
     strategy,
+    strictSid,
     indexedModuleInfo,
     resolveInstance,
   });
@@ -409,7 +416,8 @@ export function createDiscoveryStore(
     } = params;
 
     const expectedGeneration = mount.generation;
-    const ctx: DiscoveryContext = {
+    const requestSidEpoch = mount.sidEpoch;
+    const buildPhaseCtx = (): DiscoveryContext => ({
       consumer: mount.consumer,
       pathname,
       search,
@@ -421,26 +429,52 @@ export function createDiscoveryStore(
       phase,
       priority,
       ...(mount.sid !== undefined ? { sid: mount.sid } : {}),
+    });
+
+    const validatePhaseResult = (candidate: unknown) => {
+      if (
+        disposed ||
+        signal.aborted ||
+        mount.generation !== expectedGeneration
+      ) {
+        throw (
+          signal.reason ??
+          new DiscoveryError(abortMessage, {
+            code: 'ABORTED',
+            target: targetKey,
+            mountId: mount.mountId,
+          })
+        );
+      }
+      if (!candidate || typeof candidate !== 'object') {
+        throw new DiscoveryError(invalidResultMessage, {
+          code: 'INVALID_RESULT',
+          target: targetKey,
+          consumer: mount.consumer,
+          mountId: mount.mountId,
+        });
+      }
+      return candidate as Awaited<ReturnType<DiscoveryLoadFn>>;
     };
 
-    const rawResult = await Promise.resolve(fn(ctx));
-    if (disposed || signal.aborted || mount.generation !== expectedGeneration) {
-      throw (
-        signal.reason ??
-        new DiscoveryError(abortMessage, {
-          code: 'ABORTED',
-          target: targetKey,
-          mountId: mount.mountId,
-        })
+    let rawResult = validatePhaseResult(
+      await Promise.resolve(fn(buildPhaseCtx())),
+    );
+    let preserveExistingResolved = false;
+
+    if (
+      !strictSid &&
+      isStaleConcurrentSid(mount, requestSidEpoch, rawResult.sid)
+    ) {
+      rawResult = validatePhaseResult(
+        await Promise.resolve(fn(buildPhaseCtx())),
       );
-    }
-    if (!rawResult || typeof rawResult !== 'object') {
-      throw new DiscoveryError(invalidResultMessage, {
-        code: 'INVALID_RESULT',
-        target: targetKey,
-        consumer: mount.consumer,
-        mountId: mount.mountId,
-      });
+      if (isStaleConcurrentSid(mount, 0, rawResult.sid)) {
+        if (phase === 'completion') {
+          return;
+        }
+        preserveExistingResolved = true;
+      }
     }
 
     if (strictSid) {
@@ -456,10 +490,14 @@ export function createDiscoveryStore(
 
     // Index routes and moduleInfo into memory ONLY; never eagerly call
     // addGlobalSnapshot or instance.registerRemotes for unvisited siblings.
-    mergeRoutesIntoMount(mount, validatedRoutes);
-    indexModuleInfo(rawResult.moduleInfo);
-    if (rawResult.sid !== undefined) {
-      mount.sid = rawResult.sid;
+    mergeRoutesIntoMount(mount, validatedRoutes, {
+      preserveResolved: preserveExistingResolved,
+    });
+    indexModuleInfo(rawResult.moduleInfo, {
+      preserveExisting: preserveExistingResolved,
+    });
+    if (!preserveExistingResolved) {
+      advanceMountSid(mount, rawResult.sid);
     }
   };
 
@@ -829,7 +867,8 @@ export function createDiscoveryStore(
         }
 
         const existingMount = mounts.get(currentMountId);
-        const ctx: DiscoveryContext = {
+        const requestSidEpoch = existingMount?.sidEpoch ?? 0;
+        const buildDiscoverCtx = (sid?: string): DiscoveryContext => ({
           consumer: currentConsumer,
           pathname: target.pathname,
           search: target.search,
@@ -842,31 +881,60 @@ export function createDiscoveryStore(
           signal: controller.signal,
           phase: initialPhase,
           priority: 'high',
-          ...(existingMount?.sid !== undefined
-            ? { sid: existingMount.sid }
-            : {}),
+          ...(sid !== undefined ? { sid } : {}),
           ...(!isBrowser && request ? { request } : {}),
+        });
+
+        const validateDiscoverResult = (candidate: unknown) => {
+          assertActive();
+          if (!candidate || typeof candidate !== 'object') {
+            throw new DiscoveryError(
+              'Application discovery load() must return an object containing routes.',
+              {
+                code: 'INVALID_RESULT',
+                target: target.key,
+                consumer: currentConsumer,
+                mountId: currentMountId,
+                depth,
+              },
+            );
+          }
+          return candidate as Awaited<ReturnType<DiscoveryLoadFn>>;
         };
 
         hookCalls += 1;
-        const rawResult = await callWithTimeout(Promise.resolve(loadFn(ctx)));
-        assertActive();
+        let rawResult = validateDiscoverResult(
+          await callWithTimeout(
+            Promise.resolve(loadFn(buildDiscoverCtx(existingMount?.sid))),
+          ),
+        );
+        let preserveExistingResolved = false;
 
-        if (!rawResult || typeof rawResult !== 'object') {
-          throw new DiscoveryError(
-            'Application discovery load() must return an object containing routes.',
-            {
-              code: 'INVALID_RESULT',
-              target: target.key,
-              consumer: currentConsumer,
-              mountId: currentMountId,
-              depth,
-            },
+        const latestMount = mounts.get(currentMountId);
+        if (
+          cacheMode === 'default' &&
+          !strictSid &&
+          latestMount &&
+          isStaleConcurrentSid(latestMount, requestSidEpoch, rawResult.sid)
+        ) {
+          hookCalls += 1;
+          rawResult = validateDiscoverResult(
+            await callWithTimeout(
+              Promise.resolve(loadFn(buildDiscoverCtx(latestMount.sid))),
+            ),
           );
+          const afterRetryMount = mounts.get(currentMountId);
+          if (
+            afterRetryMount &&
+            isStaleConcurrentSid(afterRetryMount, 0, rawResult.sid)
+          ) {
+            preserveExistingResolved = true;
+          }
         }
 
-        if (strictSid && existingMount) {
-          assertSidMatches(existingMount, rawResult.sid);
+        const currentCommittedMount = mounts.get(currentMountId);
+        if (strictSid && currentCommittedMount) {
+          assertSidMatches(currentCommittedMount, rawResult.sid);
         }
 
         const validatedRoutes = validateRemoteRoutes(
@@ -880,6 +948,15 @@ export function createDiscoveryStore(
           target.pathname,
           currentBasename,
         );
+        const preservedMatched =
+          preserveExistingResolved && matched && currentCommittedMount
+            ? currentCommittedMount.routesByPattern.get(
+                normalizeRoutePattern(matched.route.route),
+              )
+            : undefined;
+        const effectiveMatchedRoute = isResolvedRemoteRoute(preservedMatched)
+          ? preservedMatched
+          : matched?.route;
 
         stagedLayers.push({
           mountId: currentMountId,
@@ -887,16 +964,21 @@ export function createDiscoveryStore(
           consumer: currentConsumer,
           basename: currentBasename,
           routes: validatedRoutes,
-          matchedRoute: matched?.route,
+          matchedRoute: effectiveMatchedRoute,
           moduleInfo: rawResult.moduleInfo,
-          sid: rawResult.sid,
+          sid: preserveExistingResolved
+            ? currentCommittedMount?.sid
+            : rawResult.sid,
           hasCompletion: rawResult.hasCompletion,
+          ...(preserveExistingResolved
+            ? { preserveExistingResolved: true }
+            : {}),
         });
 
         if (
           !matched ||
-          !isResolvedRemoteRoute(matched.route) ||
-          !matched.route.discoverChildren
+          !isResolvedRemoteRoute(effectiveMatchedRoute) ||
+          !effectiveMatchedRoute.discoverChildren
         ) {
           break;
         }
@@ -904,7 +986,7 @@ export function createDiscoveryStore(
         const nextBasename = matched.matchedBasename;
         if (nextBasename === currentBasename && depth > 0) {
           throw new DiscoveryError(
-            `Application discovery did not advance basename ("${currentBasename}") at module "${matched.route.moduleName}".`,
+            `Application discovery did not advance basename ("${currentBasename}") at module "${effectiveMatchedRoute.moduleName}".`,
             {
               code: 'CYCLE_DETECTED',
               target: target.key,
@@ -919,13 +1001,13 @@ export function createDiscoveryStore(
         currentMountId = deriveMountId(
           currentParentMountId,
           nextBasename,
-          matched.route.moduleName,
-          matched.route.expose,
+          effectiveMatchedRoute.moduleName,
+          effectiveMatchedRoute.expose,
         );
         currentConsumer = {
-          moduleName: matched.route.moduleName,
-          expose: matched.route.expose,
-          versionOrUrl: matched.route.versionOrUrl,
+          moduleName: effectiveMatchedRoute.moduleName,
+          expose: effectiveMatchedRoute.expose,
+          versionOrUrl: effectiveMatchedRoute.versionOrUrl,
         };
         currentBasename = nextBasename;
         depth += 1;
@@ -955,7 +1037,9 @@ export function createDiscoveryStore(
         }
         upsertMountLayer(mounts, layer, target.key, cacheMode);
         touchedMounts.push(layer.mountId);
-        indexModuleInfo(layer.moduleInfo);
+        indexModuleInfo(layer.moduleInfo, {
+          preserveExisting: layer.preserveExistingResolved,
+        });
       }
 
       lastTarget = { pathname: target.pathname, search: target.search };
@@ -1225,7 +1309,8 @@ export function createDiscoveryStore(
       { route: RemoteRoute; matchedBasename: string } | undefined;
 
     try {
-      const childCtx: DiscoveryContext = {
+      const childRequestSidEpoch = existingChild?.sidEpoch ?? 0;
+      const buildChildCtx = (sid?: string): DiscoveryContext => ({
         consumer: childConsumer,
         pathname: target.pathname,
         search: target.search,
@@ -1236,31 +1321,63 @@ export function createDiscoveryStore(
         signal: controller.signal,
         phase: childPhase,
         priority: 'high',
-        ...(existingChild?.sid !== undefined ? { sid: existingChild.sid } : {}),
+        ...(sid !== undefined ? { sid } : {}),
+      });
+
+      const assertChildNotAborted = () => {
+        if (disposed || controller.signal.aborted) {
+          throw (
+            controller.signal.reason ??
+            new DiscoveryError(
+              `Nested application discovery aborted for "${target.key}".`,
+              {
+                code: 'ABORTED',
+                target: target.key,
+                consumer: childConsumer,
+                mountId: childMountId,
+                depth,
+              },
+            )
+          );
+        }
       };
 
-      const rawChild = await Promise.resolve(loadFn(childCtx));
-      if (disposed || controller.signal.aborted) {
-        throw (
-          controller.signal.reason ??
-          new DiscoveryError(
-            `Nested application discovery aborted for "${target.key}".`,
-            {
-              code: 'ABORTED',
-              target: target.key,
-              consumer: childConsumer,
-              mountId: childMountId,
-              depth,
-            },
-          )
-        );
-      }
+      let rawChild = await Promise.resolve(
+        loadFn(buildChildCtx(existingChild?.sid)),
+      );
+      assertChildNotAborted();
       if (!rawChild || typeof rawChild !== 'object') {
         lifecycle.onCommit?.(transactionId);
         return;
       }
-      if (strictSid && existingChild) {
-        assertSidMatches(existingChild, rawChild.sid);
+
+      let preserveChildResolved = false;
+      const latestChild = mounts.get(childMountId);
+      if (
+        !strictSid &&
+        latestChild &&
+        isStaleConcurrentSid(latestChild, childRequestSidEpoch, rawChild.sid)
+      ) {
+        rawChild = await Promise.resolve(
+          loadFn(buildChildCtx(latestChild.sid)),
+        );
+        assertChildNotAborted();
+        if (!rawChild || typeof rawChild !== 'object') {
+          lifecycle.onCommit?.(transactionId);
+          return;
+        }
+        const afterRetryChild = mounts.get(childMountId);
+        if (
+          afterRetryChild &&
+          isStaleConcurrentSid(afterRetryChild, 0, rawChild.sid)
+        ) {
+          preserveChildResolved = true;
+        }
+      }
+
+      const currentCommittedChild = mounts.get(childMountId);
+      if (strictSid && currentCommittedChild) {
+        assertSidMatches(currentCommittedChild, rawChild.sid);
       }
 
       const childRoutes = validateRemoteRoutes(
@@ -1274,21 +1391,34 @@ export function createDiscoveryStore(
         target.pathname,
         matchedBasename,
       );
+      const preservedChildMatch =
+        preserveChildResolved && childMatch && currentCommittedChild
+          ? currentCommittedChild.routesByPattern.get(
+              normalizeRoutePattern(childMatch.route.route),
+            )
+          : undefined;
+      const effectiveChildMatch = isResolvedRemoteRoute(preservedChildMatch)
+        ? preservedChildMatch
+        : childMatch?.route;
+
       const layer: StagedLayer = {
         mountId: childMountId,
         parentMountId: parentMount.mountId,
         consumer: childConsumer,
         basename: matchedBasename,
         routes: childRoutes,
-        matchedRoute: childMatch?.route,
+        matchedRoute: effectiveChildMatch,
         moduleInfo: rawChild.moduleInfo,
-        sid: rawChild.sid,
+        sid: preserveChildResolved ? currentCommittedChild?.sid : rawChild.sid,
         hasCompletion: rawChild.hasCompletion,
+        ...(preserveChildResolved ? { preserveExistingResolved: true } : {}),
       };
       activator.registerMFModulesForLayers([layer], target.key);
 
       committedChildMount = upsertMountLayer(mounts, layer, target.key);
-      indexModuleInfo(rawChild.moduleInfo);
+      indexModuleInfo(rawChild.moduleInfo, {
+        preserveExisting: preserveChildResolved,
+      });
       lifecycle.onCommit?.(transactionId);
       notifyListeners([childMountId]);
       if (isBrowser && strategy === 'matched-then-idle') {

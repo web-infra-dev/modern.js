@@ -25,6 +25,10 @@ export interface MountState {
   /** Monotonic generation incremented on explicit `cache: 'reload'` to fence stale in-flight phase writes. */
   generation: number;
   sid?: string;
+  /** Monotonic counter incremented whenever `sid` changes to fence out-of-order concurrent responses. */
+  sidEpoch: number;
+  /** Last committed `sidEpoch` recorded for each observed `sid`. */
+  sidEpochs: Map<string, number>;
   /**
    * Tri-state completion hint:
    * - `true`: resolver explicitly signalled pending background completion
@@ -48,6 +52,47 @@ export interface StagedLayer {
   moduleInfo?: GlobalModuleInfo;
   sid?: string;
   hasCompletion?: boolean;
+  preserveExistingResolved?: boolean;
+}
+
+export function advanceMountSid(
+  mount: MountState,
+  nextSid: string | undefined,
+  resetHistory = false,
+): void {
+  if (resetHistory) {
+    mount.sidEpochs.clear();
+    mount.sidEpoch = 0;
+    mount.sid = undefined;
+  }
+  if (nextSid === undefined) {
+    return;
+  }
+  if (mount.sid !== nextSid) {
+    mount.sidEpoch += 1;
+    mount.sid = nextSid;
+  } else if (mount.sidEpoch === 0) {
+    mount.sidEpoch = 1;
+  }
+  mount.sidEpochs.set(nextSid, mount.sidEpoch);
+}
+
+export function isStaleConcurrentSid(
+  mount: MountState,
+  floorSidEpoch: number,
+  receivedSid: string | undefined,
+): boolean {
+  if (mount.sid === undefined || mount.sidEpoch <= floorSidEpoch) {
+    return false;
+  }
+  if (receivedSid === undefined) {
+    return true;
+  }
+  if (receivedSid === mount.sid) {
+    return false;
+  }
+  const recordedEpoch = mount.sidEpochs.get(receivedSid);
+  return recordedEpoch !== undefined && recordedEpoch < mount.sidEpoch;
 }
 
 export function mergeDiscoveredRoute(
@@ -96,17 +141,25 @@ export function getEffectiveMountRoutes(mount: MountState): DiscoveredRoute[] {
 export function mergeRoutesIntoMount(
   mount: MountState,
   routes: readonly DiscoveredRoute[],
+  options?: { preserveResolved?: boolean },
 ): void {
+  const preserveResolved = options?.preserveResolved ?? false;
   for (const route of routes) {
     const pattern = normalizeRoutePattern(route.route);
-    mount.routesByPattern.set(
-      pattern,
-      mergeDiscoveredRoute(mount.routesByPattern.get(pattern), route),
-    );
+    const existing = mount.routesByPattern.get(pattern);
+    if (preserveResolved && isResolvedRemoteRoute(existing)) {
+      continue;
+    }
+    mount.routesByPattern.set(pattern, mergeDiscoveredRoute(existing, route));
   }
 }
 
 export function createMountState(layer: StagedLayer): MountState {
+  const sidEpochs = new Map<string, number>();
+  const sidEpoch = layer.sid !== undefined ? 1 : 0;
+  if (layer.sid !== undefined) {
+    sidEpochs.set(layer.sid, sidEpoch);
+  }
   return {
     mountId: layer.mountId,
     parentMountId: layer.parentMountId,
@@ -116,6 +169,8 @@ export function createMountState(layer: StagedLayer): MountState {
     targets: new Map(),
     generation: 0,
     sid: layer.sid,
+    sidEpoch,
+    sidEpochs,
     hasCompletion: layer.hasCompletion,
     completionStatus: 'idle',
   };
@@ -135,8 +190,10 @@ export function upsertMountLayer(
     mount.parentMountId = layer.parentMountId;
     mount.consumer = layer.consumer;
     mount.basename = layer.basename;
-    if (layer.sid !== undefined) {
-      mount.sid = layer.sid;
+    if (cacheMode === 'reload') {
+      advanceMountSid(mount, layer.sid, true);
+    } else if (!layer.preserveExistingResolved) {
+      advanceMountSid(mount, layer.sid);
     }
     if (layer.hasCompletion !== undefined) {
       mount.hasCompletion = layer.hasCompletion;
@@ -226,7 +283,9 @@ export function upsertMountLayer(
       routes: layer.routes,
       matched: layer.matchedRoute,
     });
-    mergeRoutesIntoMount(mount, layer.routes);
+    mergeRoutesIntoMount(mount, layer.routes, {
+      preserveResolved: layer.preserveExistingResolved,
+    });
   }
 
   return mount;

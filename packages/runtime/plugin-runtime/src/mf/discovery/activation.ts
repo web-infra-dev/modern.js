@@ -5,7 +5,11 @@ import {
 import { DiscoveryError } from './errors';
 import { isResolvedRemoteRoute, isUrlLike } from './match';
 import type { StagedLayer } from './mountState';
-import { findModuleInfoKey, selectModuleInfoSlice } from './snapshot';
+import {
+  findModuleInfoKey,
+  mergeGlobalModuleInfo,
+  selectModuleInfoSlice,
+} from './snapshot';
 import type {
   ApplicationRef,
   DiscoveredRoute,
@@ -34,8 +38,7 @@ export function getDynamicServiceRemotes(): DynamicServiceRemoteRecord[] {
 function recordDynamicServiceRemote(record: DynamicServiceRemoteRecord): void {
   const globalObj = globalThis as Record<symbol, unknown>;
   let map = globalObj[DYNAMIC_SERVICE_REMOTES_SYMBOL] as
-    | Map<string, DynamicServiceRemoteRecord>
-    | undefined;
+    Map<string, DynamicServiceRemoteRecord> | undefined;
   if (!map) {
     map = new Map();
     globalObj[DYNAMIC_SERVICE_REMOTES_SYMBOL] = map;
@@ -104,10 +107,16 @@ export interface ModuleActivator {
 
 export function createModuleActivator(options: {
   strategy: DiscoveryStrategy;
+  strictSid?: boolean;
   indexedModuleInfo: GlobalModuleInfo;
   resolveInstance: () => ModuleFederation | null | undefined;
 }): ModuleActivator {
-  const { strategy, indexedModuleInfo, resolveInstance } = options;
+  const {
+    strategy,
+    strictSid = false,
+    indexedModuleInfo,
+    resolveInstance,
+  } = options;
   const registeredModules = new Map<string, string>();
 
   const activateRouteModules: ModuleActivator['activateRouteModules'] = (
@@ -117,7 +126,10 @@ export function createModuleActivator(options: {
   ) => {
     const instance = resolveInstance();
     const mergedLookup: GlobalModuleInfo = availableModuleInfo
-      ? { ...indexedModuleInfo, ...availableModuleInfo }
+      ? mergeGlobalModuleInfo(
+          mergeGlobalModuleInfo({}, indexedModuleInfo),
+          availableModuleInfo,
+        )
       : indexedModuleInfo;
 
     const candidates = new Map<
@@ -145,7 +157,11 @@ export function createModuleActivator(options: {
         );
       }
       const prevRegistered = registeredModules.get(route.moduleName);
-      if (prevRegistered && prevRegistered !== route.versionOrUrl) {
+      if (
+        strictSid &&
+        prevRegistered &&
+        prevRegistered !== route.versionOrUrl
+      ) {
         throw new DiscoveryError(
           `Module "${route.moduleName}" is already registered with "${prevRegistered}" and conflicts with "${route.versionOrUrl}".`,
           {
@@ -191,54 +207,103 @@ export function createModuleActivator(options: {
       }
     }
 
-    // Validate against already registered remotes on the active MF instance.
-    if (instance) {
-      const existingRemotes = instance.options?.remotes || [];
-      for (const candidate of candidates.values()) {
-        const registered = existingRemotes.find(
-          item => item.name === candidate.name || item.alias === candidate.name,
-        );
-        if (!registered) continue;
-        if (
+    type RemoteRegistration =
+      { name: string; entry: string } | { name: string; version: string };
+    const forceRemotes: RemoteRegistration[] = [];
+    const newRemotes: RemoteRegistration[] = [];
+
+    // Validate or prepare force-updates against already registered remotes on the active MF instance.
+    const existingRemotes = instance?.options?.remotes || [];
+    for (const candidate of candidates.values()) {
+      const registered = instance
+        ? existingRemotes.find(
+            item =>
+              item.name === candidate.name || item.alias === candidate.name,
+          )
+        : undefined;
+      if (registered) {
+        const entryConflict = Boolean(
           candidate.entry &&
           'entry' in registered &&
           registered.entry &&
-          registered.entry !== candidate.entry
-        ) {
-          throw new DiscoveryError(
-            `Module "${candidate.name}" is already registered with entry "${registered.entry}" and conflicts with "${candidate.entry}".`,
-            { code: 'MODULE_CONFLICT', target: context.target },
-          );
-        }
-        if (
+          registered.entry !== candidate.entry,
+        );
+        const versionConflict = Boolean(
           candidate.version &&
           'version' in registered &&
           registered.version &&
           registered.version !== '*' &&
-          registered.version !== candidate.version
-        ) {
-          throw new DiscoveryError(
-            `Module "${candidate.name}" is already registered with version "${registered.version}" and conflicts with "${candidate.version}".`,
-            { code: 'MODULE_CONFLICT', target: context.target },
-          );
+          registered.version !== candidate.version,
+        );
+        const modeConflict = Boolean(
+          (candidate.entry && !('entry' in registered)) ||
+          (candidate.version && !('version' in registered)),
+        );
+
+        if (strictSid) {
+          if (entryConflict && 'entry' in registered) {
+            throw new DiscoveryError(
+              `Module "${candidate.name}" is already registered with entry "${registered.entry}" and conflicts with "${candidate.entry}".`,
+              { code: 'MODULE_CONFLICT', target: context.target },
+            );
+          }
+          if (versionConflict && 'version' in registered) {
+            throw new DiscoveryError(
+              `Module "${candidate.name}" is already registered with version "${registered.version}" and conflicts with "${candidate.version}".`,
+              { code: 'MODULE_CONFLICT', target: context.target },
+            );
+          }
+        }
+
+        if (entryConflict || versionConflict || modeConflict) {
+          if (candidate.entry) {
+            forceRemotes.push({ name: candidate.name, entry: candidate.entry });
+          } else if (candidate.version) {
+            forceRemotes.push({
+              name: candidate.name,
+              version: candidate.version,
+            });
+          }
+        }
+      } else if (instance) {
+        if (candidate.entry) {
+          newRemotes.push({ name: candidate.name, entry: candidate.entry });
+        } else if (candidate.version) {
+          newRemotes.push({ name: candidate.name, version: candidate.version });
         }
       }
     }
 
-    if (context.registerFullModuleInfo) {
-      if (availableModuleInfo && Object.keys(availableModuleInfo).length > 0) {
-        helpers.global.addGlobalSnapshot(availableModuleInfo as any);
-      }
-    } else if (routes.length > 0) {
-      const scoped = selectModuleInfoSlice(mergedLookup, routes);
-      if (Object.keys(scoped).length > 0) {
-        helpers.global.addGlobalSnapshot(scoped as any);
-      }
+    // Force-replace updated remotes BEFORE writing the new global snapshot because
+    // runtime-core's `removeRemote` cleans up the previous snapshot & remotesInfo keys.
+    if (instance && forceRemotes.length > 0) {
+      instance.registerRemotes(forceRemotes, { force: true });
     }
 
-    const newRemotes: Array<
-      { name: string; entry: string } | { name: string; version: string }
-    > = [];
+    const rawSnapshotToAdd = context.registerFullModuleInfo
+      ? availableModuleInfo
+      : routes.length > 0
+        ? selectModuleInfoSlice(mergedLookup, routes)
+        : undefined;
+    if (rawSnapshotToAdd && Object.keys(rawSnapshotToAdd).length > 0) {
+      let existingGlobal: GlobalModuleInfo | undefined;
+      try {
+        existingGlobal = helpers.global.getGlobalSnapshot() as GlobalModuleInfo;
+      } catch {
+        // Ignore when global snapshot helper is unavailable in lightweight mocks.
+      }
+      const mergedForGlobal: GlobalModuleInfo = {};
+      if (existingGlobal && typeof existingGlobal === 'object') {
+        for (const key of Object.keys(rawSnapshotToAdd)) {
+          if (existingGlobal[key]) {
+            mergedForGlobal[key] = existingGlobal[key];
+          }
+        }
+      }
+      mergeGlobalModuleInfo(mergedForGlobal, rawSnapshotToAdd);
+      helpers.global.addGlobalSnapshot(mergedForGlobal as any);
+    }
+
     for (const candidate of candidates.values()) {
       registeredModules.set(candidate.name, candidate.rawVersionOrUrl);
       recordDynamicServiceRemote({
@@ -246,17 +311,6 @@ export function createModuleActivator(options: {
         ...(candidate.entry ? { entry: candidate.entry } : {}),
         ...(candidate.version ? { version: candidate.version } : {}),
       });
-      if (!instance) continue;
-      const alreadyRegistered = (instance.options?.remotes || []).some(
-        item => item.name === candidate.name || item.alias === candidate.name,
-      );
-      if (!alreadyRegistered) {
-        if (candidate.entry) {
-          newRemotes.push({ name: candidate.name, entry: candidate.entry });
-        } else if (candidate.version) {
-          newRemotes.push({ name: candidate.name, version: candidate.version });
-        }
-      }
     }
 
     if (instance && newRemotes.length > 0) {

@@ -51,8 +51,7 @@ function appendConsumerOnlyEntries(
     const baseName = key.includes(':') ? key.slice(0, key.indexOf(':')) : key;
     selectedModuleNames.add(baseName);
     const remotesInfo = entry?.remotesInfo as
-      | Record<string, { matchedVersion?: string }>
-      | undefined;
+      Record<string, { matchedVersion?: string }> | undefined;
     if (remotesInfo && typeof remotesInfo === 'object') {
       for (const depName of Object.keys(remotesInfo)) {
         selectedModuleNames.add(depName);
@@ -65,8 +64,7 @@ function appendConsumerOnlyEntries(
     if (key in scoped || !entry || typeof entry !== 'object') continue;
     if ('remoteEntry' in entry && entry.remoteEntry) continue;
     const remotesInfo = entry.remotesInfo as
-      | Record<string, { matchedVersion: string }>
-      | undefined;
+      Record<string, { matchedVersion: string }> | undefined;
     if (!remotesInfo || typeof remotesInfo !== 'object') continue;
     const filteredRemotes: Record<string, { matchedVersion: string }> = {};
     for (const [depName, depMeta] of Object.entries(remotesInfo)) {
@@ -113,8 +111,7 @@ export function selectModuleInfoSlice(
     if (!entry) continue;
     scoped[key] = entry;
     const remotesInfo = entry.remotesInfo as
-      | Record<string, { matchedVersion?: string }>
-      | undefined;
+      Record<string, { matchedVersion?: string }> | undefined;
     if (remotesInfo && typeof remotesInfo === 'object') {
       for (const [depName, depMeta] of Object.entries(remotesInfo)) {
         const depKey = findModuleInfoKey(
@@ -160,6 +157,67 @@ export function selectScopedModuleInfo(
   }) as GlobalModuleInfo;
 
   return appendConsumerOnlyEntries(moduleInfo, scoped, routes, snapshotOptions);
+}
+
+export function mergeGlobalModuleInfo(
+  target: GlobalModuleInfo,
+  incoming?: GlobalModuleInfo,
+  options?: { preserveExisting?: boolean },
+): GlobalModuleInfo {
+  if (!incoming || typeof incoming !== 'object') {
+    return target;
+  }
+  const preserveExisting = options?.preserveExisting ?? false;
+  for (const [key, nextEntry] of Object.entries(incoming)) {
+    if (!nextEntry || typeof nextEntry !== 'object') {
+      if (!preserveExisting || target[key] === undefined) {
+        target[key] = nextEntry;
+      }
+      continue;
+    }
+    const prevEntry = target[key];
+    const isNextConsumerOnly = !(
+      'remoteEntry' in nextEntry && nextEntry.remoteEntry
+    );
+    const isPrevConsumerOnly =
+      prevEntry &&
+      typeof prevEntry === 'object' &&
+      !('remoteEntry' in prevEntry && prevEntry.remoteEntry);
+
+    if (
+      prevEntry &&
+      typeof prevEntry === 'object' &&
+      isNextConsumerOnly &&
+      isPrevConsumerOnly
+    ) {
+      const prevRemotes =
+        prevEntry.remotesInfo && typeof prevEntry.remotesInfo === 'object'
+          ? (prevEntry.remotesInfo as Record<string, unknown>)
+          : undefined;
+      const nextRemotes =
+        nextEntry.remotesInfo && typeof nextEntry.remotesInfo === 'object'
+          ? (nextEntry.remotesInfo as Record<string, unknown>)
+          : undefined;
+      target[key] = {
+        ...(preserveExisting ? nextEntry : prevEntry),
+        ...(preserveExisting ? prevEntry : nextEntry),
+        ...(prevRemotes || nextRemotes
+          ? {
+              remotesInfo: preserveExisting
+                ? { ...(nextRemotes || {}), ...(prevRemotes || {}) }
+                : { ...(prevRemotes || {}), ...(nextRemotes || {}) },
+            }
+          : {}),
+      };
+      continue;
+    }
+
+    if (preserveExisting && prevEntry !== undefined) {
+      continue;
+    }
+    target[key] = nextEntry;
+  }
+  return target;
 }
 
 export function projectAllModuleInfo(
