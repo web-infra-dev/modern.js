@@ -19,6 +19,21 @@ export {
   type BridgeServicePrefetchHandle,
 } from '@module-federation/bridge-react/base';
 
+export {
+  defineDataLoader,
+  prefetchRouteLoader,
+  consumeRouteLoader,
+  type DataLoaderCallable,
+  type DataLoaderExecuteContext,
+  type DefineDataLoaderObjectOptions,
+  type DefineDataLoaderOptions,
+} from '../data-loader';
+export {
+  prefetch,
+  prefetchPlugin,
+  type PrefetchOptions as RemotePrefetchOptions,
+} from '@module-federation/bridge-react/prefetch';
+
 export { shouldUpdateRemote, updateRemotes } from './update';
 export type {
   RemoteUpdateTarget,

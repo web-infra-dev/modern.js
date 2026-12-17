@@ -2,6 +2,7 @@ import {
   type ModuleFederation,
   getInstance,
 } from '@module-federation/enhanced/runtime';
+import { prefetch as prefetchRemote } from '@module-federation/bridge-react/prefetch';
 import { normalizeBasename } from '../location';
 import {
   type DynamicServiceRemoteRecord,
@@ -42,6 +43,7 @@ import type {
   DiscoveryContext,
   DiscoveryLifecycle,
   DiscoveryLoadFn,
+  DiscoveryLoadResult,
   DiscoveryPhase,
   DiscoveryPriority,
   DiscoveryResolverModule,
@@ -845,8 +847,44 @@ export function createDiscoveryStore(
           ...(!isBrowser && request ? { request } : {}),
         };
 
-        hookCalls += 1;
-        const rawResult = await callWithTimeout(Promise.resolve(loadFn(ctx)));
+        let rawResult: DiscoveryLoadResult | undefined;
+        if (
+          isBrowser &&
+          depth === 0 &&
+          currentMountId === 'root' &&
+          cacheMode === 'default'
+        ) {
+          const earlySlot = (
+            globalThis as unknown as {
+              __MODERN_EARLY_DISCOVERY__?: {
+                pathname?: string;
+                search?: string;
+                promise?: Promise<DiscoveryLoadResult>;
+              };
+            }
+          ).__MODERN_EARLY_DISCOVERY__;
+          if (
+            earlySlot &&
+            earlySlot.pathname === target.pathname &&
+            earlySlot.search === target.search &&
+            earlySlot.promise
+          ) {
+            delete (
+              globalThis as unknown as { __MODERN_EARLY_DISCOVERY__?: unknown }
+            ).__MODERN_EARLY_DISCOVERY__;
+            try {
+              rawResult = await callWithTimeout(
+                Promise.resolve(earlySlot.promise),
+              );
+            } catch {
+              rawResult = undefined;
+            }
+          }
+        }
+        if (rawResult === undefined) {
+          hookCalls += 1;
+          rawResult = await callWithTimeout(Promise.resolve(loadFn(ctx)));
+        }
         assertActive();
 
         if (!rawResult || typeof rawResult !== 'object') {
@@ -1219,8 +1257,7 @@ export function createDiscoveryStore(
 
     let committedChildMount: MountState | undefined;
     let nextChildMatch:
-      | { route: RemoteRoute; matchedBasename: string }
-      | undefined;
+      { route: RemoteRoute; matchedBasename: string } | undefined;
 
     try {
       const childCtx: DiscoveryContext = {
@@ -1592,18 +1629,56 @@ export function createDiscoveryStore(
     });
     if (resolved && callOptions?.preloadAssets !== false) {
       const instance = resolveInstance();
-      if (instance && typeof instance.preloadRemote === 'function') {
-        void Promise.resolve(
-          instance.preloadRemote([
-            {
-              nameOrAlias: resolved.moduleName,
-              exposes: [resolved.expose],
-              resourceCategory: 'sync',
-              share: false,
-              depsRemote: false,
-            },
-          ]),
-        ).catch(() => {});
+      if (instance) {
+        const hasFullRuntime = Boolean(
+          (instance as unknown as { snapshotHandler?: unknown })
+            .snapshotHandler &&
+          (instance as unknown as { remoteHandler?: unknown }).remoteHandler,
+        );
+        if (hasFullRuntime) {
+          const cleanExpose = resolved.expose.replace(/^\.\//, '');
+          const moduleId =
+            !cleanExpose || cleanExpose === '.'
+              ? resolved.moduleName
+              : `${resolved.moduleName}/${cleanExpose}`;
+          const rawSearch = callOptions?.search || '';
+          const search =
+            rawSearch && !rawSearch.startsWith('?')
+              ? `?${rawSearch}`
+              : rawSearch;
+          const origin =
+            typeof window !== 'undefined' && window.location?.origin
+              ? window.location.origin
+              : 'http://localhost';
+          const targetUrl = `${origin}${pathname}${search}`;
+          const mount = mounts.get(callOptions?.mountId || 'root');
+          const matchedBasename = mount
+            ? matchDynamicRoute(
+                getEffectiveMountRoutes(mount),
+                pathname,
+                mount.basename,
+              )?.matchedBasename
+            : undefined;
+          void prefetchRemote({
+            id: moduleId,
+            instance: instance as ModuleFederation,
+            url: targetUrl,
+            ...(matchedBasename ? { basename: matchedBasename } : {}),
+            preloadComponentResource: true,
+          }).catch(() => {});
+        } else if (typeof instance.preloadRemote === 'function') {
+          void Promise.resolve(
+            instance.preloadRemote([
+              {
+                nameOrAlias: resolved.moduleName,
+                exposes: [resolved.expose],
+                resourceCategory: 'sync',
+                share: false,
+                depsRemote: false,
+              },
+            ]),
+          ).catch(() => {});
+        }
       }
     }
     return resolved;

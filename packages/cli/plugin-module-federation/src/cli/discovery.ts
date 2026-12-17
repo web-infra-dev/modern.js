@@ -18,6 +18,7 @@ export interface ResolvedDiscoverySetup {
   idleTimeoutMs?: number;
   maxDepth?: number;
   timeoutMs?: number;
+  prefetch: boolean;
 }
 
 export function resolveDiscoveryOptions(
@@ -25,7 +26,7 @@ export function resolveDiscoveryOptions(
   appDirectory: string,
 ): ResolvedDiscoverySetup {
   if (!discovery) {
-    return { enabled: false, autoRoutes: true };
+    return { enabled: false, autoRoutes: true, prefetch: false };
   }
   const opts: DiscoveryOptions =
     typeof discovery === 'string'
@@ -55,6 +56,7 @@ export function resolveDiscoveryOptions(
     idleTimeoutMs: opts.idleTimeoutMs,
     maxDepth: opts.maxDepth,
     timeoutMs: opts.timeoutMs,
+    prefetch: opts.prefetch ?? true,
   };
 }
 
@@ -73,6 +75,250 @@ export function writeDiscoveryRuntimePlugin(options: {
   const content = normalizedResolver
     ? `import * as resolver from ${JSON.stringify(normalizedResolver)};\nimport { mfDiscoveryPlugin as createDiscoveryPlugin } from ${JSON.stringify(mfImport)};\n\nexport const mfDiscoveryPlugin = (config = {}) =>\n  createDiscoveryPlugin({ ...config, resolver });\n`
     : `import { mfDiscoveryPlugin as createDiscoveryPlugin } from ${JSON.stringify(mfImport)};\n\nexport const mfDiscoveryPlugin = (config = {}) =>\n  createDiscoveryPlugin(config);\n`;
+
+  fs.mkdirSync(dir, { recursive: true });
+  if (
+    !fs.existsSync(filePath) ||
+    fs.readFileSync(filePath, 'utf8') !== content
+  ) {
+    fs.writeFileSync(filePath, content, 'utf8');
+  }
+  return filePath;
+}
+
+export function writeEarlyDiscoveryAfterInit(options: {
+  appDirectory: string;
+  internalDirectory?: string;
+  resolverPath?: string;
+  routerBasename?: string;
+}): string {
+  const dir =
+    options.internalDirectory ||
+    path.join(options.appDirectory, 'node_modules', '.modern-js');
+  const filePath = path.join(dir, 'mf-early-discovery-after-init.mjs');
+  const normalizedResolver = options.resolverPath?.replace(/\\/g, '/');
+  const basename = options.routerBasename || '/';
+
+  const resolverImport = normalizedResolver
+    ? `import * as __resolver from ${JSON.stringify(normalizedResolver)};\n`
+    : 'const __resolver = undefined;\n';
+  const sdkImport = `import { findModuleInfoKey as __findModuleInfoKey } from '@module-federation/sdk';\n`;
+  const prefetchImport = `import { prefetch } from '@module-federation/bridge-react/prefetch';\n`;
+
+  const content = `${sdkImport}${prefetchImport}${resolverImport}
+function __isUrlLike(value) {
+  return (
+    typeof value === 'string' &&
+    (/^https?:\\/\\//i.test(value) || value.startsWith('//') || value.startsWith('/'))
+  );
+}
+
+function __extractLoadFn(mod) {
+  if (!mod) return undefined;
+  const target = Object(mod);
+  if (typeof target['load'] === 'function') return target['load'];
+  const def = target['default'];
+  if (typeof def === 'function') return def;
+  if (def && typeof def['load'] === 'function') return def['load'];
+  return undefined;
+}
+
+function __normBase(raw) {
+  if (!raw || raw === '/') return '/';
+  const clean = '/' + String(raw).replace(/^\\/+|\\/+$/g, '');
+  return clean === '/' ? '/' : clean;
+}
+
+function __splitSegs(raw) {
+  const clean = String(raw || '/').split(/[?#]/, 1)[0].trim();
+  if (!clean || clean === '/') return [];
+  return clean.replace(/^\\/+|\\/+$/g, '').split('/').filter(Boolean);
+}
+
+function __matchRoute(routes, pathname, rootBasename) {
+  const base = __normBase(rootBasename);
+  let relPath = pathname || '/';
+  if (base !== '/' && (relPath === base || relPath.startsWith(base + '/'))) {
+    relPath = relPath.slice(base.length) || '/';
+  }
+  const pathSegs = __splitSegs(relPath);
+  let best = undefined;
+  let bestScore = -1;
+
+  for (const route of routes || []) {
+    if (!route || typeof route !== 'object' || !route.moduleName || !route.expose || !route.versionOrUrl) {
+      continue;
+    }
+    const rawPattern = String(route.route || '/').trim();
+    const isWildcard = rawPattern === '*' || rawPattern === '/*' || rawPattern.endsWith('/*');
+    const core = rawPattern.replace(/\\/\\*$/, '');
+    const patSegs = __splitSegs(core);
+
+    if (!isWildcard && patSegs.length !== pathSegs.length) {
+      // Modern.js discovery routes like '/remote' act as prefix mounts for sub-routes like '/remote/a'
+      if (patSegs.length > pathSegs.length) continue;
+    }
+    if (patSegs.length > pathSegs.length) continue;
+
+    let matched = true;
+    let score = 0;
+    for (let i = 0; i < patSegs.length; i++) {
+      const seg = patSegs[i];
+      if (seg.startsWith(':')) {
+        score += 1;
+      } else if (seg === pathSegs[i]) {
+        score += 2;
+      } else {
+        matched = false;
+        break;
+      }
+    }
+    if (!matched) continue;
+    if (score > bestScore) {
+      bestScore = score;
+      const matchedSegs = pathSegs.slice(0, patSegs.length);
+      const relBase = matchedSegs.length ? '/' + matchedSegs.join('/') : '/';
+      const matchedBasename =
+        base === '/'
+          ? relBase
+          : relBase === '/'
+            ? base
+            : base + relBase;
+      best = { route, matchedBasename };
+    }
+  }
+  return best;
+}
+
+export default function earlyDiscoveryAfterInit({ instance }) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return;
+  }
+  const pathname = window.location.pathname || '/';
+  const search = window.location.search || '';
+  const basename = ${JSON.stringify(basename)};
+
+  let discoveryPromise;
+  const hydratedEl = document.getElementById('__MODERN_DISCOVERY_DATA__');
+  if (hydratedEl && hydratedEl.textContent) {
+    try {
+      const parsed = JSON.parse(hydratedEl.textContent);
+      if (parsed && parsed.version === 1 && parsed.mounts && parsed.mounts.root) {
+        discoveryPromise = Promise.resolve({
+          routes: parsed.mounts.root.routes || [],
+          moduleInfo: parsed.moduleInfo,
+        });
+      }
+    } catch {}
+  }
+
+  if (!discoveryPromise && __resolver) {
+    const loadFn = __extractLoadFn(__resolver);
+    if (loadFn) {
+      const controller = new AbortController();
+      discoveryPromise = Promise.resolve().then(() =>
+        loadFn({
+          consumer: null,
+          pathname,
+          search,
+          basename,
+          mountId: 'root',
+          transactionId: 'early_discovery_0',
+          signal: controller.signal,
+          phase: 'initial',
+          priority: 'high',
+        }),
+      );
+      globalThis.__MODERN_EARLY_DISCOVERY__ = {
+        pathname,
+        search,
+        promise: discoveryPromise,
+      };
+      discoveryPromise.catch(() => {
+        if (
+          globalThis.__MODERN_EARLY_DISCOVERY__ &&
+          globalThis.__MODERN_EARLY_DISCOVERY__.promise === discoveryPromise
+        ) {
+          delete globalThis.__MODERN_EARLY_DISCOVERY__;
+        }
+      });
+    }
+  }
+
+  if (!discoveryPromise) {
+    return;
+  }
+
+  return discoveryPromise.then((result) => {
+    if (!result || !Array.isArray(result.routes)) return;
+    if (result.moduleInfo && typeof result.moduleInfo === 'object') {
+      globalThis.__FEDERATION__ = globalThis.__FEDERATION__ || {};
+      globalThis.__FEDERATION__.moduleInfo = {
+        ...(globalThis.__FEDERATION__.moduleInfo || {}),
+        ...result.moduleInfo,
+      };
+    }
+
+    const matchResult = __matchRoute(result.routes, pathname, basename);
+    if (!matchResult) return;
+    const { route: matched, matchedBasename } = matchResult;
+
+    const cleanExpose = String(matched.expose).replace(/^\\.\\//, '');
+    const exposeKey = !cleanExpose || cleanExpose === '.' ? '.' : './' + cleanExpose;
+    const moduleId = exposeKey === '.' ? matched.moduleName : matched.moduleName + '/' + cleanExpose;
+
+    // Register matched remote onto the shared early federation instance,
+    // distinguishing URL entries from semantic versions (matching activation.ts).
+    const globalModuleInfo = globalThis.__FEDERATION__ && globalThis.__FEDERATION__.moduleInfo;
+    const isUrl = __isUrlLike(matched.versionOrUrl);
+    const snapKey = __findModuleInfoKey(globalModuleInfo, matched.moduleName, matched.versionOrUrl);
+    if (typeof instance.registerRemotes === 'function') {
+      if (isUrl) {
+        instance.registerRemotes([
+          {
+            name: matched.moduleName,
+            alias: matched.moduleName,
+            entry: matched.versionOrUrl,
+          },
+        ]);
+      } else if (snapKey) {
+        instance.registerRemotes([
+          {
+            name: matched.moduleName,
+            alias: matched.moduleName,
+            version: matched.versionOrUrl,
+          },
+        ]);
+      } else {
+        // Version snapshot not yet present; skip early registration so the shared
+        // instance is never polluted with a version string as an entry URL.
+        return;
+      }
+    }
+
+    // Service Apps (with servicePath) are prefetched via streaming SSR Service POST.
+    const snap =
+      (snapKey && globalModuleInfo && globalModuleInfo[snapKey]) ||
+      (result.moduleInfo && result.moduleInfo[matched.moduleName]);
+    if (snap && Array.isArray(snap.modules)) {
+      const modMeta = snap.modules.find((m) => {
+        const mp = m && (m.modulePath || (m.moduleName ? './' + String(m.moduleName).replace(/^\\.\\//, '') : ''));
+        return mp === exposeKey;
+      });
+      if (modMeta && modMeta.servicePath) {
+        return;
+      }
+    }
+
+    return prefetch({
+      id: moduleId,
+      instance,
+      basename: matchedBasename,
+      preloadComponentResource: true,
+    });
+  });
+}
+`;
 
   fs.mkdirSync(dir, { recursive: true });
   if (

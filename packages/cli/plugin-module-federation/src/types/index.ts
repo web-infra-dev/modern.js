@@ -93,6 +93,13 @@ export interface DiscoveryOptions {
   maxDepth?: number;
   /** Timeout in milliseconds for a discovery run. @default 15000 */
   timeoutMs?: number;
+  /**
+   * Automatically prefetch the matched remote's sync JS/CSS assets and sibling
+   * `.data(.client)` loader during early runtime initialization on CSR hosts.
+   * Set to `false` to disable automatic early prefetching.
+   * @default true
+   */
+  prefetch?: boolean;
 }
 
 export interface AutoSharedOptions {
@@ -109,6 +116,12 @@ export interface PluginOptions {
   name?: string;
   /** Enable dynamic remote application discovery (shorthand resolver path or full options). */
   discovery?: boolean | string | DiscoveryOptions;
+  /**
+   * Early Module Federation runtime configuration forwarded to `ModuleFederationPlugin`.
+   * Set to `false` to disable automatic early runtime injection (including when `discovery` is enabled),
+   * or pass an `afterInit` module path / options object for custom early prefetch rules.
+   */
+  earlyRuntime?: moduleFederationPlugin.ModuleFederationPluginOptions['earlyRuntime'];
   /** Automatically publish and serve isService Bridge exposes. */
   serviceProvider?: ServiceProviderOptions;
   /** Public Host origin when a trusted gateway terminates TLS or rewrites Host. */

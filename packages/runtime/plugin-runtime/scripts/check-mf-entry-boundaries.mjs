@@ -122,4 +122,19 @@ for (const [format, extension] of [
       `${format}/${entry}: document capability boundary passed (${files.size} local modules)`,
     );
   }
+
+  // The pure data-loader subpath must have zero React or Node dependencies.
+  const dataLoaderGraph = await graph(output, `data-loader.${extension}`);
+  assert(
+    ![...dataLoaderGraph.imports].some(
+      name =>
+        /^(react|react-dom|scheduler|node:)/.test(name) ||
+        (name.startsWith('@module-federation/bridge-react') &&
+          name !== '@module-federation/bridge-react/data-loader'),
+    ),
+    `${format}/data-loader.${extension} must not import React, bridge-react React entries, or Node builtins: ${[...dataLoaderGraph.imports].join(', ')}`,
+  );
+  console.log(
+    `${format}/data-loader.${extension}: pure data-loader boundary passed (${dataLoaderGraph.files.size} local modules)`,
+  );
 }
