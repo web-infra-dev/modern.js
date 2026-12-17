@@ -126,6 +126,12 @@ describe('performance.parallelBuild', () => {
     expect(output).toContain('The server environment failed to compile');
   });
 
+  test('forwards the whole worker log before the worker exits', async () => {
+    const result = await run(true, 'large-worker-log');
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toContain('[server] TEST_WORKER_LOG_END');
+  });
+
   test('fails the build when the two processes evaluate the config differently', async () => {
     const result = await run(true, 'unstable-config');
     const output = `${result.stdout}\n${result.stderr}`;
