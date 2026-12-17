@@ -87,6 +87,21 @@ export function isOutputDir(file) {
   );
 }
 
+function materializeScope(scope) {
+  if (!lstatSync(scope, { throwIfNoEntry: false })?.isSymbolicLink()) return;
+  const original = realpathSync(scope);
+  const packages = readdirSync(original).flatMap(name => {
+    const source = path.join(original, name);
+    return statSync(source, { throwIfNoEntry: false })?.isDirectory()
+      ? [[name, realpathSync(source)]]
+      : [];
+  });
+  remove(scope);
+  mkdirSync(scope);
+  for (const [name, target] of packages)
+    symlinkSync(target, path.join(scope, name), 'junction');
+}
+
 function linkFixtureDependencies(source, dest, fixture, isolatedFixture) {
   const manifest = path.join(source, 'package.json');
   if (!existsSync(manifest)) return;
@@ -258,6 +273,15 @@ export async function prepare(temp, { modern, safety }) {
     !existsSync(path.join(sourceApp, 'node_modules'))
   ) {
     linkFixtureDependencies(sourceApp, app, fixture, isolatedFixture);
+  }
+
+  // Deployment tracing does not follow pnpm package links through a linked
+  // scope, even though Node can resolve the packages from the build copy.
+  if (modern.buildInRepo) {
+    const modules = path.join(app, 'node_modules');
+    for (const name of readdirSync(modules)) {
+      if (name.startsWith('@')) materializeScope(path.join(modules, name));
+    }
   }
 
   // Fixture-local dependency links take precedence over tests/node_modules.
