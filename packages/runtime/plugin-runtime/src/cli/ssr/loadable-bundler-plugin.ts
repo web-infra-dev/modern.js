@@ -153,8 +153,21 @@ class LoadablePlugin {
       entrypoints[name] = normalizeChunkGroup(ep as any);
     }
 
+    // Rspack builds `assetsByChunkName` by iterating an unsorted FxHashMap
+    // populated from `chunk_by_ukey`, whose iteration order shifts when
+    // multiple compilers share the process-global ChunkUkey counter. Sort the
+    // chunk names so single-process and parallel builds emit identical JSON.
+    const assetsByChunkName = stats.assetsByChunkName
+      ? Object.fromEntries(
+          Object.keys(stats.assetsByChunkName)
+            .sort()
+            .map(name => [name, stats.assetsByChunkName![name]]),
+        )
+      : undefined;
+
     const output = {
       ...stats,
+      ...(assetsByChunkName ? { assetsByChunkName } : {}),
       namedChunkGroups,
       entrypoints,
       generator: 'loadable-components',

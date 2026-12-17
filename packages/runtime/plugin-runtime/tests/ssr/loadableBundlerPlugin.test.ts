@@ -73,4 +73,42 @@ describe('LoadableBundlerPlugin chunk ID normalization', () => {
       entrypointIds: [3],
     });
   });
+
+  it('sorts assetsByChunkName keys deterministically regardless of input order', () => {
+    const emitSource = (assetsByChunkName: Record<string, string[]>) => {
+      const plugin = new LoadablePlugin({
+        filename: 'loadable-stats.json',
+        outputAsset: true,
+      });
+      const compilation = {
+        getStats: () => ({
+          toJson: () => ({
+            assetsByChunkName,
+            chunks: [],
+            namedChunkGroups: {},
+            entrypoints: {},
+          }),
+        }),
+      };
+      return (plugin.handleEmit(compilation as any) as any).source();
+    };
+
+    const first = emitSource({
+      'user/page': ['static/js/user.js'],
+      'abort/page': ['static/js/abort.js'],
+      index: ['static/js/index.js'],
+    });
+    const second = emitSource({
+      index: ['static/js/index.js'],
+      'user/page': ['static/js/user.js'],
+      'abort/page': ['static/js/abort.js'],
+    });
+
+    expect(first).toBe(second);
+    expect(Object.keys(JSON.parse(first).assetsByChunkName)).toEqual([
+      'abort/page',
+      'index',
+      'user/page',
+    ]);
+  });
 });
