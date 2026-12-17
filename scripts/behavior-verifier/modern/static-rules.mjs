@@ -51,7 +51,41 @@ export function effectiveProperty(arg, key, readValue, previous, depth = 0) {
 function listenPort(arg) {
   const value = arg?.evaluate().value;
   if (typeof value === 'number' || typeof value === 'string') return value;
-  return effectiveProperty(arg, 'port', p => p.evaluate().value);
+  let port = effectiveProperty(arg, 'port', p => p.evaluate().value);
+  if (!arg?.isIdentifier() || !arg.resolve().isObjectExpression()) return port;
+
+  // A constant binding can still have mutable properties. Only follow direct
+  // assignments in the same statement list, stopping at this listen call.
+  const binding = arg.scope.getBinding(arg.node.name);
+  if (
+    !binding.path.isVariableDeclarator() ||
+    !binding.path.get('init').isObjectExpression()
+  )
+    return;
+  const call = arg.getStatementParent();
+  for (const ref of binding.referencePaths) {
+    if (ref === arg) continue;
+    if (ref.getFunctionParent() !== arg.getFunctionParent()) return;
+    if (ref.node.start > arg.node.start) continue;
+    const property = ref.parentPath;
+    if (!property.isMemberExpression({ object: ref.node })) return;
+    const key = member(property.node);
+    if (key !== undefined && key !== 'port') continue;
+    const assignment = property.parentPath;
+    if (
+      key !== 'port' ||
+      !assignment.isAssignmentExpression({
+        left: property.node,
+        operator: '=',
+      }) ||
+      !assignment.parentPath.isExpressionStatement() ||
+      assignment.parentPath.parentPath !== call.parentPath ||
+      assignment.parentPath.key >= call.key
+    )
+      return;
+    port = assignment.get('right').evaluate().value;
+  }
+  return port;
 }
 
 export function inspectTest(testFile, source, root = repo) {
@@ -132,13 +166,18 @@ export function inspectTest(testFile, source, root = repo) {
     const owner = p.findParent(q => roles.has(q.node));
     const role = roles.get(owner?.node);
     if (server ? role !== 'beforeAll' : !['test', 'it'].includes(role)) return;
-    const suite = owner.findParent(
-      q => roles.get(q.node) === 'describe' || q.isProgram(),
-    ).node;
-    if (!suites.has(suite)) suites.set(suite, {});
-    const state = suites.get(suite);
-    if (server) state.launch ??= p.node;
-    else state.writes = true;
+    for (const ancestor of owner.getAncestry()) {
+      const suite = ancestor.node;
+      if (roles.get(suite) !== 'describe' && !ancestor.isProgram()) continue;
+      if (!suites.has(suite)) suites.set(suite, {});
+      const state = suites.get(suite);
+      if (server) {
+        state.launch ??= p.node;
+        break;
+      }
+      // Tests inherit beforeAll hooks from every enclosing suite.
+      state.writes = true;
+    }
   }
 
   function checkCall(p) {

@@ -718,6 +718,21 @@ it.each([
     expect(error).toMatchObject({ code: 'RACE_ANTI_PATTERN', rule });
 });
 
+it('checks writes in descendants of a suite with a shared server', () => {
+  const source = `
+    describe('outer',()=>{
+      describe('inner',()=>{
+        beforeAll(()=>puppeteer.launch());
+        test('writes',()=>fs.outputFile(file,data));
+      });
+      beforeAll(()=>modernServe(dir,port));
+    });
+  `;
+  expect(inspectTest(testFile, source).map(v => v.rule)).toEqual([
+    'stateful beforeAll server',
+  ]);
+});
+
 it('keeps independent suites, dynamic ports and browser setup clean', () => {
   expect(
     inspectTest(
@@ -728,10 +743,10 @@ it('keeps independent suites, dynamic ports and browser setup clean', () => {
     server.listen(0); server.listen(port); launchApp(dir,await getPort()); socket.setTimeout(500);
     describe('outer',()=>{
       beforeAll(()=>modernServe(dir,port));
-      describe('inner',()=>{
-        beforeAll(()=>puppeteer.launch());
-        test('writes',()=>fs.outputFile(file,data));
-      });
+    });
+    describe('sibling',()=>{
+      beforeAll(()=>puppeteer.launch());
+      test('writes',()=>fs.outputFile(file,data));
     });
   `,
     ),
@@ -865,6 +880,29 @@ it('distinguishes stale deletions from transient writes and preserves baseline f
   }));
 
 it.each([
+  [
+    'const opts = {port: 0}; opts.port = 0; opts.port = 3000; server.listen(opts)',
+    true,
+  ],
+  [
+    'const opts = {port: 3000}; reset(); server.listen(opts); function reset(){ opts.port = 0 }',
+    false,
+  ],
+  ['const opts = {port: 3000}; opts.port = 0; server.listen(opts)', false],
+  ['const opts = {port: 0}; opts.port = 3000; server.listen(opts)', true],
+  ['const opts = {port: 0}; server.listen(opts); opts.port = 3000', false],
+  [
+    'const opts = {port: 3000}; if (flag) opts.port = 0; server.listen(opts)',
+    false,
+  ],
+  [
+    'const opts = {port: 3000}; opts.port = getPort(); server.listen(opts)',
+    false,
+  ],
+  [
+    'const opts = {port: 3000}; const alias = opts; alias.port = 0; server.listen(opts)',
+    false,
+  ],
   ['server.listen({ port: 3000, ...{ port: 0 } })', false],
   ['server.listen({ port: 0, ...{ port: 3000 } })', true],
   [

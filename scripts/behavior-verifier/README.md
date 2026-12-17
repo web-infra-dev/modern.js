@@ -28,7 +28,7 @@ node scripts/behavior-verifier/verify.mjs --behavior builder/clean-dist-path
 
 ## 并发和时序检查
 
-- Gate 0 和 Gate 1 用 `RACE_ANTI_PATTERN` 拒绝固定等待、写死的正整数端口，以及同一套件中用 `beforeAll` 启动服务又在测试中改文件的做法。可用 `expect.poll` 等待可观察状态，用 `getPort()` 或 `listen(0)` 分配端口。兼容性普查仍允许选择这些目录进行迁移。
+- Gate 0 和 Gate 1 用 `RACE_ANTI_PATTERN` 拒绝固定等待、写死的正整数端口，以及用 `beforeAll` 启动服务后在本套件或子套件的测试中改文件的做法。检查 `listen(opts)` 时会考虑同一代码块内调用前对 `opts.port` 的直接赋值。可用 `expect.poll` 等待可观察状态，用 `getPort()` 或 `listen(0)` 分配端口。兼容性普查仍允许选择这些目录进行迁移。
 - Gate 2 只在基线运行时检查多个测试文件共用的应用。验证器比较运行前后的文件快照，并在平台支持时递归监听写入。快照包含 `node_modules/.modern-js` 和 `node_modules/.cache`，忽略其他依赖。遇到 `SHARED_APP_MUTATION` 时查看 `mutatedPaths`，用 `createIsolatedTestApp` 启动独立副本，结束后清理。
 - Gate 6 在基线启动或连接过浏览器时恢复原始应用，保留安全检查并重跑测试。CPU 降速至四分之一，每页的脚本、XHR 和 Fetch 请求依次延迟 1200 至 2950 毫秒，每次递增 350 毫秒，六次后循环。遇到 `TIMING_PERTURBATION_FAILED` 时检查断言和页面错误，例如首屏按钮出现时水合可能尚未完成。
 
