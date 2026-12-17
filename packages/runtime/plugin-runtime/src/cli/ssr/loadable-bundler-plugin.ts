@@ -157,11 +157,12 @@ class LoadablePlugin {
     // populated from `chunk_by_ukey`, whose iteration order shifts when
     // multiple compilers share the process-global ChunkUkey counter. Sort the
     // chunk names so single-process and parallel builds emit identical JSON.
-    const assetsByChunkName = stats.assetsByChunkName
+    const rawAssetsByChunkName = stats.assetsByChunkName;
+    const assetsByChunkName = rawAssetsByChunkName
       ? Object.fromEntries(
-          Object.keys(stats.assetsByChunkName)
+          Object.keys(rawAssetsByChunkName)
             .sort()
-            .map(name => [name, stats.assetsByChunkName![name]]),
+            .map(name => [name, rawAssetsByChunkName[name]]),
         )
       : undefined;
 

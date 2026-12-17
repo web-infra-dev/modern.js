@@ -1,6 +1,6 @@
 import LoadablePlugin from '../../src/cli/ssr/loadable-bundler-plugin';
 
-const buildManifest = (stats: Record<string, unknown>) => {
+const emitSource = (stats: Record<string, unknown>) => {
   const plugin = new LoadablePlugin({
     filename: 'loadable-stats.json',
     outputAsset: true,
@@ -11,8 +11,11 @@ const buildManifest = (stats: Record<string, unknown>) => {
     }),
   };
   const asset = plugin.handleEmit(compilation as any);
-  return JSON.parse((asset as any).source());
+  return (asset as any).source() as string;
 };
+
+const buildManifest = (stats: Record<string, unknown>) =>
+  JSON.parse(emitSource(stats));
 
 const getIds = (manifest: any) => ({
   chunkIds: manifest.chunks.map((chunk: any) => chunk.id),
@@ -20,7 +23,7 @@ const getIds = (manifest: any) => ({
   entrypointIds: manifest.entrypoints.main.chunks,
 });
 
-describe('LoadableBundlerPlugin chunk ID normalization', () => {
+describe('LoadableBundlerPlugin manifest generation', () => {
   it('converts numeric string IDs into numbers for Rspack 2.0 compatibility', () => {
     const manifest = buildManifest({
       chunks: [
@@ -75,33 +78,19 @@ describe('LoadableBundlerPlugin chunk ID normalization', () => {
   });
 
   it('sorts assetsByChunkName keys deterministically regardless of input order', () => {
-    const emitSource = (assetsByChunkName: Record<string, string[]>) => {
-      const plugin = new LoadablePlugin({
-        filename: 'loadable-stats.json',
-        outputAsset: true,
-      });
-      const compilation = {
-        getStats: () => ({
-          toJson: () => ({
-            assetsByChunkName,
-            chunks: [],
-            namedChunkGroups: {},
-            entrypoints: {},
-          }),
-        }),
-      };
-      return (plugin.handleEmit(compilation as any) as any).source();
-    };
-
     const first = emitSource({
-      'user/page': ['static/js/user.js'],
-      'abort/page': ['static/js/abort.js'],
-      index: ['static/js/index.js'],
+      assetsByChunkName: {
+        'user/page': ['static/js/user.js'],
+        'abort/page': ['static/js/abort.js'],
+        index: ['static/js/index.js'],
+      },
     });
     const second = emitSource({
-      index: ['static/js/index.js'],
-      'user/page': ['static/js/user.js'],
-      'abort/page': ['static/js/abort.js'],
+      assetsByChunkName: {
+        index: ['static/js/index.js'],
+        'user/page': ['static/js/user.js'],
+        'abort/page': ['static/js/abort.js'],
+      },
     });
 
     expect(first).toBe(second);
