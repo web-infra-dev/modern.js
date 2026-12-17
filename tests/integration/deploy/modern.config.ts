@@ -1,12 +1,20 @@
 import { appTools, defineConfig } from '@modern-js/app-tools';
 import bff from '@modern-js/plugin-bff';
 
-const server = process.env.DEPLOY_MODE !== 'csr';
+const mode = process.env.DEPLOY_MODE;
+const server = mode !== 'csr';
+const cacheControl = {
+  hashed: 'public, max-age=86400',
+  unhashed: 'public, max-age=300',
+};
 
 export default defineConfig({
-  plugins: server ? [appTools(), bff()] : [appTools()],
+  plugins: server && mode !== 'ssr' ? [appTools(), bff()] : [appTools()],
   performance: {
     buildCache: false,
+  },
+  html: {
+    title: ({ entryName }) => `Deploy site: ${entryName}`,
   },
   output: {
     distPath: {
@@ -15,10 +23,6 @@ export default defineConfig({
   },
   server: {
     ssr: server,
-    // Written to the build output and read from there by the deployed server.
-    staticCacheControl: {
-      hashed: 'public, max-age=86400',
-      unhashed: 'public, max-age=300',
-    },
+    staticCacheControl: cacheControl,
   },
 });
