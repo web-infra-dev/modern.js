@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/routes",
+    "testFile": "tests/integration/routes/tests/index.test.ts",
+    "testNamePattern": "matches only the configured index, dynamic, or catch-all page"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/two/modern.routes.ts",
+    "from": "      $('routes/CatchAll.tsx', '*'),\n",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

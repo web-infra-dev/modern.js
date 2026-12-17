@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/routes",
+    "testFile": "tests/integration/routes/tests/index.test.ts",
+    "testNamePattern": "accepts one optional URL segment without swallowing extra segments"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/three/routes/act/[bid$]/page.tsx"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

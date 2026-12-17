@@ -3,14 +3,19 @@ import { useMatches } from '@modern-js/runtime/router';
 export default function Page() {
   const matches = useMatches();
 
-  const renderCrumbs = () => {
-    const crumbs = matches.map(item => (item.handle as any).crumbs);
-    return crumbs.join('/');
-  };
-
   return (
-    <div>
-      profile name page<div>{renderCrumbs()}</div>
-    </div>
+    <>
+      <nav aria-label="Breadcrumb">
+        <ol>
+          {matches.map(({ id, handle }) => (
+            <li key={id}>
+              {(handle as { crumbs?: string } | undefined)?.crumbs ??
+                'Untitled'}
+            </li>
+          ))}
+        </ol>
+      </nav>
+      <h1>Profile name</h1>
+    </>
   );
 }
