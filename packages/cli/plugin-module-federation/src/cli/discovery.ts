@@ -307,7 +307,7 @@ export default function earlyDiscoveryAfterInit({ instance }) {
     if (!matchResult) return;
     const { route: matched, matchedBasename } = matchResult;
 
-    const cleanExpose = String(matched.expose).replace(/^\\.\\//, '');
+    const cleanExpose = String(matched.expose).trim().replace(/^\\.\\//, '').replace(/^\\/+/, '');
     const exposeKey = !cleanExpose || cleanExpose === '.' ? '.' : './' + cleanExpose;
     const moduleId = exposeKey === '.' ? matched.moduleName : matched.moduleName + '/' + cleanExpose;
 
@@ -340,24 +340,24 @@ export default function earlyDiscoveryAfterInit({ instance }) {
       }
     }
 
-    // Service Apps (with servicePath) are prefetched via streaming SSR Service POST.
-    const snap =
-      (snapKey && globalModuleInfo && globalModuleInfo[snapKey]) ||
-      (result.moduleInfo && result.moduleInfo[matched.moduleName]);
-    if (snap && Array.isArray(snap.modules)) {
-      const modMeta = snap.modules.find((m) => {
-        const mp = m && (m.modulePath || (m.moduleName ? './' + String(m.moduleName).replace(/^\\.\\//, '') : ''));
-        return mp === exposeKey;
-      });
-      if (modMeta && modMeta.servicePath) {
-        return;
-      }
-    }
+    const prefetchProps = {
+      ...(matched.props && typeof matched.props === 'object' ? matched.props : {}),
+      __modern_mf_mount_id__:
+        'root::' + __normBase(matchedBasename) + '::' + matched.moduleName + '::' + exposeKey,
+      __modern_mf_consumer__: {
+        moduleName: matched.moduleName,
+        expose: matched.expose,
+        versionOrUrl: matched.versionOrUrl,
+      },
+    };
 
+    // Unified prefetch() handles both Service Apps (streaming SSR/RSC when servicePath
+    // is declared, coalescing with any early <head> bootstrap record) and CSR remotes.
     return prefetch({
       id: moduleId,
       instance,
       basename: matchedBasename,
+      props: prefetchProps,
       preloadComponentResource: true,
     });
   });

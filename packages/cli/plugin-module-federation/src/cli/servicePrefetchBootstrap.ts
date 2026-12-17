@@ -329,6 +329,13 @@ export function runEarlyServicePrefetch(
     type CandidateRoute = ServicePrefetchRouteConfig & {
       explicit: boolean;
       version?: string;
+      discoveredMeta?: {
+        moduleName: string;
+        expose: string;
+        exposeKey: string;
+        versionOrUrl?: unknown;
+        rootBasename?: string;
+      };
     };
     const candidates: CandidateRoute[] = [];
 
@@ -352,8 +359,17 @@ export function runEarlyServicePrefetch(
         }
       }
     }
+    const rootContext = Array.isArray(discoveryData?.contexts)
+      ? discoveryData.contexts.find((c: any) => c && c.mountId === 'root')
+      : undefined;
     const discoveredRoutes =
-      discoveryData?.mounts?.root?.routes || discoveryData?.routes;
+      rootContext?.routes ||
+      discoveryData?.mounts?.root?.routes ||
+      discoveryData?.routes;
+    const discoveredRootBasename =
+      typeof rootContext?.basename === 'string' && rootContext.basename.trim()
+        ? normalizeBase(rootContext.basename)
+        : undefined;
     if (Array.isArray(discoveredRoutes)) {
       for (const item of discoveredRoutes) {
         if (
@@ -363,6 +379,7 @@ export function runEarlyServicePrefetch(
           typeof item.expose === 'string'
         ) {
           const normExp = normalizeExpose(item.expose);
+          const exposeKey = normExp === '.' ? '.' : `./${normExp}`;
           const mod =
             normExp === '.' ? item.moduleName : `${item.moduleName}/${normExp}`;
           candidates.push({
@@ -375,6 +392,13 @@ export function runEarlyServicePrefetch(
               typeof item.versionOrUrl === 'string'
                 ? item.versionOrUrl
                 : undefined,
+            discoveredMeta: {
+              moduleName: item.moduleName,
+              expose: item.expose,
+              exposeKey,
+              versionOrUrl: item.versionOrUrl,
+              rootBasename: discoveredRootBasename,
+            },
           });
         }
       }
@@ -404,7 +428,7 @@ export function runEarlyServicePrefetch(
       const matched = matchRoutePattern(
         candidate.route,
         pathname,
-        config.routerBasename,
+        candidate.discoveredMeta?.rootBasename ?? config.routerBasename,
       );
       if (!matched) continue;
 
@@ -486,10 +510,21 @@ export function runEarlyServicePrefetch(
             : candidate.inferBasename
               ? matched.pathnameBase
               : undefined;
-      const props =
+      const baseProps =
         candidate.props && typeof candidate.props === 'object'
           ? candidate.props
           : {};
+      const props = candidate.discoveredMeta
+        ? {
+            ...baseProps,
+            __modern_mf_mount_id__: `root::${normalizeBase(basename || '/')}::${candidate.discoveredMeta.moduleName}::${candidate.discoveredMeta.exposeKey}`,
+            __modern_mf_consumer__: {
+              moduleName: candidate.discoveredMeta.moduleName,
+              expose: candidate.discoveredMeta.expose,
+              versionOrUrl: candidate.discoveredMeta.versionOrUrl,
+            },
+          }
+        : baseProps;
       const dedupeKey = JSON.stringify([
         endpoint,
         parts.aliasId,

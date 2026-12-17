@@ -188,8 +188,7 @@ export function tagDynamicRoute(route: RouteObject): RouteObject {
 export function isClientOnlyRemoteSnapshot(route: RemoteRoute): boolean {
   try {
     const globalSnapshot = helpers.global.getGlobalSnapshot() as
-      | GlobalModuleInfo
-      | undefined;
+      GlobalModuleInfo | undefined;
     if (!globalSnapshot || typeof globalSnapshot !== 'object') return false;
     const key = findModuleInfoKey(
       globalSnapshot,
@@ -279,7 +278,9 @@ export function createDynamicRouteComponent(
         expose: route.expose,
         versionOrUrl: route.versionOrUrl,
       },
-      ...(store ? { [INTERNAL_STORE_KEY]: store } : {}),
+      ...(store && typeof window === 'undefined'
+        ? { [INTERNAL_STORE_KEY]: store }
+        : {}),
     };
     return React.createElement(Remote, mergedProps);
   };

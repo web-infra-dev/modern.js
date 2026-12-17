@@ -13,6 +13,7 @@ import type { InternalModernPluginOptions, PluginOptions } from '../types';
 import { moduleFederationConfigPlugin } from './configPlugin';
 import { writeEarlyDiscoveryAfterInit } from './discovery';
 import { attachModernRouteDataAggregators } from './routeDataAggregators';
+import { runEarlyServicePrefetch } from './servicePrefetchBootstrap';
 
 const directories: string[] = [];
 function createTempApp() {
@@ -445,7 +446,9 @@ export default createRoot();
     expect(code).toContain('__isUrlLike');
     expect(code).toContain('version: matched.versionOrUrl');
     expect(code).toContain('basename: matchedBasename');
-    expect(code).toContain('modMeta.servicePath');
+    expect(code).toContain('__modern_mf_mount_id__');
+    expect(code).toContain('__modern_mf_consumer__');
+    expect(code).not.toContain('modMeta.servicePath');
     expect(code).toContain('preloadComponentResource: true');
     expect(code).toContain('"/portal"');
 
@@ -825,6 +828,82 @@ export default createRoot();
     expect(res7.csrConfig.earlyRuntime).toBe(false);
   });
 
+  it('forwards Service Apps (with servicePath) to unified prefetch() with matching mountId/consumer props', async () => {
+    const dir = createTempApp();
+    const out = writeEarlyDiscoveryAfterInit({
+      appDirectory: dir,
+      internalDirectory: path.join(dir, '.modern-js'),
+      routerBasename: '/portal',
+    });
+    const code = readFileSync(out, 'utf8');
+    const evalBody = code
+      .replace(/^import .*$/gm, '')
+      .replace('const __resolver = undefined;', '')
+      .replace(
+        'export default function earlyDiscoveryAfterInit',
+        'function earlyDiscoveryAfterInit',
+      );
+    const prefetchCalls: any[] = [];
+    const fn = new Function(
+      'window',
+      'document',
+      '__findModuleInfoKey',
+      'prefetch',
+      '__resolver',
+      `${evalBody}\nreturn earlyDiscoveryAfterInit;`,
+    )(
+      { location: { pathname: '/portal/billing/invoice/9', search: '' } },
+      { getElementById: () => null },
+      () => 'billing:1.0.0',
+      (o: any) => prefetchCalls.push(o),
+      {
+        load: async () => ({
+          routes: [
+            {
+              route: '/billing/*',
+              moduleName: 'billing',
+              expose: './App',
+              versionOrUrl: '1.0.0',
+              props: { region: 'us' },
+            },
+          ],
+          moduleInfo: {
+            'billing:1.0.0': {
+              serviceBaseUrl: 'https://billing.example/_modern/mf/service/',
+              modules: [
+                {
+                  moduleName: 'App',
+                  modulePath: './App',
+                  render: 'bridge',
+                  servicePath: 'App',
+                },
+              ],
+            },
+          },
+        }),
+      },
+    );
+    await fn({ instance: { registerRemotes: () => {} } });
+    expect(prefetchCalls).toEqual([
+      expect.objectContaining({
+        id: 'billing/App',
+        basename: '/portal/billing',
+        preloadComponentResource: true,
+        props: {
+          region: 'us',
+          __modern_mf_mount_id__: 'root::/portal/billing::billing::./App',
+          __modern_mf_consumer__: {
+            moduleName: 'billing',
+            expose: './App',
+            versionOrUrl: '1.0.0',
+          },
+        },
+      }),
+    ]);
+    delete (globalThis as Record<string, unknown>).__MODERN_EARLY_DISCOVERY__;
+    delete (globalThis as Record<string, unknown>).__FEDERATION__;
+  });
+
   it('supports server.baseUrl string[] in configPlugin and matches longest segment prefix at runtime', async () => {
     const { csrConfig } = await runConfigPluginWebBuild({
       pluginOptions: {
@@ -903,5 +982,80 @@ export default createRoot();
       seenBasename: '/',
       matchedBasename: '/shop',
     });
+  });
+
+  it('runEarlyServicePrefetch reads __MODERN_DISCOVERY_DATA__ contexts, prefers rootCtx.basename, and emits mountId/consumer props', () => {
+    const fetchCalls: Array<{ url: string; init: RequestInit }> = [];
+    const win: any = {
+      location: {
+        origin: 'https://host.example',
+        href: 'https://host.example/custom/billing/42',
+        pathname: '/custom/billing/42',
+        search: '',
+      },
+      document: {
+        readyState: 'interactive',
+        getElementById: () => null,
+        querySelector: () => null,
+      },
+      __MODERN_DISCOVERY_DATA__: {
+        version: 1,
+        contexts: [
+          {
+            mountId: 'root',
+            basename: '/custom/',
+            routes: [
+              {
+                route: '/billing/*',
+                moduleName: 'billing',
+                expose: './App',
+                versionOrUrl: '1.0.0',
+                props: { region: 'eu' },
+              },
+            ],
+          },
+        ],
+        moduleInfo: {
+          'billing:1.0.0': {
+            serviceBaseUrl: 'https://billing.example/_modern/mf/service/',
+            modules: [
+              {
+                moduleName: 'App',
+                modulePath: './App',
+                render: 'bridge',
+                servicePath: 'App',
+              },
+            ],
+          },
+        },
+      },
+      fetch: async (url: string, init: RequestInit) => {
+        fetchCalls.push({ url, init });
+        return new Response('', { status: 200 });
+      },
+    };
+    runEarlyServicePrefetch(win, {
+      ingressPath: '/_modern/mf/service',
+      routerBasename: '/ignored',
+      remotes: [],
+      services: {},
+      routes: [],
+    });
+    expect(fetchCalls).toHaveLength(1);
+    const body = JSON.parse(String(fetchCalls[0].init.body));
+    expect(body.request).toMatchObject({
+      moduleName: 'billing/App',
+      basename: '/custom/billing',
+      props: {
+        region: 'eu',
+        __modern_mf_mount_id__: 'root::/custom/billing::billing::./App',
+        __modern_mf_consumer__: {
+          moduleName: 'billing',
+          expose: './App',
+          versionOrUrl: '1.0.0',
+        },
+      },
+    });
+    clearTimeout(win.__MF_BRIDGE_PREFETCH__[0].timer);
   });
 });
