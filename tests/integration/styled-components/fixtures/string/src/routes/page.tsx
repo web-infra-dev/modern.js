@@ -1,16 +1,17 @@
 import styled from '@modern-js/plugin-styled-components/styled';
 import React from 'react';
 
-const RedDiv = styled.div`
+const StyledMessage = styled.p`
   color: red;
 `;
 
 const Page = () => {
   return (
-    <div>
+    <main style={{ color: 'black' }}>
       <h1>Hello, world!</h1>
-      <RedDiv>styled-components is working</RedDiv>
-    </div>
+      <StyledMessage>styled-components is working</StyledMessage>
+      <p>Plain text</p>
+    </main>
   );
 };
 
