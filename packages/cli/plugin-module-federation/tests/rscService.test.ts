@@ -703,7 +703,13 @@ export default async function ProductList({ category = 'books' }: { category?: s
             name: 'rsc_real_producer',
             filename: 'remoteEntry.js',
             dts: false,
-            exposes: { './ProductList': './src/ProductList.tsx' },
+            exposes: {
+              './ProductList': {
+                import: './src/ProductList.tsx',
+                layer: 'catalog',
+              },
+              './Control': './src/index.tsx',
+            },
             shared: {
               react: { singleton: true },
               'react-dom': { singleton: true },
@@ -784,6 +790,19 @@ export default async function ProductList({ category = 'books' }: { category?: s
       for (const hook of afterBuildHooks) await hook();
 
       const distDir = path.join(tmpDir, 'dist');
+      const manifest = JSON.parse(
+        fs.readFileSync(path.join(distDir, 'mf-manifest.json'), 'utf8'),
+      );
+      const findExpose = (key: string) =>
+        manifest.exposes.find((expose: { path: string }) => expose.path === key);
+      expect(findExpose('./ProductList')).toMatchObject({
+        layer: 'catalog',
+        render: 'bridge',
+      });
+      const control = findExpose('./Control');
+      expect(control).toBeDefined();
+      expect(control).not.toHaveProperty('layer');
+
       const browserJsFiles: string[] = [];
       const walkBrowserJs = (dir: string) => {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
