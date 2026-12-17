@@ -9,6 +9,35 @@ import {
 
 const fixture = path.resolve(__dirname, '../fixtures/base');
 
+// Sort object keys recursively while keeping array order intact, so JSON
+// manifests are compared by structure rather than non-deterministic map
+// enumeration order (such as Rspack's `assetsByChunkName` in
+// `loadable-stats.json`).
+const normalizeJson = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(normalizeJson);
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.keys(value as Record<string, unknown>)
+        .sort()
+        .map(key => [
+          key,
+          normalizeJson((value as Record<string, unknown>)[key]),
+        ]),
+    );
+  }
+  return value;
+};
+
+const digestFile = async (file: string): Promise<string> => {
+  const content = await fs.readFile(file);
+  const payload = file.endsWith('.json')
+    ? JSON.stringify(normalizeJson(JSON.parse(content.toString('utf-8'))))
+    : content;
+  return createHash('md5').update(payload).digest('hex');
+};
+
 const digestDirectory = async (
   root: string,
 ): Promise<Record<string, string>> => {
@@ -19,9 +48,7 @@ const digestDirectory = async (
       if (entry.isDirectory()) {
         await walk(file);
       } else {
-        digests[path.relative(root, file)] = createHash('md5')
-          .update(await fs.readFile(file))
-          .digest('hex');
+        digests[path.relative(root, file)] = await digestFile(file);
       }
     }
   };
