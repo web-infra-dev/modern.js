@@ -61,12 +61,33 @@ const REACT_SEGMENT_ID_PATTERN = new RegExp(
 
 const TABLE_SEGMENT_CHILDREN = new Set(['tbody', 'tr', 'colgroup']);
 
+// `consumeRawText()` tests the last four chars after every char, so it reports
+// a call as soon as the last letter of its name arrives: `\b` always holds at
+// the end of that window. For a run of chars, searching the previous tail plus
+// the run for the bare name gives the same result.
+const CONTINUATION_PROTOCOL_CALL_PATTERN = /\$(?:RC|RS|RX|RB|RR)/;
+
+function isAsciiAlphaCode(code: number): boolean {
+  return (code >= 0x61 && code <= 0x7a) || (code >= 0x41 && code <= 0x5a);
+}
+
+// `\t`, `\n`, `\f`, `\r` and space.
+function isWhitespaceCode(code: number): boolean {
+  return (
+    code === 0x20 ||
+    code === 0x0a ||
+    code === 0x09 ||
+    code === 0x0c ||
+    code === 0x0d
+  );
+}
+
 function isAsciiAlpha(char: string): boolean {
-  return /[A-Za-z]/.test(char);
+  return isAsciiAlphaCode(char.charCodeAt(0));
 }
 
 function isWhitespace(char: string): boolean {
-  return /[\t\n\f\r ]/.test(char);
+  return isWhitespaceCode(char.charCodeAt(0));
 }
 
 function getSuffix(value: string, pattern: string): string {
@@ -78,6 +99,58 @@ function getSuffix(value: string, pattern: string): string {
     }
   }
   return '';
+}
+
+function indexOrEnd(chunk: string, char: string, start: number): number {
+  const index = chunk.indexOf(char, start);
+  return index === -1 ? chunk.length : index;
+}
+
+function skipWhitespace(chunk: string, start: number): number {
+  let index = start;
+  while (index < chunk.length && isWhitespaceCode(chunk.charCodeAt(index))) {
+    index++;
+  }
+  return index;
+}
+
+/**
+ * Finds the end of a run of printable ASCII chars other than `/`, `=` and `>`.
+ * `consume()` appends such chars to the current tag or attribute name, and
+ * lowercasing ASCII text at once gives the same result as lowercasing it char
+ * by char. Every other char is left to `consume()`.
+ */
+function findAsciiNameEnd(chunk: string, start: number): number {
+  let index = start;
+  while (index < chunk.length) {
+    const code = chunk.charCodeAt(index);
+    if (
+      code <= 0x20 ||
+      code >= 0x7f ||
+      code === 0x2f ||
+      code === 0x3d ||
+      code === 0x3e
+    ) {
+      break;
+    }
+    index++;
+  }
+  return index;
+}
+
+/**
+ * Returns the last `count` chars of `previous + chunk.slice(start, end)`.
+ */
+function getTail(
+  previous: string,
+  chunk: string,
+  start: number,
+  end: number,
+  count: number,
+): string {
+  return end - start >= count
+    ? chunk.slice(end - count, end)
+    : `${previous}${chunk.slice(start, end)}`.slice(-count);
 }
 
 /**
@@ -176,7 +249,7 @@ export class DeferredScriptOutputCoordinator {
   /**
    * Resolver scripts only come from deferred data registered before React
    * output starts. When none was registered, nothing can ever be inserted, so
-   * React chunks are emitted as-is instead of being tokenized char by char.
+   * React chunks are emitted as-is instead of being tokenized.
    */
   public markNoResolvers(): void {
     this.expectsResolvers = false;
@@ -195,7 +268,8 @@ export class DeferredScriptOutputCoordinator {
     this.flushResolvers();
 
     let emittedUntil = 0;
-    for (let index = 0; index < chunk.length; index++) {
+    let index = this.consumeRun(chunk, 0);
+    while (index < chunk.length) {
       const wasSafe = this.isSafeBoundary();
       this.consume(chunk[index]);
 
@@ -204,6 +278,7 @@ export class DeferredScriptOutputCoordinator {
         emittedUntil = index + 1;
         this.flushResolvers();
       }
+      index = this.consumeRun(chunk, index + 1);
     }
 
     if (emittedUntil < chunk.length) {
@@ -260,6 +335,126 @@ export class DeferredScriptOutputCoordinator {
     }
   }
 
+  /**
+   * Consumes the chars from `start` that cannot affect where a resolver may
+   * be inserted: text, names, attribute values, and script, style or comment
+   * bodies. Returns the index of the next char that has to go through
+   * `consume()`, or `chunk.length`.
+   *
+   * Every field ends up exactly as consuming these chars one by one would
+   * leave it. None of these chars leaves the current state (a complete
+   * attribute only passes through other attribute states), closes an element
+   * or ends a continuation, so `isSafeBoundary()` cannot change inside the run
+   * and `consume()` still sees every char where it can.
+   */
+  private consumeRun(chunk: string, start: number): number {
+    switch (this.state) {
+      case 'data':
+        return indexOrEnd(chunk, '<', start);
+      case 'before-attribute-name':
+        return this.consumeAttributes(chunk, start);
+      case 'start-tag-name':
+      case 'end-tag-name': {
+        const end = findAsciiNameEnd(chunk, start);
+        if (end > start) {
+          this.currentTagName += chunk.slice(start, end).toLowerCase();
+        }
+        return end;
+      }
+      case 'attribute-name': {
+        const end = findAsciiNameEnd(chunk, start);
+        if (end > start) {
+          this.currentAttributeName += chunk.slice(start, end).toLowerCase();
+        }
+        return end;
+      }
+      case 'attribute-value-double-quoted':
+      case 'attribute-value-single-quoted': {
+        const quote =
+          this.state === 'attribute-value-double-quoted' ? '"' : "'";
+        const end = indexOrEnd(chunk, quote, start);
+        if (end > start) {
+          this.currentAttributeValue += chunk.slice(start, end);
+        }
+        return end;
+      }
+      case 'raw-text': {
+        // Without a partial `</tag` match, only `<` can start the end tag.
+        if (this.rawTextSearch || !this.rawTextElement) {
+          return start;
+        }
+        const end = indexOrEnd(chunk, '<', start);
+        if (end > start && this.continuationProtocolScript) {
+          if (
+            !this.hasContinuationProtocolCall &&
+            CONTINUATION_PROTOCOL_CALL_PATTERN.test(
+              `${this.continuationProtocolTail}${chunk.slice(start, end)}`,
+            )
+          ) {
+            this.hasContinuationProtocolCall = true;
+          }
+          this.continuationProtocolTail = getTail(
+            this.continuationProtocolTail,
+            chunk,
+            start,
+            end,
+            4,
+          );
+        }
+        return end;
+      }
+      case 'comment': {
+        // Only a `>` can complete `-->`.
+        const end = indexOrEnd(chunk, '>', start);
+        if (end > start) {
+          this.commentTail = getTail(this.commentTail, chunk, start, end, 3);
+        }
+        return end;
+      }
+      case 'declaration':
+      case 'bogus-comment':
+      case 'after-end-tag-name':
+        return indexOrEnd(chunk, '>', start);
+      default:
+        return start;
+    }
+  }
+
+  /**
+   * Consumes whitespace and complete `name="value"` attributes whose name is
+   * ASCII and starts with a letter. For such an attribute, `consume()` would
+   * only add the lowercased name and the value to `currentAttributes`, then
+   * return to this state with the attribute fields reset, as they are
+   * whenever this state is entered. Any other attribute, including one that
+   * does not end in this chunk, is left to `consume()`.
+   */
+  private consumeAttributes(chunk: string, start: number): number {
+    let index = skipWhitespace(chunk, start);
+    while (isAsciiAlphaCode(chunk.charCodeAt(index))) {
+      const nameEnd = findAsciiNameEnd(chunk, index);
+      const valueEnd = chunk.startsWith('="', nameEnd)
+        ? chunk.indexOf('"', nameEnd + 2)
+        : -1;
+      if (valueEnd === -1) {
+        break;
+      }
+      this.currentAttributes.set(
+        chunk.slice(index, nameEnd).toLowerCase(),
+        chunk.slice(nameEnd + 2, valueEnd),
+      );
+      index = skipWhitespace(chunk, valueEnd + 1);
+    }
+    return index;
+  }
+
+  /**
+   * Advances the tokenizer by one char. Every state transition happens here.
+   *
+   * `consumeRun()` and `consumeAttributes()` consume runs of chars that this
+   * switch would only append to the current token, so they must mirror it.
+   * When a state gains a transition or starts tracking a new field, update
+   * them too, or resolver insertion points can silently move.
+   */
   private consume(char: string): void {
     switch (this.state) {
       case 'data':
