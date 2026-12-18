@@ -40,21 +40,24 @@ it('sends the cold route heading in the shell without waiting for deferred conte
         ),
     };
   };
-  const route = renderNestedRoute(
-    {
+  const routeElement = (importRoute: typeof load) =>
+    renderNestedRoute({
       type: 'nested',
       origin: 'file-system',
       // Generated JS assigns a React.lazy component to the CLI's route shape.
-      component: lazyStreamRoute(load) as unknown as () => ReturnType<
+      component: lazyStreamRoute(importRoute) as unknown as () => ReturnType<
         typeof createElement
       >,
-      lazyImport: load,
-    },
-    { pendingShell: new Set() },
-  );
+      lazyImport: importRoute,
+    }).props.element;
+  const leaf = routeElement(load);
+  const layout = routeElement(async () => {
+    await nextTurn();
+    return { default: () => createElement('main', null, leaf) };
+  });
   const output = new PassThrough();
   let shellHadCode = false;
-  const stream = renderToPipeableStream(route.props.element, {
+  const stream = renderToPipeableStream(layout, {
     onShellReady() {
       shellHadCode = codeReady;
       stream.pipe(output);

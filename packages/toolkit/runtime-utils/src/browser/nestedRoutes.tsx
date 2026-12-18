@@ -38,51 +38,21 @@ type DeferredDataComponentType = (props?: {
   nonce?: string;
 }) => JSX.Element | null;
 
-const modulePending = new WeakMap<object, () => Promise<void> | undefined>();
+const streamRoutes = new WeakSet<object>();
 
-// Only generated streaming routes opt in. Keep arbitrary configured components intact.
+// The server and hydrating browser must use the same boundary tree.
 export function lazyStreamRoute<T extends React.ComponentType<any>>(
   load: () => Promise<{ default: T }>,
 ) {
-  if (typeof document !== 'undefined') return lazy(load);
-  let pending: Promise<void> | undefined;
-  const Component = lazy(() => {
-    const module = load();
-    const settled = () => {
-      pending = undefined;
-    };
-    pending = module.then(settled, settled);
-    return module;
-  });
-  modulePending.set(Component, () => pending);
+  const Component = lazy(load);
+  streamRoutes.add(Component);
   return Component;
-}
-
-// React only renders this fallback when the route actually suspends. Bubble a
-// pending code import through implicit empty boundaries, not through an app's
-// explicit loading UI. Once the code is ready, business suspensions keep their
-// normal fallback. The set is local to one rendering of this route tree.
-function RouteShellFallback({
-  current,
-  shell,
-}: {
-  current: () => Promise<void> | undefined;
-  shell: Set<Promise<void>>;
-}) {
-  const pending = current();
-  if (pending && !shell.has(pending)) {
-    shell.add(pending);
-    void pending.then(() => shell.delete(pending));
-  }
-  if (shell.size) throw Promise.all(shell);
-  return null;
 }
 
 export const renderNestedRoute = (
   nestedRoute: NestedRoute,
   options: {
     parent?: NestedRoute;
-    pendingShell?: Set<Promise<void>>;
     DeferredDataComponent?: DeferredDataComponentType;
     props?: Record<string, any>;
   } = {},
@@ -132,19 +102,11 @@ export const renderNestedRoute = (
       element = <Component />;
     } else if (isRoot) {
       element = <Component {...props} />;
-    } else if (lazyImport) {
-      const current = options.pendingShell && modulePending.get(Component);
+    } else if (lazyImport && !streamRoutes.has(Component)) {
+      // On streaming routes, leave code loading to the nearest real fallback.
+      // A synthetic null boundary here would flush an empty shell without JS.
       element = (
-        <Suspense
-          fallback={
-            current ? (
-              <RouteShellFallback
-                current={current}
-                shell={options.pendingShell!}
-              />
-            ) : null
-          }
-        >
+        <Suspense fallback={null}>
           <Component />
         </Suspense>
       );
@@ -171,7 +133,6 @@ export const renderNestedRoute = (
   const childElements = children?.map(childRoute => {
     return renderNestedRoute(childRoute, {
       parent: nestedRoute,
-      pendingShell: options.pendingShell,
     });
   });
 

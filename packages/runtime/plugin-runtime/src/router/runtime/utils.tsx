@@ -32,7 +32,6 @@ export function getRouteComponents(
   for (const route of routes) {
     if (route.type === 'nested') {
       const routeElement = renderNestedRoute(route, {
-        pendingShell: ssrMode === 'stream' ? new Set() : undefined,
         DeferredDataComponent:
           ssrMode === 'stream' ? DeferredDataScripts : undefined,
         props,
