@@ -9,8 +9,8 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "@modern-js/runtime": "workspace:*",
-    "@module-federation/enhanced": "0.0.0-feat-enhanced-runtime-unification-20261217084847",
-    "@module-federation/bridge-react": "0.0.0-feat-enhanced-runtime-unification-20261217084847"
+    "@module-federation/enhanced": "0.0.0-feat-enhanced-runtime-unification-20261218035725",
+    "@module-federation/bridge-react": "0.0.0-feat-enhanced-runtime-unification-20261218035725"
   },
   "devDependencies": {
     "@modern-js/app-tools": "workspace:*",
