@@ -10,15 +10,6 @@ export const SSG_PARAMS_EXPORT_NAME = 'ssgParams';
 
 export const TEMP_LOADERS_DIR = '__loaders__';
 
-export const FILE_SYSTEM_ROUTES_INDEX = 'index';
-
-export const FILE_SYSTEM_ROUTES_IGNORED_REGEX =
-  /\.(d|test|spec|e2e)\.(js|jsx|ts|tsx)$/;
-
-export const FILE_SYSTEM_ROUTES_DYNAMIC_REGEXP = /^\[(\S+)\]([*+?]?)$/;
-
-export const FILE_SYSTEM_ROUTES_COMPONENTS_DIR = 'internal_components';
-
 export const APP_CONFIG_NAME = 'config';
 
 export const APP_INIT_EXPORTED = 'init';
