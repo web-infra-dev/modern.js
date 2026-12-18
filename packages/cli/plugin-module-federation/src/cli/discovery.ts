@@ -161,36 +161,38 @@ function __splitSegs(raw) {
 function __matchRoute(routes, pathname, rootBasename) {
   const base = __normBase(rootBasename);
   let relPath = pathname || '/';
-  if (base !== '/' && (relPath === base || relPath.startsWith(base + '/'))) {
+  if (base !== '/') {
+    if (relPath !== base && !relPath.startsWith(base + '/')) return undefined;
     relPath = relPath.slice(base.length) || '/';
   }
   const pathSegs = __splitSegs(relPath);
   let best = undefined;
-  let bestScore = -1;
+  let bestScore = -Infinity;
 
   for (const route of routes || []) {
-    if (!route || typeof route !== 'object' || !route.moduleName || !route.expose || !route.versionOrUrl) {
+    if (!route || typeof route !== 'object' || typeof route.route !== 'string' || !route.route.trim()) {
       continue;
     }
-    const rawPattern = String(route.route || '/').trim();
+    const rawPattern = route.route.trim();
     const isWildcard = rawPattern === '*' || rawPattern === '/*' || rawPattern.endsWith('/*');
-    const core = rawPattern.replace(/\\/\\*$/, '');
+    const core = rawPattern === '*' || rawPattern === '/*' ? '/' : rawPattern.replace(/\\/\\*$/, '');
     const patSegs = __splitSegs(core);
 
-    if (!isWildcard && patSegs.length !== pathSegs.length) {
-      // Modern.js discovery routes like '/remote' act as prefix mounts for sub-routes like '/remote/a'
-      if (patSegs.length > pathSegs.length) continue;
-    }
+    if (!isWildcard && patSegs.length !== pathSegs.length) continue;
     if (patSegs.length > pathSegs.length) continue;
 
     let matched = true;
-    let score = 0;
+    const totalSegs = patSegs.length + (isWildcard ? 1 : 0) || 1;
+    let score = totalSegs + (isWildcard ? -2 : 0);
+    if (patSegs.length === 0 && !isWildcard) {
+      score += 1;
+    }
     for (let i = 0; i < patSegs.length; i++) {
       const seg = patSegs[i];
       if (seg.startsWith(':')) {
-        score += 1;
+        score += 3;
       } else if (seg === pathSegs[i]) {
-        score += 2;
+        score += 10;
       } else {
         matched = false;
         break;
@@ -209,6 +211,9 @@ function __matchRoute(routes, pathname, rootBasename) {
             : base + relBase;
       best = { route, matchedBasename };
     }
+  }
+  if (!best || !best.route.moduleName || !best.route.expose || !best.route.versionOrUrl) {
+    return undefined;
   }
   return best;
 }
@@ -307,30 +312,32 @@ export default function earlyDiscoveryAfterInit({ instance }) {
     if (!matchResult) return;
     const { route: matched, matchedBasename } = matchResult;
 
+    const modName = String(matched.moduleName).trim();
+    const verOrUrl = String(matched.versionOrUrl).trim();
     const cleanExpose = String(matched.expose).trim().replace(/^\\.\\//, '').replace(/^\\/+/, '');
     const exposeKey = !cleanExpose || cleanExpose === '.' ? '.' : './' + cleanExpose;
-    const moduleId = exposeKey === '.' ? matched.moduleName : matched.moduleName + '/' + cleanExpose;
+    const moduleId = exposeKey === '.' ? modName : modName + '/' + cleanExpose;
 
     // Register matched remote onto the shared early federation instance,
     // distinguishing URL entries from semantic versions (matching activation.ts).
     const globalModuleInfo = globalThis.__FEDERATION__ && globalThis.__FEDERATION__.moduleInfo;
-    const isUrl = __isUrlLike(matched.versionOrUrl);
-    const snapKey = __findModuleInfoKey(globalModuleInfo, matched.moduleName, matched.versionOrUrl);
+    const isUrl = __isUrlLike(verOrUrl);
+    const snapKey = __findModuleInfoKey(globalModuleInfo, modName, verOrUrl);
     if (typeof instance.registerRemotes === 'function') {
       if (isUrl) {
         instance.registerRemotes([
           {
-            name: matched.moduleName,
-            alias: matched.moduleName,
-            entry: matched.versionOrUrl,
+            name: modName,
+            alias: modName,
+            entry: verOrUrl,
           },
         ]);
       } else if (snapKey) {
         instance.registerRemotes([
           {
-            name: matched.moduleName,
-            alias: matched.moduleName,
-            version: matched.versionOrUrl,
+            name: modName,
+            alias: modName,
+            version: verOrUrl,
           },
         ]);
       } else {
@@ -343,11 +350,11 @@ export default function earlyDiscoveryAfterInit({ instance }) {
     const prefetchProps = {
       ...(matched.props && typeof matched.props === 'object' ? matched.props : {}),
       __modern_mf_mount_id__:
-        'root::' + __normBase(matchedBasename) + '::' + matched.moduleName + '::' + exposeKey,
+        'root::' + __normBase(matchedBasename) + '::' + modName + '::' + exposeKey,
       __modern_mf_consumer__: {
-        moduleName: matched.moduleName,
-        expose: matched.expose,
-        versionOrUrl: matched.versionOrUrl,
+        moduleName: modName,
+        expose: exposeKey,
+        versionOrUrl: verOrUrl,
       },
     };
 

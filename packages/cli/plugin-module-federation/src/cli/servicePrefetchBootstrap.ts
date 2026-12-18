@@ -70,14 +70,15 @@ export function runEarlyServicePrefetch(
     if (!expose) return '.';
     const trimmed = expose.trim();
     if (!trimmed || trimmed === '.' || trimmed === './') return '.';
-    return trimmed.replace(/^\.\//, '');
+    const cleaned = trimmed.replace(/^\.\//, '').replace(/^\/+/, '');
+    return cleaned || '.';
   };
 
   const matchRoutePattern = (
     rawPattern: string,
     fullPathname: string,
     routerBasename?: string,
-  ): { matched: true; pathnameBase: string } | undefined => {
+  ): { matched: true; pathnameBase: string; score: number } | undefined => {
     const hostBase = normalizeBase(routerBasename);
     let localPath = fullPathname || '/';
     if (hostBase !== '/') {
@@ -90,17 +91,17 @@ export function runEarlyServicePrefetch(
     const trimmed = rawPattern.trim();
     if (!trimmed || trimmed === '/') {
       return localPath === '/'
-        ? { matched: true, pathnameBase: hostBase }
+        ? { matched: true, pathnameBase: hostBase, score: 2 }
         : undefined;
     }
     if (trimmed === '*' || trimmed === '/*') {
-      return { matched: true, pathnameBase: hostBase };
+      return { matched: true, pathnameBase: hostBase, score: -1 };
     }
 
     let pattern = trimmed.replace(/^\/+|\/+$/g, '');
     let hasSplat = false;
     if (pattern === '*') {
-      return { matched: true, pathnameBase: hostBase };
+      return { matched: true, pathnameBase: hostBase, score: -1 };
     }
     if (pattern.endsWith('/*')) {
       hasSplat = true;
@@ -121,13 +122,18 @@ export function runEarlyServicePrefetch(
     }
 
     const matchedSegments: string[] = [];
+    const totalSegs = patternSegments.length + (hasSplat ? 1 : 0) || 1;
+    let score = totalSegs + (hasSplat ? -2 : 0);
     for (let i = 0; i < patternSegments.length; i++) {
       const expected = patternSegments[i];
       const actual = pathSegments[i];
       if (expected.startsWith(':')) {
         if (!actual) return undefined;
+        score += 3;
       } else if (expected !== actual) {
         return undefined;
+      } else {
+        score += 10;
       }
       matchedSegments.push(actual);
     }
@@ -138,6 +144,7 @@ export function runEarlyServicePrefetch(
     return {
       matched: true,
       pathnameBase: normalizeBase(addBase(localMatchedBase, hostBase)),
+      score,
     };
   };
 
@@ -331,13 +338,13 @@ export function runEarlyServicePrefetch(
       version?: string;
       discoveredMeta?: {
         moduleName: string;
-        expose: string;
         exposeKey: string;
         versionOrUrl?: unknown;
         rootBasename?: string;
       };
     };
     const candidates: CandidateRoute[] = [];
+    const pathname = win.location.pathname || '/';
 
     for (const route of config.routes || []) {
       if (
@@ -371,36 +378,48 @@ export function runEarlyServicePrefetch(
         ? normalizeBase(rootContext.basename)
         : undefined;
     if (Array.isArray(discoveredRoutes)) {
+      let bestDiscovered: { item: any; score: number } | undefined;
+      const discoveryMatchBase =
+        discoveredRootBasename ?? config.routerBasename;
       for (const item of discoveredRoutes) {
-        if (
-          item &&
-          typeof item.route === 'string' &&
-          typeof item.moduleName === 'string' &&
-          typeof item.expose === 'string'
-        ) {
-          const normExp = normalizeExpose(item.expose);
-          const exposeKey = normExp === '.' ? '.' : `./${normExp}`;
-          const mod =
-            normExp === '.' ? item.moduleName : `${item.moduleName}/${normExp}`;
-          candidates.push({
-            route: item.route,
-            module: mod,
-            inferBasename: true,
-            props: item.props,
-            explicit: false,
-            version:
-              typeof item.versionOrUrl === 'string'
-                ? item.versionOrUrl
-                : undefined,
-            discoveredMeta: {
-              moduleName: item.moduleName,
-              expose: item.expose,
-              exposeKey,
-              versionOrUrl: item.versionOrUrl,
-              rootBasename: discoveredRootBasename,
-            },
-          });
+        if (!item || typeof item.route !== 'string' || !item.route.trim()) {
+          continue;
         }
+        const m = matchRoutePattern(item.route, pathname, discoveryMatchBase);
+        if (m && (!bestDiscovered || m.score > bestDiscovered.score)) {
+          bestDiscovered = { item, score: m.score };
+        }
+      }
+      const winner = bestDiscovered?.item;
+      if (
+        winner &&
+        typeof winner.moduleName === 'string' &&
+        winner.moduleName.trim() &&
+        typeof winner.expose === 'string' &&
+        winner.expose.trim()
+      ) {
+        const modName = winner.moduleName.trim();
+        const verOrUrl =
+          typeof winner.versionOrUrl === 'string'
+            ? winner.versionOrUrl.trim()
+            : winner.versionOrUrl;
+        const normExp = normalizeExpose(winner.expose);
+        const exposeKey = normExp === '.' ? '.' : `./${normExp}`;
+        const mod = normExp === '.' ? modName : `${modName}/${normExp}`;
+        candidates.push({
+          route: winner.route,
+          module: mod,
+          inferBasename: true,
+          props: winner.props,
+          explicit: false,
+          version: typeof verOrUrl === 'string' ? verOrUrl : undefined,
+          discoveredMeta: {
+            moduleName: modName,
+            exposeKey,
+            versionOrUrl: verOrUrl,
+            rootBasename: discoveredRootBasename,
+          },
+        });
       }
     }
 
@@ -409,7 +428,6 @@ export function runEarlyServicePrefetch(
     }
 
     let needsDeferredSnapshot = false;
-    const pathname = win.location.pathname || '/';
     const started: Record<string, true> = (win.__MF_BRIDGE_PREFETCH_KEYS__ ||=
       {});
     const ttlMs =
@@ -520,7 +538,7 @@ export function runEarlyServicePrefetch(
             __modern_mf_mount_id__: `root::${normalizeBase(basename || '/')}::${candidate.discoveredMeta.moduleName}::${candidate.discoveredMeta.exposeKey}`,
             __modern_mf_consumer__: {
               moduleName: candidate.discoveredMeta.moduleName,
-              expose: candidate.discoveredMeta.expose,
+              expose: candidate.discoveredMeta.exposeKey,
               versionOrUrl: candidate.discoveredMeta.versionOrUrl,
             },
           }

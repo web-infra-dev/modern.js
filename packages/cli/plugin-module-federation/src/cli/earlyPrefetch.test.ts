@@ -480,7 +480,7 @@ export default createRoot();
     const code = readFileSync(out, 'utf8');
     expect(code).toContain('findModuleInfoKey');
     expect(code).toContain('__isUrlLike');
-    expect(code).toContain('version: matched.versionOrUrl');
+    expect(code).toContain('version: verOrUrl');
     expect(code).toContain('basename: matchedBasename');
     expect(code).toContain('__modern_mf_mount_id__');
     expect(code).toContain('__modern_mf_consumer__');
@@ -1093,5 +1093,316 @@ export default createRoot();
       },
     });
     clearTimeout(win.__MF_BRIDGE_PREFETCH__[0].timer);
+  });
+
+  it('normalizes shorthand expose ("App" -> "./App") in both afterInit and runEarlyServicePrefetch consumer props', async () => {
+    const dir = createTempApp();
+    const internalDir = path.join(dir, 'node_modules/.modern-js');
+    const out = writeEarlyDiscoveryAfterInit({
+      appDirectory: dir,
+      internalDirectory: internalDir,
+      resolverPath: path.join(dir, 'src/discovery.ts'),
+      routerBasename: '/',
+    });
+    const code = readFileSync(out, 'utf8')
+      .replace(/^import .*$/gm, '')
+      .replace(
+        'export default function earlyDiscoveryAfterInit',
+        'function earlyDiscoveryAfterInit',
+      );
+    const fn = new Function(
+      'window',
+      'document',
+      '__findModuleInfoKey',
+      'prefetch',
+      '__resolver',
+      `${code}\nreturn earlyDiscoveryAfterInit;`,
+    );
+
+    const prefetchCalls: any[] = [];
+    const run = fn(
+      { location: { pathname: '/billing/42', search: '' } },
+      { getElementById: () => null },
+      (_info: any, name: string, ver: string) => `${name}:${ver}`,
+      (opts: any) => {
+        prefetchCalls.push(opts);
+        return Promise.resolve();
+      },
+      {
+        load: async () => ({
+          routes: [
+            {
+              route: '/billing/*',
+              moduleName: ' billing ',
+              expose: 'App',
+              versionOrUrl: ' 1.0.0 ',
+            },
+          ],
+          moduleInfo: {
+            'billing:1.0.0': {
+              serviceBaseUrl: 'https://billing.example/_modern/mf/service/',
+              modules: [
+                {
+                  moduleName: 'App',
+                  modulePath: './App',
+                  render: 'bridge',
+                  servicePath: 'App',
+                },
+              ],
+            },
+          },
+        }),
+      },
+    );
+
+    try {
+      await run({ instance: { registerRemotes: () => {} } });
+      expect(prefetchCalls).toHaveLength(1);
+      expect(prefetchCalls[0].props).toEqual({
+        __modern_mf_mount_id__: 'root::/billing::billing::./App',
+        __modern_mf_consumer__: {
+          moduleName: 'billing',
+          expose: './App',
+          versionOrUrl: '1.0.0',
+        },
+      });
+    } finally {
+      delete (globalThis as Record<string, unknown>).__MODERN_EARLY_DISCOVERY__;
+    }
+
+    const fetchCalls: Array<{ url: string; init: RequestInit }> = [];
+    const win: any = {
+      location: {
+        origin: 'https://host.example',
+        href: 'https://host.example/billing/42',
+        pathname: '/billing/42',
+        search: '',
+      },
+      document: {
+        readyState: 'interactive',
+        getElementById: () => null,
+        querySelector: () => null,
+      },
+      __MODERN_DISCOVERY_DATA__: {
+        version: 1,
+        contexts: [
+          {
+            mountId: 'root',
+            basename: '/',
+            routes: [
+              {
+                route: '/billing/*',
+                moduleName: ' billing ',
+                expose: 'App',
+                versionOrUrl: ' 1.0.0 ',
+              },
+            ],
+          },
+        ],
+        moduleInfo: {
+          'billing:1.0.0': {
+            serviceBaseUrl: 'https://billing.example/_modern/mf/service/',
+            modules: [
+              {
+                moduleName: 'App',
+                modulePath: './App',
+                render: 'bridge',
+                servicePath: 'App',
+              },
+            ],
+          },
+        },
+      },
+      fetch: async (url: string, init: RequestInit) => {
+        fetchCalls.push({ url, init });
+        return new Response('', { status: 200 });
+      },
+    };
+    runEarlyServicePrefetch(win, {
+      ingressPath: '/_modern/mf/service',
+      remotes: [],
+      services: {},
+      routes: [],
+    });
+    expect(fetchCalls).toHaveLength(1);
+    const body = JSON.parse(String(fetchCalls[0].init.body));
+    expect(body.request.props).toEqual({
+      __modern_mf_mount_id__: 'root::/billing::billing::./App',
+      __modern_mf_consumer__: {
+        moduleName: 'billing',
+        expose: './App',
+        versionOrUrl: '1.0.0',
+      },
+    });
+    clearTimeout(win.__MF_BRIDGE_PREFETCH__[0].timer);
+  });
+
+  it('runEarlyServicePrefetch prefetches only the winning overlapping discovered route (and skips when winner is a skeleton)', () => {
+    const runAt = (
+      pathname: string,
+      routes: any[],
+      explicitRoutes: any[] = [],
+    ) => {
+      const fetchCalls: any[] = [];
+      const win: any = {
+        location: {
+          origin: 'https://host.example',
+          href: `https://host.example${pathname}`,
+          pathname,
+          search: '',
+        },
+        document: {
+          readyState: 'interactive',
+          getElementById: () => null,
+          querySelector: () => null,
+        },
+        __MODERN_DISCOVERY_DATA__: {
+          version: 1,
+          contexts: [{ mountId: 'root', basename: '/', routes }],
+          moduleInfo: {
+            'orders:1.0.0': {
+              serviceBaseUrl: 'https://orders.example/_modern/mf/service/',
+              modules: [
+                {
+                  moduleName: 'App',
+                  modulePath: './App',
+                  render: 'bridge',
+                  servicePath: 'App',
+                },
+              ],
+            },
+            'newOrder:1.0.0': {
+              serviceBaseUrl: 'https://new-order.example/_modern/mf/service/',
+              modules: [
+                {
+                  moduleName: 'App',
+                  modulePath: './App',
+                  render: 'bridge',
+                  servicePath: 'App',
+                },
+              ],
+            },
+          },
+        },
+        fetch: async (_url: string, init: RequestInit) => {
+          fetchCalls.push(JSON.parse(String(init.body)).request.moduleName);
+          return new Response('', { status: 200 });
+        },
+      };
+      runEarlyServicePrefetch(win, {
+        ingressPath: '/_modern/mf/service',
+        remotes: [],
+        services: {},
+        routes: explicitRoutes,
+      });
+      for (const r of win.__MF_BRIDGE_PREFETCH__ || []) clearTimeout(r.timer);
+      return fetchCalls;
+    };
+
+    const overlapping = [
+      {
+        route: '/orders/*',
+        moduleName: 'orders',
+        expose: './App',
+        versionOrUrl: '1.0.0',
+      },
+      {
+        route: '/orders/new',
+        moduleName: 'newOrder',
+        expose: './App',
+        versionOrUrl: '1.0.0',
+      },
+    ];
+    expect(runAt('/orders/new', overlapping)).toEqual(['newOrder/App']);
+    expect(runAt('/orders/42', overlapping)).toEqual(['orders/App']);
+
+    // If the more specific winning route is an unresolved skeleton, do not fire parent wildcard
+    expect(
+      runAt('/orders/new', [overlapping[0], { route: '/orders/new' }]),
+    ).toEqual([]);
+
+    // Explicit user-configured routes still run independently
+    expect(
+      runAt(
+        '/orders/new',
+        [],
+        [
+          { route: '/orders/*', module: 'orders/App' },
+          { route: '/orders/new', module: 'newOrder/App' },
+        ],
+      ),
+    ).toEqual(['orders/App', 'newOrder/App']);
+  });
+
+  it('afterInit does not prefetch non-wildcard routes on nested subpaths and picks exact route over wildcard', async () => {
+    const dir = createTempApp();
+    const internalDir = path.join(dir, 'node_modules/.modern-js');
+    const out = writeEarlyDiscoveryAfterInit({
+      appDirectory: dir,
+      internalDirectory: internalDir,
+      resolverPath: path.join(dir, 'src/discovery.ts'),
+      routerBasename: '/',
+    });
+    const code = readFileSync(out, 'utf8')
+      .replace(/^import .*$/gm, '')
+      .replace(
+        'export default function earlyDiscoveryAfterInit',
+        'function earlyDiscoveryAfterInit',
+      );
+    const fn = new Function(
+      'window',
+      'document',
+      '__findModuleInfoKey',
+      'prefetch',
+      '__resolver',
+      `${code}\nreturn earlyDiscoveryAfterInit;`,
+    );
+
+    const runAt = async (pathname: string, routes: any[]) => {
+      const ids: string[] = [];
+      const run = fn(
+        { location: { pathname, search: '' } },
+        { getElementById: () => null },
+        () => undefined,
+        (opts: any) => {
+          ids.push(opts.id);
+          return Promise.resolve();
+        },
+        { load: async () => ({ routes }) },
+      );
+      try {
+        await run({ instance: { registerRemotes: () => {} } });
+      } finally {
+        delete (globalThis as Record<string, unknown>)
+          .__MODERN_EARLY_DISCOVERY__;
+      }
+      return ids;
+    };
+
+    const routes = [
+      {
+        route: '/billing',
+        moduleName: 'billing',
+        expose: './App',
+        versionOrUrl: 'https://billing.example/mf-manifest.json',
+      },
+      {
+        route: '/orders/*',
+        moduleName: 'orders',
+        expose: './App',
+        versionOrUrl: 'https://orders.example/mf-manifest.json',
+      },
+      {
+        route: '/orders',
+        moduleName: 'ordersIndex',
+        expose: './App',
+        versionOrUrl: 'https://orders-index.example/mf-manifest.json',
+      },
+    ];
+
+    expect(await runAt('/billing/42', routes)).toEqual([]);
+    expect(await runAt('/billing', routes)).toEqual(['billing/App']);
+    expect(await runAt('/orders', routes)).toEqual(['ordersIndex/App']);
+    expect(await runAt('/orders/42', routes)).toEqual(['orders/App']);
   });
 });
