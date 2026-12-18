@@ -38,6 +38,24 @@ describe('createMemoryStorage', () => {
     }
   });
 
+  it('lists and clears only the requested namespace when names share a prefix', async () => {
+    const app = createMemoryStorage<string>('app');
+    const apple = createMemoryStorage<string>('apple');
+    try {
+      await app.set('key', 'first');
+      await apple.set('key', 'second');
+      expect(await app.keys?.()).toEqual(['app:key']);
+      expect(await app.values?.()).toEqual(['first']);
+
+      await app.clear?.();
+      expect(await app.has('key')).toBe(false);
+      expect(await apple.get('key')).toBe('second');
+    } finally {
+      await app.delete('key');
+      await apple.delete('key');
+    }
+  });
+
   it('stores and removes a large buffer', async () => {
     const storage = createMemoryStorage<Buffer>('large-buffer');
     const buffer = Buffer.alloc(2 * 1024 * 1024, 0xff);
