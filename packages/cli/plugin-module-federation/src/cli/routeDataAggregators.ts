@@ -253,8 +253,8 @@ function serializeTree(node: PrunedLoaderNode): string {
  * For `?modern-mf-root` application exposes (e.g. `./App`), reuses Modern.js's
  * generated `route-scope.json` route tree (preserving `__pathless` layouts,
  * `[param]` segments, dot-separated routes, and `createRoot({ route })` scopes)
- * and emits a sibling eager `<Expose>.data.client` aggregator module that runs
- * inside `remoteEntry.js` via MF Core's `ExposeEagerPlugin`.
+ * and emits a sibling `<Expose>.data.client` aggregator module (lazy by default;
+ * users opt into eager inlining by declaring `eager: true` explicitly in `exposes`).
  */
 export function attachModernRouteDataAggregators(options: {
   appDirectory: string;
@@ -262,9 +262,16 @@ export function attachModernRouteDataAggregators(options: {
   metaName: string;
   entrypoints?: Array<{ entryName: string; isMainEntry?: boolean }>;
   exposes?: moduleFederationPlugin.ModuleFederationPluginOptions['exposes'];
+  explicitExposeKeys?: ReadonlySet<string>;
 }): void {
-  const { appDirectory, internalDirectory, metaName, entrypoints, exposes } =
-    options;
+  const {
+    appDirectory,
+    internalDirectory,
+    metaName,
+    entrypoints,
+    exposes,
+    explicitExposeKeys,
+  } = options;
   if (!exposes || typeof exposes !== 'object' || Array.isArray(exposes)) {
     return;
   }
@@ -360,6 +367,12 @@ export function attachModernRouteDataAggregators(options: {
 
     const dataExposeKey =
       exposeKey === '.' ? './data.client' : `${exposeKey}.data.client`;
+
+    // Respect explicit user-configured `<Expose>.data.client` entries (e.g. manual `eager: true`).
+    const isExplicit = explicitExposeKeys
+      ? explicitExposeKeys.has(dataExposeKey)
+      : Object.prototype.hasOwnProperty.call(exposes, dataExposeKey);
+    if (isExplicit) continue;
 
     // Check if the user also wrote a manual sibling `<Expose>.data.client.ts`
     const baseWithoutExt = cleanFilePath.replace(
@@ -524,9 +537,8 @@ export async function fetchData(params, ctx) {
       fs.writeFileSync(aggFile, content, 'utf8');
     }
 
-    exposes[dataExposeKey] = {
-      import: aggFile,
-      eager: true,
-    };
+    // Keep generated aggregator lazy by default so route loaders stay split out of
+    // `remoteEntry.js` and may import shared packages without tripping ExposeEagerPlugin.
+    exposes[dataExposeKey] = aggFile;
   }
 }

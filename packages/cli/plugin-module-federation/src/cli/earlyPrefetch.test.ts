@@ -303,8 +303,8 @@ export default createRoot();
     });
 
     expect(exposes['./App.data.client']).toBeDefined();
-    expect(exposes['./App.data.client'].eager).toBe(true);
-    const aggCode = readFileSync(exposes['./App.data.client'].import, 'utf8');
+    expect(typeof exposes['./App.data.client']).toBe('string');
+    const aggCode = readFileSync(exposes['./App.data.client'], 'utf8');
     expect(aggCode).toContain('@modern-js/runtime/data-loader');
     expect(aggCode).toContain('export-App.data.client.ts');
     expect(aggCode).toContain(
@@ -426,6 +426,42 @@ export default createRoot();
     });
     expect(executed).toEqual(['layout', 'catalogItem']);
     expect(executedArgs[1]?.params).toEqual({ item: 'foo' });
+
+    // 7) Explicit user-configured `./App.data.client` (e.g. manual eager: true) is preserved
+    const manualEntry = {
+      import: './src/export-App.data.client.ts',
+      eager: true,
+    };
+    const explicitExposes: Record<string, any> = {
+      './App': './src/export-App.tsx?modern-mf-root',
+      './App.data.client': manualEntry,
+    };
+    attachModernRouteDataAggregators({
+      appDirectory: dir,
+      internalDirectory: internalDir,
+      metaName: 'modern-js',
+      entrypoints: [{ entryName: 'index', isMainEntry: true }],
+      exposes: explicitExposes,
+      explicitExposeKeys: new Set(Object.keys(explicitExposes)),
+    });
+    expect(explicitExposes['./App.data.client']).toBe(manualEntry);
+
+    // 8) Auto-discovered sibling added by addDataFetchExposes (not in explicitExposeKeys) is replaced by lazy aggregator
+    const autoSiblingExposes: Record<string, any> = {
+      './App': './src/export-App.tsx?modern-mf-root',
+      './App.data.client': path.join(dir, 'src/export-App.data.client.ts'),
+    };
+    attachModernRouteDataAggregators({
+      appDirectory: dir,
+      internalDirectory: internalDir,
+      metaName: 'modern-js',
+      entrypoints: [{ entryName: 'index', isMainEntry: true }],
+      exposes: autoSiblingExposes,
+      explicitExposeKeys: new Set(['./App']),
+    });
+    expect(autoSiblingExposes['./App.data.client']).toBe(
+      exposes['./App.data.client'],
+    );
   });
 
   it('writes an early discovery afterInit module that distinguishes URL vs versionOrUrl, passes basename, and skips Service Apps', () => {
