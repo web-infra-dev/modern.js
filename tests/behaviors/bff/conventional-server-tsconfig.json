@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-hono",
+    "testFile": "tests/integration/bff-hono/tests/index.test.ts",
+    "testNamePattern": "delivers debuggable BFF handlers from the conventional server tsconfig"
+  },
+  "control": { "type": "removeFile", "file": "tsconfig.server.json" },
+  "matrix": [
+    {
+      "name": "explicit-server-tsconfig",
+      "configAppend": "server: { tsconfigPath: './tsconfig.server.json' }"
+    }
+  ]
+}

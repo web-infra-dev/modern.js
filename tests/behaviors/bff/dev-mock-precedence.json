@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-hono",
+    "testFile": "tests/integration/bff-hono/tests/index.test.ts",
+    "testNamePattern": "custom development mocks"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "mockDir: './mocks'",
+    "to": "mockDir: './mock'"
+  },
+  "matrix": [
+    {
+      "name": "in-memory-development",
+      "configAppend": "dev: { writeToDisk: false }"
+    }
+  ]
+}
