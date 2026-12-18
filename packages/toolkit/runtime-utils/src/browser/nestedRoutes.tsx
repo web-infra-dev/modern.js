@@ -42,6 +42,7 @@ export const renderNestedRoute = (
   nestedRoute: NestedRoute,
   options: {
     parent?: NestedRoute;
+    streamShellModules?: Promise<void>[];
     DeferredDataComponent?: DeferredDataComponentType;
     props?: Record<string, any>;
   } = {},
@@ -50,12 +51,14 @@ export const renderNestedRoute = (
     nestedRoute;
   const Component = component as unknown as React.ComponentType<any>;
   const { parent, props = {} } = options;
+  // An explicit loading UI is already a usable shell. Don't delay it for descendants.
+  const shell = parent?.loading ? undefined : options.streamShellModules;
+  let preload = lazyImport && (() => preloadRouteModule(lazyImport));
 
   const routeProps: Omit<RouteProps, 'children' | 'lazy'> = {
     caseSensitive: nestedRoute.caseSensitive,
     path: nestedRoute.path,
     id: nestedRoute.id,
-    loader: createLoader(nestedRoute),
     action: nestedRoute.action,
     hasErrorBoundary: nestedRoute.hasErrorBoundary,
     shouldRevalidate: nestedRoute.shouldRevalidate,
@@ -92,9 +95,27 @@ export const renderNestedRoute = (
     } else if (isRoot) {
       element = <Component {...props} />;
     } else if (lazyImport) {
+      let Content = Component;
+      if (shell) {
+        // Request-local: matched loaders start their module import alongside the data work.
+        let Page = Component;
+        preload = () => {
+          shell.push(
+            lazyImport().then(
+              mod => {
+                Page = mod.default;
+              },
+              () => {
+                // Leave the original component to report import failures via the normal render path.
+              },
+            ),
+          );
+        };
+        Content = () => <Page />;
+      }
       element = (
         <Suspense fallback={null}>
-          <Component />
+          <Content />
         </Suspense>
       );
     } else {
@@ -117,9 +138,11 @@ export const renderNestedRoute = (
     routeProps.hydrateFallbackElement = <nestedRoute.loading />;
   }
 
+  routeProps.loader = createLoader(nestedRoute, preload);
   const childElements = children?.map(childRoute => {
     return renderNestedRoute(childRoute, {
       parent: nestedRoute,
+      streamShellModules: shell,
     });
   });
 
@@ -153,13 +176,14 @@ function preloadRouteModule(lazyImport: () => Promise<unknown>) {
   lazyImport().catch(() => {});
 }
 
-function createLoader(route: NestedRoute): LoaderFunction {
+function createLoader(
+  route: NestedRoute,
+  preload?: () => void,
+): LoaderFunction {
   const { loader } = route;
   if (loader) {
     return async (args: LoaderFunctionArgs) => {
-      if (typeof route.lazyImport === 'function') {
-        preloadRouteModule(route.lazyImport);
-      }
+      preload?.();
       const end = time();
       const res = await loader(args);
       let activeDeferreds = null;
@@ -188,9 +212,7 @@ function createLoader(route: NestedRoute): LoaderFunction {
     };
   } else {
     return () => {
-      if (typeof route.lazyImport === 'function') {
-        preloadRouteModule(route.lazyImport);
-      }
+      preload?.();
       return null;
     };
   }

@@ -248,6 +248,8 @@ Modern.js 使用 [isbot](https://www.npmjs.com/package/isbot) 对请求的 `user
 3. [isbot](https://www.npmjs.com/package/isbot) 检测 `user-agent`（爬虫全量）。
 4. 默认流式（先 shell 后内容）。
 
+对于未提供路由加载界面的嵌套路由，Modern.js 会在发送首屏前准备好当前匹配的页面代码。这样即使冷启动且浏览器禁用了 JavaScript，用户也能读到页面中的同步内容。加载页面模块可能推迟首字节，但不需要等待 loader 的延迟数据返回。如果希望在路由代码加载期间先显示提示，可配置[路由加载组件](/guides/basic-features/routes/routes)。
+
 你可以在自定义中间件里按请求动态写入标记，控制是否等待全部内容：
 
 ```ts title="middleware 示例"

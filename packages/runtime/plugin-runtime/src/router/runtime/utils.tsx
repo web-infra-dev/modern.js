@@ -14,7 +14,9 @@ export function getRouteComponents(
     globalApp,
     ssrMode,
     props,
+    streamShellModules,
   }: {
+    streamShellModules?: Promise<void>[];
     globalApp?: React.ComponentType<GlobalAppProps>;
     ssrMode?: SSRMode;
     props?: Record<string, unknown>;
@@ -32,6 +34,7 @@ export function getRouteComponents(
   for (const route of routes) {
     if (route.type === 'nested') {
       const routeElement = renderNestedRoute(route, {
+        streamShellModules,
         DeferredDataComponent:
           ssrMode === 'stream' ? DeferredDataScripts : undefined,
         props,
@@ -180,7 +183,9 @@ export function renderRoutes({
   routesConfig,
   props,
   ssrMode,
+  streamShellModules,
 }: {
+  streamShellModules?: Promise<void>[];
   routesConfig: RouterConfig['routesConfig'];
   props?: Record<string, unknown>;
   ssrMode?: SSRMode;
@@ -196,6 +201,7 @@ export function renderRoutes({
     globalApp,
     ssrMode,
     props,
+    streamShellModules,
   });
   return routeElements;
 }
