@@ -56,7 +56,7 @@ export function runEarlyServicePrefetch(
     if (!raw) return '/';
     const trimmed = raw.trim();
     if (!trimmed || trimmed === '/') return '/';
-    return `/${trimmed.replace(/^\/+|\/+$/g, '')}`;
+    return `/${trimmed}`.replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
   };
 
   const addBase = (pathname: string, base?: string): string => {
@@ -85,124 +85,140 @@ export function runEarlyServicePrefetch(
     }
   };
 
-  const explodeOptional = (pattern: string): string[] => {
-    const segs = pattern.split('/');
+  const stripBasename = (pathname: string, basename: string): string | null => {
+    if (basename === '/') return pathname;
+    if (!pathname.toLowerCase().startsWith(basename.toLowerCase())) return null;
+    const start = basename.endsWith('/')
+      ? basename.length - 1
+      : basename.length;
+    const next = pathname.charAt(start);
+    if (next && next !== '/') return null;
+    return pathname.slice(start) || '/';
+  };
+
+  const explodeOptional = (path: string): string[] => {
+    const segs = path.split('/');
     if (!segs.length) return [];
     const first = segs[0];
     const rest = segs.slice(1);
     const isOpt = first.endsWith('?');
-    const req = isOpt ? first.slice(0, -1) : first;
+    const req = first.replace(/\?$/, '');
     if (!rest.length) return isOpt ? [req, ''] : [req];
     const restExp = explodeOptional(rest.join('/'));
     const out = restExp.map(s => (s === '' ? req : `${req}/${s}`));
     if (isOpt) out.push(...restExp);
-    return out;
+    return out.map(e => (path.startsWith('/') && e === '' ? '/' : e));
   };
 
-  const isUnsupportedPattern = (rawPattern: string): boolean => {
-    const trimmed = rawPattern.trim().replace(/^\/+|\/+$/g, '');
-    if (!trimmed) return false;
-    for (const variant of explodeOptional(trimmed)) {
-      const clean = variant.replace(/^\/+|\/+$/g, '');
-      const hasSplat = clean === '*' || clean.endsWith('/*');
-      const core = clean === '*' ? '' : hasSplat ? clean.slice(0, -2) : clean;
-      for (const seg of core ? core.split('/').filter(Boolean) : []) {
-        if (
-          seg.includes('*') ||
-          (seg.includes(':') && !/^:[\w-]+$/.test(seg))
-        ) {
-          return true;
-        }
+  const computeScore = (path: string): number => {
+    const segs = path.split('/');
+    const score = segs.length + (segs.some(s => s === '*') ? -2 : 0);
+    return segs
+      .filter(s => s !== '*')
+      .reduce(
+        (acc, seg) => acc + (/^:[\w-]+$/.test(seg) ? 3 : seg === '' ? 1 : 10),
+        score,
+      );
+  };
+
+  const compilePath = (
+    path: string,
+  ): [RegExp, Array<{ name: string; opt?: boolean }>] => {
+    const params: Array<{ name: string; opt?: boolean }> = [];
+    let src =
+      '^' +
+      path
+        .replace(/\/*\*?$/, '')
+        .replace(/^\/*/, '/')
+        .replace(/[\\.*+^${}|()[\]]/g, '\\$&')
+        .replace(/\/:([\w-]+)(\?)?/g, (m, name, opt, idx, str) => {
+          params.push({ name, opt: opt != null });
+          if (opt) {
+            const next = str.charAt(idx + m.length);
+            return next && next !== '/' ? '/([^\\/]*)' : '(?:/([^\\/]*))?';
+          }
+          return '/([^\\/]+)';
+        })
+        .replace(/\/([\w-]+)\?(\/|$)/g, '(/$1)?$2');
+    if (path.endsWith('*')) {
+      params.push({ name: '*' });
+      src += path === '*' || path === '/*' ? '(.*)$' : '(?:\\/(.+)|\\/*)$';
+    } else {
+      src += '\\/*$';
+    }
+    return [new RegExp(src, 'i'), params];
+  };
+
+  const matchSinglePath = (
+    relPath: string,
+    decodedPathname: string,
+  ): string | null => {
+    const [re, params] = compilePath(relPath);
+    const m = decodedPathname.match(re);
+    if (!m) return null;
+    const matched = m[0];
+    let base = matched.replace(/(.)\/+$/, '$1');
+    const groups = m.slice(1);
+    for (let i = 0; i < params.length; i++) {
+      if (params[i].name === '*') {
+        const splat = groups[i] || '';
+        base = matched
+          .slice(0, matched.length - splat.length)
+          .replace(/(.)\/+$/, '$1');
       }
     }
-    return false;
+    return `/${base}`.replace(/\/\/+/g, '/').replace(/(.)\/+$/, '$1');
   };
 
-  const matchRoutePattern = (
-    rawPattern: string,
+  const matchRoutesIsomorphic = <T extends { route?: unknown }>(
+    items: readonly T[],
     fullPathname: string,
     routerBasename?: string,
-  ): { matched: true; pathnameBase: string; score: number } | undefined => {
+  ): { item: T; pathnameBase: string } | undefined => {
+    if (!items.length) return undefined;
     const hostBase = normalizeBase(routerBasename);
-    let localPath = fullPathname || '/';
-    if (hostBase !== '/') {
-      if (!localPath.toLowerCase().startsWith(hostBase.toLowerCase())) {
-        return undefined;
-      }
-      const next = localPath.charAt(hostBase.length);
-      if (next && next !== '/') {
-        return undefined;
-      }
-      localPath = localPath.slice(hostBase.length) || '/';
-    }
+    const stripped = stripBasename(
+      (fullPathname || '/').split(/[?#]/, 1)[0],
+      hostBase,
+    );
+    if (stripped === null) return undefined;
+    const decoded = decodePath(stripped);
+    const branches: Array<{
+      rel: string;
+      score: number;
+      idx: number;
+      item: T;
+    }> = [];
 
-    const decodedLocal = decodePath(localPath.split(/[?#]/, 1)[0]);
-    const pathSegments = decodedLocal
-      .replace(/^\/+|\/+$/g, '')
-      .split('/')
-      .filter(Boolean);
-    const trimmed = rawPattern.trim().replace(/^\/+|\/+$/g, '');
-    const variants = trimmed ? explodeOptional(trimmed) : [''];
-    let best:
-      { matched: true; pathnameBase: string; score: number } | undefined;
+    items.forEach((item, idx) => {
+      if (!item || typeof item.route !== 'string' || !item.route.trim()) {
+        return;
+      }
+      const trimmed = item.route.trim();
+      const routePath =
+        (!trimmed || trimmed === '/' ? '' : trimmed.replace(/^\/+/, '')) || '/';
+      const relList = routePath.includes('?')
+        ? explodeOptional(routePath)
+        : [routePath];
+      for (const rel of relList) {
+        const joined = `/${rel}`.replace(/\/\/+/g, '/');
+        branches.push({ rel, score: computeScore(joined), idx, item });
+      }
+    });
 
-    for (const variant of variants) {
-      let pattern = variant.replace(/^\/+|\/+$/g, '');
-      let hasSplat = false;
-      if (pattern === '*') {
-        hasSplat = true;
-        pattern = '';
-      } else if (pattern.endsWith('/*')) {
-        hasSplat = true;
-        pattern = pattern.slice(0, -2);
-      } else if (pattern.endsWith('*') && pattern !== '*') {
-        hasSplat = true;
-        pattern = pattern.slice(0, -1).replace(/\/+$/, '');
-      }
-
-      const patternSegments = pattern ? pattern.split('/').filter(Boolean) : [];
-      if (!hasSplat && pathSegments.length !== patternSegments.length) {
-        continue;
-      }
-      if (hasSplat && pathSegments.length < patternSegments.length) {
-        continue;
-      }
-
-      let matched = true;
-      const totalSegs = patternSegments.length + (hasSplat ? 1 : 0) || 1;
-      let score = totalSegs + (hasSplat ? -2 : 0);
-      if (patternSegments.length === 0 && !hasSplat) {
-        score += 1;
-      }
-      for (let i = 0; i < patternSegments.length; i++) {
-        const expected = patternSegments[i];
-        const actual = pathSegments[i];
-        if (expected.startsWith(':')) {
-          if (!actual) {
-            matched = false;
-            break;
-          }
-          score += 3;
-        } else if (expected.toLowerCase() !== actual.toLowerCase()) {
-          matched = false;
-          break;
-        } else {
-          score += 10;
-        }
-      }
-      if (!matched) continue;
-      if (!best || score > best.score) {
-        const localMatchedBase = patternSegments.length
-          ? `/${pathSegments.slice(0, patternSegments.length).join('/')}`
-          : '/';
-        best = {
-          matched: true,
-          pathnameBase: normalizeBase(addBase(localMatchedBase, hostBase)),
-          score,
+    branches.sort((a, b) =>
+      a.score !== b.score ? b.score - a.score : a.idx - b.idx,
+    );
+    for (const br of branches) {
+      const pb = matchSinglePath(br.rel, decoded);
+      if (pb !== null) {
+        return {
+          item: br.item,
+          pathnameBase: normalizeBase(addBase(pb || '/', hostBase)),
         };
       }
     }
-    return best;
+    return undefined;
   };
 
   const buildIdentifierPrefix = (instanceId: string): string => {
@@ -435,24 +451,14 @@ export function runEarlyServicePrefetch(
         ? normalizeBase(rootContext.basename)
         : undefined;
     if (Array.isArray(discoveredRoutes)) {
-      let bestDiscovered: { item: any; score: number } | undefined;
-      let hasUnsupported = false;
       const discoveryMatchBase =
         discoveredRootBasename ?? config.routerBasename;
-      for (const item of discoveredRoutes) {
-        if (!item || typeof item.route !== 'string' || !item.route.trim()) {
-          continue;
-        }
-        if (isUnsupportedPattern(item.route)) {
-          hasUnsupported = true;
-          break;
-        }
-        const m = matchRoutePattern(item.route, pathname, discoveryMatchBase);
-        if (m && (!bestDiscovered || m.score > bestDiscovered.score)) {
-          bestDiscovered = { item, score: m.score };
-        }
-      }
-      const winner = hasUnsupported ? undefined : bestDiscovered?.item;
+      const matchedDiscovered = matchRoutesIsomorphic(
+        discoveredRoutes,
+        pathname,
+        discoveryMatchBase,
+      );
+      const winner = matchedDiscovered?.item;
       if (
         winner &&
         typeof winner.moduleName === 'string' &&
@@ -471,7 +477,7 @@ export function runEarlyServicePrefetch(
         candidates.push({
           route: winner.route,
           module: mod,
-          inferBasename: true,
+          basename: matchedDiscovered.pathnameBase,
           props: winner.props,
           explicit: false,
           version: typeof verOrUrl === 'string' ? verOrUrl : undefined,
@@ -505,11 +511,9 @@ export function runEarlyServicePrefetch(
         : undefined;
 
     for (const candidate of candidates) {
-      const matched = matchRoutePattern(
-        candidate.route,
-        pathname,
-        candidate.discoveredMeta?.rootBasename ?? config.routerBasename,
-      );
+      const matched = candidate.discoveredMeta
+        ? { pathnameBase: candidate.basename as string }
+        : matchRoutesIsomorphic([candidate], pathname, config.routerBasename);
       if (!matched) continue;
 
       const parts = splitModuleRequest(candidate.module);

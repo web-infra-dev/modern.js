@@ -129,8 +129,15 @@ function __extractLoadFn(mod) {
 
 function __normBase(raw) {
   if (!raw || raw === '/') return '/';
-  const clean = '/' + String(raw).replace(/^\\/+|\\/+$/g, '');
-  return clean === '/' ? '/' : clean;
+  const clean = ('/' + String(raw).trim()).replace(/\\/+/g, '/').replace(/\\/+$/, '');
+  return clean || '/';
+}
+
+function __addBase(pathname, basename) {
+  const b = __normBase(basename);
+  const p = pathname.startsWith('/') ? pathname : '/' + pathname;
+  if (b === '/') return p;
+  return p === '/' ? b : b + p;
 }
 
 function __selectBasename(pathname, configured) {
@@ -172,86 +179,108 @@ function __stripBasename(pathname, basename) {
   return pathname.slice(start) || '/';
 }
 
-function __explodeOptional(pattern) {
-  const segs = pattern.split('/');
+function __explodeOptional(path) {
+  const segs = path.split('/');
   if (!segs.length) return [];
   const first = segs[0];
   const rest = segs.slice(1);
   const isOpt = first.endsWith('?');
-  const req = isOpt ? first.slice(0, -1) : first;
+  const req = first.replace(/\\?$/, '');
   if (!rest.length) return isOpt ? [req, ''] : [req];
   const restExp = __explodeOptional(rest.join('/'));
   const out = restExp.map((s) => (s === '' ? req : req + '/' + s));
   if (isOpt) out.push(...restExp);
-  return out;
+  return out.map((e) => (path.startsWith('/') && e === '' ? '/' : e));
+}
+
+function __computeScore(path) {
+  const segs = path.split('/');
+  const score = segs.length + (segs.some((s) => s === '*') ? -2 : 0);
+  return segs
+    .filter((s) => s !== '*')
+    .reduce(
+      (acc, seg) => acc + (/^:[\\w-]+$/.test(seg) ? 3 : seg === '' ? 1 : 10),
+      score,
+    );
+}
+
+function __compilePath(path) {
+  const params = [];
+  let src =
+    '^' +
+    path
+      .replace(/\\/*\\*?$/, '')
+      .replace(/^\\/*/, '/')
+      .replace(/[\\\\.*+^{}()|[\\]$]/g, '\\\\$&')
+      .replace(/\\/:([\\w-]+)(\\?)?/g, (m, name, opt, idx, str) => {
+        params.push({ name, opt: opt != null });
+        if (opt) {
+          const next = str.charAt(idx + m.length);
+          return next && next !== '/' ? '/([^\\\\/]*)' : '(?:/([^\\\\/]*))?';
+        }
+        return '/([^\\\\/]+)';
+      })
+      .replace(/\\/([\\w-]+)\\?(\\/|$)/g, '(/$1)?$2');
+  if (path.endsWith('*')) {
+    params.push({ name: '*' });
+    src += path === '*' || path === '/*' ? '(.*)$' : '(?:\\\\/(.+)|\\\\/*)$';
+  } else {
+    src += '\\\\/*$';
+  }
+  return [new RegExp(src, 'i'), params];
+}
+
+function __matchPath(relPath, pathname) {
+  const [re, params] = __compilePath(relPath);
+  const m = pathname.match(re);
+  if (!m) return null;
+  const matched = m[0];
+  let base = matched.replace(/(.)\\/+$/, '$1');
+  const groups = m.slice(1);
+  for (let i = 0; i < params.length; i++) {
+    if (params[i].name === '*') {
+      const splat = groups[i] || '';
+      base = matched
+        .slice(0, matched.length - splat.length)
+        .replace(/(.)\\/+$/, '$1');
+    }
+  }
+  return ('/' + base).replace(/\\/\\/+/, '/').replace(/\\/\\/+/g, '/').replace(/(.)\\/+$/, '$1');
 }
 
 function __matchRoute(routes, pathname, rootBasename) {
+  if (!Array.isArray(routes) || !routes.length) return undefined;
   const base = __normBase(rootBasename);
-  const rawRel = __stripBasename(pathname || '/', base);
+  const rawRel = __stripBasename((pathname || '/').split(/[?#]/, 1)[0], base);
   if (rawRel === null) return undefined;
-  const decodedRel = __decodePath(rawRel.split(/[?#]/, 1)[0]);
-  const pathSegs = decodedRel.replace(/^\\/+|\\/+$/g, '').split('/').filter(Boolean);
-  let best = undefined;
-  let bestScore = -Infinity;
+  const decodedRel = __decodePath(rawRel);
+  const branches = [];
 
-  for (const route of routes || []) {
+  routes.forEach((route, idx) => {
     if (!route || typeof route !== 'object' || typeof route.route !== 'string' || !route.route.trim()) {
-      continue;
+      return;
     }
-    const rawPattern = route.route.trim().replace(/^\\/+|\\/+$/g, '');
-    const variants = rawPattern ? __explodeOptional(rawPattern) : [''];
-    for (const variant of variants) {
-      const clean = variant.replace(/^\\/+|\\/+$/g, '');
-      const isWildcard = clean === '*' || clean.endsWith('/*');
-      const core = clean === '*' ? '' : isWildcard ? clean.slice(0, -2) : clean;
-      const patSegs = core ? core.split('/').filter(Boolean) : [];
+    const trimmed = route.route.trim();
+    const routePath = (!trimmed || trimmed === '/' ? '' : trimmed.replace(/^\\/+/, '')) || '/';
+    const relList = routePath.includes('?') ? __explodeOptional(routePath) : [routePath];
+    for (const rel of relList) {
+      const joined = ('/' + rel).replace(/\\/\\/+/g, '/');
+      branches.push({ rel, score: __computeScore(joined), idx, route });
+    }
+  });
 
-      for (const seg of patSegs) {
-        if (seg.includes('*') || (seg.includes(':') && !/^:[\\w-]+$/.test(seg))) {
-          return undefined;
-        }
+  branches.sort((a, b) => (a.score !== b.score ? b.score - a.score : a.idx - b.idx));
+  for (const br of branches) {
+    const pb = __matchPath(br.rel, decodedRel);
+    if (pb !== null) {
+      if (!br.route.moduleName || !br.route.expose || !br.route.versionOrUrl) {
+        return undefined;
       }
-
-      if (!isWildcard && patSegs.length !== pathSegs.length) continue;
-      if (patSegs.length > pathSegs.length) continue;
-
-      let matched = true;
-      const totalSegs = patSegs.length + (isWildcard ? 1 : 0) || 1;
-      let score = totalSegs + (isWildcard ? -2 : 0);
-      if (patSegs.length === 0 && !isWildcard) {
-        score += 1;
-      }
-      for (let i = 0; i < patSegs.length; i++) {
-        const seg = patSegs[i];
-        if (seg.startsWith(':')) {
-          score += 3;
-        } else if (seg.toLowerCase() === pathSegs[i].toLowerCase()) {
-          score += 10;
-        } else {
-          matched = false;
-          break;
-        }
-      }
-      if (!matched) continue;
-      if (score > bestScore) {
-        bestScore = score;
-        const matchedSegs = pathSegs.slice(0, patSegs.length);
-        const relBase = matchedSegs.length ? '/' + matchedSegs.join('/') : '/';
-        const matchedBasename =
-          base === '/'
-            ? relBase
-            : relBase === '/'
-              ? base
-              : base + relBase;
-        best = { route, matchedBasename };
-      }
+      const matchedBasename = __normBase(__addBase(pb || '/', base));
+      return { route: br.route, matchedBasename };
     }
   }
-  if (!best || !best.route.moduleName || !best.route.expose || !best.route.versionOrUrl) {
-    return undefined;
-  }
-  return best;
+  return undefined;
 }
 
 export default function earlyDiscoveryAfterInit({ instance }) {

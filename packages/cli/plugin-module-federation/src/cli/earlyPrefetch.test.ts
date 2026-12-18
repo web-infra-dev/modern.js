@@ -1600,14 +1600,48 @@ export default createRoot();
         pathname: '/billing',
         expected: { id: 'opt/App', basename: '/billing' },
       },
-      // Unsupported partial-param syntax -> bail out instead of sending fallback POST
+      // Partial-param segment (:id.json) matches identically to React Router compilePath
       {
         routes: [
           { route: '/billing/:id.json', name: 'billing' },
           { route: '*', name: 'fallback' },
         ],
         pathname: '/billing/1.json',
-        expected: null,
+        expected: { id: 'billing/App', basename: '/billing/1.json' },
+      },
+      // Trailing slash route ('/orders/') scores +1 emptySegmentValue over exploded '/:locale?/orders'
+      {
+        routes: [
+          { route: '/:locale?/orders', name: 'localeOrders' },
+          { route: '/orders/', name: 'trailingOrders' },
+        ],
+        pathname: '/orders',
+        expected: { id: 'trailingOrders/App', basename: '/orders' },
+      },
+      {
+        routes: [
+          { route: '/:locale?/orders', name: 'localeOrders' },
+          { route: '/orders/', name: 'trailingOrders' },
+        ],
+        pathname: '/en/orders',
+        expected: { id: 'localeOrders/App', basename: '/en/orders' },
+      },
+      // Consecutive slashes ('/orders//123') preserve the empty segment so ':id' does not match and '/*' wins
+      {
+        routes: [
+          { route: '/orders/:id', name: 'detailOrders' },
+          { route: '/orders/*', name: 'wildOrders' },
+        ],
+        pathname: '/orders//123',
+        expected: { id: 'wildOrders/App', basename: '/orders' },
+      },
+      {
+        routes: [
+          { route: '/orders/:id', name: 'detailOrders' },
+          { route: '/orders/*', name: 'wildOrders' },
+        ],
+        pathname: '/orders/123',
+        expected: { id: 'detailOrders/App', basename: '/orders/123' },
       },
     ];
 
