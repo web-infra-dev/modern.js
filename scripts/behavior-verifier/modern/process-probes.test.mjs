@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -360,3 +360,51 @@ it.each([
       );
     }),
 );
+
+it('verifies all branches of entered functions in isolated Rstest runs', async () =>
+  temporary(async dir => {
+    miniSuite(
+      dir,
+      `import { writeFileSync } from 'node:fs';
+       import { strip, other } from './strip';
+       test('selected', () => {
+         writeFileSync('side-effect', '', { flag: 'wx' });
+         expect(strip('xxa')).toBe('a');
+       });
+       test('unrelated', () => expect(other()).toBe(false));`,
+    );
+    const source = path.join(dir, 'strip.ts');
+    writeFileSync(
+      source,
+      `
+      export function strip(value: string) {
+        if (!value) return 'empty';
+        return value.replace(/^x+/, '');
+      }
+      export const other = () => true;
+    `,
+    );
+    const report = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          path.join(modern, '../verify-unit.mjs'),
+          '--source',
+          source,
+          '--test',
+          path.join(dir, 'sample.test.js'),
+          '--testNamePattern',
+          '^selected$',
+        ],
+        { encoding: 'utf8' },
+      ),
+    );
+    expect(report).toMatchObject({
+      ok: true,
+      functionsEntered: 1,
+      summary: { total: 5, killed: 3, survived: 1, notExecuted: 1 },
+      survivedMutants: [{ operator: 'RemoveRegexStartAnchor', hitCount: 1 }],
+      notExecutedMutants: [{ before: "'empty'", hitCount: 0 }],
+    });
+    expect(existsSync(path.join(dir, 'side-effect'))).toBe(false);
+  }));

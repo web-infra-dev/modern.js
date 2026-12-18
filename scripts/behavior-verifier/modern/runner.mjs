@@ -4,7 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { repo } from './workspace.mjs';
+import { fileURLToPath } from 'node:url';
+
+const repo = fileURLToPath(new URL('../../../', import.meta.url));
 
 async function stopTestProcesses(child, timedOut) {
   if (!child.pid) return;
@@ -32,9 +34,11 @@ export async function runTest(
   env = {},
   testNamePattern,
   bail = false,
+  config,
 ) {
   const resultFile = path.join(testRoot, `rstest-result-${randomUUID()}.json`);
   const args = ['run', testFile, '--retry', '0'];
+  if (config) args.push('--config', config, '--config-loader', 'jiti');
   if (testNamePattern) args.push('--testNamePattern', testNamePattern);
   if (bail) args.push('--bail', '1');
   const child = spawn(path.join(repo, 'node_modules/.bin/rstest'), args, {
@@ -108,5 +112,5 @@ export async function runTest(
     (status === 0 && passed > 0) || (status === 1 && failed > 0),
     `Invalid execution evidence (exit ${status}, collected ${total}, passed ${passed}, failed ${failed})\n${output}`,
   );
-  return { passed, failed, output };
+  return { passed, failed, failedTests, output };
 }
