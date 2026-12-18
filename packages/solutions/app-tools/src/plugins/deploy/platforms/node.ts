@@ -4,7 +4,7 @@ import {
   fs as fse,
   removeModuleSyncFromExports,
 } from '@modern-js/utils';
-import { readTemplate, resolveESMDependency } from '../utils';
+import { resolveESMDependency } from '../utils';
 import { generateHandler } from '../utils/generator';
 import type { CreatePreset } from './platform';
 
@@ -26,12 +26,8 @@ export const createNodePreset: CreatePreset = ({
       await fse.copy(distDirectory, outputDirectory);
     },
     async genEntry() {
-      const template = await readTemplate(
-        `node-entry.${isEsmProject ? 'mjs' : 'cjs'}`,
-      );
-
       const code = await generateHandler({
-        template,
+        platform: 'node',
         appContext,
         config: modernConfig,
         isESM: isEsmProject,

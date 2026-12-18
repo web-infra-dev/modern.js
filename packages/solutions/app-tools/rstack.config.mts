@@ -10,11 +10,7 @@ define.lib({
       source: {
         ...libConfig.source,
         entry: {
-          index: [
-            './src/**',
-            '!src/plugins/deploy/platforms/templates/*.mjs',
-            '!src/plugins/deploy/platforms/templates/*.cjs',
-          ],
+          index: ['./src/**', '!src/plugins/deploy/platforms/templates/*.js'],
         },
       },
       output: {
@@ -36,11 +32,7 @@ define.lib({
                 },
               ]),
           {
-            from: 'plugins/deploy/platforms/templates/*.cjs',
-            context: path.join(import.meta.dirname, 'src'),
-          },
-          {
-            from: 'plugins/deploy/platforms/templates/*.mjs',
+            from: 'plugins/deploy/platforms/templates/*.js',
             context: path.join(import.meta.dirname, 'src'),
           },
         ],

@@ -1,9 +1,4 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createProdServer } from '@modern-js/prod-server';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+p_moduleImports;
 
 p_genPluginImportsCode;
 

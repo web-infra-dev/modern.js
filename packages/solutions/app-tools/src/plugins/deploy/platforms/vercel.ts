@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fs as fse, removeModuleSyncFromExports } from '@modern-js/utils';
 import { isMainEntry } from '../../../utils/routes';
-import { readTemplate, resolveESMDependency } from '../utils';
+import { resolveESMDependency } from '../utils';
 import { generateHandler } from '../utils/generator';
 import type { CreatePreset } from './platform';
 
@@ -101,12 +101,8 @@ export const createVercelPreset: CreatePreset = ({
         return;
       }
 
-      const template = await readTemplate(
-        `vercel-entry.${isEsmProject ? 'mjs' : 'cjs'}`,
-      );
-
       const code = await generateHandler({
-        template,
+        platform: 'vercel',
         appContext,
         config: modernConfig,
         isESM: isEsmProject,

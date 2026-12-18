@@ -1,9 +1,4 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createNetlifyFunction } from '@modern-js/prod-server/netlify';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+p_moduleImports;
 
 p_genPluginImportsCode;
 
@@ -78,4 +73,4 @@ const handler = async (request, context) => {
   return requestHandler(request, context);
 };
 
-export default handler;
+p_exportHandler(handler);

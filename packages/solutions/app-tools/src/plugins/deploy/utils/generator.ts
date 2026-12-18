@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { ProdServerOptions } from '@modern-js/prod-server';
 import { ROUTE_SPEC_FILE, SERVER_DIR, getMeta } from '@modern-js/utils';
 import { merge } from '@modern-js/utils/lodash';
-import { normalizePath } from '.';
+import { normalizePath, readTemplate } from '.';
 import type { AppToolsNormalizedConfig } from '../../../types';
 import type { AppToolsContext } from '../../../types/plugin';
 
@@ -55,8 +55,38 @@ export const getPluginsCode = (plugins: PluginItem[]) => {
 export const getServerConfigPath = (meta: string) =>
   `path.join(__dirname, "${SERVER_DIR}", "${meta}.server")`;
 
+type Platform = 'node' | 'vercel' | 'netlify';
+
+async function readEntryTemplate(platform: Platform, isESM: boolean) {
+  const netlify = platform === 'netlify';
+  const factory = netlify ? 'createNetlifyFunction' : 'createProdServer';
+  const source = netlify
+    ? '@modern-js/prod-server/netlify'
+    : '@modern-js/prod-server';
+  const imports = isESM
+    ? `import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ${factory} } from '${source}';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));`
+    : `const fs = require('node:fs/promises');
+const path = require('node:path');
+const { ${factory} } = require('${source}');`;
+  const template = await readTemplate(`${platform}-entry.js`);
+  return template
+    .replace('p_moduleImports;', imports)
+    .replace(
+      'p_exportHandler(handler);',
+      isESM
+        ? 'export default handler;'
+        : netlify
+          ? 'module.exports.default = handler;'
+          : 'module.exports = handler;',
+    );
+}
+
 export interface GenerateHandlerOptions {
-  template: string;
+  platform: Platform;
   appContext: AppToolsContext;
   config: AppToolsNormalizedConfig;
   serverConfig?: Partial<ProdServerOptions>;
@@ -65,14 +95,15 @@ export interface GenerateHandlerOptions {
   isESM?: boolean;
 }
 export const generateHandler = async ({
-  template,
+  platform,
   appContext,
   config,
   serverConfig: modifyServerConfig,
   genAppContextTemplate = serverAppContextTemplate,
   genPluginImports = genPluginImportsCode,
-  isESM,
+  isESM = false,
 }: GenerateHandlerOptions) => {
+  const template = await readEntryTemplate(platform, isESM);
   const { serverPlugins, metaName } = appContext;
 
   const plugins: PluginItem[] = serverPlugins.map(plugin => [
@@ -96,7 +127,7 @@ export const generateHandler = async ({
 
   const meta = getMeta(metaName);
 
-  const pluginImportCode = genPluginImports(plugins || [], Boolean(isESM));
+  const pluginImportCode = genPluginImports(plugins || [], isESM);
   const dynamicProdOptions = {
     config: serverConfig,
   };

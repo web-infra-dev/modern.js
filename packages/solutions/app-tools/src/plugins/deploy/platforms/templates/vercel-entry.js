@@ -1,6 +1,4 @@
-const fs = require('node:fs/promises');
-const path = require('node:path');
-const { createProdServer } = require('@modern-js/prod-server');
+p_moduleImports;
 
 p_genPluginImportsCode;
 
@@ -73,4 +71,4 @@ const handler = async (req, res) => {
   return requestHandler(req, res);
 };
 
-module.exports = handler;
+p_exportHandler(handler);

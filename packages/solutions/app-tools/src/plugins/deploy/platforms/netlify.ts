@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fs as fse, removeModuleSyncFromExports } from '@modern-js/utils';
 import { isMainEntry } from '../../../utils/routes';
-import { readTemplate, resolveESMDependency } from '../utils';
+import { resolveESMDependency } from '../utils';
 import { generateHandler } from '../utils/generator';
 import type { CreatePreset } from './platform';
 
@@ -93,12 +93,8 @@ export const createNetlifyPreset: CreatePreset = ({
         return;
       }
 
-      const template = await readTemplate(
-        `netlify-entry.${isEsmProject ? 'mjs' : 'cjs'}`,
-      );
-
       const code = await generateHandler({
-        template,
+        platform: 'netlify',
         appContext,
         config: modernConfig,
         isESM: isEsmProject,
