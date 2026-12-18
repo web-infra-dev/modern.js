@@ -121,8 +121,6 @@ export const routerPlugin = (
 
         await hooks.onBeforeCreateRoutes.call(context);
 
-        const streamShellModules: Promise<void>[] | undefined =
-          !enableRsc && !createRoutes && ssrMode === 'stream' ? [] : undefined;
         let routes: RouteObject[] = [];
         if (enableRsc) {
           routes =
@@ -138,7 +136,6 @@ export const routerPlugin = (
                 renderRoutes({
                   routesConfig: finalRouteConfig,
                   ssrMode,
-                  streamShellModules,
                   props: {
                     nonce,
                   },
@@ -200,11 +197,6 @@ export const routerPlugin = (
         ) {
           routerContext.statusCode = 200;
           throw errors[0];
-        }
-        // Redirects and errors don't need the destination's shell. Successful
-        // document renders wait for matched code, not the loader's deferred data.
-        if (streamShellModules?.length && !errors.length) {
-          await Promise.all(streamShellModules);
         }
         const activeMemoryEntry =
           normalizedMemory?.initialEntries[normalizedMemory.initialIndex];

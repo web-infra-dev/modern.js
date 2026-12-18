@@ -4,7 +4,7 @@ import { LOADER_REPORTER_NAME } from '@modern-js/utils/universal/constants';
  * runtime utils for nested routes generating
  */
 import type React from 'react';
-import { type JSX, Suspense } from 'react';
+import { type JSX, Suspense, lazy } from 'react';
 import {
   type LoaderFunction,
   type LoaderFunctionArgs,
@@ -38,11 +38,51 @@ type DeferredDataComponentType = (props?: {
   nonce?: string;
 }) => JSX.Element | null;
 
+const modulePending = new WeakMap<object, () => Promise<void> | undefined>();
+
+// Only generated streaming routes opt in. Keep arbitrary configured components intact.
+export function lazyStreamRoute<T extends React.ComponentType<any>>(
+  load: () => Promise<{ default: T }>,
+) {
+  if (typeof document !== 'undefined') return lazy(load);
+  let pending: Promise<void> | undefined;
+  const Component = lazy(() => {
+    const module = load();
+    const settled = () => {
+      pending = undefined;
+    };
+    pending = module.then(settled, settled);
+    return module;
+  });
+  modulePending.set(Component, () => pending);
+  return Component;
+}
+
+// React only renders this fallback when the route actually suspends. Bubble a
+// pending code import through implicit empty boundaries, not through an app's
+// explicit loading UI. Once the code is ready, business suspensions keep their
+// normal fallback. The set is local to one rendering of this route tree.
+function RouteShellFallback({
+  current,
+  shell,
+}: {
+  current: () => Promise<void> | undefined;
+  shell: Set<Promise<void>>;
+}) {
+  const pending = current();
+  if (pending && !shell.has(pending)) {
+    shell.add(pending);
+    void pending.then(() => shell.delete(pending));
+  }
+  if (shell.size) throw Promise.all(shell);
+  return null;
+}
+
 export const renderNestedRoute = (
   nestedRoute: NestedRoute,
   options: {
     parent?: NestedRoute;
-    streamShellModules?: Promise<void>[];
+    pendingShell?: Set<Promise<void>>;
     DeferredDataComponent?: DeferredDataComponentType;
     props?: Record<string, any>;
   } = {},
@@ -51,14 +91,12 @@ export const renderNestedRoute = (
     nestedRoute;
   const Component = component as unknown as React.ComponentType<any>;
   const { parent, props = {} } = options;
-  // An explicit loading UI is already a usable shell. Don't delay it for descendants.
-  const shell = parent?.loading ? undefined : options.streamShellModules;
-  let preload = lazyImport && (() => preloadRouteModule(lazyImport));
 
   const routeProps: Omit<RouteProps, 'children' | 'lazy'> = {
     caseSensitive: nestedRoute.caseSensitive,
     path: nestedRoute.path,
     id: nestedRoute.id,
+    loader: createLoader(nestedRoute),
     action: nestedRoute.action,
     hasErrorBoundary: nestedRoute.hasErrorBoundary,
     shouldRevalidate: nestedRoute.shouldRevalidate,
@@ -95,27 +133,19 @@ export const renderNestedRoute = (
     } else if (isRoot) {
       element = <Component {...props} />;
     } else if (lazyImport) {
-      let Content = Component;
-      if (shell) {
-        // Request-local: matched loaders start their module import alongside the data work.
-        let Page = Component;
-        preload = () => {
-          shell.push(
-            lazyImport().then(
-              mod => {
-                Page = mod.default;
-              },
-              () => {
-                // Leave the original component to report import failures via the normal render path.
-              },
-            ),
-          );
-        };
-        Content = () => <Page />;
-      }
+      const current = options.pendingShell && modulePending.get(Component);
       element = (
-        <Suspense fallback={null}>
-          <Content />
+        <Suspense
+          fallback={
+            current ? (
+              <RouteShellFallback
+                current={current}
+                shell={options.pendingShell!}
+              />
+            ) : null
+          }
+        >
+          <Component />
         </Suspense>
       );
     } else {
@@ -138,11 +168,10 @@ export const renderNestedRoute = (
     routeProps.hydrateFallbackElement = <nestedRoute.loading />;
   }
 
-  routeProps.loader = createLoader(nestedRoute, preload);
   const childElements = children?.map(childRoute => {
     return renderNestedRoute(childRoute, {
       parent: nestedRoute,
-      streamShellModules: shell,
+      pendingShell: options.pendingShell,
     });
   });
 
@@ -176,14 +205,13 @@ function preloadRouteModule(lazyImport: () => Promise<unknown>) {
   lazyImport().catch(() => {});
 }
 
-function createLoader(
-  route: NestedRoute,
-  preload?: () => void,
-): LoaderFunction {
+function createLoader(route: NestedRoute): LoaderFunction {
   const { loader } = route;
   if (loader) {
     return async (args: LoaderFunctionArgs) => {
-      preload?.();
+      if (typeof route.lazyImport === 'function') {
+        preloadRouteModule(route.lazyImport);
+      }
       const end = time();
       const res = await loader(args);
       let activeDeferreds = null;
@@ -212,7 +240,9 @@ function createLoader(
     };
   } else {
     return () => {
-      preload?.();
+      if (typeof route.lazyImport === 'function') {
+        preloadRouteModule(route.lazyImport);
+      }
       return null;
     };
   }
