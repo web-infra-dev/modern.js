@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-routes",
+    "testFile": "tests/integration/rsc-ssr-routes/tests/index.test.ts",
+    "testNamePattern": "follows the absolute server component redirect on requests and links"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/component/routes/redirect/page.tsx",
+    "from": "return redirect('/component/user');",
+    "to": "return null;"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-routes",
+    "testFile": "tests/integration/rsc-ssr-routes/tests/index.test.ts",
+    "testNamePattern": "applies both layout and child styles when following a route link"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/loader/routes/layout.tsx",
+    "from": "<Link className=\"user-link\" to=\"user\">",
+    "to": "<Link className=\"user-link\" to=\"user\" reloadDocument>"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}
