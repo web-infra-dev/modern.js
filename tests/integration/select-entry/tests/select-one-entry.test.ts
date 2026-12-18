@@ -1,34 +1,10 @@
-import { existsSync } from 'fs';
-import path from 'path';
-import getPort from 'get-port';
-import { killApp, runModernCommandDev } from '../../../utils/modernTestUtils';
+import path from 'node:path';
+import { verifySelectedPages } from './verifySelectedPages';
 
-describe('select entry', () => {
-  test(`should only compile selected entry`, async () => {
-    const appDir = path.resolve(__dirname, '..', 'fixtures/select-one-entry');
-    const port = await getPort();
-    const app = await runModernCommandDev(
-      ['dev', '--entry', 'foo'],
-      undefined,
-      {
-        cwd: appDir,
-        env: {
-          NODE_ENV: 'development',
-          PORT: port,
-        },
-      },
-    );
-
-    expect(existsSync(path.join(appDir, 'dist/html/foo/index.html'))).toBe(
-      true,
-    );
-    expect(existsSync(path.join(appDir, 'dist/html/bar/index.html'))).toBe(
-      false,
-    );
-    expect(existsSync(path.join(appDir, 'dist/html/baz/index.html'))).toBe(
-      false,
-    );
-
-    await killApp(app);
-  });
+test('compiles and opens only the requested page even when the other entries are broken', async () => {
+  await verifySelectedPages(
+    path.resolve(__dirname, '../fixtures/select-one-entry'),
+    { foo: 'Foo workspace' },
+    ['bar', 'baz'],
+  );
 });
