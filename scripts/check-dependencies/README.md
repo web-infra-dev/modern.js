@@ -15,6 +15,7 @@ pnpm check-source-dependencies --json
 ```
 
 - `check-dependencies` 保留原有版本一致性检查和用户示例豁免，同时从 `pnpm-workspace.yaml` 发现根目录 `examples/` 下的全部实际项目，包含嵌套 Module Federation 示例。示例的 Modern.js 安装依赖必须在 dependencies、devDependencies、optionalDependencies 中精确声明为 `latest`，第三方依赖和 peerDependencies 不受此规则限制，框架包和测试 fixtures 不作为用户示例检查。
+- `check-dependencies` 从 `@modern-js/app-tools` 解析已安装的 `@rsbuild/core`，逐项比较两者在 `dependencies` 中声明的 `@rspack/core` 和 `@swc/helpers` 版本范围。任何一方缺少声明或范围字符串不完全一致都会导致检查失败。升级 Rsbuild 后，请先运行 `pnpm install`，再按检查提示同步范围。
 - 示例包名必须被 `@examples/*` 匹配，且 `.changeset/config.json` 的 ignore 必须为 `["@examples/*"]`，避免额外的否定模式让示例逃逸。依赖诊断包含清单路径、依赖字段、包名、当前值和要求的 `latest` 值。检查不会在 bump 后修复或恢复清单。
 - 清单检查保留原有 exports、workspace 协议及清单依赖环规则。
 - 源码检查覆盖 pnpm workspace 中 `packages/**/src` 下的 JS、TS 和声明文件。测试、fixtures、templates、compiled、dist 不纳入本轮门禁，其他目录中的测试和脚本也不在扫描范围内。
