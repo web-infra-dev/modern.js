@@ -35,7 +35,7 @@ export function resolveSSRMode(params: {
 
   // 2. Check user's explicit SSR config (server.ssr or server.ssrByEntries)
   const ssr = entry
-    ? config.server?.ssrByEntries?.[entry] || config.server?.ssr
+    ? (config.server?.ssrByEntries?.[entry] ?? config.server?.ssr)
     : config.server?.ssr;
 
   if (ssr !== undefined) {
