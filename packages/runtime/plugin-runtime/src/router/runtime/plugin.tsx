@@ -1,3 +1,4 @@
+import { setResourceStageRoutes } from '../../core/resources/bridge';
 import type { RuntimePluginAPI } from '@modern-js/plugin/runtime';
 import { merge } from '@modern-js/runtime-utils/merge';
 import type { RouterSubscriber } from '@modern-js/runtime-utils/router';
@@ -201,6 +202,19 @@ export const routerPlugin = (
             }
 
             cachedRouter = routerResult.router;
+            if (process.env.MODERN_RESOURCE_STAGES) {
+              // Client rendered pages pick the resource stage lists of the
+              // matched routes here, and of the new routes after each client
+              // side navigation; server rendered pages got them in the HTML.
+              const setRoutes = (state?: {
+                matches?: { route: { id: string } }[];
+              }) =>
+                setResourceStageRoutes(
+                  (state?.matches ?? []).map(match => match.route.id),
+                );
+              setRoutes(cachedRouter?.state);
+              cachedRouter?.subscribe?.(setRoutes);
+            }
             return cachedRouter;
           }, []);
           const { routes, memoryState } = routerResult;

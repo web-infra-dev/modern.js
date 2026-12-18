@@ -2,6 +2,7 @@
 import { matchRoutes } from '@modern-js/runtime-utils/router';
 import ReactHelmet, { type HelmetData } from 'react-helmet';
 import type { TInternalRuntimeContext } from '../../context';
+import { renderMatchedRouteStages } from '../../resources/server';
 import { CHUNK_CSS_PLACEHOLDER } from '../constants';
 import { createReplaceHelemt } from '../helmet';
 import type { HandleRequestConfig } from '../requestHandler';
@@ -71,6 +72,27 @@ export async function buildShellBeforeTemplate(
     let css = await getCssChunks();
     if (styledComponentsStyleTags) {
       css += styledComponentsStyleTags;
+    }
+    if (process.env.MODERN_RESOURCE_STAGES) {
+      const stages = renderMatchedRouteStages(
+        'stream',
+        template,
+        { css },
+        {
+          entryName,
+          runtimeContext,
+          routeManifest: runtimeContext.routeManifest,
+          nonce: config.nonce,
+          crossorigin: config.crossorigin,
+        },
+      );
+      if (stages) {
+        return safeReplace(
+          stages.template,
+          CHUNK_CSS_PLACEHOLDER,
+          `${css}${stages.html}`,
+        );
+      }
     }
     return safeReplace(template, CHUNK_CSS_PLACEHOLDER, css);
 
