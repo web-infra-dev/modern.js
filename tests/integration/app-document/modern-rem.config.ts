@@ -6,7 +6,7 @@ export default applyBaseConfig({
   },
   source: {
     alias: {
-      '@aliasTest': './src/utils/aliasModule',
+      '../test/App$': './src/utils/aliasModule',
     },
   },
   output: {
@@ -15,6 +15,8 @@ export default applyBaseConfig({
     },
     convertToRem: {
       inlineRuntime: false,
+      screenWidth: 375,
+      rootFontSize: 50,
     },
   },
   performance: {
