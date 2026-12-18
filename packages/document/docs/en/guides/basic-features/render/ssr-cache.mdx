@@ -199,3 +199,11 @@ The `x-render-cache` header can have the following values:
 | stale   | Cache hit, but data is stale, returned cache content and re-rendered asynchronously |
 | expired | Cache expired, re-rendered and returned new content                                 |
 | miss    | Cache missed                                                                        |
+
+## Concurrent Requests
+
+Within a server process, concurrent requests with the same cache key share one render:
+
+- When the cache is stale, only one request at a time re-renders the page in the background, and the other requests keep getting the cached content.
+- When the cache misses or has expired, GET requests that arrive while the page is being rendered wait for that render instead of rendering the page again. Once it has stored the result in the cache, they receive the complete page in one piece with `x-render-cache: hit`. On a streaming page, for example one with deferred data, their first byte therefore arrives only when that render has finished.
+- If that render stores nothing (for example, it returns a status code that is not cached, fails, or its client disconnects before the page is rendered) or does not finish within 5 seconds, the waiting requests render the page on their own.
