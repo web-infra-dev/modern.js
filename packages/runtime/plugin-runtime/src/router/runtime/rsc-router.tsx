@@ -43,19 +43,25 @@ const safeUse = (value: unknown): unknown => {
   return null;
 };
 
-function collectRouteStyles(
+/**
+ * Collect CSS files from matched routes
+ */
+function collectCssFilesFromRoutes(
   matches: StaticHandlerContext['matches'],
   routes: RouteObject[],
-) {
-  const cssFiles = new Set<string>();
-  let lastElement = -1;
-  let lastServerElement = -1;
-  for (const [index, match] of matches.entries()) {
+  documentStyles?: Set<string>,
+): string[] {
+  const cssFiles: string[] = [];
+
+  for (const match of matches) {
+    // Use findRouteInTree to recursively find nested routes
     const route = findRouteInTree(
       routes,
       match.route.id,
     ) as ModernRouteObject | null;
     if (!route) continue;
+
+    // Try to get entryCssFiles from Component property
     const component = route.Component as
       | (React.ComponentType & {
           entryCssFiles?: string[];
@@ -63,37 +69,77 @@ function collectRouteStyles(
           $$id?: string;
         })
       | undefined;
-    for (const css of component?.entryCssFiles ?? []) cssFiles.add(css);
-
-    // Flight stores client route styles on the client reference, not the server entry.
-    const isClientReference =
-      component?.$$typeof === Symbol.for('react.client.reference');
-    if (isClientReference && typeof component.$$id === 'string') {
-      for (const css of getClientReferenceCssFiles(component.$$id))
-        cssFiles.add(css);
+    if (
+      documentStyles &&
+      component?.$$typeof === Symbol.for('react.client.reference') &&
+      typeof component.$$id === 'string'
+    ) {
+      for (const href of getClientReferenceCssFiles(component.$$id))
+        documentStyles.add(href);
     }
-    if (match.route.element) {
-      lastElement = index;
-      if (!isClientReference && !route.isClientComponent)
-        lastServerElement = index;
+    if (
+      component &&
+      typeof component === 'function' &&
+      'entryCssFiles' in component
+    ) {
+      const css = component.entryCssFiles;
+      if (Array.isArray(css)) {
+        cssFiles.push(...css);
+      }
     }
   }
-  // A match without an element cannot host links. Prefer a server element,
-  // since client route elements may be replaced during hydration.
-  return {
-    cssFiles: [...cssFiles],
-    cssInjectionIndex: lastServerElement >= 0 ? lastServerElement : lastElement,
-  };
+
+  // Remove duplicates and return
+  return Array.from(new Set(cssFiles));
 }
 
 export const createServerPayload = (
   routerContext: StaticHandlerContext,
   routes: RouteObject[],
+  documentStyles?: Set<string>,
 ): ServerPayload => {
-  const { cssFiles, cssInjectionIndex } = collectRouteStyles(
-    routerContext.matches,
+  // A loader error replaces its boundary's element and all descendants. Only
+  // ancestors can deliver route styles alongside the initial error UI.
+  const { errors, matches } = routerContext;
+  const boundary =
+    documentStyles && errors
+      ? matches.findIndex(match => Object.hasOwn(errors, match.route.id))
+      : -1;
+  const renderedMatches = boundary < 0 ? matches : matches.slice(0, boundary);
+  const cssFiles = collectCssFilesFromRoutes(
+    renderedMatches,
     routes,
+    documentStyles,
   );
+
+  // Find the deepest non-client-component route for CSS injection.
+  // Client component routes have their element replaced with Component during
+  // hydration, so injecting CSSLinks there causes a hydration mismatch.
+  let cssInjectionIndex = -1;
+  if (cssFiles.length > 0) {
+    let leaf = -1;
+    for (let i = renderedMatches.length - 1; i >= 0; i--) {
+      // An error-boundary-only group has no element to carry initial CSS.
+      if (documentStyles && !renderedMatches[i].route.element) continue;
+      if (leaf === -1) leaf = i;
+      const matchRoute = findRouteInTree(
+        routes,
+        renderedMatches[i].route.id,
+      ) as ModernRouteObject | null;
+      if (matchRoute && !matchRoute.isClientComponent) {
+        cssInjectionIndex = i;
+        break;
+      }
+    }
+    // Fallback to leaf route if all routes are client components
+    if (cssInjectionIndex === -1) {
+      cssInjectionIndex = leaf;
+    }
+    // CSSLinks below already delivers these exact hrefs in the initial HTML.
+    if (documentStyles && cssInjectionIndex >= 0) {
+      for (const href of cssFiles) documentStyles.delete(href);
+    }
+  }
 
   return {
     type: 'render' as const,
@@ -128,7 +174,7 @@ export const createServerPayload = (
           elementProps,
         );
 
-        if (cssFiles.length && index === cssInjectionIndex) {
+        if (index === cssInjectionIndex) {
           processedElement = React.createElement(
             React.Fragment,
             null,
