@@ -9,10 +9,12 @@ export default function UserLayout({ loaderData }: { loaderData: any }) {
   return (
     <div className="user-layout">
       user layout
-      {Profile}
-      <Suspense fallback={<div>Loading...</div>}>
-        <UserData userData={user} />
-      </Suspense>
+      <section aria-label="User profile">
+        {Profile}
+        <Suspense fallback={<div>Loading...</div>}>
+          <UserData userData={user} />
+        </Suspense>
+      </section>
       <Outlet />
     </div>
   );
