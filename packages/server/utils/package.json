@@ -49,7 +49,7 @@
   "dependencies": {
     "@modern-js/utils": "workspace:*",
     "@swc/core": "1.16.22",
-    "@swc/helpers": "^0.5.17"
+    "@swc/helpers": "^0.5.24"
   },
   "devDependencies": {
     "@modern-js/rslib": "workspace:*",
