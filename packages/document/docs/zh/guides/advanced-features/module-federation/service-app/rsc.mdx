@@ -174,7 +174,8 @@ export default function CatalogPage() {
 ## 共享依赖边界
 
 - **推荐开启 `moduleFederation.autoShared: true`**：自动在客户端共享 `react`、`react-dom` 与 `react-dom/client`，并从 `package.json` 补齐统一的 `requiredVersion`，避免生产者重复打包约 65 KB（gzip）的 `react-dom/client` 副本。
-- **自动排除的包**：框架会自动将 `react-server-dom-rspack` 从所有环境的 MF `shared` 中排除，并在 RSC 服务端/Worker 构建中自动排除 `react` 与 `react-dom` 的共享配置，避免破坏 React Server 运行时条件导出。
+- 使用 Rspack 2.4.0-beta.0 及以上版本时，Node 和 Worker 构建只在 `server-side-rendering` 层共享通过 `autoShared` 或 `shared` 配置的 `react` 和 `react-dom`。服务端组件仍使用本地的 `react-server` 条件导出。
+- 使用旧版编译器、设置了 `import: false` 或配置的层与 SSR 不兼容时，服务端仍使用本地 React。服务端不共享 React 子路径。所有构建均不共享 `react-server-dom-rspack`。
 
 ## 下一步
 

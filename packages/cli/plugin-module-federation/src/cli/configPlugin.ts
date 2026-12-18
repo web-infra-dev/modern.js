@@ -16,12 +16,12 @@ import {
   RscContainerRuntimePlugin,
   RscServerRuntimeInitPlugin,
   prepareRscServiceExposes,
-  sanitizeRscSharedConfig,
 } from './rscServiceExposes';
 import {
   applyAutoShared,
   createPackageVersionResolver,
   resolveSharedRequiredVersions,
+  sanitizeRscSharedConfig,
 } from './sharedConfig';
 import {
   moduleFederationPlugin,
@@ -34,7 +34,7 @@ import {
   autoDeleteSplitChunkCacheGroups,
   addDataFetchExposes,
 } from '@module-federation/rsbuild-plugin/utils';
-import { SERVER_BUNDLE_DIRECTORY, logger } from '@modern-js/utils';
+import { SERVER_BUNDLE_DIRECTORY, logger, semver } from '@modern-js/utils';
 import { isDev } from './utils';
 import { markRootExposes } from './rootExposes';
 import { SERVICE_INGRESS_PREFIX } from '../servicePath';
@@ -575,16 +575,10 @@ export const moduleFederationConfigPlugin = (
       }
       csrConfig.shared = sanitizeRscSharedConfig(csrConfig.shared, {
         appDirectory,
-        ensureReactPair: Boolean(preparedRscExposes) || isRscConsumerHost,
+        reactSharing:
+          preparedRscExposes || isRscConsumerHost ? 'paired-client' : 'client',
         resolveVersion,
       });
-      for (const cfg of [ssrConfig, workerConfig]) {
-        cfg.shared = sanitizeRscSharedConfig(cfg.shared, {
-          appDirectory,
-          isServerOrWorker: true,
-          resolveVersion,
-        });
-      }
     }
     if (
       !isEdgeWorkerOnly &&
@@ -835,7 +829,7 @@ export const moduleFederationConfigPlugin = (
         Boolean(modernjsConfig?.server?.rsc)),
     );
 
-    api.modifyBundlerChain(chain => {
+    api.modifyBundlerChain((chain, utils) => {
       const target = chain.get('target');
       if (skipByTarget(target)) {
         return;
@@ -843,6 +837,20 @@ export const moduleFederationConfigPlugin = (
       preparedRscExposes?.ensureFiles();
       const isWeb = isWebTarget(target);
       const isWorker = isWebWorkerTarget(target);
+      if (isRscEnabled && !isWeb) {
+        const cfg = isWorker ? workerConfig : ssrConfig;
+        const supportsIssuerLayer = semver.satisfies(
+          utils?.rspack?.rspackVersion ?? '',
+          '>=2.4.0-beta.0',
+          { includePrerelease: true },
+        );
+        cfg.shared = sanitizeRscSharedConfig(cfg.shared, {
+          appDirectory,
+          reactSharing: supportsIssuerLayer ? 'ssr' : 'local',
+          resolveVersion,
+        });
+      }
+
       if (isWorker) {
         hasWorkerBuild = true;
         if (isRscEnabled && (remotes.length || discovery.enabled)) {
