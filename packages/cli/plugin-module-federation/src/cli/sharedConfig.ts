@@ -6,6 +6,7 @@ import {
   isRequiredVersion,
   type moduleFederationPlugin,
 } from '@module-federation/sdk';
+import { SSR_LAYER } from '../constant';
 import type { AutoSharedOptions } from '../types';
 
 type AppPackageManifest = {
@@ -415,30 +416,6 @@ export function applyAutoShared(
     : record;
 }
 
-function isExcludedRscSharedKey(
-  pkg: string,
-  isServerOrWorker = false,
-): boolean {
-  if (
-    pkg === 'react-server-dom-rspack' ||
-    pkg.startsWith('react-server-dom-rspack/') ||
-    pkg === 'react/jsx-runtime' ||
-    pkg === 'react/jsx-dev-runtime'
-  ) {
-    return true;
-  }
-  if (
-    isServerOrWorker &&
-    (pkg === 'react' ||
-      pkg.startsWith('react/') ||
-      pkg === 'react-dom' ||
-      pkg.startsWith('react-dom/'))
-  ) {
-    return true;
-  }
-  return false;
-}
-
 const PAIRED_REACT_POLICY_KEYS = [
   'singleton',
   'strictVersion',
@@ -506,68 +483,90 @@ export function sanitizeRscSharedConfig(
   shared: moduleFederationPlugin.Shared | undefined,
   options: {
     appDirectory: string;
-    ensureReactPair?: boolean;
-    isServerOrWorker?: boolean;
+    reactSharing: 'client' | 'paired-client' | 'local' | 'ssr';
     resolveVersion?: PackageVersionResolver;
   },
 ): moduleFederationPlugin.Shared | undefined {
-  const isServerOrWorker = Boolean(options.isServerOrWorker);
+  const { reactSharing } = options;
   const resolvePkgVersion =
     options.resolveVersion ?? createPackageVersionResolver(options.appDirectory);
-  const reactRange =
-    resolvePkgVersion('react') ?? resolvePkgVersion('react-dom');
-  const reactDomRange = resolvePkgVersion('react-dom') ?? reactRange;
+  const sanitize = (
+    pkg: string,
+    value: string | moduleFederationPlugin.SharedConfig,
+  ) => {
+    if (
+      pkg === 'react-server-dom-rspack' ||
+      pkg.startsWith('react-server-dom-rspack/') ||
+      pkg === 'react/jsx-runtime' ||
+      pkg === 'react/jsx-dev-runtime'
+    ) {
+      return undefined;
+    }
+    if (reactSharing === 'client' || reactSharing === 'paired-client') {
+      return value;
+    }
+    if (pkg.startsWith('react/') || pkg.startsWith('react-dom/')) {
+      return undefined;
+    }
+    if (pkg !== 'react' && pkg !== 'react-dom') return value;
 
+    // A provider layer alone still lets RSC consume the regular React export.
+    if (reactSharing === 'local') return undefined;
+    if (typeof value === 'string') {
+      return isRequiredVersion(value)
+        ? { requiredVersion: value, issuerLayer: SSR_LAYER }
+        : { import: value, issuerLayer: SSR_LAYER };
+    }
+    if (
+      value.import === false ||
+      (value.issuerLayer !== undefined && value.issuerLayer !== SSR_LAYER) ||
+      (value.layer !== undefined && value.layer !== SSR_LAYER)
+    ) {
+      return undefined;
+    }
+    return { ...value, issuerLayer: SSR_LAYER };
+  };
+
+  const filter = (entries: moduleFederationPlugin.SharedObject) => {
+    const result: moduleFederationPlugin.SharedObject = {};
+    for (const [pkg, value] of Object.entries(entries)) {
+      const entry = sanitize(pkg, value);
+      if (entry !== undefined) result[pkg] = entry;
+    }
+    return result;
+  };
+
+  let filtered: moduleFederationPlugin.Shared | undefined;
   if (Array.isArray(shared)) {
-    const filtered: Array<string | Record<string, any>> = [];
+    filtered = [];
     for (const item of shared) {
       if (typeof item === 'string') {
-        if (!isExcludedRscSharedKey(item, isServerOrWorker)) filtered.push(item);
-      } else if (item && typeof item === 'object') {
-        const nextObj: Record<string, any> = {};
-        for (const [k, v] of Object.entries(item)) {
-          if (!isExcludedRscSharedKey(k, isServerOrWorker)) nextObj[k] = v;
+        const entry = sanitize(item, item);
+        if (entry !== undefined) {
+          filtered.push(typeof entry === 'string' ? entry : { [item]: entry });
         }
-        if (Object.keys(nextObj).length) filtered.push(nextObj);
+      } else {
+        const entries = filter(item);
+        if (Object.keys(entries).length) filtered.push(entries);
       }
     }
-    if (!options.ensureReactPair || isServerOrWorker) {
-      return resolveSharedRequiredVersions(
-        filtered as moduleFederationPlugin.Shared,
-        options.appDirectory,
-        resolvePkgVersion,
-      );
-    }
-    const merged: Record<string, any> = {};
-    for (const item of filtered) {
+  } else if (shared) {
+    filtered = filter(shared);
+  }
+
+  if (reactSharing === 'paired-client') {
+    const merged: moduleFederationPlugin.SharedObject = {};
+    for (const item of Array.isArray(filtered) ? filtered : [filtered]) {
       if (typeof item === 'string') merged[item] = {};
       else Object.assign(merged, item);
     }
-    return resolveSharedRequiredVersions(
-      ensurePairedReactShared(merged, reactRange, reactDomRange),
-      options.appDirectory,
-      resolvePkgVersion,
-    );
+    const reactRange =
+      resolvePkgVersion('react') ?? resolvePkgVersion('react-dom');
+    const reactDomRange = resolvePkgVersion('react-dom') ?? reactRange;
+    filtered = ensurePairedReactShared(merged, reactRange, reactDomRange);
   }
-
-  const next: Record<string, any> = {};
-  if (shared && typeof shared === 'object') {
-    for (const [pkg, cfg] of Object.entries(shared)) {
-      if (!isExcludedRscSharedKey(pkg, isServerOrWorker)) next[pkg] = cfg;
-    }
-  }
-
-  if (!options.ensureReactPair || isServerOrWorker) {
-    if (!shared) return undefined;
-    return resolveSharedRequiredVersions(
-      next,
-      options.appDirectory,
-      resolvePkgVersion,
-    );
-  }
-
   return resolveSharedRequiredVersions(
-    ensurePairedReactShared(next, reactRange, reactDomRange),
+    filtered,
     options.appDirectory,
     resolvePkgVersion,
   );

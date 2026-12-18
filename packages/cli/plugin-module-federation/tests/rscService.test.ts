@@ -116,6 +116,7 @@ export default React.memo(Inner);\n`,
                 packageName: 'react',
                 singleton: true,
               },
+              'react-dom/client': { singleton: true },
               'react-server-dom-rspack': { singleton: true },
               'react-server-dom-rspack/client.browser': { singleton: true },
             },
@@ -128,7 +129,12 @@ export default React.memo(Inner);\n`,
         distOutputDir: path.join(tmpDir, 'dist'),
       };
 
-      const chainCallbacks: Array<(chain: any) => void> = [];
+      const chainCallbacks: Array<
+        (
+          chain: ReturnType<typeof makeMockChain>['chain'],
+          utils?: { rspack: { rspackVersion: string } },
+        ) => void
+      > = [];
       await moduleFederationConfigPlugin(state).setup!({
         getConfig: () => ({
           server: { ssr: false, rsc: true },
@@ -141,7 +147,7 @@ export default React.memo(Inner);\n`,
           metaName: 'modern-js',
         }),
         config: rs.fn(),
-        modifyBundlerChain: (cb: (chain: any) => void) =>
+        modifyBundlerChain: (cb: (typeof chainCallbacks)[number]) =>
           chainCallbacks.push(cb),
         _internalServerPlugins: rs.fn(),
       } as any);
@@ -227,7 +233,11 @@ export default React.memo(Inner);\n`,
       expect(state.csrConfig.shared['react-dom'].import).toBeUndefined();
       expect(state.csrConfig.shared['react-dom'].packageName).toBeUndefined();
       expect(state.csrConfig.shared['react-dom'].singleton).toBe(true);
+      chainCallbacks[0](makeMockChain('node').chain, {
+        rspack: { rspackVersion: '2.3.4-canary-24cae013-20261120083057' },
+      });
       expect(state.ssrConfig.shared['react-server-dom-rspack']).toBeUndefined();
+      expect(state.ssrConfig.shared.react).toBeUndefined();
 
       // 4. Chain wiring
       const added: Array<{ name: string; args: unknown[] }> = [];
@@ -235,7 +245,16 @@ export default React.memo(Inner);\n`,
       expect(added.map(p => p.name)).toContain(
         'modern-mf-rsc-container-runtime',
       );
-      chainCallbacks[0](makeMockChain('web-worker').chain);
+      chainCallbacks[0](makeMockChain('web-worker').chain, {
+        rspack: { rspackVersion: '2.4.0-beta.0' },
+      });
+      expect(state.workerConfig.shared.react).toMatchObject({
+        issuerLayer: 'server-side-rendering',
+        singleton: true,
+        eager: true,
+      });
+      expect(state.workerConfig.shared['react-dom/client']).toBeUndefined();
+      expect(state.csrConfig.shared.react.issuerLayer).toBeUndefined();
       expect(
         fs.readFileSync(state.edgeServiceEntryPath, 'utf8'),
       ).toContain('mf-rsc-server-');
@@ -407,13 +426,19 @@ export default React.memo(Inner);\n`,
 
       expect(hostState.csrConfig.shared.react).toBeDefined();
       expect(hostState.csrConfig.shared['react-dom']).toBeDefined();
-      expect(hostState.ssrConfig.shared?.react).toBeUndefined();
 
       hostState.ssrConfig.name = 'custom_ssr_host';
       hostState.workerConfig.name = 'different_worker_name';
       const pluginUseCalls: Array<{ name: string; args: unknown[] }> = [];
       const { chain } = makeMockChain('node', pluginUseCalls);
-      for (const cb of hostChainCallbacks) cb(chain, { target: 'node', CHAIN_ID: {} });
+      for (const cb of hostChainCallbacks) {
+        cb(chain, {
+          target: 'node',
+          CHAIN_ID: {},
+          rspack: { rspackVersion: '2.4.0' },
+        });
+      }
+      expect(hostState.ssrConfig.shared?.react).toBeUndefined();
       expect(
         pluginUseCalls.find(c => c.name === 'modern-mf-rsc-server-runtime-init')
           ?.args,
@@ -601,6 +626,139 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
     }
   });
 
+  it('shares SSR React across independent builds for RSC apps', async () => {
+    const { rspack } = await import('@rsbuild/core');
+    const { ModuleFederationPlugin } =
+      await import('@module-federation/enhanced/rspack');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-rsc-sharing-'));
+    const ssr = 'server-side-rendering';
+    try {
+      fs.symlinkSync(
+        path.resolve(__dirname, '../node_modules'),
+        path.join(dir, 'node_modules'),
+        'junction',
+      );
+      fs.writeFileSync(
+        path.join(dir, 'package.json'),
+        JSON.stringify({
+          name: 'rsc-sharing',
+          dependencies: { react: '^19', 'react-dom': '^19' },
+        }),
+      );
+      fs.writeFileSync(
+        path.join(dir, 'host.js'),
+        `module.exports = async () => {
+          await __webpack_init_sharing__('default');
+          const refs = await import('./refs.js');
+          return { refs: refs.default, scope: __webpack_share_scopes__.default };
+        };`,
+      );
+      fs.writeFileSync(
+        path.join(dir, 'refs.js'),
+        `const React = require('react');
+        module.exports = {
+          React, ReactDOM: require('react-dom'),
+          render: require('react-dom/server').renderToString,
+          Counter() { return React.createElement('i', null, React.useState(17)[0]); },
+        };`,
+      );
+
+      for (const name of ['rsc_host_identity', 'rsc_remote_identity']) {
+        const host = name === 'rsc_host_identity';
+        const state: Parameters<typeof moduleFederationConfigPlugin>[0] = {
+          distOutputDir: path.join(dir, name),
+          assetResources: {},
+          assetFileNames: {},
+          originPluginOptions: {
+            autoShared: host,
+            config: {
+              name,
+              shared: host
+                ? undefined
+                : [
+                    { react: { issuerLayer: 'react-server-components' } },
+                    { 'react-dom': { import: false } },
+                    { react: { singleton: true } },
+                    { 'react-dom': { singleton: true } },
+                  ],
+            },
+          },
+          userConfig: {},
+        };
+        const modifyBundlerChain = rs.fn();
+        await moduleFederationConfigPlugin(state).setup!({
+          getConfig: () => ({ server: { rsc: true, ssr: true } }),
+          getAppContext: () => ({
+            appDirectory: dir,
+            internalDirectory: path.join(dir, '.modern-js'),
+            distDirectory: state.distOutputDir,
+            metaName: 'modern-js',
+          }),
+          config: rs.fn(),
+          modifyBundlerChain,
+          addWatchFiles: rs.fn(),
+          isPluginExists: () => false,
+          onAfterBuild: rs.fn(),
+          onDevCompileDone: rs.fn(),
+          _internalServerPlugins: rs.fn(),
+          _internalRuntimePlugins: rs.fn(),
+        });
+        for (const [configure] of modifyBundlerChain.mock.calls) {
+          configure(makeMockChain('node').chain, { rspack });
+        }
+
+        await new Promise<void>((resolve, reject) => {
+          rspack(
+            {
+              mode: 'production',
+              target: 'async-node',
+              context: dir,
+              entry: host ? { index: { import: './host.js', layer: ssr } } : {},
+              output: {
+                path: state.distOutputDir,
+                uniqueName: name,
+                library: { type: 'commonjs-module' },
+              },
+              optimization: { minimize: false },
+              plugins: [
+                new ModuleFederationPlugin({
+                  ...state.ssrConfig,
+                  filename: 'container.js',
+                  exposes: host
+                    ? undefined
+                    : { './refs': { import: './refs.js', layer: ssr } },
+                  dts: false,
+                  dev: false,
+                  manifest: false,
+                }),
+              ],
+            },
+            (error, stats) => {
+              if (error) reject(error);
+              else if (stats?.hasErrors())
+                reject(new Error(stats.toString({ all: false, errors: true })));
+              else resolve();
+            },
+          );
+        });
+      }
+      const load = createRequire(path.join(dir, 'package.json'));
+      const host = await load('./rsc_host_identity/index.js');
+      const { refs, scope } = await host();
+      const container = load('./rsc_remote_identity/container.js');
+      const remote = await container.rsc_remote_identity;
+      await remote.init(scope);
+      const exposed = (await remote.get('./refs'))();
+      expect(exposed.React).toBe(refs.React);
+      expect(exposed.ReactDOM).toBe(refs.ReactDOM);
+      expect(refs.render(refs.React.createElement(exposed.Counter))).toBe(
+        '<i>17</i>',
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it('compiles a real Edge Worker RSC Service Producer in strict pnpm layout with 0 server bytes in browser bundles, 0 Node/eval in Worker bundle, and serves html+flight and flight streams', async () => {
     const repoRoot = path.resolve(__dirname, '../../../..');
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-rsc-pnpm-build-'));
@@ -680,6 +838,7 @@ async function AsyncDetail({ category }: { category: string }) {
   return <p data-secret-len={SERVER_ONLY_SECRET.length}>Detail:{category}</p>;
 }
 export default async function ProductList({ category = 'books' }: { category?: string }) {
+  if (typeof React.useState === 'function') throw new Error('Expected the react-server export');
   return (
     <section data-testid="real-rsc-product">
       <h2>Catalog:{category}</h2>
@@ -757,9 +916,9 @@ export default async function ProductList({ category = 'books' }: { category?: s
 
       const builder = await createBuilder({
         cwd: tmpDir,
+        bundlerType: 'rspack',
         internalDirectory: appContext.internalDirectory,
         config: {
-          mode: 'production',
           server: { rsc: true },
           output: { minify: false, assetPrefix: 'https://rsc-real.example/' },
           environments: {
