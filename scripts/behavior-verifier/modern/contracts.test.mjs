@@ -2,10 +2,12 @@ import { createRequire } from 'node:module';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -34,7 +36,7 @@ import {
   inspectTest,
 } from './static-rules.mjs';
 import { loadSuite, resolveSuiteDir } from './suite-paths.mjs';
-import { createRunDirectory, repo } from './workspace.mjs';
+import { createRunDirectory, prepare, repo } from './workspace.mjs';
 
 const read = f => readFileSync(f, 'utf8');
 const verifier = path.join(repo, 'scripts/behavior-verifier');
@@ -162,6 +164,27 @@ it.each([undefined, false, true])(
     }
   },
 );
+
+it('preserves package-level links for deployment dependency tracing', async () => {
+  const appDir = 'tests/integration/deploy';
+  const modern = {
+    appDir,
+    buildInRepo: true,
+    testFile: `${appDir}/tests/index.test.ts`,
+  };
+  const run = createRunDirectory(modern);
+  try {
+    const { app } = await prepare(run, { modern });
+    const scope = 'node_modules/@modern-js';
+    const dependency = path.join(scope, 'plugin-bff');
+    expect(lstatSync(path.join(app, scope)).isSymbolicLink()).toBe(false);
+    expect(realpathSync(path.join(app, dependency))).toBe(
+      realpathSync(path.join(repo, appDir, dependency)),
+    );
+  } finally {
+    rmSync(run, { recursive: true, force: true });
+  }
+});
 
 it('anchors defaults at the repository and explicit suite paths at cwd', () => {
   const cwd = tmpdir();
