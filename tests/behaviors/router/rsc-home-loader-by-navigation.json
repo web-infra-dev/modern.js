@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-routes",
+    "testFile": "tests/integration/rsc-ssr-routes/tests/index.test.ts",
+    "testNamePattern": "uses server data on first load and client data when navigating home"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/loader/routes/page.data.client.ts"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

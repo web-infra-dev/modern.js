@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-routes",
+    "testFile": "tests/integration/rsc-ssr-routes/tests/index.test.ts",
+    "testNamePattern": "shows both the matched and loaded ID from each visited address"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/loader/routes/match/[id]/page.data.ts"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-routes",
+    "testFile": "tests/integration/rsc-ssr-routes/tests/index.test.ts",
+    "testNamePattern": "shows layout and child loader content in their respective places"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/loader/routes/user/layout.data.tsx",
+    "from": "resolve('John Doe')",
+    "to": "resolve('user page data')"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

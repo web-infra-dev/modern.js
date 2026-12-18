@@ -1,3 +1,3 @@
-export const loader = async () => {
-  return { message: 'Loaded by server loader' };
-};
+export const loader = ({ request }: { request: Request }) => ({
+  message: `Server visit: ${new URL(request.url).searchParams.get('visit')}`,
+});

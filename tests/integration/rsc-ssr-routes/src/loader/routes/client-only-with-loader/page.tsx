@@ -1,14 +1,15 @@
 'use client';
 
-import { useLoaderData } from '@modern-js/runtime/router';
-import { Link } from '@modern-js/runtime/router';
+import { Link, useLoaderData } from '@modern-js/runtime/router';
 
 export default function ClientOnlyWithLoaderPage() {
-  const loaderData = useLoaderData() as { message: string };
+  const loaderData = useLoaderData() as { message: string } | undefined;
   return (
     <div className="client-only-with-loader-page">
       <h1>Client Only With Loader Page</h1>
-      <p className="client-only-with-loader-data">{loaderData.message}</p>
+      <p className="client-only-with-loader-data">
+        {loaderData?.message ?? 'No visit data'}
+      </p>
       <Link className="home-link" to="/">
         Back to home
       </Link>
