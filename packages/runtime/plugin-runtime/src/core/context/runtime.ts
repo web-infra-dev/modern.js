@@ -28,6 +28,8 @@ export interface TRuntimeContext {
 export interface TInternalRuntimeContext extends TRuntimeContext {
   routeManifest?: RouteManifest;
   routerContext?: StaticHandlerContext;
+  /** Client styles missing from the initial RSC route payload. */
+  rscDocumentStyles?: Set<string>;
   unstable_getBlockNavState?: () => boolean;
   ssrContext?: SSRServerContext;
   _internalContext?: any;
