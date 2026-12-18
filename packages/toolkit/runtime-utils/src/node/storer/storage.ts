@@ -1,12 +1,12 @@
 import type { Container } from '@modern-js/types';
 
 export class Storage<V = unknown> {
-  private namespace: string;
+  private readonly namespacePrefix: string;
 
   private container: Container<string, V>;
 
   constructor(namespace: string, container: Container<string, V>) {
-    this.namespace = namespace;
+    this.namespacePrefix = `${namespace}:`;
     this.container = container;
   }
 
@@ -79,10 +79,10 @@ export class Storage<V = unknown> {
   private computedUniqueKey(k: string) {
     // TODO: use HashCode to computedUniqueKey that can reduce key's length
     // it's may increase debugging time, so we have better do this after this code is statblized.
-    return `${this.namespace}:${k}`;
+    return `${this.namespacePrefix}${k}`;
   }
 
   private checkIsOwnkey(k: string) {
-    return k.startsWith(this.namespace);
+    return k.startsWith(this.namespacePrefix);
   }
 }
