@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/styled-components/fixtures/string",
+    "fixtureRoot": "tests/integration/styled-components",
+    "testFile": "tests/integration/styled-components/tests/index.test.ts",
+    "testNamePattern": "styles the initial string SSR page without client JavaScript"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "plugins: [styledComponentsPlugin()]",
+    "to": "plugins: []"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}
