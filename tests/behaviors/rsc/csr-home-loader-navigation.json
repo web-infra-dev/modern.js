@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-csr-routes",
+    "testFile": "tests/integration/rsc-csr-routes/tests/index.test.ts",
+    "testNamePattern": "uses server data on entry and client data on the home link"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "removeFile",
+    "file": "src/loader/routes/page.data.client.ts"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}
