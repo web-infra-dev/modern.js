@@ -1,4 +1,4 @@
-import * as fsScandir from '../../@nodelib/fs.scandir';
+import * as fsScandir from '../../../@nodelib/fs.scandir/out';
 import type { Entry, Errno } from './types';
 export declare type FilterFunction<T> = (value: T) => boolean;
 export declare type DeepFilterFunction = FilterFunction<Entry>;

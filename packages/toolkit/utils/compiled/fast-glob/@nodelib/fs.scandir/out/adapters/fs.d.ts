@@ -1,4 +1,4 @@
-import type * as fsStat from '../../../@nodelib/fs.stat';
+import type * as fsStat from '../../../../@nodelib/fs.stat/out';
 import type { Dirent, ErrnoException } from '../types';
 export interface ReaddirAsynchronousMethod {
     (filepath: string, options: {
