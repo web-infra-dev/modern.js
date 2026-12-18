@@ -240,6 +240,8 @@ Modern.js decides the streaming mode with this priority:
 3. [isbot](https://www.npmjs.com/package/isbot) check on `user-agent` (bots get full HTML).
 4. Default: stream shell first.
 
+Generated nested routes use the nearest explicit loading boundary rather than adding an empty one. Without a loading boundary, the first byte can wait for the rendered route modules on a cold request. The browser can then display their synchronous content without JavaScript. Wrap deferred data in `Suspense` to stream the page before that data is ready. To show a loading UI while a route module loads, define a [route loading component](/guides/basic-features/routes/routes).
+
 Set the header in your middleware to choose the behavior dynamically:
 
 ```ts title="middleware example"

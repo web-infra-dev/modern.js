@@ -243,7 +243,7 @@ export const fileSystemRoutes = async ({
   );
 
   const importLazyCode = `
-    import { lazy } from "react";
+    ${ssrMode === 'stream' && !isRscClientBundle ? `import { lazyStreamRoute as lazy } from '@${metaName}/runtime/routerHelper';` : 'import { lazy } from "react";'}
     import loadable, { lazy as loadableLazy } from "@${metaName}/runtime/loadable"
   `;
 

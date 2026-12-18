@@ -2,6 +2,8 @@ import type Module from 'module';
 import type { ShouldRevalidateFunction } from '@modern-js/runtime-utils/router';
 import { ROUTE_MODULES } from '@modern-js/utils/universal/constants';
 
+export { lazyStreamRoute } from '@modern-js/runtime-utils/browser';
+
 export const createShouldRevalidate = (
   routeId: string,
 ): ShouldRevalidateFunction => {

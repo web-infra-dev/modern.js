@@ -4,7 +4,7 @@ import { LOADER_REPORTER_NAME } from '@modern-js/utils/universal/constants';
  * runtime utils for nested routes generating
  */
 import type React from 'react';
-import { type JSX, Suspense } from 'react';
+import { type JSX, Suspense, lazy } from 'react';
 import {
   type LoaderFunction,
   type LoaderFunctionArgs,
@@ -37,6 +37,17 @@ export const transformNestedRoutes = (routes: NestedRoute[]) => {
 type DeferredDataComponentType = (props?: {
   nonce?: string;
 }) => JSX.Element | null;
+
+const streamRoutes = new WeakSet<object>();
+
+// The server and hydrating browser must use the same boundary tree.
+export function lazyStreamRoute<T extends React.ComponentType<any>>(
+  load: () => Promise<{ default: T }>,
+) {
+  const Component = lazy(load);
+  streamRoutes.add(Component);
+  return Component;
+}
 
 export const renderNestedRoute = (
   nestedRoute: NestedRoute,
@@ -91,7 +102,9 @@ export const renderNestedRoute = (
       element = <Component />;
     } else if (isRoot) {
       element = <Component {...props} />;
-    } else if (lazyImport) {
+    } else if (lazyImport && !streamRoutes.has(Component)) {
+      // On streaming routes, leave code loading to the nearest real fallback.
+      // A synthetic null boundary here would flush an empty shell without JS.
       element = (
         <Suspense fallback={null}>
           <Component />
