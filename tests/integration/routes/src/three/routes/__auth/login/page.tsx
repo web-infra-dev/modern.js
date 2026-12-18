@@ -1,3 +1,3 @@
 export default function Page() {
-  return <div>auth page</div>;
+  return <h1>Sign in</h1>;
 }

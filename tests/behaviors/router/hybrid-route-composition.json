@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/routes",
+    "testFile": "tests/integration/routes/tests/index.test.ts",
+    "testNamePattern": "replaces and adds configured pages without losing filesystem siblings"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/three/modern.routes.ts",
+    "from": "    userRoute.children.push(page('routes/user/CustomTab.tsx', 'custom-tab'));\n",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

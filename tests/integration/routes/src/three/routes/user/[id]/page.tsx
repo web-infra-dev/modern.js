@@ -1,6 +1,8 @@
 import {
+  Link,
   type ShouldRevalidateFunction,
   useLoaderData,
+  useParams,
 } from '@modern-js/runtime/router';
 
 export const shouldRevalidate: ShouldRevalidateFunction = ({
@@ -16,10 +18,17 @@ export const shouldRevalidate: ShouldRevalidateFunction = ({
 };
 
 const Page = () => {
-  const params = useLoaderData() as {
-    id: string;
-  };
-  return <div className="item-page">item page, param is {params.id}</div>;
+  const { id } = useParams<'id'>();
+  const data = useLoaderData() as { id: string };
+  return (
+    <>
+      <h1 data-testid="selected-user">User {id}</h1>
+      <div className="item-page">item page, param is {data.id}</div>
+      <Link to="profile" aria-label="Open this user's profile">
+        Open profile
+      </Link>
+    </>
+  );
 };
 
 export default Page;

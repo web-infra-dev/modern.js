@@ -3,9 +3,9 @@ import { Outlet, useLoaderData } from '@modern-js/runtime/router';
 export default function Layout() {
   const data = useLoaderData() as string;
   return (
-    <div>
+    <section aria-label="Profile">
       {data}
       <Outlet />
-    </div>
+    </section>
   );
 }

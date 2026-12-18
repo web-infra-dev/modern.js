@@ -1,3 +1,3 @@
 export const handle = {
-  crumbs: 'root',
+  crumbs: 'Home',
 };

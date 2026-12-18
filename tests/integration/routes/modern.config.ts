@@ -6,6 +6,7 @@ export default defineConfig({
     polyfill: 'off',
     disableTsChecker: true,
     minify: false,
+    filenameHash: true,
   },
   server: {
     ssrByEntries: {
