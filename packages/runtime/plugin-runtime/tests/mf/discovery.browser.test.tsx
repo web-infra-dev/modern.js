@@ -880,4 +880,149 @@ describe('MF applications browser integration', () => {
       'https://cdn.example.com/remoteB/static/css/widget.sync.css',
     );
   });
+
+  it('store.prefetch triggers Service App streaming prefetch via unified prefetch() with aligned mountId/consumer props', async () => {
+    const { default: bridgeServicePlugin } =
+      await import('@module-federation/bridge-react/service-runtime-plugin');
+    const { clearPrefetchedBridgeServices, ReactRemote } =
+      await import('../../src/mf');
+    const encoder = new TextEncoder();
+    const fetchBodies: any[] = [];
+    const customFetch = rs.fn(async (_url: string, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body || '{}'));
+      fetchBodies.push(parsed);
+      const frames = [
+        {
+          type: 'meta',
+          protocol: 'module-federation/bridge-ssr/producer/v1',
+          mode: 'ssr',
+          hydration: 'progressive',
+          buildVersion: '1.0.0',
+          identifierPrefix: parsed.request.identifierPrefix,
+          stylesheets: [],
+        },
+        { type: 'html', seq: 1, html: '<p>prefetched-billing-stream</p>' },
+        { type: 'ready', seq: 2, snapshot: {} },
+        { type: 'done', seq: 3 },
+      ];
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const f of frames) {
+              controller.enqueue(encoder.encode(`${JSON.stringify(f)}\n`));
+            }
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/x-ndjson' } },
+      );
+    });
+
+    clearPrefetchedBridgeServices();
+    try {
+      const instance = init({
+        name: 'portal',
+        remotes: [],
+        plugins: [
+          bridgeServicePlugin({
+            ingressPath: '/_modern/mf/service',
+            services: {
+              billing: { fetch: customFetch as unknown as typeof fetch },
+            },
+          }),
+        ],
+      });
+      const store = createDiscoveryStore({
+        isBrowser: true,
+        strategy: 'eager',
+        rootBasename: '/portal',
+        getInstance: () => instance,
+        resolver: {
+          load: async () => ({
+            routes: [
+              {
+                route: '/billing/*',
+                moduleName: 'billing',
+                expose: './App',
+                versionOrUrl: '1.0.0',
+                discoverChildren: false,
+                props: { plan: 'pro' },
+              },
+            ],
+            moduleInfo: {
+              'billing:1.0.0': {
+                version: '1.0.0',
+                remoteEntry: 'remoteEntry.js',
+                publicPath: 'https://cdn.example/billing/',
+                serviceBaseUrl: 'https://billing.example/_modern/mf/service/',
+                modules: [
+                  {
+                    moduleName: 'App',
+                    modulePath: './App',
+                    render: 'bridge',
+                    servicePath: 'App',
+                    assets: {
+                      js: { sync: [], async: [] },
+                      css: { sync: [], async: [] },
+                    },
+                  },
+                ],
+              },
+            },
+          }),
+        },
+      });
+      await store.discover({ pathname: '/portal/home', search: '' });
+      await store.prefetch('/portal/billing/42', { search: '?tab=1' });
+      // Allow fire-and-forget unified prefetch() microtasks + dynamic import to start
+      await tick(60);
+
+      expect(customFetch).toHaveBeenCalledTimes(1);
+      expect(fetchBodies[0].request.props).toEqual({
+        plan: 'pro',
+        [INTERNAL_MOUNT_ID_KEY]: 'root::/portal/billing::billing::./App',
+        [INTERNAL_CONSUMER_KEY]: {
+          moduleName: 'billing',
+          expose: './App',
+          versionOrUrl: '1.0.0',
+        },
+      });
+
+      // Navigate to the prefetched URL and mount the real `<ReactRemote />`
+      // with DynamicApplicationRoute's props (no INTERNAL_STORE_KEY in browser)
+      const prevHref = window.location.href;
+      window.history.replaceState(null, '', '/portal/billing/42?tab=1');
+      const { render: renderRtl, waitFor } =
+        await import('@testing-library/react');
+      const view = renderRtl(
+        <ReactRemote
+          id="billing/App"
+          instance={instance}
+          basename="/portal/billing"
+          props={{
+            plan: 'pro',
+            [INTERNAL_MOUNT_ID_KEY]: 'root::/portal/billing::billing::./App',
+            [INTERNAL_CONSUMER_KEY]: {
+              moduleName: 'billing',
+              expose: './App',
+              versionOrUrl: '1.0.0',
+            },
+          }}
+        />,
+      );
+      try {
+        await waitFor(() =>
+          expect(view.container.innerHTML).toContain(
+            'prefetched-billing-stream',
+          ),
+        );
+        expect(customFetch).toHaveBeenCalledTimes(1);
+      } finally {
+        view.unmount();
+        window.history.replaceState(null, '', prevHref);
+      }
+    } finally {
+      clearPrefetchedBridgeServices();
+    }
+  });
 });

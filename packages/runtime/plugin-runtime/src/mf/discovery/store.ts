@@ -37,27 +37,29 @@ import {
   hydrateDiscoveryState,
 } from './serialization';
 import { mergeGlobalModuleInfo } from './snapshot';
-import type {
-  ApplicationRef,
-  DiscoverOptions,
-  DiscoverResult,
-  DiscoveredContext,
-  DiscoveredRoute,
-  DiscoveryContext,
-  DiscoveryLifecycle,
-  DiscoveryLoadFn,
-  DiscoveryLoadResult,
-  DiscoveryPhase,
-  DiscoveryPriority,
-  DiscoveryResolverModule,
-  DiscoveryService,
-  DiscoverySnapshotOptions,
-  DiscoveryStoreOptions,
-  DiscoveryStrategy,
-  EnsureRouteOptions,
-  GlobalModuleInfo,
-  IdleScheduleHandle,
-  PrefetchOptions,
+import {
+  type ApplicationRef,
+  type DiscoverOptions,
+  type DiscoverResult,
+  type DiscoveredContext,
+  type DiscoveredRoute,
+  type DiscoveryContext,
+  type DiscoveryLifecycle,
+  type DiscoveryLoadFn,
+  type DiscoveryLoadResult,
+  type DiscoveryPhase,
+  type DiscoveryPriority,
+  type DiscoveryResolverModule,
+  type DiscoveryService,
+  type DiscoverySnapshotOptions,
+  type DiscoveryStoreOptions,
+  type DiscoveryStrategy,
+  type EnsureRouteOptions,
+  type GlobalModuleInfo,
+  INTERNAL_CONSUMER_KEY,
+  INTERNAL_MOUNT_ID_KEY,
+  type IdleScheduleHandle,
+  type PrefetchOptions,
   RemoteRoute,
   SerializedDiscoveryState,
 } from './types';
@@ -1783,7 +1785,8 @@ export function createDiscoveryStore(
               ? window.location.origin
               : 'http://localhost';
           const targetUrl = `${origin}${pathname}${search}`;
-          const mount = mounts.get(callOptions?.mountId || 'root');
+          const parentMountId = callOptions?.mountId || 'root';
+          const mount = mounts.get(parentMountId);
           const matchedBasename = mount
             ? matchDynamicRoute(
                 getEffectiveMountRoutes(mount),
@@ -1791,11 +1794,30 @@ export function createDiscoveryStore(
                 mount.basename,
               )?.matchedBasename
             : undefined;
+          const prefetchProps: Record<string, unknown> | undefined =
+            matchedBasename !== undefined
+              ? {
+                  ...(resolved.props || {}),
+                  [INTERNAL_MOUNT_ID_KEY]: deriveMountId(
+                    parentMountId,
+                    matchedBasename,
+                    resolved.moduleName,
+                    resolved.expose,
+                  ),
+                  [INTERNAL_CONSUMER_KEY]: {
+                    moduleName: resolved.moduleName,
+                    expose: resolved.expose,
+                    versionOrUrl: resolved.versionOrUrl,
+                  },
+                }
+              : resolved.props;
           void prefetchRemote({
             id: moduleId,
             instance: instance as ModuleFederation,
             url: targetUrl,
             ...(matchedBasename ? { basename: matchedBasename } : {}),
+            ...(prefetchProps ? { props: prefetchProps } : {}),
+            ...(callOptions?.signal ? { signal: callOptions.signal } : {}),
             preloadComponentResource: true,
           }).catch(() => {});
         } else if (typeof instance.preloadRemote === 'function') {

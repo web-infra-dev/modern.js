@@ -937,18 +937,16 @@ export const moduleFederationConfigPlugin = (
       }
       addMyTypes2Ignored(chain, !isWeb ? ssrConfig : csrConfig);
 
+      const explicitWebExposeKeys =
+        isWeb &&
+        csrConfig.exposes &&
+        typeof csrConfig.exposes === 'object' &&
+        !Array.isArray(csrConfig.exposes)
+          ? new Set(Object.keys(csrConfig.exposes))
+          : undefined;
       const targetMFConfig = !isWeb ? ssrConfig : csrConfig;
       if (isWeb) {
         const currentAppContext = api.getAppContext();
-        if (!preparedRscExposes) {
-          attachModernRouteDataAggregators({
-            appDirectory: currentAppContext.appDirectory,
-            internalDirectory: currentAppContext.internalDirectory,
-            metaName: currentAppContext.metaName,
-            entrypoints: currentAppContext.entrypoints,
-            exposes: csrConfig.exposes,
-          });
-        }
         if (!enableSSR) {
           const isEarlyRuntimeObject = (
             value: unknown,
@@ -1032,6 +1030,17 @@ export const moduleFederationConfigPlugin = (
         userConfig.originPluginOptions.autoOptimization,
       );
       patchMFConfig(targetMFConfig, !isWeb);
+      if (isWeb && !preparedRscExposes) {
+        const currentAppContext = api.getAppContext();
+        attachModernRouteDataAggregators({
+          appDirectory: currentAppContext.appDirectory,
+          internalDirectory: currentAppContext.internalDirectory,
+          metaName: currentAppContext.metaName,
+          entrypoints: currentAppContext.entrypoints,
+          exposes: csrConfig.exposes,
+          explicitExposeKeys: explicitWebExposeKeys,
+        });
+      }
 
       if (
         modernjsConfig.source?.enableAsyncEntry !== true &&
