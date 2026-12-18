@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/storybook",
+    "testFile": "tests/integration/storybook/tests/storybook.test.ts",
+    "testNamePattern": "serves the built client story without changing the application output"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "client: clientPreview",
+    "to": "client: {}"
+  },
+  "matrix": [
+    {
+      "name": "single-vendor-chunk",
+      "configAppend": "splitChunks: { preset: 'single-vendor' }"
+    }
+  ]
+}
