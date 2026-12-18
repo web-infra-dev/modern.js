@@ -81,7 +81,7 @@ describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => 
           'react/jsx-runtime': { singleton: true },
           'react-server-dom-rspack': { singleton: true },
         },
-        { appDirectory: appDir, ensureReactPair: true },
+        { appDirectory: appDir, reactSharing: 'paired-client' },
       );
       expect(rscClient['react/jsx-runtime']).toBeUndefined();
       expect(rscClient['react-server-dom-rspack']).toBeUndefined();
@@ -92,7 +92,7 @@ describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => 
       expect(
         sanitizeRscSharedConfig(rscClient, {
           appDirectory: appDir,
-          isServerOrWorker: true,
+          reactSharing: 'local',
         }),
       ).toEqual({});
     } finally {
