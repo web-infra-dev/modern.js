@@ -14,13 +14,7 @@ const Page = () => {
   };
 
   useEffect(() => {
-    const fetchData = async () => {
-      const res = await hello();
-      await new Promise(resolve => setTimeout(resolve, 50));
-      setMessage(res.message);
-    };
-
-    fetchData();
+    hello().then(res => setMessage(res.message));
     postHello({
       params: {
         id: '1111',
@@ -49,25 +43,24 @@ const Page = () => {
     fetchImage();
   }, []);
 
-  useEffect(() => {
-    const data = {
-      username: 'user123',
-      password: 'pass456',
-    };
-
-    const params = new URLSearchParams();
-    params.append('username', data.username);
-    params.append('password', data.password);
-
-    post({
-      formUrlencoded: params.toString(),
-    }).then(res => setUsername(res.formUrlencoded.username));
-  }, []);
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const name = new FormData(event.currentTarget).get('username');
+    const params = new URLSearchParams({ username: String(name) });
+    const result = await post({ formUrlencoded: params.toString() });
+    setUsername(result.confirmation);
+  };
 
   return (
     <div>
       <div className="hello">{message}</div>
-      <div className="username">{username}</div>
+      <form onSubmit={submit}>
+        <label>
+          Username <input name="username" />
+        </label>
+        <button type="submit">Submit</button>
+      </form>
+      <output className="username">{username}</output>
       <img
         src={imageUrl}
         alt=""
