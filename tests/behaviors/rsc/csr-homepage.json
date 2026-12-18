@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-csr-app",
+    "testFile": "tests/integration/rsc-csr-app/tests/index.test.ts",
+    "testNamePattern": "shows the server and client content on a direct visit"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/entry.tsx",
+    "from": "openStore().then(() => render(<ModernRoot />));",
+    "to": "import { Counter } from './components/Counter';\nimport { createRoot as mount } from 'react-dom/client';\nopenStore().then(() => mount(document.getElementById('root')!).render(<main><Counter /></main>));"
+  },
+  "matrix": [
+    {
+      "name": "single-initial-bundle",
+      "configAppend": "performance: { chunkSplit: { strategy: 'all-in-one' } }"
+    }
+  ]
+}

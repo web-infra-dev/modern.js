@@ -12,9 +12,6 @@ export async function increment(num: number) {
   return currentNum + num;
 }
 
-export async function incrementByForm(prevResult: number, formData: FormData) {
-  const count = formData.get('count');
-  const newCount = prevResult + Number(count);
-  setCountState(newCount);
-  return newCount;
+export async function incrementByForm(_previous: number, formData: FormData) {
+  return increment(Number(formData.get('count')));
 }
