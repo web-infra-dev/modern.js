@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/tools-plugin-options",
+    "testFile": "tests/integration/tools-plugin-options/tests/index.test.ts",
+    "testNamePattern": "applies the configured Less theme color to the page"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "less: {\n      parallel: true,\n      lessLoaderOptions: {\n        lessOptions: {\n          modifyVars: { 'less-color': '#2864a0' },\n        },\n      },\n    }",
+    "to": "less: {}"
+  },
+  "matrix": [
+    {
+      "name": "css-source-maps",
+      "configAppend": "output: { sourceMap: { css: true } }"
+    }
+  ]
+}

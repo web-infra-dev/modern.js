@@ -1,93 +1,103 @@
-import path from 'path';
-import { fs } from '@modern-js/utils';
-import { modernBuild, runModernCommand } from '../../../utils/modernTestUtils';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
+import puppeteer, { type Browser, type Page } from 'puppeteer';
+import {
+  getPort,
+  killApp,
+  launchOptions,
+  modernBuild,
+  modernServe,
+} from '../../../utils/modernTestUtils';
 
-const appDir = path.resolve(__dirname, '../');
-const distDir = path.join(appDir, 'dist');
-const targets = ['client', 'server'] as const;
+const appDir = path.resolve(__dirname, '..');
+let app: Awaited<ReturnType<typeof modernServe>>;
+let browser: Browser;
+let page: Page;
+let url: string;
 
-/**
- * `modern inspect` prints every loader `use` item behind a chain-id comment
- * such as `/* config.module.rule('less').oneOf('less').use('less') *\/`.
- * Return the text of each block registered under `useId`, up to the next
- * comment.
- */
-function getUseBlocks(config: string, useId: string): string[] {
-  const marker = `.use('${useId}') */`;
-  const blocks: string[] = [];
-  let index = config.indexOf(marker);
-  while (index !== -1) {
-    const next = config.indexOf('/* config.module', index + marker.length);
-    blocks.push(config.slice(index, next === -1 ? undefined : next));
-    index = config.indexOf(marker, index + marker.length);
+beforeAll(async () => {
+  await rm(path.join(appDir, 'dist'), { recursive: true, force: true });
+  const build = await modernBuild(appDir);
+  expect(build.code, build.stderr || build.stdout).toBe(0);
+  const port = await getPort();
+  app = await modernServe(appDir, port);
+  url = `http://127.0.0.1:${port}`;
+  browser = await puppeteer.launch({ ...launchOptions, headless: true });
+});
+
+afterAll(async () => {
+  try {
+    await browser?.close();
+  } finally {
+    if (app) await killApp(app);
   }
-  return blocks;
+});
+
+beforeEach(async () => {
+  page = await browser.newPage();
+});
+
+afterEach(async () => {
+  await page?.close();
+});
+
+test('applies the configured Less theme color to the page', async () => {
+  await page.goto(url, { waitUntil: 'load' });
+  expect(await page.$eval('.less-box', el => getComputedStyle(el).color)).toBe(
+    'rgb(40, 100, 160)',
+  );
+});
+
+test('loads the Sass entry image instead of the partial image', async () => {
+  await page.goto(url, { waitUntil: 'load' });
+  const size = await page.$eval('.scss-box', async el => {
+    const background = getComputedStyle(el).backgroundImage;
+    const src = /^url\("(.+)"\)$/.exec(background)?.[1];
+    if (!src) throw new Error(`Expected a background image, got ${background}`);
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    return [image.naturalWidth, image.naturalHeight];
+  });
+  // Both directories have a logo.svg: the entry's is 16×16, the partial's 8×24.
+  expect(size).toEqual([16, 16]);
+});
+
+async function expectInlineLogo() {
+  const logo = await page.$('button[aria-label="Select logo"] svg');
+  if (!logo) throw new Error('Expected an inline SVG inside the logo button');
+  const png = await logo.screenshot();
+  const pixels = await page.evaluate(async bytes => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(bytes)]));
+    const ctx = new OffscreenCanvas(image.width, image.height).getContext(
+      '2d',
+    )!;
+    ctx.drawImage(image, 0, 0);
+    const rgb = (x: number, y: number) =>
+      Array.from(ctx.getImageData(x, y, 1, 1).data.slice(0, 3));
+    return {
+      center: rgb(8, 8),
+      top: rgb(8, 3),
+      corner: rgb(2, 2),
+      background: rgb(0, 2),
+    };
+  }, Array.from(png));
+  // A filled circle has ink in the middle and near the top, not in its bounds' corner.
+  expect(pixels.center).not.toEqual(pixels.background);
+  expect(pixels.top).toEqual(pixels.center);
+  expect(pixels.corner).toEqual(pixels.background);
 }
 
-describe('tools.less / tools.sass / tools.svgr accept plugin-level options', () => {
-  const configs = {} as Record<(typeof targets)[number], string>;
+test('renders the default SVG component on the server and after interaction', async () => {
+  await page.setJavaScriptEnabled(false);
+  const response = await page.goto(url, { waitUntil: 'load' });
+  expect(response?.status()).toBe(200);
+  await expectInlineLogo();
 
-  beforeAll(async () => {
-    await fs.remove(distDir);
-    const res = await runModernCommand(['inspect'], {
-      cwd: appDir,
-      stdout: true,
-      stderr: true,
-    });
-    expect(res.code).toBe(0);
-    for (const target of targets) {
-      configs[target] = await fs.readFile(
-        path.join(distDir, `rspack.config.${target}.mjs`),
-        'utf-8',
-      );
-    }
-  });
-
-  for (const target of targets) {
-    test(`${target}: every less-loader use runs in parallel`, () => {
-      const blocks = getUseBlocks(configs[target], 'less');
-      expect(blocks.length).toBeGreaterThan(0);
-      for (const block of blocks) {
-        expect(block).toMatch(/less-loader/);
-        expect(block).toMatch(/parallel: true/);
-        // lessLoaderOptions still reaches less-loader
-        expect(block).toMatch(/javascriptEnabled: false/);
-      }
-    });
-
-    test(`${target}: tools.sass.rewriteUrls=false removes resolve-url-loader`, () => {
-      expect(getUseBlocks(configs[target], 'sass').length).toBeGreaterThan(0);
-      expect(configs[target]).not.toMatch(/resolve-url-loader/);
-    });
-
-    test(`${target}: every svgr use runs in parallel with exportType 'default'`, () => {
-      const blocks = getUseBlocks(configs[target], 'svgr');
-      expect(blocks.length).toBeGreaterThan(0);
-      for (const block of blocks) {
-        expect(block).toMatch(/plugin-svgr/);
-        expect(block).toMatch(/parallel: true/);
-        expect(block).toMatch(/exportType: 'default'/);
-      }
-    });
-  }
-
-  test('build succeeds with parallel less / svgr loaders', async () => {
-    const buildRes = await modernBuild(appDir);
-    expect(buildRes.code).toBe(0);
-
-    // route styles are minified (rgb(1, 2, 3) becomes #010203)
-    const cssDir = path.join(distDir, 'static/css');
-    expect(await fs.pathExists(cssDir)).toBe(true);
-    const files = await fs.readdir(cssDir, { recursive: true });
-    const css = (
-      await Promise.all(
-        files
-          .map(String)
-          .filter(file => file.endsWith('.css'))
-          .map(file => fs.readFile(path.join(cssDir, file), 'utf-8')),
-      )
-    ).join('\n');
-    expect(css).toMatch(/\.less-box\s*\{[^}]*(#010203|rgb\(1,\s*2,\s*3\))/);
-    expect(css).toMatch(/\.scss-box\s*\{[^}]*(#040506|rgb\(4,\s*5,\s*6\))/);
-  });
+  await page.setJavaScriptEnabled(true);
+  await page.reload({ waitUntil: 'load' });
+  const button = 'button[aria-label="Select logo"]';
+  await page.click(`${button}[aria-pressed="false"]`);
+  await page.waitForSelector(`${button}[aria-pressed="true"]`);
+  await expectInlineLogo();
 });
