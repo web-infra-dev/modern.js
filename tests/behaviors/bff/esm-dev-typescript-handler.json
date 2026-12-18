@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/pure-esm-project",
+    "testFile": "tests/integration/pure-esm-project/tests/index.test.ts",
+    "testNamePattern": "serves the enum, instance and imported service values from a TypeScript handler"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "tests/fixtures/ts-syntax.ts",
+    "from": "export const get =",
+    "to": "export const post ="
+  },
+  "matrix": [
+    {
+      "name": "api-only-handling",
+      "configAppend": "bff: { enableHandleWeb: false }"
+    }
+  ]
+}

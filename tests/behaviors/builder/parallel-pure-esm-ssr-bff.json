@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/pure-esm-project",
+    "testFile": "tests/integration/pure-esm-project/tests/parallel-build.test.ts",
+    "testNamePattern": "serves SSR and BFF from a parallel build of the pure ESM app"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "api/lambda/info.ts"
+  },
+  "matrix": [
+    {
+      "name": "serial-production-build",
+      "configAppend": "performance: { parallelBuild: false }"
+    }
+  ]
+}
