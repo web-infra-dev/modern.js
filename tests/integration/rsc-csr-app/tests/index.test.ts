@@ -67,6 +67,14 @@ async function visitFirstHomeFrame(page: Page, url: string) {
   return frame.jsonValue();
 }
 
+function visibleCount(page: Page, selector: string) {
+  return page.$eval(selector, el =>
+    el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      ? el.textContent?.trim()
+      : null,
+  );
+}
+
 for (const mode of ['dev', 'build']) {
   describe(`CSR with RSC in ${mode}`, () => {
     let app: unknown;
@@ -159,8 +167,8 @@ for (const mode of ['dev', 'build']) {
 
     it('keeps local clicks independent of submitted server state', async () => {
       await page.goto(url, { waitUntil: 'domcontentloaded' });
-      const local = () => page.$eval('p.client-count', el => el.innerText);
-      const submitted = () => page.$eval('p.server-count', el => el.innerText);
+      const local = () => visibleCount(page, '.client-count');
+      const submitted = () => visibleCount(page, '.server-count');
       await page.waitForSelector('.client-increment', { visible: true });
       expect(await local()).toBe('0');
       expect(await submitted()).toBe('0');
@@ -171,7 +179,7 @@ for (const mode of ['dev', 'build']) {
       try {
         await reader.goto(url, { waitUntil: 'domcontentloaded' });
         await reader.waitForSelector('main output', { visible: true });
-        expect(await reader.$eval('output', el => el.value)).toBe('0');
+        expect(await visibleCount(reader, 'main output')).toBe('0');
       } finally {
         await reader.close();
       }
@@ -190,8 +198,7 @@ for (const mode of ['dev', 'build']) {
 
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.client-count', { visible: true });
-      const homepage = await page.$eval('main', el => el.innerText);
-      expect(homepage).toMatch(new RegExp(`countStateFromServer: ${total}\\b`));
+      expect(await visibleCount(page, 'main output')).toBe(String(total));
       expect(await local()).toBe('0');
     });
 
