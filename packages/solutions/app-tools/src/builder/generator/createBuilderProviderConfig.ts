@@ -19,14 +19,21 @@ function modifyOutputConfig(
   };
 }
 
-// `parallelBuild` is handled by the framework and is not a builder option.
-function omitParallelBuild(
+// Modern.js consumes both options before passing performance to the builder.
+function omitFrameworkPerformanceOptions(
   performance: AppNormalizedConfig['performance'],
 ): AppNormalizedConfig['performance'] {
-  if (!performance || !('parallelBuild' in performance)) {
+  if (
+    !performance ||
+    !('parallelBuild' in performance || 'resourceStages' in performance)
+  ) {
     return performance;
   }
-  const { parallelBuild: _parallelBuild, ...rest } = performance;
+  const {
+    parallelBuild: _parallelBuild,
+    resourceStages: _resourceStages,
+    ...rest
+  } = performance;
   return rest;
 }
 
@@ -53,16 +60,8 @@ export function createBuilderProviderConfig(
     serverConfig.cors = resolveConfig.dev?.server?.cors;
   }
 
-  let { performance } = resolveConfig;
-  if (performance?.resourceStages !== undefined) {
-    // Handled by Modern.js, not a builder option.
-    performance = { ...performance };
-    delete performance.resourceStages;
-  }
-
   const config = {
     ...resolveConfig,
-    performance,
     plugins: [],
     resolve: {
       ...resolveConfig.resolve,
@@ -76,7 +75,7 @@ export function createBuilderProviderConfig(
     },
     server: serverConfig,
     html: htmlConfig,
-    performance: omitParallelBuild(resolveConfig.performance),
+    performance: omitFrameworkPerformanceOptions(resolveConfig.performance),
     output: {
       ...resolveConfig.output,
       // We need to do this in the app-tools prepare hook because some files will be generated into the dist directory in the analyze process
