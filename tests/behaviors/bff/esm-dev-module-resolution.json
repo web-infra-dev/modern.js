@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/pure-esm-project",
+    "testFile": "tests/integration/pure-esm-project/tests/index.test.ts",
+    "testNamePattern": "serves values imported by a relative path and a data module alias"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "tests/fixtures/module-resolution.ts",
+    "from": "@service/user.js",
+    "to": "@unmapped/user.js"
+  },
+  "matrix": [
+    {
+      "name": "api-only-handling",
+      "configAppend": "bff: { enableHandleWeb: false }"
+    }
+  ]
+}

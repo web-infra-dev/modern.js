@@ -7,11 +7,7 @@ export default applyBaseConfig({
     enableHandleWeb: true,
   },
   dev: {
-    // This suite clicks right after `domcontentloaded`, racing hydration, and
-    // the ESM CLI runtime re-imports server bundles per request in dev, so
-    // under CI load the default lazy compilation's compile round-trips made
-    // the client-nav test flaky. Default-on lazy compilation for stream SSR
-    // stays covered by the `ssr` streaming suites.
+    // The SSR streaming suites cover default-on lazy compilation separately.
     lazyCompilation: false,
   },
   server: {
