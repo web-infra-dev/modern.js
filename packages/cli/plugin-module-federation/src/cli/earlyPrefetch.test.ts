@@ -1405,4 +1405,216 @@ export default createRoot();
     expect(await runAt('/orders', routes)).toEqual(['ordersIndex/App']);
     expect(await runAt('/orders/42', routes)).toEqual(['orders/App']);
   });
+
+  it('matches React Router semantics (case-insensitivity, optional segments, percent-decoding, and safe bailout on unsupported patterns) in both afterInit and runEarlyServicePrefetch', async () => {
+    const dir = createTempApp();
+    const internalDir = path.join(dir, 'node_modules/.modern-js');
+    const makeAfterInit = (routerBasename: string) => {
+      const out = writeEarlyDiscoveryAfterInit({
+        appDirectory: dir,
+        internalDirectory: internalDir,
+        resolverPath: path.join(dir, 'src/discovery.ts'),
+        routerBasename,
+      });
+      const code = readFileSync(out, 'utf8')
+        .replace(/^import .*$/gm, '')
+        .replace(
+          'export default function earlyDiscoveryAfterInit',
+          'function earlyDiscoveryAfterInit',
+        );
+      return new Function(
+        'window',
+        'document',
+        '__findModuleInfoKey',
+        'prefetch',
+        '__resolver',
+        `${code}\nreturn earlyDiscoveryAfterInit;`,
+      );
+    };
+
+    const runBoth = async (opts: {
+      routes: Array<{ route: string; name: string }>;
+      pathname: string;
+      basename?: string;
+    }) => {
+      const base = opts.basename || '/';
+      const discovered = opts.routes.map(r => ({
+        route: r.route,
+        moduleName: r.name,
+        expose: './App',
+        versionOrUrl: '1.0.0',
+      }));
+      const moduleInfo: Record<string, any> = {};
+      for (const r of opts.routes) {
+        moduleInfo[`${r.name}:1.0.0`] = {
+          serviceBaseUrl: `https://${r.name}.example/_modern/mf/service/`,
+          modules: [
+            {
+              moduleName: 'App',
+              modulePath: './App',
+              render: 'bridge',
+              servicePath: 'App',
+            },
+          ],
+        };
+      }
+
+      let afterResult: { id: string; basename: string } | null = null;
+      const fn = makeAfterInit(base);
+      const run = fn(
+        { location: { pathname: opts.pathname, search: '' } },
+        { getElementById: () => null },
+        (_info: any, name: string, ver: string) => `${name}:${ver}`,
+        (p: any) => {
+          afterResult = { id: p.id, basename: p.basename };
+          return Promise.resolve();
+        },
+        { load: async () => ({ routes: discovered, moduleInfo }) },
+      );
+      try {
+        await run({ instance: { registerRemotes: () => {} } });
+      } finally {
+        delete (globalThis as Record<string, unknown>)
+          .__MODERN_EARLY_DISCOVERY__;
+      }
+
+      let bootResult: { id: string; basename: string } | null = null;
+      const win: any = {
+        location: {
+          origin: 'https://host.example',
+          href: `https://host.example${opts.pathname}`,
+          pathname: opts.pathname,
+          search: '',
+        },
+        document: {
+          readyState: 'interactive',
+          getElementById: () => null,
+          querySelector: () => null,
+        },
+        __MODERN_DISCOVERY_DATA__: {
+          version: 1,
+          contexts: [{ mountId: 'root', basename: base, routes: discovered }],
+          moduleInfo,
+        },
+        fetch: async (_url: string, init: RequestInit) => {
+          const req = JSON.parse(String(init.body)).request;
+          bootResult = { id: req.moduleName, basename: req.basename };
+          return new Response('', { status: 200 });
+        },
+      };
+      runEarlyServicePrefetch(win, {
+        ingressPath: '/_modern/mf/service',
+        remotes: [],
+        services: {},
+        routes: [],
+      });
+      for (const r of win.__MF_BRIDGE_PREFETCH__ || []) clearTimeout(r.timer);
+
+      return { afterResult, bootResult };
+    };
+
+    const cases: Array<{
+      routes: Array<{ route: string; name: string }>;
+      pathname: string;
+      basename?: string;
+      expected: { id: string; basename: string } | null;
+    }> = [
+      {
+        routes: [
+          { route: '/billing', name: 'billing' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/Billing',
+        expected: { id: 'billing/App', basename: '/Billing' },
+      },
+      {
+        routes: [
+          { route: '/billing/:id?', name: 'billing' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/billing',
+        expected: { id: 'billing/App', basename: '/billing' },
+      },
+      {
+        routes: [
+          { route: '/billing/:id?', name: 'billing' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/billing/42',
+        expected: { id: 'billing/App', basename: '/billing/42' },
+      },
+      {
+        routes: [
+          { route: '/billing/:id', name: 'billing' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/billing/a%20b',
+        expected: { id: 'billing/App', basename: '/billing/a b' },
+      },
+      {
+        routes: [
+          { route: '/billing/:id', name: 'billing' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/billing/a%2Fb',
+        expected: { id: 'billing/App', basename: '/billing/a%2Fb' },
+      },
+      {
+        routes: [
+          { route: '/:lang?/billing/*', name: 'billing' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/billing/1',
+        expected: { id: 'billing/App', basename: '/billing' },
+      },
+      {
+        routes: [
+          { route: '/billing/info?', name: 'billing' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/billing',
+        expected: { id: 'billing/App', basename: '/billing' },
+      },
+      {
+        routes: [
+          { route: '/shop/*', name: 'shop' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/Portal/Shop/1',
+        basename: '/portal',
+        expected: { id: 'shop/App', basename: '/portal/Shop' },
+      },
+      {
+        routes: [
+          { route: '/billing/:id?', name: 'opt' },
+          { route: '/billing', name: 'exact' },
+        ],
+        pathname: '/billing',
+        expected: { id: 'opt/App', basename: '/billing' },
+      },
+      {
+        routes: [
+          { route: '/billing/:id?', name: 'opt' },
+          { route: '/billing/*', name: 'wild' },
+        ],
+        pathname: '/billing',
+        expected: { id: 'opt/App', basename: '/billing' },
+      },
+      // Unsupported partial-param syntax -> bail out instead of sending fallback POST
+      {
+        routes: [
+          { route: '/billing/:id.json', name: 'billing' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/billing/1.json',
+        expected: null,
+      },
+    ];
+
+    for (const tc of cases) {
+      const { afterResult, bootResult } = await runBoth(tc);
+      expect(afterResult).toEqual(tc.expected);
+      expect(bootResult).toEqual(tc.expected);
+    }
+  });
 });

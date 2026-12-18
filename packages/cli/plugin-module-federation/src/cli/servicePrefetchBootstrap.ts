@@ -74,6 +74,50 @@ export function runEarlyServicePrefetch(
     return cleaned || '.';
   };
 
+  const decodePath = (value: string): string => {
+    try {
+      return value
+        .split('/')
+        .map(v => decodeURIComponent(v).replace(/\//g, '%2F'))
+        .join('/');
+    } catch {
+      return value;
+    }
+  };
+
+  const explodeOptional = (pattern: string): string[] => {
+    const segs = pattern.split('/');
+    if (!segs.length) return [];
+    const first = segs[0];
+    const rest = segs.slice(1);
+    const isOpt = first.endsWith('?');
+    const req = isOpt ? first.slice(0, -1) : first;
+    if (!rest.length) return isOpt ? [req, ''] : [req];
+    const restExp = explodeOptional(rest.join('/'));
+    const out = restExp.map(s => (s === '' ? req : `${req}/${s}`));
+    if (isOpt) out.push(...restExp);
+    return out;
+  };
+
+  const isUnsupportedPattern = (rawPattern: string): boolean => {
+    const trimmed = rawPattern.trim().replace(/^\/+|\/+$/g, '');
+    if (!trimmed) return false;
+    for (const variant of explodeOptional(trimmed)) {
+      const clean = variant.replace(/^\/+|\/+$/g, '');
+      const hasSplat = clean === '*' || clean.endsWith('/*');
+      const core = clean === '*' ? '' : hasSplat ? clean.slice(0, -2) : clean;
+      for (const seg of core ? core.split('/').filter(Boolean) : []) {
+        if (
+          seg.includes('*') ||
+          (seg.includes(':') && !/^:[\w-]+$/.test(seg))
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
   const matchRoutePattern = (
     rawPattern: string,
     fullPathname: string,
@@ -82,70 +126,83 @@ export function runEarlyServicePrefetch(
     const hostBase = normalizeBase(routerBasename);
     let localPath = fullPathname || '/';
     if (hostBase !== '/') {
-      if (localPath !== hostBase && !localPath.startsWith(`${hostBase}/`)) {
+      if (!localPath.toLowerCase().startsWith(hostBase.toLowerCase())) {
+        return undefined;
+      }
+      const next = localPath.charAt(hostBase.length);
+      if (next && next !== '/') {
         return undefined;
       }
       localPath = localPath.slice(hostBase.length) || '/';
     }
 
-    const trimmed = rawPattern.trim();
-    if (!trimmed || trimmed === '/') {
-      return localPath === '/'
-        ? { matched: true, pathnameBase: hostBase, score: 2 }
-        : undefined;
-    }
-    if (trimmed === '*' || trimmed === '/*') {
-      return { matched: true, pathnameBase: hostBase, score: -1 };
-    }
+    const decodedLocal = decodePath(localPath.split(/[?#]/, 1)[0]);
+    const pathSegments = decodedLocal
+      .replace(/^\/+|\/+$/g, '')
+      .split('/')
+      .filter(Boolean);
+    const trimmed = rawPattern.trim().replace(/^\/+|\/+$/g, '');
+    const variants = trimmed ? explodeOptional(trimmed) : [''];
+    let best:
+      { matched: true; pathnameBase: string; score: number } | undefined;
 
-    let pattern = trimmed.replace(/^\/+|\/+$/g, '');
-    let hasSplat = false;
-    if (pattern === '*') {
-      return { matched: true, pathnameBase: hostBase, score: -1 };
-    }
-    if (pattern.endsWith('/*')) {
-      hasSplat = true;
-      pattern = pattern.slice(0, -2);
-    } else if (pattern.endsWith('*') && pattern !== '*') {
-      hasSplat = true;
-      pattern = pattern.slice(0, -1).replace(/\/+$/, '');
-    }
-
-    const patternSegments = pattern ? pattern.split('/').filter(Boolean) : [];
-    const pathSegments = localPath.split('/').filter(Boolean);
-
-    if (!hasSplat && pathSegments.length !== patternSegments.length) {
-      return undefined;
-    }
-    if (hasSplat && pathSegments.length < patternSegments.length) {
-      return undefined;
-    }
-
-    const matchedSegments: string[] = [];
-    const totalSegs = patternSegments.length + (hasSplat ? 1 : 0) || 1;
-    let score = totalSegs + (hasSplat ? -2 : 0);
-    for (let i = 0; i < patternSegments.length; i++) {
-      const expected = patternSegments[i];
-      const actual = pathSegments[i];
-      if (expected.startsWith(':')) {
-        if (!actual) return undefined;
-        score += 3;
-      } else if (expected !== actual) {
-        return undefined;
-      } else {
-        score += 10;
+    for (const variant of variants) {
+      let pattern = variant.replace(/^\/+|\/+$/g, '');
+      let hasSplat = false;
+      if (pattern === '*') {
+        hasSplat = true;
+        pattern = '';
+      } else if (pattern.endsWith('/*')) {
+        hasSplat = true;
+        pattern = pattern.slice(0, -2);
+      } else if (pattern.endsWith('*') && pattern !== '*') {
+        hasSplat = true;
+        pattern = pattern.slice(0, -1).replace(/\/+$/, '');
       }
-      matchedSegments.push(actual);
-    }
 
-    const localMatchedBase = matchedSegments.length
-      ? `/${matchedSegments.join('/')}`
-      : '/';
-    return {
-      matched: true,
-      pathnameBase: normalizeBase(addBase(localMatchedBase, hostBase)),
-      score,
-    };
+      const patternSegments = pattern ? pattern.split('/').filter(Boolean) : [];
+      if (!hasSplat && pathSegments.length !== patternSegments.length) {
+        continue;
+      }
+      if (hasSplat && pathSegments.length < patternSegments.length) {
+        continue;
+      }
+
+      let matched = true;
+      const totalSegs = patternSegments.length + (hasSplat ? 1 : 0) || 1;
+      let score = totalSegs + (hasSplat ? -2 : 0);
+      if (patternSegments.length === 0 && !hasSplat) {
+        score += 1;
+      }
+      for (let i = 0; i < patternSegments.length; i++) {
+        const expected = patternSegments[i];
+        const actual = pathSegments[i];
+        if (expected.startsWith(':')) {
+          if (!actual) {
+            matched = false;
+            break;
+          }
+          score += 3;
+        } else if (expected.toLowerCase() !== actual.toLowerCase()) {
+          matched = false;
+          break;
+        } else {
+          score += 10;
+        }
+      }
+      if (!matched) continue;
+      if (!best || score > best.score) {
+        const localMatchedBase = patternSegments.length
+          ? `/${pathSegments.slice(0, patternSegments.length).join('/')}`
+          : '/';
+        best = {
+          matched: true,
+          pathnameBase: normalizeBase(addBase(localMatchedBase, hostBase)),
+          score,
+        };
+      }
+    }
+    return best;
   };
 
   const buildIdentifierPrefix = (instanceId: string): string => {
@@ -379,18 +436,23 @@ export function runEarlyServicePrefetch(
         : undefined;
     if (Array.isArray(discoveredRoutes)) {
       let bestDiscovered: { item: any; score: number } | undefined;
+      let hasUnsupported = false;
       const discoveryMatchBase =
         discoveredRootBasename ?? config.routerBasename;
       for (const item of discoveredRoutes) {
         if (!item || typeof item.route !== 'string' || !item.route.trim()) {
           continue;
         }
+        if (isUnsupportedPattern(item.route)) {
+          hasUnsupported = true;
+          break;
+        }
         const m = matchRoutePattern(item.route, pathname, discoveryMatchBase);
         if (m && (!bestDiscovered || m.score > bestDiscovered.score)) {
           bestDiscovered = { item, score: m.score };
         }
       }
-      const winner = bestDiscovered?.item;
+      const winner = hasUnsupported ? undefined : bestDiscovered?.item;
       if (
         winner &&
         typeof winner.moduleName === 'string' &&
