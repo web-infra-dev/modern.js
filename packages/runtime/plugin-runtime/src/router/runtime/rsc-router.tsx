@@ -2,7 +2,10 @@ import {
   ElementsContext,
   createFromReadableStream,
 } from '@modern-js/render/client';
-import { CSSLinks } from '@modern-js/render/css-links';
+import {
+  CSSLinks,
+  getClientReferenceCssFiles,
+} from '@modern-js/render/css-links';
 import {
   type DataStrategyMatch,
   type DataStrategyResult,
@@ -40,68 +43,57 @@ const safeUse = (value: unknown): unknown => {
   return null;
 };
 
-/**
- * Collect CSS files from matched routes
- */
-function collectCssFilesFromRoutes(
+function collectRouteStyles(
   matches: StaticHandlerContext['matches'],
   routes: RouteObject[],
-): string[] {
-  const cssFiles: string[] = [];
-
-  for (const match of matches) {
-    // Use findRouteInTree to recursively find nested routes
+) {
+  const cssFiles = new Set<string>();
+  let lastElement = -1;
+  let lastServerElement = -1;
+  for (const [index, match] of matches.entries()) {
     const route = findRouteInTree(
       routes,
       match.route.id,
     ) as ModernRouteObject | null;
     if (!route) continue;
-
-    // Try to get entryCssFiles from Component property
     const component = route.Component as
-      (React.ComponentType & { entryCssFiles?: string[] }) | undefined;
-    if (
-      component &&
-      typeof component === 'function' &&
-      'entryCssFiles' in component
-    ) {
-      const css = component.entryCssFiles;
-      if (Array.isArray(css)) {
-        cssFiles.push(...css);
-      }
+      | (React.ComponentType & {
+          entryCssFiles?: string[];
+          $$typeof?: symbol;
+          $$id?: string;
+        })
+      | undefined;
+    for (const css of component?.entryCssFiles ?? []) cssFiles.add(css);
+
+    // Flight stores client route styles on the client reference, not the server entry.
+    const isClientReference =
+      component?.$$typeof === Symbol.for('react.client.reference');
+    if (isClientReference && typeof component.$$id === 'string') {
+      for (const css of getClientReferenceCssFiles(component.$$id))
+        cssFiles.add(css);
+    }
+    if (match.route.element) {
+      lastElement = index;
+      if (!isClientReference && !route.isClientComponent)
+        lastServerElement = index;
     }
   }
-
-  // Remove duplicates and return
-  return Array.from(new Set(cssFiles));
+  // A match without an element cannot host links. Prefer a server element,
+  // since client route elements may be replaced during hydration.
+  return {
+    cssFiles: [...cssFiles],
+    cssInjectionIndex: lastServerElement >= 0 ? lastServerElement : lastElement,
+  };
 }
 
 export const createServerPayload = (
   routerContext: StaticHandlerContext,
   routes: RouteObject[],
 ): ServerPayload => {
-  const cssFiles = collectCssFilesFromRoutes(routerContext.matches, routes);
-
-  // Find the deepest non-client-component route for CSS injection.
-  // Client component routes have their element replaced with Component during
-  // hydration, so injecting CSSLinks there causes a hydration mismatch.
-  let cssInjectionIndex = -1;
-  if (cssFiles.length > 0) {
-    for (let i = routerContext.matches.length - 1; i >= 0; i--) {
-      const matchRoute = findRouteInTree(
-        routes,
-        routerContext.matches[i].route.id,
-      ) as ModernRouteObject | null;
-      if (matchRoute && !matchRoute.isClientComponent) {
-        cssInjectionIndex = i;
-        break;
-      }
-    }
-    // Fallback to leaf route if all routes are client components
-    if (cssInjectionIndex === -1) {
-      cssInjectionIndex = routerContext.matches.length - 1;
-    }
-  }
+  const { cssFiles, cssInjectionIndex } = collectRouteStyles(
+    routerContext.matches,
+    routes,
+  );
 
   return {
     type: 'render' as const,
@@ -136,7 +128,7 @@ export const createServerPayload = (
           elementProps,
         );
 
-        if (index === cssInjectionIndex) {
+        if (cssFiles.length && index === cssInjectionIndex) {
           processedElement = React.createElement(
             React.Fragment,
             null,
