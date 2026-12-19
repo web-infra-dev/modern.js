@@ -1,0 +1,95 @@
+# Progressive rendering
+
+A search box can accept text from the first HTML response while reviews wait until they approach the viewport. The user can request a search before React hydrates. The application still decides when searching is allowed.
+
+:::warning Experimental
+This API requires a stable server-rendered element to accept an action before hydration. Keep that element outside client-only or suspended ancestors. Render the same initial state on the server and client.
+:::
+
+## Enable early actions
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  plugins: [appTools()],
+  server: { ssr: true },
+  performance: {
+    progressiveRendering: true,
+    resourceStages: true,
+  },
+});
+```
+
+`progressiveRendering` defaults to `false`. Set it to `{ entries: ['catalog'] }` to inject the early listener only on specific SSR or SSG entries. Allow the inline script in your CSP using the configured nonce. If it cannot run, normal text editing still works and actions start at the first client commit. Use [resource stages](/guides/advanced-features/page-performance/resource-stages) independently to preload selected imports.
+
+## Render a catalog
+
+```tsx
+import { lazy } from 'react';
+import { Stage, useEarlyAction } from '@modern-js/runtime/progressive';
+import { stagedImport } from '@modern-js/runtime/resources';
+
+const Reviews = lazy(() => import('./Reviews'));
+const loadSearch = stagedImport.critical(() => import('./search'));
+
+export function Catalog({
+  ready,
+  category,
+}: {
+  ready: boolean;
+  category: string;
+}) {
+  const action = useEarlyAction({
+    scope: category,
+    when: ready,
+    enter: 'enter',
+    prepare: loadSearch,
+    async onAction({ value, resource, signal }) {
+      if (value?.trim()) await resource.search(value, signal);
+    },
+  });
+
+  return (
+    <>
+      <Stage when="initial">
+        <section {...action.scopeProps}>
+          <input type="search" {...action.fieldProps} aria-label="Search" />
+          <button {...action.buttonProps}>Search</button>
+          <span {...action.pendingProps}>
+            Waiting <button {...action.cancelProps}>Cancel</button>
+          </span>
+          {action.phase === 'failed' && <p>Search failed. Try again.</p>}
+        </section>
+      </Stage>
+      <Stage when="viewport" style={{ minHeight: 180 }}>
+        <Reviews />
+      </Stage>
+    </>
+  );
+}
+```
+
+The server renders the real input. The browser can fetch the search client via a preload while displaying the page. After the first client commit, `prepare` can load the module and initialize data in parallel with the application's readiness check. The action runs once both are ready. Avoid side effects in `prepare` because the user can cancel.
+
+## Stage
+
+`Stage` renders a div and accepts its HTML attributes. Use a stable size or a lightweight `fallback` to reserve space while waiting. The children share the surrounding React context.
+
+| when              | When the children mount                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `"initial"`       | Ordinary server and client render. Already synchronous components can also be used directly.                       |
+| `true` or `false` | Mount or unmount based on application state. A user gesture never overrides this condition.                        |
+| `"viewport"`      | On intersection, or immediately on the client if IntersectionObserver is unavailable.                              |
+| `"idle"`          | At an idle callback with a two-second timeout, or via a timer on other browsers.                                   |
+| `"interaction"`   | On pointer entry, pointer down, focus or click after mount. The head listener remembers an earlier focus or click. |
+
+Interaction can advance an idle or viewport stage. Use a boolean for strict ordering. Automatic stages render the fallback on the server and mount once after activation. Use `React.lazy` for a separate download. Static imports and shared chunks may load before a stage becomes visible. A trigger mounts the component without simulating a click on a different element.
+
+## useEarlyAction
+
+- Spread `scopeProps` on a persistent container. Use a nonempty, public `scope` that changes with the entity and use the same value as its React key in lists. On a form, its submit event requests the action. On other containers, use a button with `buttonProps`. Avoid handling the same action twice.
+- Optional `fieldProps` marks one uncontrolled text or search input or textarea. Keep its DOM identity and use `defaultValue`. The optional `enter` shortcut accepts `'enter'`, `'ctrl'` or `'meta'`. Composition and modified line breaks are preserved. Use `snapshot()` for the current phase, composition and edit flags before upgrading an editor. `read` can check the current model text before execution. File-only pastes are intercepted only with an explicit `onPasteFiles` callback. Validate files in the application.
+- Set `when` to `false` to wait, `true` (default) to allow or `'denied'` to discard. The framework retains one request per element. Repeated requests while waiting or running are ignored. Editing the marked field, pressing Escape in the scope, `cancelProps`, or `cancel()` discards a pending request. Changing the scope, navigating away or unmounting also invalidates the action. Forward `signal` to cancellable work.
+- The phases are `idle`, `pending`, `running`, `done`, `denied` and `failed`. Use `pendingProps` to show a waiting message before hydration. The programmatic `request()` uses the same checks. `onAction` receives `value`, `trigger`, `resource` and `signal`. Return a promise reflecting completion and handle rejection with `onError`. There is no automatic retry.
+- Use this API for reversible actions. Keep authorization, form validation and server idempotency in application code. Aborting an in-flight request cannot undo a server-side change. Permissions, payments and other operations requiring a fresh user gesture must ask again.

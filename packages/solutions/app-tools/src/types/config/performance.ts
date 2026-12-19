@@ -23,4 +23,11 @@ export type PerformanceUserConfig = UnwrapBuilderConfig<
    * configures it. Without it a declaration is loaded like a plain `import()`.
    */
   resourceStages?: boolean | ResourceStagesUserConfig;
+  /**
+   * Capture explicit useEarlyAction intents on SSR/SSG pages before hydration.
+   * Pass entries to limit the inline bootstrap to selected entry points.
+   * @experimental
+   * @default false
+   */
+  progressiveRendering?: boolean | { entries: string[] };
 };

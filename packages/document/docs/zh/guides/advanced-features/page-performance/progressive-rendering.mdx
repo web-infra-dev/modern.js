@@ -1,0 +1,95 @@
+# 分阶段渲染和提前操作
+
+搜索框随首屏 HTML 展示，用户可以马上打字并点击搜索。评论区进入视口时再加载。即使 React 还没完成水合，框架也能先记住这次搜索，等应用确认可以执行时调用搜索函数。
+
+:::warning 实验功能
+提前操作要求服务端输出稳定的真实 DOM。把必要的控件放到只在客户端渲染的组件和等待异步数据的父组件外，保证服务端与客户端初次渲染一致。
+:::
+
+## 启用提前操作
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  plugins: [appTools()],
+  server: { ssr: true },
+  performance: {
+    progressiveRendering: true,
+    resourceStages: true,
+  },
+});
+```
+
+`progressiveRendering` 默认关闭。使用 `{ entries: ['catalog'] }` 可只给指定的 SSR 或 SSG 入口添加监听脚本。使用 CSP 时，允许带已配置 nonce 的内联脚本执行。脚本未执行时，原生输入仍然可用，操作监听从客户端首次提交开始。[资源分阶段加载](/guides/advanced-features/page-performance/resource-stages) 可单独配置，用于提前下载指定资源。
+
+## 商品列表页
+
+```tsx
+import { lazy } from 'react';
+import { Stage, useEarlyAction } from '@modern-js/runtime/progressive';
+import { stagedImport } from '@modern-js/runtime/resources';
+
+const Reviews = lazy(() => import('./Reviews'));
+const loadSearch = stagedImport.critical(() => import('./search'));
+
+export function Catalog({
+  ready,
+  category,
+}: {
+  ready: boolean;
+  category: string;
+}) {
+  const action = useEarlyAction({
+    scope: category,
+    when: ready,
+    enter: 'enter',
+    prepare: loadSearch,
+    async onAction({ value, resource, signal }) {
+      if (value?.trim()) await resource.search(value, signal);
+    },
+  });
+
+  return (
+    <>
+      <Stage when="initial">
+        <section {...action.scopeProps}>
+          <input type="search" {...action.fieldProps} aria-label="Search" />
+          <button {...action.buttonProps}>Search</button>
+          <span {...action.pendingProps}>
+            Waiting <button {...action.cancelProps}>Cancel</button>
+          </span>
+          {action.phase === 'failed' && <p>Search failed. Try again.</p>}
+        </section>
+      </Stage>
+      <Stage when="viewport" style={{ minHeight: 180 }}>
+        <Reviews />
+      </Stage>
+    </>
+  );
+}
+```
+
+服务端直接渲染搜索框。浏览器可以通过 preload 提前下载搜索模块。客户端首次提交后，`prepare` 可以在应用检查业务条件的同时加载模块、初始化数据。两者都完成后调用 `onAction`。用户可能取消，写操作应放在 `onAction` 中。
+
+## Stage
+
+`Stage` 渲染一个 div，支持 div 的 HTML 属性。等待期间可用固定尺寸或轻量的 `fallback` 预留空间。子组件沿用当前 React 上下文。
+
+| when              | 何时挂载子组件                                                             |
+| ----------------- | -------------------------------------------------------------------------- |
+| `"initial"`       | 正常参与服务端和客户端渲染。同步组件也可以直接使用。                       |
+| `true` 或 `false` | 按业务状态挂载或卸载。交互不能绕过这个条件。                               |
+| `"viewport"`      | 进入视口。浏览器不支持 IntersectionObserver 时在客户端直接挂载。           |
+| `"idle"`          | 浏览器空闲时，最多等待两秒。不支持空闲回调时用定时器。                     |
+| `"interaction"`   | 挂载后首次移入、按下指针、聚焦或点击。首屏脚本还会记下水合前的聚焦和点击。 |
+
+交互可以提前触发空闲或视口阶段。严格依赖请使用布尔条件。自动触发的阶段在服务端渲染 fallback，触发后保持挂载。需要推迟下载时结合 `React.lazy` 使用。静态导入及其他组件依赖的公共包仍可能提前下载。触发挂载不会向新组件模拟一次点击。
+
+## useEarlyAction
+
+- 把 `scopeProps` 放在持续存在的容器上。`scope` 使用非空、可公开的业务标识，对象变化时更新，列表中也用它作为 React key。放在表单上会接管该表单的提交。普通容器可以使用带 `buttonProps` 的按钮。同一操作只绑定一次。
+- 用 `fieldProps` 标记一个非受控的文本输入框、搜索框或 textarea。保持 DOM 节点不变，用 `defaultValue` 设置初值。`enter` 可选 `'enter'`、`'ctrl'` 或 `'meta'`，输入法组字和换行不触发提交。升级编辑器前可通过 `snapshot()` 读取当前阶段、组字和编辑标记。需要时用 `read` 在执行前核对模型中的文本。只有显式传入 `onPasteFiles` 才接收纯文件粘贴，应用负责文件校验。
+- `when` 为 `false` 时等待，为 `true`（默认值）时允许，为 `'denied'` 时丢弃。每个容器只保留一次请求，等待和执行期间忽略重复触发。编辑标记的输入框、在容器内按 Esc、使用 `cancelProps` 按钮或调用 `cancel()` 都能取消等待。切换对象、离开页面或卸载时请求也会失效。可取消的异步任务请传递 `signal`。
+- `phase` 包括 `idle`、`pending`、`running`、`done`、`denied` 和 `failed`。`pendingProps` 可在水合前显示等待提示。直接调用 `request()` 同样经过校验。`onAction` 收到 `value`、`trigger`、`resource` 和 `signal`。返回代表业务完成的 Promise，失败由 `onError` 处理，框架不会自动重试。
+- 优先用于可撤销的操作。应用负责权限检查、表单校验和服务端幂等。取消网络请求无法撤销服务端已执行的更改。支付、权限授权等需要有效用户手势的操作必须再次确认。
