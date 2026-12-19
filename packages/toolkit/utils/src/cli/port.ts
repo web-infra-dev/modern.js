@@ -60,6 +60,12 @@ export const getPort = async (
     }
   }
 
+  if (!found) {
+    throw new Error(
+      `Port "${original}" is occupied, please choose another one.`,
+    );
+  }
+
   if (port !== original) {
     if (strictPort) {
       throw new Error(

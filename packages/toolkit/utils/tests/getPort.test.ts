@@ -34,6 +34,18 @@ describe('get port', () => {
     close();
   });
 
+  test('should throw an error when no port is available within tryLimits', async () => {
+    const closeFirst = await listenToPort(originalPort);
+    const closeSecond = await listenToPort(originalPort + 1);
+
+    await expect(getPort(originalPort, { tryLimits: 0 })).rejects.toThrow(
+      `Port "${originalPort}" is occupied, please choose another one.`,
+    );
+
+    closeFirst();
+    closeSecond();
+  });
+
   test('should throw an error when the port is occupied and strictPort is true', async () => {
     const close = await listenToPort(originalPort);
 
