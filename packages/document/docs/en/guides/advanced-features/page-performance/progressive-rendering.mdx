@@ -74,6 +74,8 @@ The server renders the real input. The browser can fetch the search client via a
 
 ## Stage
 
+Immediately available children hydrate with their parent by default. Keep `useEarlyAction`, its scope and the initial control in the same hydration boundary. A stage that starts ready only adds `Suspense` if you supply a `fallback`. For a control that suspends, place the Hook and the control together inside the boundary, or move the asynchronous enhancement into a sibling. Deferred stages include `Suspense` automatically.
+
 `Stage` renders a div and accepts its HTML attributes. Use a stable size or a lightweight `fallback` to reserve space while waiting. The children share the surrounding React context.
 
 | when              | When the children mount                                                                                            |

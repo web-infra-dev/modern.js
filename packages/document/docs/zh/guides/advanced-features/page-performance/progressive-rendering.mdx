@@ -74,6 +74,8 @@ export function Catalog({
 
 ## Stage
 
+首屏就能显示的组件，默认和父组件一起水合。请让 `useEarlyAction`、操作容器和首屏控件位于同一个水合边界内。首次渲染就放行的 `Stage` 只有在显式设置 `fallback` 时才添加 `Suspense`。如果控件本身会挂起，请把 Hook 和控件一起放进边界内，或把异步增强部分移到旁边。延后挂载的组件会自动使用 `Suspense`。
+
 `Stage` 渲染一个 div，支持 div 的 HTML 属性。等待期间可用固定尺寸或轻量的 `fallback` 预留空间。子组件沿用当前 React 上下文。
 
 | when              | 何时挂载子组件                                                             |

@@ -19,16 +19,20 @@ export type StageProps = HTMLAttributes<HTMLDivElement> & {
  * a separate download. Interaction can advance an automatic stage, never an
  * explicit boolean condition.
  */
-export function Stage({
-  when,
-  fallback = null,
-  children,
-  ...props
-}: StageProps) {
+export function Stage({ when, fallback, children, ...props }: StageProps) {
   const host = useRef<HTMLDivElement>(null);
   const [started, setStarted] = useState(false);
   const automatic = typeof when !== 'boolean' && when !== 'initial';
   const ready = automatic ? started : Boolean(when);
+  // Do not split an immediately available control from its owning component
+  // during hydration. Updating a still-dehydrated Suspense boundary can make
+  // React replace the field and discard its pre-hydration value and selection.
+  const [deferred] = useState(() => !ready || fallback !== undefined);
+  const content = deferred ? (
+    <Suspense fallback={fallback}>{children}</Suspense>
+  ) : (
+    children
+  );
 
   useEffect(() => {
     const node = host.current;
@@ -83,7 +87,7 @@ export function Stage({
       ref={host}
       data-modern-interaction={automatic && !started ? '' : undefined}
     >
-      {ready ? <Suspense fallback={fallback}>{children}</Suspense> : fallback}
+      {ready ? content : fallback}
     </div>
   );
 }
