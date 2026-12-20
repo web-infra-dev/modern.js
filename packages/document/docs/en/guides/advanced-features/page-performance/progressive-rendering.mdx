@@ -72,9 +72,51 @@ export function Catalog({
 
 The server renders the real input. The browser can fetch the search client via a preload while displaying the page. After the first client commit, `prepare` can load the module and initialize data in parallel with the application's readiness check. The action runs once both are ready. Avoid side effects in `prepare` because the user can cancel.
 
+## Hydrate search first
+
+This streaming SSR example uses `performance.resourceStages`. The filters appear above the search form but hydrate only after search commits. The chart waits for search and for its container to enter the viewport.
+
+```tsx
+import { lazy } from 'react';
+import { Stage, useStageSignal } from '@modern-js/runtime/progressive';
+import { stagedImport } from '@modern-js/runtime/resources';
+
+const Search = lazy(stagedImport.critical(() => import('./Search')));
+const Filters = lazy(() => import('./Filters'));
+const Chart = lazy(() => import('./Chart'));
+
+export function Catalog() {
+  const search = useStageSignal();
+  return (
+    <main>
+      <Stage after={search} ssr when="interaction">
+        <Filters />
+      </Stage>
+      <Stage signal={search} fallback={null}>
+        <Search />
+      </Stage>
+      <Stage after={search} when="viewport" style={{ minHeight: 240 }}>
+        <Chart />
+      </Stage>
+    </main>
+  );
+}
+```
+
+- `signal` fires on the first client commit of this stage's content. Its own Suspense fallback does not fire it. Nested Suspense boundaries and business requests may still be pending. To wait for a business event instead, omit `signal={search}` and call `search.mark()` on success.
+- `after` requires the signal before allowing the `when` trigger. Early interaction can be remembered but cannot bypass `after`. Use `useEarlyAction` for specific actions you want to retain. Arbitrary click handlers are never replayed automatically.
+- Set `ssr` to include content on the server and hydrate it later. Otherwise a delayed stage starts with its fallback. A boolean `when` always controls mounting. Provide synchronous server data for content you need immediately. String SSR can only emit a fallback for a suspended subtree.
+- `stagedImport.critical` preloads resources. Filters and Chart use separate lazy imports. Static imports, shared chunks and explicit preloads can still fetch code early.
+
+### Prerequisites
+
+Each signal belongs to one page instance and fires once. Remount its owner with a new React key to start over. Keep dependencies fixed and acyclic. Place critical components outside delayed ancestors. Handle failures explicitly, for example with a retry screen or a decision about what can continue. A signal has no automatic timeout.
+
+Keep server and initial client content consistent while hydration is delayed. Urgent parent state or context updates before hydration can cause React to replace the DOM. Wrap non-urgent changes in `startTransition`. Keep controlled inputs that need those updates outside a delayed hydration boundary.
+
 ## Stage
 
-Immediately available children hydrate with their parent by default. Keep `useEarlyAction`, its scope and the initial control in the same hydration boundary. A stage that starts ready only adds `Suspense` if you supply a `fallback`. For a control that suspends, place the Hook and the control together inside the boundary, or move the asynchronous enhancement into a sibling. Deferred stages include `Suspense` automatically.
+Immediately available children hydrate with their parent by default. Keep `useEarlyAction`, its scope and the initial control in the same hydration boundary. A stage that starts ready adds `Suspense` only when you supply a `fallback`. For a control that suspends, place the Hook and the control together inside the boundary, or move the asynchronous enhancement into a sibling. Deferred stages include `Suspense` automatically.
 
 `Stage` renders a div and accepts its HTML attributes. Use a stable size or a lightweight `fallback` to reserve space while waiting. The children share the surrounding React context.
 
@@ -86,7 +128,7 @@ Immediately available children hydrate with their parent by default. Keep `useEa
 | `"idle"`          | At an idle callback with a two-second timeout, or via a timer on other browsers.                                   |
 | `"interaction"`   | On pointer entry, pointer down, focus or click after mount. The head listener remembers an earlier focus or click. |
 
-Interaction can advance an idle or viewport stage. Use a boolean for strict ordering. Automatic stages render the fallback on the server and mount once after activation. Use `React.lazy` for a separate download. Static imports and shared chunks may load before a stage becomes visible. A trigger mounts the component without simulating a click on a different element.
+Interaction can advance an idle or viewport stage. Use `after` or a boolean for strict ordering. By default automatic stages render the fallback on the server and mount once after activation. Use `React.lazy` for a separate download. Static imports and shared chunks may load before a stage becomes visible. A trigger mounts the component without simulating a click on a different element.
 
 ## useEarlyAction
 

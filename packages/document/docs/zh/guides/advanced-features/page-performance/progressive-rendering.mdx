@@ -72,9 +72,51 @@ export function Catalog({
 
 服务端直接渲染搜索框。浏览器可以通过 preload 提前下载搜索模块。客户端首次提交后，`prepare` 可以在应用检查业务条件的同时加载模块、初始化数据。两者都完成后调用 `onAction`。用户可能取消，写操作应放在 `onAction` 中。
 
+## 让搜索框先水合
+
+以下示例使用流式 SSR，启用了 `performance.resourceStages`。筛选器在页面上方，但要等搜索框完成首次客户端提交后才能水合。图表需要等搜索框就绪且进入视口才挂载。
+
+```tsx
+import { lazy } from 'react';
+import { Stage, useStageSignal } from '@modern-js/runtime/progressive';
+import { stagedImport } from '@modern-js/runtime/resources';
+
+const Search = lazy(stagedImport.critical(() => import('./Search')));
+const Filters = lazy(() => import('./Filters'));
+const Chart = lazy(() => import('./Chart'));
+
+export function Catalog() {
+  const search = useStageSignal();
+  return (
+    <main>
+      <Stage after={search} ssr when="interaction">
+        <Filters />
+      </Stage>
+      <Stage signal={search} fallback={null}>
+        <Search />
+      </Stage>
+      <Stage after={search} when="viewport" style={{ minHeight: 240 }}>
+        <Chart />
+      </Stage>
+    </main>
+  );
+}
+```
+
+- `signal` 在当前 Stage 的内容第一次提交到浏览器 DOM 后触发。外层正在展示的 fallback 不会触发它。子组件自己嵌套的 Suspense 或业务请求可能仍在等待。若要等业务请求成功，请在成功回调里调用 `search.mark()`，省略 `signal={search}`。
+- `after` 要求先收到指定信号，再判断 `when`。提前点击可以记下交互意图，无法绕过 `after`。使用 `useEarlyAction` 处理需要保留的具体操作。框架不会自动执行任意 onClick 回调。
+- 可选的 `ssr` 让延后水合的组件在服务端输出内容。否则在等待时只显示 fallback。布尔 `when` 始终控制是否挂载。为需要立即显示的区域准备同步的服务端数据。字符串 SSR 遇到挂起的子树只能输出 fallback。
+- `stagedImport.critical` 用来提前请求资源。筛选器和图表使用独立的 `lazy` 动态导入。静态导入、共享模块和其他预加载声明仍可提前下载资源。
+
+### 依赖条件
+
+每个信号只生效一次，在页面实例内创建。需要重新等待时，用新的 React key 重新挂载信号的创建者。保持依赖关系固定且无环。把关键组件放在延后加载的祖先外面。业务需要处理失败，例如在错误页提供重试，或决定哪些内容可以继续展示。信号不会自动超时放行。
+
+延后水合期间，保证服务端和客户端初次渲染的内容一致。React 在水合前收到紧急的上层状态或 Context 更新时可能重新创建 DOM。可延迟的更新使用 `startTransition`。不要把仍然依赖这些更新的受控输入放进等待水合的区域。
+
 ## Stage
 
-首屏就能显示的组件，默认和父组件一起水合。请让 `useEarlyAction`、操作容器和首屏控件位于同一个水合边界内。首次渲染就放行的 `Stage` 只有在显式设置 `fallback` 时才添加 `Suspense`。如果控件本身会挂起，请把 Hook 和控件一起放进边界内，或把异步增强部分移到旁边。延后挂载的组件会自动使用 `Suspense`。
+首屏就能显示的组件，默认和父组件一起水合。请让 `useEarlyAction`、操作容器和首屏控件位于同一个水合边界内。首次渲染就放行的 `Stage` 只在显式设置 `fallback` 时才添加 `Suspense`。如果控件本身会挂起，请把 Hook 和控件一起放进边界内，或把异步增强部分移到旁边。延后挂载的组件会自动使用 `Suspense`。
 
 `Stage` 渲染一个 div，支持 div 的 HTML 属性。等待期间可用固定尺寸或轻量的 `fallback` 预留空间。子组件沿用当前 React 上下文。
 
@@ -86,7 +128,7 @@ export function Catalog({
 | `"idle"`          | 浏览器空闲时，最多等待两秒。不支持空闲回调时用定时器。                     |
 | `"interaction"`   | 挂载后首次移入、按下指针、聚焦或点击。首屏脚本还会记下水合前的聚焦和点击。 |
 
-交互可以提前触发空闲或视口阶段。严格依赖请使用布尔条件。自动触发的阶段在服务端渲染 fallback，触发后保持挂载。需要推迟下载时结合 `React.lazy` 使用。静态导入及其他组件依赖的公共包仍可能提前下载。触发挂载不会向新组件模拟一次点击。
+交互可以提前触发空闲或视口阶段。严格依赖请使用 `after` 或布尔条件。自动触发的阶段默认在服务端渲染 fallback，触发后保持挂载。需要推迟下载时结合 `React.lazy` 使用。静态导入及其他组件依赖的公共包仍可能提前下载。触发挂载不会向新组件模拟一次点击。
 
 ## useEarlyAction
 

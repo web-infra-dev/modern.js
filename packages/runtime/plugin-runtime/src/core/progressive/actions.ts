@@ -262,9 +262,13 @@ export function installActions(): Actions {
     }
     const type = event.type;
     if (type === 'click' || type === 'focusin') {
-      const stage = target.closest<HTMLElement>('[data-modern-interaction]');
-      if (stage) {
+      // A nested stage cannot hydrate until its ancestors do. A click before
+      // the entry loads is an intent for the entire path, not its siblings.
+      const marker = '[data-modern-interaction]';
+      let stage = target.closest<HTMLElement>(marker);
+      while (stage) {
         activated.add(stage);
+        stage = stage.parentElement?.closest<HTMLElement>(marker) ?? null;
       }
     }
     const root = target.closest<HTMLElement>(selector);
