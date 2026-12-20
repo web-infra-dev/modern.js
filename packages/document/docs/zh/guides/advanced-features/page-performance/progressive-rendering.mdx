@@ -92,6 +92,7 @@ export function Catalog({
 
 - 把 `scopeProps` 放在持续存在的容器上。`scope` 使用非空、可公开的业务标识，对象变化时更新，列表中也用它作为 React key。放在表单上会接管该表单的提交。普通容器可以使用带 `buttonProps` 的按钮。同一操作只绑定一次。
 - 用 `fieldProps` 标记一个非受控的文本输入框、搜索框或 textarea。保持 DOM 节点不变，用 `defaultValue` 设置初值。`enter` 可选 `'enter'`、`'ctrl'` 或 `'meta'`，输入法组字和换行不触发提交。升级编辑器前可通过 `snapshot()` 读取当前阶段、组字和编辑标记。需要时用 `read` 在执行前核对模型中的文本。只有显式传入 `onPasteFiles` 才接收纯文件粘贴，应用负责文件校验。
+- 编辑器可直接标记原有节点 `<div contentEditable="plaintext-only" {...action.fieldProps} suppressHydrationWarning />`。让浏览器管理内部文字。等输入法组字结束，用 `snapshot()?.value` 读取纯文本，按编辑器的数据结构恢复选区。编辑器接手键盘事件时移除 `data-modern-field`，用 `read` 校验模型中的文字。框架不会序列化富文本 HTML。
 - `when` 为 `false` 时等待，为 `true`（默认值）时允许，为 `'denied'` 时丢弃。每个容器只保留一次请求，等待和执行期间忽略重复触发。编辑标记的输入框、在容器内按 Esc、使用 `cancelProps` 按钮或调用 `cancel()` 都能取消等待。切换对象、离开页面或卸载时请求也会失效。可取消的异步任务请传递 `signal`。
 - `phase` 包括 `idle`、`pending`、`running`、`done`、`denied` 和 `failed`。`pendingProps` 可在水合前显示等待提示。直接调用 `request()` 同样经过校验。`onAction` 收到 `value`、`trigger`、`resource` 和 `signal`。返回代表业务完成的 Promise，失败由 `onError` 处理，框架不会自动重试。
 - 优先用于可撤销的操作。应用负责权限检查、表单校验和服务端幂等。取消网络请求无法撤销服务端已执行的更改。支付、权限授权等需要有效用户手势的操作必须再次确认。

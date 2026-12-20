@@ -11,7 +11,7 @@ const useCommit = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 /**
  * Bind one intent to one DOM node. Spread scopeProps on a persistent container
- * (or a form), fieldProps on an uncontrolled text input or textarea, and
+ * (or a form), fieldProps on an uncontrolled text field or plaintext editing host, and
  * buttonProps on a button. The form's submit event is also supported.
  */
 export function useEarlyAction<T = void>(options: EarlyAction<T>) {

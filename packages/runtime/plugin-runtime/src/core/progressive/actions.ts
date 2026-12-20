@@ -60,6 +60,8 @@ type Actions = {
     phase: ActionPhase;
     composing: boolean;
     edited: boolean;
+    /** Current text of the marked control, independent of the application model. */
+    value: string | undefined;
   };
 };
 
@@ -78,6 +80,9 @@ export function installActions(): Actions {
 
   const records = new WeakMap<HTMLElement, RecordState>();
   const activated = new WeakSet<HTMLElement>();
+  // A terminal line break in a plaintext editing host may leave an extra
+  // newline for the caret. Never trim a real blank line or a pasted value.
+  const terminalBreaks = new WeakSet<HTMLElement>();
   const active = new Set<HTMLElement>();
   const selector = '[data-modern-action]';
 
@@ -107,6 +112,12 @@ export function installActions(): Actions {
         ['text', 'search'].includes(field.type))
     ) {
       return field.value;
+    }
+    if (field?.getAttribute('contenteditable') === 'plaintext-only') {
+      const text = field.textContent ?? '';
+      return terminalBreaks.has(field) && text.endsWith('\n')
+        ? text.slice(0, -1)
+        : text;
     }
     return undefined;
   }
@@ -309,6 +320,29 @@ export function installActions(): Actions {
         record.composing = true;
       } else {
         record.edited = true;
+        if (
+          target instanceof HTMLElement &&
+          target.getAttribute('contenteditable') === 'plaintext-only'
+        ) {
+          const type = (event as InputEvent).inputType;
+          if (!target.textContent?.endsWith('\n')) {
+            terminalBreaks.delete(target);
+          } else if (type === 'insertLineBreak' || type === 'insertParagraph') {
+            const selection = target.ownerDocument.getSelection();
+            if (
+              selection?.isCollapsed &&
+              selection.focusNode &&
+              target.contains(selection.focusNode)
+            ) {
+              const tail = target.ownerDocument.createRange();
+              tail.selectNodeContents(target);
+              tail.setStart(selection.focusNode, selection.focusOffset);
+              if (tail.toString() === '\n') {
+                terminalBreaks.add(target);
+              }
+            }
+          }
+        }
       }
       cancel(root);
     } else if (type === 'compositionend') {
@@ -362,6 +396,7 @@ export function installActions(): Actions {
         phase: record.phase,
         composing: Boolean(record.composing),
         edited: Boolean(record.edited),
+        value: read(root),
       };
     },
     request,
