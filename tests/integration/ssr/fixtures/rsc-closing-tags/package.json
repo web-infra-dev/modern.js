@@ -1,6 +1,6 @@
 {
   "name": "rsc-closing-tags-test",
-  "version": "2.66.14",
+  "version": "0.0.0-canary-20261220045639",
   "private": true,
   "scripts": {
     "dev": "modern dev",
