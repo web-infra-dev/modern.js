@@ -31,6 +31,8 @@ bun --bun run build
 bun --bun run serve
 ```
 
+Validation covers Linux x64, Bun 1.5.0, and the standalone string-SSR flow. Other platforms and rendering or deployment combinations are best-effort.
+
 To opt into Bun's experimental AOT for a production SSR server, first generate the standalone Node.js deployment, then start its entry with Bun:
 
 ```bash
@@ -39,4 +41,4 @@ MODERNJS_DEPLOY=node bun --bun x modern deploy --skip-build
 bun --aot --aot-allow-code-from-disk .output/index.js
 ```
 
-The `--aot-allow-code-from-disk` flag is required because the production server dynamically loads route bundles and loaders. AOT applies only to this explicitly launched standalone entry, not to `modern serve` or the build CLI. It can increase startup time, so benchmark the target application before enabling it. The default Node.js and Bun startup paths do not enable AOT.
+For direct `bun --aot` startup, `--aot-allow-code-from-disk` is recommended to avoid TS100064 diagnostics for dynamically loaded route bundles and loaders. For a program produced by `bun build --compile --aot` and run with `--aot-program-file`, this flag is required. AOT applies only to this explicitly launched standalone entry, not to `modern serve` or the build CLI. The CI coverage is an AOT startup smoke test and does not assert full AOT code generation or compiled-code execution. AOT can increase startup time, so benchmark the target application before enabling it. The default Node.js and Bun startup paths do not enable AOT.

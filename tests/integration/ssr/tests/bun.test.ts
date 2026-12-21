@@ -11,10 +11,6 @@ import {
 } from '../../../utils/modernTestUtils';
 
 const bun = process.env.BUN_BIN!;
-const modernBin = path.resolve(
-  __dirname,
-  '../../../node_modules/@modern-js/app-tools/bin/modern.js',
-);
 
 type ServerProcess = {
   child: ChildProcess;
@@ -22,8 +18,8 @@ type ServerProcess = {
   output: () => string;
 };
 
-async function runModern(appDir: string, args: string[]) {
-  const child = spawn(bun, [modernBin, ...args], {
+async function runBun(appDir: string, args: string[]) {
+  const child = spawn(bun, args, {
     cwd: appDir,
     env: {
       ...process.env,
@@ -52,6 +48,7 @@ async function startServer(
   args: string[],
   cwd: string,
   nodeEnv = 'production',
+  waitForOutput?: RegExp,
 ): Promise<{ host: string; server: ServerProcess }> {
   const port = await getPort();
   const host = `http://127.0.0.1:${port}`;
@@ -90,6 +87,7 @@ async function startServer(
         .poll(
           async () => {
             if (!/> Local:|Server is listening/.test(output)) return 0;
+            if (waitForOutput) return waitForOutput.test(output) ? 200 : 0;
             try {
               return (await fetch(`${host}/user/1`)).status;
             } catch {
@@ -136,7 +134,11 @@ describe.sequential('Bun SSR', () => {
   beforeAll(async () => {
     const version = spawnSync(bun, ['--version'], { encoding: 'utf8' });
     expect(version.status, version.stderr).toBe(0);
-    expect(version.stdout.trim()).toBe('1.5.0');
+    const [major = 0, minor = 0] = version.stdout.trim().split('.').map(Number);
+    expect(
+      major > 1 || (major === 1 && minor >= 5),
+      `Bun >= 1.5.0 is required, received ${version.stdout.trim()}`,
+    ).toBe(true);
     const isolated = await createIsolatedTestApp(
       path.resolve(__dirname, '../fixtures/base'),
     );
@@ -148,16 +150,17 @@ describe.sequential('Bun SSR', () => {
     await cleanupApp?.();
   });
 
-  test('runs SSR on Bun and enables AOT for the standalone production entry', async () => {
+  test('runs SSR on Bun and smoke-tests standalone AOT startup', async () => {
     let devServer: ServerProcess | undefined;
     let prodServer: ServerProcess | undefined;
+    let aotDiagnosticServer: ServerProcess | undefined;
     let aotServer: ServerProcess | undefined;
     let browser: Browser | undefined;
     let deployDirectory: string | undefined;
     try {
       const dev = await startServer(
         bun,
-        [modernBin, 'dev'],
+        ['--bun', 'run', 'dev'],
         appDir,
         'development',
       );
@@ -177,18 +180,37 @@ describe.sequential('Bun SSR', () => {
       await stopServer(devServer);
       devServer = undefined;
 
-      await runModern(appDir, ['build']);
-      const production = await startServer(bun, [modernBin, 'serve'], appDir);
+      await runBun(appDir, ['--bun', 'run', 'build']);
+      const production = await startServer(
+        bun,
+        ['--bun', 'run', 'serve'],
+        appDir,
+      );
       prodServer = production.server;
       await expectSSR(production.host);
       await stopServer(prodServer);
       prodServer = undefined;
 
-      await runModern(appDir, ['deploy', '--skip-build']);
+      await runBun(appDir, ['--bun', 'x', 'modern', 'deploy', '--skip-build']);
       deployDirectory = await fs.mkdtemp(
         path.join(os.tmpdir(), 'modern-bun-aot-'),
       );
       await fs.copy(path.join(appDir, '.output'), deployDirectory);
+      // This negative control proves that Bun analyzes the entry in AOT mode.
+      // Together with the allow-disk assertion below, it checks the AOT startup
+      // and flag path only, not full code generation or compiled-code execution.
+      const diagnostics = await startServer(
+        bun,
+        ['--aot', path.join(deployDirectory, 'index.js')],
+        deployDirectory,
+        'production',
+        /TS100064/,
+      );
+      aotDiagnosticServer = diagnostics.server;
+      expect(aotDiagnosticServer.output()).toContain('TS100064');
+      await stopServer(aotDiagnosticServer);
+      aotDiagnosticServer = undefined;
+
       const aot = await startServer(
         bun,
         [
@@ -221,10 +243,13 @@ describe.sequential('Bun SSR', () => {
         () => document.querySelector('#data')?.textContent === 'user1-18',
       );
       await page.close();
+      expect(aotServer.output()).not.toContain('TS100064');
     } finally {
       await browser?.close();
       await Promise.all(
-        [devServer, prodServer, aotServer].map(server => stopServer(server)),
+        [devServer, prodServer, aotDiagnosticServer, aotServer].map(server =>
+          stopServer(server),
+        ),
       );
       if (deployDirectory) await fs.remove(deployDirectory);
     }

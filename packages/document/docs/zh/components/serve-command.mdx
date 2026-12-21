@@ -31,6 +31,8 @@ bun --bun run build
 bun --bun run serve
 ```
 
+验证范围为 Linux x64、Bun 1.5.0 和字符串 SSR 独立流程，其他平台及渲染或部署组合按 best-effort 支持。
+
 如需为生产 SSR 服务显式启用 Bun 的实验性 AOT，先生成独立 Node.js 部署产物，再用 Bun 启动其入口：
 
 ```bash
@@ -39,4 +41,4 @@ MODERNJS_DEPLOY=node bun --bun x modern deploy --skip-build
 bun --aot --aot-allow-code-from-disk .output/index.js
 ```
 
-生产服务会动态加载路由 bundle 和 loader，因此需要 `--aot-allow-code-from-disk`。AOT 只作用于通过上述命令显式启动的独立入口，不作用于 `modern serve` 或构建 CLI。AOT 可能增加启动耗时，启用前请对目标应用进行基准测试。默认 Node.js 和 Bun 启动方式不会开启 AOT。
+直接通过 `bun --aot` 启动时，建议携带 `--aot-allow-code-from-disk`，以避免动态加载路由 bundle 和 loader 时产生 TS100064 诊断。对于由 `bun build --compile --aot` 生成并通过 `--aot-program-file` 运行的程序，该参数是必需的。AOT 只作用于通过上述命令显式启动的独立入口，不作用于 `modern serve` 或构建 CLI。CI 仅覆盖 AOT 启动冒烟，不断言完整 AOT 代码生成或编译代码执行。AOT 可能增加启动耗时，启用前请对目标应用进行基准测试。默认 Node.js 和 Bun 启动方式不会开启 AOT。

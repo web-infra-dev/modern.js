@@ -54,7 +54,7 @@ jobs:
           BUN_BIN: ${{ steps.bun.outputs.bun-path }}
         run: node scripts/behavior-verifier/preflight.mjs --behavior server/bun-ssr-aot
 
-      - name: Test Bun SSR and AOT
+      - name: Test Bun SSR and AOT startup smoke
         env:
           BUN_BIN: ${{ steps.bun.outputs.bun-path }}
           MODERN_SERVER_LOG_LEVEL: info
