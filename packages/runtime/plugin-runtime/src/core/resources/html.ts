@@ -37,7 +37,7 @@ export const getPreloadCrossOrigin = (
 export const getIntegrityCrossOrigin = (crossorigin: CrossOrigin) =>
   crossorigin === 'use-credentials' ? crossorigin : 'anonymous';
 
-const escapeAttribute = (value: string) =>
+export const escapeAttribute = (value: string) =>
   value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 
 export const renderPreloads = (

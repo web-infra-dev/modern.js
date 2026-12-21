@@ -1,3 +1,15 @@
+declare const RSPACK_RSC_MANIFEST: typeof __rspack_rsc_manifest__;
+
+/** Resolve styles using the same client reference ID and asset URLs as Flight. */
+export function getClientReferenceCssFiles(id: string): string[] {
+  const manifest = RSPACK_RSC_MANIFEST?.clientManifest;
+  const separator = id.lastIndexOf('#');
+  const entry =
+    manifest?.[id] ??
+    (separator >= 0 ? manifest?.[id.slice(0, separator)] : undefined);
+  return entry?.cssFiles ?? [];
+}
+
 /**
  * Renders the stylesheet link tags of an RSC page. React hoists the link tags
  * to the head.
