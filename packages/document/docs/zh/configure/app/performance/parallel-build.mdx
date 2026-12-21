@@ -8,9 +8,9 @@ title: parallelBuild
 - **默认值：** `false`
 - **状态：** 实验性
 
-是否在生产构建时把 `server` 构建环境放到 worker 进程中编译。凡是构建中包含 `server` 环境的应用都适用，即开启了 SSR（`server.ssr`、`server.ssrByEntries`）或 SSG（`output.ssg`、`output.ssgByEntries`）的应用。
+是否在生产构建时把 `server` 环境放到 worker 进程中编译。开启 SSR 或 SSG 的应用可以使用此选项。框架分配进程时，构建环境必须恰好为 `client` 和 `server`。
 
-默认情况下，`client` 与 `server` 两个环境由同一个 Node.js 进程里的两个 Rspack 编译器编译，共用一条主线程和一个 V8 堆，一个编译器的 JavaScript loader、插件钩子和垃圾回收会让另一个排队。开启后，主进程编译 client，worker 进程同时编译 server。规划（入口、路由、生成代码）以及编译之后的步骤（`server/` 与 `api/` 目录编译、SSG、deploy）仍然只在主进程执行一次，产物与普通构建完全一致。
+默认情况下，`client` 与 `server` 两个环境由同一个 Node.js 进程里的两个 Rspack 编译器编译，共用一条主线程和一个 V8 堆，一个编译器的 JavaScript loader、插件钩子和垃圾回收会让另一个排队。开启后，主进程编译 client，worker 进程同时编译 server。规划（入口、路由、生成代码）以及编译之后的步骤（`server/` 与 `api/` 目录编译、SSG、deploy）仍然只在主进程执行一次。
 
 ```ts title="modern.config.ts"
 export default defineConfig({
@@ -63,6 +63,18 @@ export default defineConfig({
 
 该配置只影响 `build` 与 `deploy`。`dev`、`--watch`、`--analyze` 以及开启 Rsdoctor 的构建使用单进程。
 
+### 如何确认并行构建生效
+
+开启选项后，查看 `[parallel-build]` 日志。启动 worker 时，`Main: [client]. Assigned to worker: [server].` 列出主进程的环境以及分配给 worker 的环境。如果插件随后改变了 worker 的环境，worker 会额外输出实际环境名。
+
+若日志显示 `Skipping parallel build`，同一行会列出跳过原因和规划时的环境名。例如，插件在 `modifyBuilderEnvironments` 中添加第三个环境，会让构建保持单进程。
+
+### 额外环境与编译顺序
+
+如果额外环境只和 `client` 交换数据，可以在分配进程之后的 `modifyRsbuildConfig` 中注册它。先检查当前配置是否包含需要的 `client` 入口，以免在 worker 中重复注册。若 `client` 需要先获得该环境的产物，在 `modifyRspackConfig` 中将它的编译器名称追加到 `client` 的 `dependencies`，保留已有依赖。这样主进程按原有顺序编译两个环境，`server` 可以同时编译。
+
+启用多进程后，每个进程在创建 Rspack 编译器前检查 `dependencies`。依赖的编译器必须在同一进程中。例如，`server` 设置了 `dependencies: ['client']` 时，构建会报错并列出双方的名称。请检查编译器名称。确实需要一个进程的编译器等待另一个进程的编译器时，设置 `performance.parallelBuild: false`，让 Rspack 在单进程中安排顺序。
+
 ## 注意事项
 
 构建配置中的函数无法传给另一个进程，所以 worker 进程会重新加载配置并初始化插件。项目中的自定义插件，以及写在生命周期钩子里的逻辑，按下表执行：
@@ -73,21 +85,24 @@ export default defineConfig({
 | `modifyServerRoutes` 等计算入口与路由的钩子                                                                                                                                                                                        | 执行   | 不执行，直接使用主进程的结果 |
 | `onBeforeBuild`、`onAfterBuild`、deploy 相关钩子                                                                                                                                                                                   | 执行   | 不执行                       |
 
-只修改配置的逻辑不受影响。`server` 编译的错误与警告由 worker 直接输出，日志带 `[server]` 前缀；worker 失败则整次构建失败。
+worker 的编译日志带 `[server]` 前缀。worker 失败时整次构建失败。
+
+依赖检查只读取显式声明的编译器依赖。两个环境也可能通过闭包或子进程消息传递数据。比如，`server` 编译插件启动的辅助进程会把消息发给它的直接父进程。开启并行后，接收者变成 server worker，主进程读不到 worker 内存中的结果。
+
+主进程会等 worker 成功退出再执行 `onAfterBuild`。如果只在此时需要少量数据，可以让 worker 在结束前写入本次构建专用的文件，再由主进程读取。若插件在编译过程中需要另一个进程的内存状态，或依赖完整的 `stats`，请保持关闭。
 
 ### 确认项目可以开启
 
 1. 关闭该配置构建一次，保留 `dist` 目录。
 2. 开启该配置构建一次，对比两次的 `dist` 目录，重点是 `dist/bundles` 下的 `server` 产物，内容应一致。
 3. 查看开启后的构建日志：项目自己的上报、文件写入、汇总输出是否出现了两次，其中一次带 `[server]` 前缀。
-
-产物一致、没有重复执行的逻辑，即可开启。
+4. 确认日志中确实启动了 worker，并检查插件生成的清单、上报和自定义文件有无遗漏。
 
 ### 常见问题与修复
 
 | 问题                                                                                                                                         | 现象                                                                                             | 修复                                                                                                                |
 | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
 | 在两个进程都会执行的钩子里做只应执行一次的事，例如上报、写文件、发起请求                                                                     | 该逻辑执行两次，不报错                                                                           | 把这段逻辑移到 `onBeforeBuild` 或 `onAfterBuild`                                                                    |
-| 在 `onBeforeBuild` 中读取 `server` 环境的 `bundlerConfigs`，或在 `onAfterBuild` 中读取 `server` 环境的 `stats`                               | 这两个参数只包含 `client` 环境，`server` 的部分为 `undefined`                                    | 改为通过 `api.getNormalizedConfig()` 读取解析后的应用配置，或把逻辑放到 `modifyRspackConfig` 等修改构建配置的钩子里 |
+| 在 `onBeforeBuild` 中读取 `server` 环境的 `bundlerConfigs`，或在 `onAfterBuild` 中读取 `server` 环境的 `stats`                               | 这两个参数只包含主进程编译的环境，缺少 `server` 的部分                                           | 改为通过 `api.getNormalizedConfig()` 读取解析后的应用配置，或把逻辑放到 `modifyRspackConfig` 等修改构建配置的钩子里 |
 | 用插件实例或闭包里的变量在 `client` 与 `server` 两次编译之间传递数据                                                                         | 每个进程各有一份状态，`server` 编译读不到主进程写入的值，不报错                                  | 让两次编译各自从配置或文件得到该数据；无法改造时保持关闭                                                            |
 | 两次编译必须一致的配置（`source.define`、`source.globalVars`、输出路径、SSR 设置、入口）在两个进程中取值不同，例如依赖 `Date.now()` 或随机数 | 构建失败，报错 `The configuration evaluated differently in the build worker`，并列出不一致的字段 | 把该值改为确定的值，例如从环境变量读取                                                                              |
