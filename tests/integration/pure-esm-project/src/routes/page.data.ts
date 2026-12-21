@@ -8,14 +8,12 @@ export const loader = () => {
   const parsedUrl = new URL(url);
   const name = parsedUrl.searchParams.get('name');
 
-  const user = new Promise(resolve => {
-    setTimeout(() => {
-      resolve({
-        name,
-        age: 18,
-      });
-    }, 200);
-  });
+  const dataUrl = process.env.PURE_ESM_TEST_DATA_URL;
+  const data = dataUrl
+    ? fetch(dataUrl)
+        .then(response => response.text())
+        .then(suffix => ({ name: `${name}${suffix}`, age: 18 }))
+    : Promise.resolve({ name, age: 18 });
 
-  return defer({ data: user });
+  return defer({ data });
 };

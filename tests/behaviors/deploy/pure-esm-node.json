@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/pure-esm-project",
+    "buildInRepo": true,
+    "testFile": "tests/integration/pure-esm-project/tests/deploy.test.ts",
+    "testNamePattern": "serves the previously built ESM app from a standalone Node deployment"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "package.json",
+    "from": "modern deploy --skip-build",
+    "to": "modern deploy"
+  },
+  "matrix": [
+    {
+      "name": "custom-output-root",
+      "configAppend": "output: { distPath: { root: 'dist-pure-esm-behavior' } }"
+    }
+  ]
+}

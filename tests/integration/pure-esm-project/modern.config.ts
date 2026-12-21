@@ -1,3 +1,4 @@
+import { appendFile } from 'node:fs/promises';
 import { bffPlugin } from '@modern-js/plugin-bff';
 import { applyBaseConfig } from '../../utils/applyBaseConfig';
 
@@ -5,13 +6,10 @@ import { applyBaseConfig } from '../../utils/applyBaseConfig';
 export default applyBaseConfig({
   bff: {
     enableHandleWeb: true,
+    prefix: '/api',
   },
   dev: {
-    // This suite clicks right after `domcontentloaded`, racing hydration, and
-    // the ESM CLI runtime re-imports server bundles per request in dev, so
-    // under CI load the default lazy compilation's compile round-trips made
-    // the client-nav test flaky. Default-on lazy compilation for stream SSR
-    // stays covered by the `ssr` streaming suites.
+    // Keep this fixture focused on ESM loaders rather than lazy compilation.
     lazyCompilation: false,
   },
   server: {
@@ -28,5 +26,20 @@ export default applyBaseConfig({
   performance: {
     parallelBuild: process.env.TEST_PARALLEL_BUILD === 'true',
   },
+  builderPlugins: [
+    {
+      name: 'pure-esm-compiler-trace',
+      setup(api) {
+        const trace = process.env.PURE_ESM_TEST_COMPILER_TRACE;
+        if (trace) {
+          api.onAfterEnvironmentCompile(async ({ environment, stats }) => {
+            if (stats && !stats.hasErrors()) {
+              await appendFile(trace, `${environment.name} ${process.pid}\n`);
+            }
+          });
+        }
+      },
+    },
+  ],
   plugins: [bffPlugin()],
 });
