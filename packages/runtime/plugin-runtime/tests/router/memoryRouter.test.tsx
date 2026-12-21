@@ -7,6 +7,8 @@ import {
 } from '@modern-js/runtime-utils/router';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import React from 'react';
+import { Stage } from '../../src/exports/progressive';
+import { NoSSR } from '../../src/core/server';
 import {
   InternalRuntimeContext,
   getInitialContext,
@@ -347,4 +349,45 @@ describe('Modern.js memory router (config & API)', () => {
 
     view.unmount();
   });
+});
+
+it('creates a delayed route on navigation without waiting for a click on missing HTML', async () => {
+  function Detail() {
+    const [ready, setReady] = React.useState(false);
+    return (
+      <Stage hydrateOn="interaction">
+        <button type="button" onClick={() => setReady(value => !value)}>
+          Reviews
+        </button>
+        <Stage renderOn={ready}>
+          <NoSSR renderOn={ready}>Client list</NoSSR>
+        </Stage>
+      </Stage>
+    );
+  }
+  const { Root, context } = createBrowserApp(
+    [
+      {
+        id: 'home',
+        type: 'nested',
+        path: '/',
+        component: () => <Link to="/product">Product</Link>,
+      },
+      { id: 'detail', type: 'nested', path: '/product', component: Detail },
+    ],
+    { memory: { initialEntries: ['/'] } },
+  );
+  const view = render(
+    <InternalRuntimeContext.Provider value={context}>
+      <Root />
+    </InternalRuntimeContext.Provider>,
+  );
+  fireEvent.click(await view.findByText('Product'));
+  const button = await view.findByText('Reviews');
+  expect(view.queryByText('Client list')).toBeNull();
+  fireEvent.click(button);
+  const list = await view.findByText('Client list');
+  fireEvent.click(button);
+  expect(view.getByText('Client list')).toBe(list);
+  view.unmount();
 });

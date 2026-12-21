@@ -13,7 +13,17 @@ export interface StageDeclaration {
   argumentEnd?: number;
 }
 
+export interface ComponentTiming {
+  file: string;
+  line: number;
+  boundary: 'NoSSR' | 'Stage';
+  component?: string;
+  hydrateOn?: string | boolean;
+  renderOn?: string | boolean;
+}
+
 export interface ParseResult {
+  components?: ComponentTiming[];
   declarations: StageDeclaration[];
   /**
    * Declarations that are not prefetched, e.g. an unknown stage. They only
@@ -168,7 +178,11 @@ export const parseStageDeclarations = (
   knownStages: Set<string>,
 ): ParseResult => {
   const result: ParseResult = { declarations: [], warnings: [] };
-  if (!source.includes(API_NAME)) {
+  if (
+    !source.includes(API_NAME) &&
+    !source.includes('hydrateOn') &&
+    !source.includes('renderOn')
+  ) {
     return result;
   }
 
@@ -185,11 +199,21 @@ export const parseStageDeclarations = (
   const bytes = Buffer.from(source);
 
   const localNames = new Set([API_NAME]);
+  const boundaries = new Map<string, ComponentTiming['boundary']>();
   for (const item of program.body as Node[]) {
     if (item.type !== 'ImportDeclaration') {
       continue;
     }
     for (const specifier of item.specifiers as Node[]) {
+      const imported = specifier.imported?.value ?? specifier.local?.value;
+      if (
+        specifier.type === 'ImportSpecifier' &&
+        ((imported === 'Stage' &&
+          /\/runtime\/progressive$/.test(item.source.value)) ||
+          (imported === 'NoSSR' && /\/runtime\/ssr$/.test(item.source.value)))
+      ) {
+        boundaries.set(specifier.local.value, imported);
+      }
       if (
         specifier.type === 'ImportSpecifier' &&
         (specifier.imported?.value ?? specifier.local.value) === API_NAME
@@ -205,6 +229,45 @@ export const parseStageDeclarations = (
       node.property?.type === 'Identifier' &&
       node.property.value === API_NAME);
 
+  // Only report explicit JSX. Dynamic expressions and spreads are runtime
+  // decisions. They never change the resource planner or its budgets.
+  const collectTiming = (node: Node) => {
+    const boundary = boundaries.get(node.opening.name.value);
+    if (!boundary) return;
+    const firstElement = (parent: Node) =>
+      (parent.children as Node[]).find(n => n.type === 'JSXElement');
+    let child = firstElement(node);
+    while (child && child.opening.name.value === 'Suspense') {
+      child = firstElement(child);
+    }
+    const timing: ComponentTiming = {
+      file: filename,
+      line: getLine(bytes, offsetOf(node.opening.span.start)),
+      boundary,
+      component: child?.opening.name.value,
+    };
+    for (const prop of node.opening.attributes as Node[]) {
+      const name = prop.name?.value;
+      if (prop.type === 'SpreadElement') {
+        timing.renderOn = 'runtime';
+        if (boundary === 'Stage') timing.hydrateOn = 'runtime';
+      } else if (
+        name === 'renderOn' ||
+        (boundary === 'Stage' && name === 'hydrateOn')
+      ) {
+        const value = prop.value?.expression ?? prop.value;
+        timing[name as 'renderOn' | 'hydrateOn'] = !value
+          ? true
+          : value.type === 'BooleanLiteral'
+            ? value.value
+            : (getStaticString(value) ?? 'runtime');
+      }
+    }
+    if (timing.renderOn !== undefined || timing.hydrateOn !== undefined) {
+      (result.components ??= []).push(timing);
+    }
+  };
+
   const visit = (node: unknown) => {
     if (!node || typeof node !== 'object') {
       return;
@@ -216,6 +279,8 @@ export const parseStageDeclarations = (
       return;
     }
     const current = node as Node;
+    if (boundaries.size && current.type === 'JSXElement')
+      collectTiming(current);
     const stage =
       current.type === 'CallExpression' &&
       current.callee?.type === 'MemberExpression' &&
