@@ -9,6 +9,7 @@ import type { Entrypoint } from '@modern-js/types';
 import { LOADABLE_STATS_FILE, isUseSSRBundle } from '@modern-js/utils';
 import { getResourceStagesBundleId } from '@modern-js/utils/universal';
 import type { RsbuildPlugin } from '@rsbuild/core';
+import { earlyActionScript } from './earlyActions';
 import LoadableBundlerPlugin from './loadable-bundler-plugin';
 import { resolveSSRMode } from './mode';
 
@@ -185,6 +186,18 @@ export const ssrPlugin = (): CliPlugin<AppTools> => ({
       .replace(`${path.sep}cjs${path.sep}`, `${path.sep}esm${path.sep}`)
       .replace(/\.js$/, '.mjs');
 
+    api.modifyHtmlPartials(({ entrypoint, partials }) => {
+      const config = api.getNormalizedConfig();
+      const enabled = config.performance?.progressiveRendering;
+      const entry = entrypoint.entryName;
+      if (
+        enabled &&
+        (enabled === true || enabled.entries.includes(entry)) &&
+        resolveSSRMode({ entry, config })
+      ) {
+        partials.head.append(earlyActionScript(config.security?.nonce));
+      }
+    });
     api.config(() => {
       return {
         builderPlugins: [
