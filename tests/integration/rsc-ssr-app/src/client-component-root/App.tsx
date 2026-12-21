@@ -8,7 +8,7 @@ import {
   setStatus,
 } from '@modern-js/runtime';
 import './App.css';
-import { use } from 'react';
+import { use, useEffect, useState } from 'react';
 import { Counter } from './components/Counter';
 
 const handleResponse = (responseType: string) => {
@@ -41,6 +41,8 @@ const handleResponse = (responseType: string) => {
 
 const App = () => {
   const context = use(RuntimeContext);
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   const request = getRequest();
   const url = new URL(request.url);
   const responseType = url.searchParams.get('type');
@@ -51,15 +53,8 @@ const App = () => {
     <>
       <div className="container">
         <main>
-          <div className="user-agent">
-            {typeof context.requestContext?.request?.userAgent}
-          </div>
-          <div className="logo">
-            <img
-              src="https://lf3-static.bytednsdoc.com/obj/eden-cn/ylaelkeh7nuhfnuhf/modernjs-cover.png"
-              width="300"
-              alt="Modern.js Logo"
-            />
+          <div className="user-agent" data-hydrated={hydrated}>
+            {context.requestContext?.request?.userAgent}
           </div>
           <p className="description">
             Get started by editing <code className="code">src/App.tsx</code>
