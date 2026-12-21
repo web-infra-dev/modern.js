@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/pure-esm-project",
+    "testFile": "tests/integration/pure-esm-project/tests/index.test.ts",
+    "testNamePattern": "serves request context and ESM dependency results as business JSON"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "api/lambda/info.ts"
+  },
+  "matrix": [
+    {
+      "name": "api-only-handling",
+      "configAppend": "bff: { enableHandleWeb: false }"
+    }
+  ]
+}

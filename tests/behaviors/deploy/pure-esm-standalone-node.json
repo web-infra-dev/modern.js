@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/pure-esm-project",
+    "buildInRepo": true,
+    "testFile": "tests/integration/pure-esm-project/tests/deploy.test.ts",
+    "testNamePattern": "serves the pure ESM Node deployment outside the workspace"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "api/lambda/info.ts"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}
