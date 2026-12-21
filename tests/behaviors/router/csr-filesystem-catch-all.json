@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/csr",
+    "testFile": "tests/integration/csr/tests/index.test.ts",
+    "testNamePattern": "renders the filesystem catch-all only at unmatched paths"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/routes/$.tsx"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

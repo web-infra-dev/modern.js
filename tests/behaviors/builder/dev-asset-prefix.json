@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/csr",
+    "testFile": "tests/integration/csr/tests/index.test.ts",
+    "testNamePattern": "loads scripts and disk-only resources at the absolute dev asset prefix"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "dev: { assetPrefix: true }",
+    "to": "dev: { assetPrefix: false }"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

@@ -6,6 +6,7 @@ export const loader: LoaderFunction = () => sessionStorage.getItem(profileName);
 
 export const action: ActionFunction = async ({ request }) => {
   const formData = await request.formData();
-  sessionStorage.setItem(profileName, formData.get('name') as string);
+  const name = String(formData.get('name') ?? '').trim();
+  sessionStorage.setItem(profileName, name);
   return null;
 };

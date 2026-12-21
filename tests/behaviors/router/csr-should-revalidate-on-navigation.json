@@ -1,0 +1,20 @@
+{
+  "runtime": "browser",
+  "modern": {
+    "appDir": "tests/integration/csr",
+    "testFile": "tests/integration/csr/tests/index.test.ts",
+    "testNamePattern": "changes route parameters but refreshes loader data only when allowed"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/routes/user/[id]/page.tsx",
+    "from": "export const shouldRevalidate:",
+    "to": "const shouldRevalidate:"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}
