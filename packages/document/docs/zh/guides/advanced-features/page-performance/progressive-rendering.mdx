@@ -9,7 +9,7 @@
 ## 配置
 
 ```ts title="modern.config.ts"
-import { appTools, defineConfig } from '@modern-js/app-tools'
+import { appTools, defineConfig } from '@modern-js/app-tools';
 
 export default defineConfig({
   plugins: [appTools()],
@@ -18,7 +18,7 @@ export default defineConfig({
     eventReplay: true,
     resourceStages: true,
   },
-})
+});
 ```
 
 两个开关默认关闭，互相独立。`eventReplay` 给 SSR 入口插入带配置 nonce 的监听脚本，也可以用 `{ entries: ['product'] }` 指定入口。脚本被 CSP 拦截时，接管之前的点击无法记录。`resourceStages` 开启[分阶段预取](/guides/advanced-features/page-performance/resource-stages)。只控制组件时机无需打开这两个开关。
@@ -26,13 +26,13 @@ export default defineConfig({
 ## 确定组件何时可用
 
 ```tsx title="Product.tsx"
-import { lazy, Suspense } from 'react'
-import { Stage } from '@modern-js/runtime/progressive'
-import { NoSSR } from '@modern-js/runtime/ssr'
-import { stagedImport } from '@modern-js/runtime/resources'
+import { lazy, Suspense } from 'react';
+import { Stage } from '@modern-js/runtime/progressive';
+import { NoSSR } from '@modern-js/runtime/ssr';
+import { stagedImport } from '@modern-js/runtime/resources';
 
-const SizeGuide = lazy(() => import('./SizeGuide'))
-const Reviews = lazy(stagedImport.idle(() => import('./Reviews')))
+const SizeGuide = lazy(() => import('./SizeGuide'));
+const Reviews = lazy(stagedImport.idle(() => import('./Reviews')));
 
 export function Product() {
   return (
@@ -43,34 +43,40 @@ export function Product() {
       <section style={{ minHeight: 180 }}>
         <h2>Reviews</h2>
         <NoSSR renderOn="viewport">
-          <Suspense fallback="Loading…"><Reviews /></Suspense>
+          <Suspense fallback="Loading…">
+            <Reviews />
+          </Suspense>
         </NoSSR>
       </section>
     </>
-  )
+  );
 }
 ```
 
 ```tsx title="SizeGuide.tsx"
-import { useState } from 'react'
+import { useState } from 'react';
 
 export default function SizeGuide() {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" data-modern-replay="click" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        data-modern-replay="click"
+        onClick={() => setOpen(true)}
+      >
         Size guide
       </button>
       {open && <p>Size M · 96 cm</p>}
     </>
-  )
+  );
 }
 ```
 
-| 用户进入方式 | 尺码按钮 | 评论列表 |
-| --- | --- | --- |
-| 直接打开商品页 | 服务端输出按钮。浏览器检测到操作后加载代码并水合 | 服务端只输出标题和用于观察位置的标记。滚到列表所在位置时创建列表 |
-| 站内跳转，新建商品页 | 没有可接管的 HTML，按 `renderOn` 等空闲后创建 | 同样等到滚入视口 |
+| 用户进入方式         | 尺码按钮                                         | 评论列表                                                         |
+| -------------------- | ------------------------------------------------ | ---------------------------------------------------------------- |
+| 直接打开商品页       | 服务端输出按钮。浏览器检测到操作后加载代码并水合 | 服务端只输出标题和用于观察位置的标记。滚到列表所在位置时创建列表 |
+| 站内跳转，新建商品页 | 没有可接管的 HTML，按 `renderOn` 等空闲后创建    | 同样等到滚入视口                                                 |
 
 - `Stage` 添加一个 `div`，可传入 `id` 和 `className`。有服务端 HTML 时只使用 `hydrateOn`，没有时只使用 `renderOn`。省略对应属性时立即执行。
 - 两者都接受 `"idle"`、`"viewport"` 和布尔值。`hydrateOn` 还支持 `"interaction"`。等待空闲或可见的服务端内容遇到操作可以提前水合。布尔条件为真后一直生效，变回假不会卸载，切换对象时可换 `key`。
@@ -84,7 +90,7 @@ export default function SizeGuide() {
 提交操作使用 `useEarlyAction`。下面的搜索框立即接管，搜索逻辑可以晚点就绪。
 
 ```jsx
-import { useEarlyAction } from '@modern-js/runtime/progressive'
+import { useEarlyAction } from '@modern-js/runtime/progressive';
 
 export function Search({ scope, ready, search }) {
   const action = useEarlyAction({
@@ -92,7 +98,7 @@ export function Search({ scope, ready, search }) {
     when: ready,
     enter: 'enter',
     onAction: ({ value, signal }) => search(value, signal),
-  })
+  });
 
   return (
     <div {...action.scopeProps}>
@@ -102,7 +108,7 @@ export function Search({ scope, ready, search }) {
         Waiting… <button {...action.cancelProps}>Cancel</button>
       </span>
     </div>
-  )
+  );
 }
 ```
 

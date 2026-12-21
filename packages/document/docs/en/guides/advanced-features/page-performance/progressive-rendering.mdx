@@ -9,7 +9,7 @@ Delayed hydration targets React streaming SSR. Components must still render on t
 ## Configuration
 
 ```ts title="modern.config.ts"
-import { appTools, defineConfig } from '@modern-js/app-tools'
+import { appTools, defineConfig } from '@modern-js/app-tools';
 
 export default defineConfig({
   plugins: [appTools()],
@@ -18,7 +18,7 @@ export default defineConfig({
     eventReplay: true,
     resourceStages: true,
   },
-})
+});
 ```
 
 Both switches are optional and off by default. `eventReplay` adds a head script to SSR entries using the configured nonce. Use `{ entries: ['product'] }` to select entries. A CSP that blocks the script prevents early capture. `resourceStages` enables [staged prefetching](/guides/advanced-features/page-performance/resource-stages). Component timing alone requires neither switch.
@@ -26,13 +26,13 @@ Both switches are optional and off by default. `eventReplay` adds a head script 
 ## Choose when each component becomes available
 
 ```tsx title="Product.tsx"
-import { lazy, Suspense } from 'react'
-import { Stage } from '@modern-js/runtime/progressive'
-import { NoSSR } from '@modern-js/runtime/ssr'
-import { stagedImport } from '@modern-js/runtime/resources'
+import { lazy, Suspense } from 'react';
+import { Stage } from '@modern-js/runtime/progressive';
+import { NoSSR } from '@modern-js/runtime/ssr';
+import { stagedImport } from '@modern-js/runtime/resources';
 
-const SizeGuide = lazy(() => import('./SizeGuide'))
-const Reviews = lazy(stagedImport.idle(() => import('./Reviews')))
+const SizeGuide = lazy(() => import('./SizeGuide'));
+const Reviews = lazy(stagedImport.idle(() => import('./Reviews')));
 
 export function Product() {
   return (
@@ -43,34 +43,40 @@ export function Product() {
       <section style={{ minHeight: 180 }}>
         <h2>Reviews</h2>
         <NoSSR renderOn="viewport">
-          <Suspense fallback="Loading…"><Reviews /></Suspense>
+          <Suspense fallback="Loading…">
+            <Reviews />
+          </Suspense>
         </NoSSR>
       </section>
     </>
-  )
+  );
 }
 ```
 
 ```tsx title="SizeGuide.tsx"
-import { useState } from 'react'
+import { useState } from 'react';
 
 export default function SizeGuide() {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" data-modern-replay="click" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        data-modern-replay="click"
+        onClick={() => setOpen(true)}
+      >
         Size guide
       </button>
       {open && <p>Size M · 96 cm</p>}
     </>
-  )
+  );
 }
 ```
 
-| Entry path | Size guide | Reviews |
-| --- | --- | --- |
-| Direct visit | The server renders the button. Interaction starts loading and hydrating it. | The heading and an observation marker are in the HTML. Scrolling to the marker mounts the list. |
-| Client navigation | The browser creates the button when idle. | The list mounts when it reaches the viewport. |
+| Entry path        | Size guide                                                                  | Reviews                                                                                         |
+| ----------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Direct visit      | The server renders the button. Interaction starts loading and hydrating it. | The heading and an observation marker are in the HTML. Scrolling to the marker mounts the list. |
+| Client navigation | The browser creates the button when idle.                                   | The list mounts when it reaches the viewport.                                                   |
 
 - `Stage` renders a `div` that accepts an `id` or `className`. It uses only `hydrateOn` when hydrating and only `renderOn` on a fresh client mount. The default is immediate.
 - Both accept `"idle"`, `"viewport"`, or a boolean. `hydrateOn` also accepts `"interaction"`. Interaction can advance hydration scheduled for idle or viewport. A boolean activates once per instance. Switching back to false will keep the subtree mounted. Use a new `key` to reset it.
@@ -84,7 +90,7 @@ Only marked plain buttons inside a `Stage` support click replay. Clicks on a pen
 Use `useEarlyAction` for an explicit command. This search field hydrates immediately and can wait for the search service.
 
 ```jsx
-import { useEarlyAction } from '@modern-js/runtime/progressive'
+import { useEarlyAction } from '@modern-js/runtime/progressive';
 
 export function Search({ scope, ready, search }) {
   const action = useEarlyAction({
@@ -92,7 +98,7 @@ export function Search({ scope, ready, search }) {
     when: ready,
     enter: 'enter',
     onAction: ({ value, signal }) => search(value, signal),
-  })
+  });
 
   return (
     <div {...action.scopeProps}>
@@ -102,7 +108,7 @@ export function Search({ scope, ready, search }) {
         Waiting… <button {...action.cancelProps}>Cancel</button>
       </span>
     </div>
-  )
+  );
 }
 ```
 
