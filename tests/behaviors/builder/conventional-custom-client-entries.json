@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/entries/fixtures/app-custom",
+    "fixtureRoot": "tests/integration/entries",
+    "testFile": "tests/integration/entries/tests/app-custom.test.ts"
+  },
+  "control": { "type": "removeFile", "file": "src/entry-1/entry.tsx" },
+  "matrix": [
+    {
+      "name": "nonempty-default-title",
+      "configAppend": "html: { title: 'Default app' }"
+    }
+  ]
+}

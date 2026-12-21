@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/entries/fixtures/app-custom-entries",
+    "fixtureRoot": "tests/integration/entries",
+    "testFile": "tests/integration/entries/tests/app-custom-entries.test.ts",
+    "testNamePattern": "renders the declared component and file route entry documents"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "'entry-2': {",
+    "to": "'alternate-entry': {"
+  },
+  "matrix": [
+    {
+      "name": "flat-html-output",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

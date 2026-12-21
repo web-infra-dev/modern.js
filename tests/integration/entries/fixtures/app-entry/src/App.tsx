@@ -8,10 +8,10 @@ const App = () => {
   return (
     <BrowserRouter>
       <Routes>
-        <Route index element={<div>index</div>} />
+        <Route index element={<main>index</main>} />
         <Route
           path="about"
-          element={<div>about {initialData?.data as string}</div>}
+          element={<main>about {initialData?.data as string}</main>}
         />
       </Routes>
     </BrowserRouter>

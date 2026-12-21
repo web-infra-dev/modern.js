@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/entries/fixtures/app-builder",
+    "fixtureRoot": "tests/integration/entries",
+    "testFile": "tests/integration/entries/tests/app-builder.test.ts"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/entry-2/entry.tsx"
+  },
+  "matrix": [
+    {
+      "name": "flat-html-output",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

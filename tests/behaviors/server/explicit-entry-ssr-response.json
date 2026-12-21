@@ -1,0 +1,15 @@
+{
+  "modern": {
+    "appDir": "tests/integration/entries/fixtures/app-custom-entries",
+    "fixtureRoot": "tests/integration/entries",
+    "testFile": "tests/integration/entries/tests/app-custom-entries.test.ts",
+    "testNamePattern": "delivers each custom server entry response without client scripts"
+  },
+  "control": { "type": "removeFile", "file": "src/entry-1/entry.server.tsx" },
+  "matrix": [
+    {
+      "name": "nonempty-default-title",
+      "configAppend": "html: { title: 'Default document' }"
+    }
+  ]
+}

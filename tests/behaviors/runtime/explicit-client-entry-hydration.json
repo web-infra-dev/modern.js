@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/entries/fixtures/app-custom-entries",
+    "fixtureRoot": "tests/integration/entries",
+    "testFile": "tests/integration/entries/tests/app-custom-entries.test.ts",
+    "testNamePattern": "hydrates both explicit entries with their own client startup"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "entry: 'src/entry-1/App.tsx',\n        customEntry: true",
+    "to": "entry: 'src/entry-1/App.tsx',\n        customEntry: false"
+  },
+  "matrix": [
+    {
+      "name": "nonempty-default-title",
+      "configAppend": "html: { title: 'Default entry' }"
+    }
+  ]
+}

@@ -1,5 +1,5 @@
-import path from 'path';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import path from 'node:path';
+import puppeteer, { type Browser, type LaunchOptions } from 'puppeteer';
 import {
   getPort,
   killApp,
@@ -7,44 +7,35 @@ import {
   launchOptions,
 } from '../../../utils/modernTestUtils';
 
-const fixtures = path.resolve(__dirname, '../fixtures');
+const appDir = path.resolve(__dirname, '../fixtures/app-custom');
 
-describe('app-custom', () => {
-  let app: unknown;
-  let page: Page;
-  let browser: Browser;
-  let appPort: number;
-  beforeAll(async () => {
-    const appDir = path.join(fixtures, 'app-custom');
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
+test('runs the custom client startup for both conventional app entries', async () => {
+  const port = await getPort();
+  const origin = `http://localhost:${port}`;
+  let app: Awaited<ReturnType<typeof launchApp>> | undefined;
+  let browser: Browser | undefined;
+  try {
+    app = await launchApp(appDir, port);
+    browser = await puppeteer.launch(launchOptions as LaunchOptions);
+    const page = await browser.newPage();
 
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-  });
-  afterAll(async () => {
-    if (browser) {
-      await browser.close();
+    const pages = [
+      ['/', 'Modern APP', 'Main app startup'],
+      ['/entry-1', 'Modern APP-1', 'Second app startup'],
+    ];
+    for (const [pathname, text, title] of pages) {
+      const response = await page.goto(`${origin}${pathname}`);
+      expect(response?.status(), `document at ${pathname}`).toBe(200);
+      await page.waitForSelector('#root > *', { visible: true });
+      expect(new URL(page.url()).pathname).toBe(pathname);
+      expect(
+        await page.$eval('#root', root =>
+          (root as HTMLElement).innerText.trim(),
+        ),
+      ).toBe(text);
+      expect(await page.title()).toBe(title);
     }
-    if (app) {
-      await killApp(app);
-    }
-  });
-
-  test('main', async () => {
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-    const root = await page.$('#root');
-    const targetText = await page.evaluate(el => el?.textContent, root);
-    expect(targetText?.trim()).toEqual('Modern APP');
-  });
-  test('entry-1', async () => {
-    await page.goto(`http://localhost:${appPort}/entry-1`, {
-      waitUntil: ['networkidle0'],
-    });
-    const root = await page.$('#root');
-    const targetText = await page.evaluate(el => el?.textContent, root);
-    expect(targetText?.trim()).toEqual('Modern APP-1');
-  });
+  } finally {
+    await Promise.all([browser?.close(), app && killApp(app)]);
+  }
 });

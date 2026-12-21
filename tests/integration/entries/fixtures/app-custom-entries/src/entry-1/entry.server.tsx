@@ -6,7 +6,10 @@ import {
 
 const handleRequest: HandleRequest = async (request, ServerRoot, options) => {
   const body = await renderString(request, <ServerRoot />, options);
-  const newBody = `<div id="server">custom entry-1-server</div>${body}`;
+  const newBody = body.replace(
+    /<body\b[^>]*>/i,
+    opening => `${opening}<aside>custom entry-1-server</aside>`,
+  );
   return new Response(newBody, {
     headers: {
       'content-type': 'text/html; charset=utf-8',

@@ -1,5 +1,5 @@
-import path from 'path';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import path from 'node:path';
+import puppeteer, { type Browser, type LaunchOptions } from 'puppeteer';
 import {
   getPort,
   killApp,
@@ -7,36 +7,24 @@ import {
   launchOptions,
 } from '../../../utils/modernTestUtils';
 
-const fixtures = path.resolve(__dirname, '../fixtures');
+const appDir = path.resolve(__dirname, '../fixtures/app-route');
 
-describe('app-route', () => {
-  let app: unknown;
-  let page: Page;
-  let browser: Browser;
-  let appPort: number;
-  beforeAll(async () => {
-    const appDir = path.join(fixtures, 'app-route');
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
+test('boots a conventional file route from a direct visit', async () => {
+  const port = await getPort();
+  let app: Awaited<ReturnType<typeof launchApp>> | undefined;
+  let browser: Browser | undefined;
+  try {
+    app = await launchApp(appDir, port);
+    browser = await puppeteer.launch(launchOptions as LaunchOptions);
+    const page = await browser.newPage();
 
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-  });
-  afterAll(async () => {
-    if (browser) {
-      await browser.close();
-    }
-    if (app) {
-      await killApp(app);
-    }
-  });
-
-  test('user', async () => {
-    await page.goto(`http://localhost:${appPort}/user`, {
-      waitUntil: ['networkidle0'],
-    });
-    const root = await page.$('#root');
-    const targetText = await page.evaluate(el => el?.textContent, root);
-    expect(targetText?.trim()).toEqual('User');
-  });
+    const response = await page.goto(`http://localhost:${port}/user`);
+    expect(response?.status()).toBe(200);
+    // The custom HTML document may have visible content before route startup.
+    const route = await page.waitForSelector('main', { visible: true });
+    expect(new URL(page.url()).pathname).toBe('/user');
+    expect(await route?.evaluate(main => main.innerText.trim())).toBe('User');
+  } finally {
+    await Promise.all([browser?.close(), app && killApp(app)]);
+  }
 });

@@ -1,3 +1,3 @@
 export default function App() {
-  return <div>Modern APP</div>;
+  return <h1>Modern APP</h1>;
 }

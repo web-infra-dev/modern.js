@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/entries/fixtures/app-entry",
+    "fixtureRoot": "tests/integration/entries",
+    "testFile": "tests/integration/entries/tests/app-entry.test.ts"
+  },
+  "control": { "type": "removeFile", "file": "src/modern.runtime.ts" },
+  "matrix": [
+    {
+      "name": "async-client-startup",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}

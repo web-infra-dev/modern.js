@@ -3,9 +3,5 @@ import { createRoot } from '@modern-js/runtime/react';
 
 const ModernRoot = createRoot();
 
-render(
-  <>
-    <p id="wrapper">custom entry-2</p>
-    <ModernRoot />
-  </>,
-);
+document.title = 'Custom route startup';
+render(<ModernRoot />);

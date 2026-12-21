@@ -1,78 +1,60 @@
-import path from 'path';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import path from 'node:path';
+import puppeteer, { type Browser, type LaunchOptions } from 'puppeteer';
 import {
   getPort,
   killApp,
   launchApp,
   launchOptions,
-  sleep,
 } from '../../../utils/modernTestUtils';
 
-const fixtures = path.resolve(__dirname, '../fixtures');
+const appDir = path.resolve(__dirname, '../fixtures/app-entry');
 
-async function gotoAndReadRootText(page: Page, url: string, text: string) {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      await page.goto(url, {
-        waitUntil: ['domcontentloaded'],
+test('delivers route data in the first visible content of a direct visit', async () => {
+  const port = await getPort();
+  const origin = `http://localhost:${port}`;
+  let app: Awaited<ReturnType<typeof launchApp>> | undefined;
+  let browser: Browser | undefined;
+  try {
+    app = await launchApp(appDir, port);
+    browser = await puppeteer.launch(launchOptions as LaunchOptions);
+    const page = await browser.newPage();
+
+    // Record the first laid-out route content before paint. Polling for the
+    // expected data instead could miss a visible first frame without it.
+    const markName = 'first-visible-route';
+    await page.evaluateOnNewDocument(name => {
+      const layout = new ResizeObserver(() => {
+        const main = document.querySelector('main');
+        const text = main?.innerText.trim();
+        if (!text || !main?.checkVisibility({ checkOpacity: true })) return;
+        performance.mark(name, { detail: text });
+        layout.disconnect();
+        mount.disconnect();
       });
-      lastError = undefined;
-      break;
-    } catch (error) {
-      lastError = error;
-      await sleep(1000);
+      const mount = new MutationObserver(() => {
+        const main = document.querySelector('main');
+        if (main) layout.observe(main);
+      });
+      mount.observe(document, { childList: true, subtree: true });
+    }, markName);
+
+    for (const [pathname, text] of [
+      ['/', 'index'],
+      ['/about', 'about init data'],
+    ]) {
+      const response = await page.goto(`${origin}${pathname}`);
+      expect(response?.status(), `document at ${pathname}`).toBe(200);
+      expect(new URL(page.url()).pathname).toBe(pathname);
+      const firstContent = await page.waitForFunction(
+        name =>
+          (performance.getEntriesByName(name, 'mark')[0] as PerformanceMark)
+            ?.detail,
+        {},
+        markName,
+      );
+      expect(await firstContent.jsonValue()).toBe(text);
     }
+  } finally {
+    await Promise.all([browser?.close(), app && killApp(app)]);
   }
-  if (lastError) {
-    throw lastError;
-  }
-  await page.waitForFunction(
-    expected =>
-      document.querySelector('#root')?.textContent?.includes(expected),
-    {},
-    text,
-  );
-  const root = await page.$('#root');
-  return page.evaluate(el => el?.textContent, root);
-}
-
-describe('app-custom', () => {
-  let app: unknown;
-  let page: Page;
-  let browser: Browser;
-  let appPort: number;
-  beforeAll(async () => {
-    const appDir = path.join(fixtures, 'app-entry');
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
-
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-  });
-  afterAll(async () => {
-    if (browser) {
-      await browser.close();
-    }
-    if (app) {
-      await killApp(app);
-    }
-  });
-
-  test('main', async () => {
-    const targetText = await gotoAndReadRootText(
-      page,
-      `http://localhost:${appPort}`,
-      'index',
-    );
-    expect(targetText?.trim()).toEqual('index');
-  });
-  test('about', async () => {
-    const targetText = await gotoAndReadRootText(
-      page,
-      `http://localhost:${appPort}/about`,
-      'about init data',
-    );
-    expect(targetText?.trim()).toEqual('about init data');
-  });
 });
