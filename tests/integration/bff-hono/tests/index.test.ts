@@ -28,6 +28,7 @@ async function expectText(page: Page, selector: string, expected: string) {
     selector,
     expected,
   );
+  await page.waitForSelector(selector, { visible: true });
 }
 
 // Use a fresh page for each visit so one client's configuration cannot leak into another.
@@ -266,6 +267,7 @@ for (const mode of ['dev', 'production'] as const) {
         const png = Buffer.from(header);
         expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
         expect(size).toEqual([png.readUInt32BE(16), png.readUInt32BE(20)]);
+        await page.waitForSelector('img.captcha-img', { visible: true });
       });
     });
 
