@@ -20,3 +20,23 @@ export default defineConfig({
   },
 });
 ```
+
+### 使用 Bun 运行
+
+Bun 1.5.0 及以上版本可以运行开发、构建和生产服务命令，无需修改现有 Node.js 脚本：
+
+```bash
+bun --bun run dev
+bun --bun run build
+bun --bun run serve
+```
+
+如需为生产 SSR 服务显式启用 Bun 的实验性 AOT，先生成独立 Node.js 部署产物，再用 Bun 启动其入口：
+
+```bash
+bun --bun run build
+MODERNJS_DEPLOY=node bun --bun x modern deploy --skip-build
+bun --aot --aot-allow-code-from-disk .output/index.js
+```
+
+生产服务会动态加载路由 bundle 和 loader，因此需要 `--aot-allow-code-from-disk`。AOT 只作用于通过上述命令显式启动的独立入口，不作用于 `modern serve` 或构建 CLI。AOT 可能增加启动耗时，启用前请对目标应用进行基准测试。默认 Node.js 和 Bun 启动方式不会开启 AOT。

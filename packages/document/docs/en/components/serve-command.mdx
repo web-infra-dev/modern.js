@@ -20,3 +20,23 @@ export default defineConfig({
   },
 });
 ```
+
+### Run with Bun
+
+Bun 1.5.0 or later can run the development, build, and production server commands without changing the existing Node.js scripts:
+
+```bash
+bun --bun run dev
+bun --bun run build
+bun --bun run serve
+```
+
+To opt into Bun's experimental AOT for a production SSR server, first generate the standalone Node.js deployment, then start its entry with Bun:
+
+```bash
+bun --bun run build
+MODERNJS_DEPLOY=node bun --bun x modern deploy --skip-build
+bun --aot --aot-allow-code-from-disk .output/index.js
+```
+
+The `--aot-allow-code-from-disk` flag is required because the production server dynamically loads route bundles and loaders. AOT applies only to this explicitly launched standalone entry, not to `modern serve` or the build CLI. It can increase startup time, so benchmark the target application before enabling it. The default Node.js and Bun startup paths do not enable AOT.
