@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/startup-warmup.test.ts",
+    "testNamePattern": "starts when optional loader bundles and manifests are absent"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "test-startup.json",
+    "from": "\"optionalLoader\": \"absent\"",
+    "to": "\"optionalLoader\": \"broken\""
+  },
+  "matrix": [
+    {
+      "name": "async-entry",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}

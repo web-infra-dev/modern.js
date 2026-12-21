@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/ssr-useid",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/useid.test.ts",
+    "testNamePattern": "keeps server-rendered useId associations through client interaction"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssr: {\n      mode: 'string',\n    }",
+    "to": "ssr: false"
+  },
+  "matrix": [
+    {
+      "name": "async-entry",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}

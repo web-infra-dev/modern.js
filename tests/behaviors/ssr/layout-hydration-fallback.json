@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/streaming.test.ts",
+    "testNamePattern": "hydrates the appropriate layout"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "removeFile",
+    "file": "src/routes/hydration/loading.tsx"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

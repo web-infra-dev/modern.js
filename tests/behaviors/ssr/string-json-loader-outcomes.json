@@ -1,0 +1,24 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base-json",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/base-json.test.ts",
+    "testNamePattern": "delivers inert JSON data and preserves string SSR loader outcomes"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "useJsonScript: true",
+    "to": "useJsonScript: false"
+  },
+  "safety": {
+    "allowErrors": [
+      "/^500 http:\\/\\/localhost:\\d+\\/error(?:\\?__loader=error%2Fpage&__ssrDirect=true)?$/"
+    ]
+  },
+  "matrix": [
+    {
+      "name": "async-entry",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}

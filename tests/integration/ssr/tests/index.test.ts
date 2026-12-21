@@ -1,68 +1,83 @@
-import dns from 'node:dns';
-import path, { join } from 'path';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import path from 'node:path';
+import puppeteer, { type Page } from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../utils/modernTestUtils';
 
-const fixtureDir = path.resolve(__dirname, '../fixtures');
+const fixture = path.resolve(__dirname, '../fixtures/init');
 
-dns.setDefaultResultOrder('ipv4first');
+async function withPage(check: (page: Page, origin: string) => Promise<void>) {
+  const app = await createIsolatedTestApp(fixture);
+  let server: Awaited<ReturnType<typeof launchApp>> | undefined;
+  let browser: Awaited<ReturnType<typeof puppeteer.launch>> | undefined;
 
-describe('init with SSR', () => {
-  let app: any;
-  let appPort: number;
-  let page: Page;
-  let browser: Browser;
-
-  beforeAll(async () => {
-    const appDir = join(fixtureDir, 'init');
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
-
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-  });
-
-  afterAll(async () => {
-    if (browser) {
-      await browser.close();
+  try {
+    const port = await getPort();
+    server = await launchApp(app.appDir, port);
+    browser = await puppeteer.launch(launchOptions);
+    const page = await browser.newPage();
+    try {
+      await check(page, `http://localhost:${port}`);
+    } finally {
+      await page.close();
     }
-    if (app) {
-      await killApp(app);
+  } finally {
+    try {
+      await browser?.close();
+    } finally {
+      try {
+        if (server) await killApp(server);
+      } finally {
+        await app.cleanup();
+      }
     }
+  }
+}
+
+test('preserves rendered content and customizations in the server entry response', async () => {
+  await withPage(async (page, origin) => {
+    await page.setJavaScriptEnabled(false);
+    const response = await page.goto(origin);
+    expect(response?.status()).toBe(200);
+    expect(response?.headers()['x-custom-value']).toBe('abc');
+    expect(await page.$eval('main h1', el => el.textContent)).toBe(
+      'Hello, Modern.js.',
+    );
+    expect(
+      await page.$eval(
+        'aside[aria-label="Account help"]',
+        el => el.textContent,
+      ),
+    ).toBe('Account support');
   });
+});
 
-  test('should apply entry.server.jsx correctly', async () => {
-    const res = await page.goto(`http://localhost:${appPort}`);
+test('retains request-specific initial data and uses the browser default only when absent', async () => {
+  await withPage(async (page, origin) => {
+    for (const [query, initial, interactive] of [
+      ['profile=first', 'Server profile first', 'Server profile first'],
+      ['browser=true', '', 'Browser default'],
+      ['profile=second', 'Server profile second', 'Server profile second'],
+    ]) {
+      const url = `${origin}/?${query}`;
+      await page.setJavaScriptEnabled(false);
+      expect((await page.goto(url))?.status()).toBe(200);
+      expect(await page.$eval('#data', el => el.textContent)).toBe(initial);
 
-    expect(res?.headers()).toHaveProperty('x-custom-value', 'abc');
-
-    const body = await res?.text();
-
-    expect(body).toMatch('Byte-Dance');
-  });
-
-  test(`use ssr init data`, async () => {
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-    const element = await page.$('#data');
-    const targetText = await page.evaluate(el => el?.textContent, element);
-
-    expect(targetText).toMatch('server');
-  });
-
-  test(`use ssr init data`, async () => {
-    await page.goto(`http://localhost:${appPort}?browser=true`, {
-      waitUntil: ['networkidle0'],
-    });
-    const element = await page.$('#data');
-    const targetText = await page.evaluate(el => el?.textContent, element);
-
-    expect(targetText).toMatch('client');
+      await page.setJavaScriptEnabled(true);
+      expect((await page.goto(url))?.status()).toBe(200);
+      expect(await page.$eval('output', el => el.textContent)).toBe('');
+      await page.locator('aria/Confirm profile').click();
+      await page.waitForFunction(
+        value => document.querySelector('output')?.textContent === value,
+        {},
+        interactive,
+      );
+      expect(await page.$eval('#data', el => el.textContent)).toBe(interactive);
+    }
   });
 });

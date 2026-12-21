@@ -4,7 +4,7 @@ export default () => {
   const data = useLoaderData() as string;
   return (
     <div id="root_layout">
-      {data}
+      <h1>{data}</h1>
       <Link to="a" className="a-btn">
         jupmp to A
       </Link>

@@ -1,4 +1,5 @@
-import type { ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import { fs } from '@modern-js/utils';
 import puppeteer, { type Browser } from 'puppeteer';
@@ -8,205 +9,301 @@ import {
   killApp,
   launchOptions,
   modernBuild,
-  modernServe,
 } from '../../../utils/modernTestUtils';
 
-const fixtureDir = path.resolve(__dirname, '../fixtures');
-const errorFixtureDir = path.join(fixtureDir, 'route-module-error');
+const fixtureDir = path.resolve(__dirname, '../fixtures/base');
+const errorFixtureDir = path.resolve(
+  __dirname,
+  '../route-module-error-support',
+);
+const modernBin = path.resolve(
+  __dirname,
+  '../../../node_modules/@modern-js/app-tools/bin/modern.js',
+);
 const originalError = 'RouteModuleLoadError: SSR_ROUTE_MODULE_INIT_FAILED';
 
-describe.each([
-  ['string SSR', 'base'],
-  ['streaming SSR', 'streaming'],
-  ['CSR', 'base'],
-] as const)('route module errors in %s', (mode, fixture) => {
-  let app: ChildProcess | undefined;
-  let browser: Browser | undefined;
-  let cleanup: (() => Promise<void>) | undefined;
-  let port: number;
-  let serverOutput = '';
-  const isCSR = mode === 'CSR';
+describe.each(['string', 'stream', 'csr'] as const)(
+  'route module errors in %s',
+  mode => {
+    let app: ChildProcess | undefined;
+    let browser: Browser | undefined;
+    let cleanup: (() => Promise<void>) | undefined;
+    let port: number;
+    let serverOutput = '';
+    const isCSR = mode === 'csr';
 
-  beforeAll(async () => {
-    const isolated = await createIsolatedTestApp(
-      path.join(fixtureDir, fixture),
-    );
-    cleanup = isolated.cleanup;
-    const { appDir } = isolated;
-    for (const route of ['module-error', 'chunk-error']) {
-      await fs.copy(
-        path.join(errorFixtureDir, route),
-        path.join(appDir, 'src/routes', route),
-      );
-    }
-    if (isCSR) {
+    beforeAll(async () => {
+      const isolated = await createIsolatedTestApp(fixtureDir);
+      cleanup = isolated.cleanup;
+      const { appDir } = isolated;
+      for (const route of ['module-error', 'chunk-error']) {
+        await fs.copy(
+          path.join(errorFixtureDir, route),
+          path.join(appDir, 'src/routes', route),
+        );
+      }
       await fs.copyFile(
-        path.join(errorFixtureDir, 'csr.config.ts'),
+        path.join(appDir, 'modern.route-module-error.config.ts'),
         path.join(appDir, 'modern.config.ts'),
       );
-    }
-    const build = await modernBuild(appDir);
-    expect(build.code, `${build.stdout}\n${build.stderr}`).toBe(0);
-    port = await getPort();
-    app = await modernServe(appDir, port, {
-      stdout: false,
-      onStdout: (message: string) => {
-        serverOutput += message;
-      },
-    });
-    expect(app).toBeTruthy();
-    // runContinuousTask forwards stdout, but module errors can use stderr.
-    app!.stderr!.on('data', chunk => {
-      serverOutput += chunk.toString();
-    });
-    browser = await puppeteer.launch(launchOptions as any);
-  });
-
-  afterAll(async () => {
-    try {
-      await browser?.close();
-    } finally {
-      try {
-        if (app) {
-          await killApp(app);
-        }
-      } finally {
-        await cleanup?.();
-      }
-    }
-  });
-
-  test('renders a healthy route', async () => {
-    if (isCSR) {
-      const page = await browser!.newPage();
-      try {
-        await page.goto(`http://localhost:${port}/user/1`);
-        await page.waitForFunction(() =>
-          document.body.textContent?.includes('user1-18'),
-        );
-      } finally {
-        await page.close();
-      }
-    } else {
-      const response = await fetch(
-        `http://localhost:${port}/user/1?no-cache=1`,
-      );
-      expect(response.status).toBe(200);
-      const html = (await response.text()).replace(/<!--[\s\S]*?-->/g, '');
-      expect(html).toContain('user1-18');
-    }
-  });
-
-  if (!isCSR) {
-    test('reports the original module initialization error on first and repeated SSR requests', async () => {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const start = serverOutput.length;
-        const response = await fetch(
-          `http://localhost:${port}/module-error?no-cache=1`,
-        );
-        await response.text();
-        // SSR handles the failure and returns its client-rendering fallback.
-        expect(response.status).toBe(200);
-        await expect
-          .poll(() => serverOutput.slice(start), { timeout: 5000 })
-          .toContain('SSR Error');
-        const errorOutput = serverOutput.slice(start);
-        expect(errorOutput).toContain(originalError);
-        expect(errorOutput).not.toContain(
-          'Cannot convert undefined or null to object',
-        );
-        expect(errorOutput).not.toContain('Element type is invalid');
-      }
-
-      const response = await fetch(
-        `http://localhost:${port}/user/1?no-cache=1`,
-      );
-      expect(response.status).toBe(200);
-      const html = (await response.text()).replace(/<!--[\s\S]*?-->/g, '');
-      expect(html).toContain('user1-18');
-    });
-  }
-
-  test('renders the route on the client even when its server module fails', async () => {
-    const page = await browser!.newPage();
-    try {
-      await page.goto(`http://localhost:${port}/module-error?no-cache=1`);
-      await page.waitForSelector('#module-error-client');
-      expect(
-        await page.$eval(
-          '#module-error-client',
-          element => element.textContent,
-        ),
-      ).toBe('Route module rendered on the client');
-    } finally {
-      await page.close();
-    }
-  });
-
-  if (isCSR) {
-    test.each(['initial request', 'client navigation'])(
-      'passes ChunkLoadError to the route error boundary on %s and recovers after reload',
-      async navigation => {
-        const page = await browser!.newPage();
-        let blockChunk = true;
-        let blockedRequests = 0;
-        try {
-          await page.evaluateOnNewDocument(() => {
-            const state = window as unknown as { unhandledErrors: string[] };
-            state.unhandledErrors = [];
-            window.addEventListener('unhandledrejection', event => {
-              state.unhandledErrors.push(String(event.reason));
-            });
-          });
-          await page.setRequestInterception(true);
-          page.on('request', request => {
-            if (
-              blockChunk &&
-              /\/chunk-error\/page(?:\.[^/]+)?\.js(?:\?|$)/.test(request.url())
-            ) {
-              blockedRequests++;
-              void request.abort();
-            } else {
-              void request.continue();
-            }
-          });
-          if (navigation === 'client navigation') {
-            await page.goto(`http://localhost:${port}/module-error`);
-            await page.waitForSelector('#chunk-error-link');
-            await page.click('#chunk-error-link');
-          } else {
-            await page.goto(`http://localhost:${port}/chunk-error`);
-          }
-          await page.waitForSelector('#route-error');
-          const error = await page.$eval(
-            '#route-error',
-            element => element.textContent,
+      const env = { TEST_ROUTE_RENDER_MODE: mode };
+      const build = await modernBuild(appDir, [], { env });
+      expect(build.code, `${build.stdout}\n${build.stderr}`).toBe(0);
+      port = await getPort();
+      app = spawn(process.execPath, [modernBin, 'serve'], {
+        cwd: appDir,
+        env: {
+          ...process.env,
+          ...env,
+          PORT: String(port),
+          NODE_ENV: 'production',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      await new Promise<void>((resolve, reject) => {
+        app!.stdout!.on('data', chunk => {
+          serverOutput += chunk.toString();
+          if (/> Local:/i.test(serverOutput)) resolve();
+        });
+        app!.stderr!.on('data', chunk => {
+          serverOutput += chunk.toString();
+        });
+        app!.once('error', reject);
+        app!.once('close', (code, signal) => {
+          reject(
+            new Error(
+              `Serve exited before readiness (${signal ?? code})\n${serverOutput}`,
+            ),
           );
-          expect(blockedRequests).toBeGreaterThan(0);
-          expect(error).toContain('ChunkLoadError');
-          expect(error).toContain('Loading chunk');
-          expect(error).not.toContain('TypeError');
-          expect(
-            await page.evaluate(
-              () =>
-                (window as unknown as { unhandledErrors: string[] })
-                  .unhandledErrors,
-            ),
-          ).toEqual([]);
+        });
+      });
+      expect(app.exitCode).toBeNull();
+      browser = await puppeteer.launch(launchOptions);
+    });
 
-          blockChunk = false;
-          await page.reload();
-          await page.waitForSelector('#chunk-error-page');
+    afterAll(async () => {
+      try {
+        await browser?.close();
+      } finally {
+        try {
+          if (app && app.exitCode === null && app.signalCode === null) {
+            await killApp(app, true);
+          }
+        } finally {
+          await cleanup?.();
+        }
+      }
+    });
+
+    if (!isCSR) {
+      test('preserves each SSR route module error and delivers a usable client fallback', async () => {
+        const origin = `http://localhost:${port}`;
+        const reader = await browser!.newPage();
+        try {
+          expect(serverOutput).not.toContain(originalError);
+          await reader.setJavaScriptEnabled(false);
+          const healthy = async () => {
+            const response = await reader.goto(`${origin}/user/1?no-cache=1`);
+            expect(response?.status()).toBe(200);
+            const data = await reader.waitForSelector('#data', {
+              visible: true,
+              timeout: 5000,
+            });
+            expect(await data?.evaluate(el => el.textContent)).toBe('user1-18');
+          };
+          await healthy();
+          expect(serverOutput).not.toContain(originalError);
+
+          await reader.setJavaScriptEnabled(true);
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const start = serverOutput.length;
+            const response = await reader.goto(
+              `${origin}/module-error?no-cache=1`,
+            );
+            expect(response?.status()).toBe(200);
+            const initialMarkup = await reader.evaluate(
+              html =>
+                Boolean(
+                  new DOMParser()
+                    .parseFromString(html, 'text/html')
+                    .querySelector('#module-error-client'),
+                ),
+              await response!.text(),
+            );
+            expect(initialMarkup).toBe(false);
+            await expect
+              .poll(() => serverOutput.slice(start), { timeout: 5000 })
+              .toMatch(/SSR Error/);
+            await expect
+              .poll(() => serverOutput.slice(start), { timeout: 5000 })
+              .toContain(originalError);
+            expect(serverOutput.slice(start)).not.toMatch(
+              /Cannot convert undefined or null to object|Element type is invalid/,
+            );
+            const fallback = await reader.waitForSelector(
+              '#module-error-client',
+              { visible: true },
+            );
+            expect(await fallback?.evaluate(el => el.textContent)).toBe(
+              'Route module rendered on the client',
+            );
+          }
+
+          await reader.setJavaScriptEnabled(false);
+          await healthy();
+        } finally {
+          await reader.close();
+        }
+      });
+    } else {
+      test('renders the healthy and server-only error routes in CSR', async () => {
+        const page = await browser!.newPage();
+        try {
           expect(
-            await page.$eval(
-              '#chunk-error-page',
-              element => element.textContent,
-            ),
-          ).toBe('Route chunk loaded');
+            (await page.goto(`http://localhost:${port}/user/1`))?.status(),
+          ).toBe(200);
+          await page.waitForFunction(
+            () => document.querySelector('#data')?.textContent === 'user1-18',
+          );
+          expect(
+            (
+              await page.goto(`http://localhost:${port}/module-error`)
+            )?.status(),
+          ).toBe(200);
+          const content = await page.waitForSelector('#module-error-client', {
+            visible: true,
+          });
+          expect(await content?.evaluate(el => el.textContent)).toBe(
+            'Route module rendered on the client',
+          );
         } finally {
           await page.close();
         }
-      },
-    );
-  }
-});
+      });
+    }
+
+    if (isCSR) {
+      test.each(['initial request', 'client navigation'])(
+        'reports a failed route script and reloads normally after %s',
+        async navigation => {
+          const appOrigin = `http://localhost:${port}`;
+          const page = await browser!.newPage();
+          const isRouteScript = (pathname: string) =>
+            /\/chunk-error\/page(?:\.[^/]+)?\.js$/.test(pathname);
+          let blockChunk = true;
+          const failedScripts: string[] = [];
+          const proxy = createServer(async (request, response) => {
+            try {
+              const upstream = new URL(request.url ?? '/', appOrigin);
+              if (upstream.origin !== appOrigin)
+                return void response.writeHead(404).end();
+              if (blockChunk && isRouteScript(upstream.pathname)) {
+                response
+                  .writeHead(503, { 'content-type': 'text/plain' })
+                  .end('Route asset temporarily unavailable');
+                return;
+              }
+              const resource = await fetch(upstream);
+              response.writeHead(resource.status, {
+                'content-type':
+                  resource.headers.get('content-type') ??
+                  'application/octet-stream',
+                'cache-control': 'no-store',
+              });
+              response.end(Buffer.from(await resource.arrayBuffer()));
+            } catch (error) {
+              response.destroy(
+                error instanceof Error ? error : new Error(String(error)),
+              );
+            }
+          });
+          try {
+            await new Promise<void>((resolve, reject) => {
+              proxy.once('error', reject);
+              proxy.listen(0, '127.0.0.1', resolve);
+            });
+            const address = proxy.address();
+            if (!address || typeof address === 'string')
+              throw new Error('No route asset proxy port');
+            const origin = `http://127.0.0.1:${address.port}`;
+            await page.evaluateOnNewDocument(() => {
+              const unhandled: string[] = [];
+              Object.defineProperty(document, 'routeAssetUnhandled', {
+                value: unhandled,
+              });
+              window.addEventListener('unhandledrejection', event =>
+                unhandled.push(String(event.reason)),
+              );
+            });
+            page.on('response', response => {
+              const pathname = new URL(response.url()).pathname;
+              if (response.status() === 503 && isRouteScript(pathname))
+                failedScripts.push(pathname);
+            });
+            if (navigation === 'client navigation') {
+              expect(
+                (await page.goto(`${origin}/module-error`))?.status(),
+              ).toBe(200);
+              await page.waitForSelector('#chunk-error-link', {
+                visible: true,
+              });
+              await page.evaluate(() => {
+                document.body.dataset.visit = 'original';
+              });
+              await page.locator('#chunk-error-link').click();
+            } else {
+              expect((await page.goto(`${origin}/chunk-error`))?.status()).toBe(
+                200,
+              );
+            }
+            await page.waitForSelector('#route-error, #chunk-error-page', {
+              visible: true,
+            });
+            expect(failedScripts.length).toBeGreaterThan(0);
+            expect(page.url()).toBe(`${origin}/chunk-error`);
+            expect(await page.$('#chunk-error-page')).toBeNull();
+            const error = await page.$eval(
+              '#route-error',
+              element => element.textContent,
+            );
+            expect(error).toContain('ChunkLoadError');
+            expect(error).toContain('Loading chunk');
+            expect(error).not.toContain('TypeError');
+            if (navigation === 'client navigation') {
+              expect(
+                await page.evaluate(() => document.body.dataset.visit),
+              ).toBe('original');
+            }
+            expect(
+              await page.evaluate(
+                () =>
+                  (document as Document & { routeAssetUnhandled: string[] })
+                    .routeAssetUnhandled,
+              ),
+            ).toEqual([]);
+
+            blockChunk = false;
+            expect((await page.reload())?.status()).toBe(200);
+            const recovered = await page.waitForSelector('#chunk-error-page', {
+              visible: true,
+            });
+            expect(
+              await recovered?.evaluate(element => element.textContent),
+            ).toBe('Route chunk loaded');
+            expect(await page.$('#route-error')).toBeNull();
+            expect(page.url()).toBe(`${origin}/chunk-error`);
+          } finally {
+            try {
+              await page.close();
+            } finally {
+              await new Promise<void>(resolve => {
+                proxy.close(() => resolve());
+                proxy.closeAllConnections();
+              });
+            }
+          }
+        },
+      );
+    }
+  },
+);

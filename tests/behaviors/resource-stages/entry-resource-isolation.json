@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "configFile": "modern.resource-multi-entry.config.ts",
+    "testNamePattern": "downloads only the resources owned by each active entry|requests the exact CSS-only chunk without a JavaScript request"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "const stageEntryResources = true;",
+    "to": "const stageEntryResources = false;"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

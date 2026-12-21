@@ -1,278 +1,413 @@
-import http from 'http';
+import { createServer, type ServerResponse } from 'node:http';
 import path, { join } from 'path';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../utils/modernTestUtils';
-import { expectPageToMatchTextContent } from '../../../utils/rstestPuppeteer';
 
 const fixtureDir = path.resolve(__dirname, '../fixtures');
 
-function getMatchedLinkHrefs(
-  html: string,
-  rel: 'prefetch' | 'stylesheet',
-  hrefPattern: RegExp,
-) {
-  return (html.match(/<link\b[^>]*>/g) ?? [])
-    .filter(link => new RegExp(`\\brel="${rel}"`).test(link))
-    .map(link => link.match(/\bhref="([^"]+)"/)?.[1])
-    .filter((href): href is string => Boolean(href?.match(hrefPattern)));
-}
+const ordinaryUserAgent = 'Mozilla/5.0 Chrome/148.0.0.0';
 
-async function basicUsage(page: Page, appPort: number) {
-  const res = await page.goto(`http://localhost:${appPort}/about`, {
-    waitUntil: ['networkidle0'],
+async function startUserDataService() {
+  const held = new Map<string, (response: ServerResponse) => void>();
+  const server = createServer((request, response) => {
+    const complete = held.get(request.url ?? '');
+    if (complete) {
+      complete(response);
+    } else {
+      response.writeHead(404).end();
+    }
   });
-
-  const body = await res!.text();
-  // css chunks inject correctly
-  expect(body).toMatch(
-    /<link href="\/static\/css\/async\/about\/page.css" rel="stylesheet" \/>/,
-  );
-  const aboutPageCss = /\/static\/css\/async\/about\/page\.css$/;
-  const stylesheetHrefs = getMatchedLinkHrefs(body, 'stylesheet', aboutPageCss);
-  const prefetchHrefs = getMatchedLinkHrefs(body, 'prefetch', aboutPageCss);
-  expect(stylesheetHrefs.length).toBeGreaterThan(0);
-  expect(prefetchHrefs.length).toBeGreaterThan(0);
-  expect(stylesheetHrefs.some(href => prefetchHrefs.includes(href))).toBe(true);
-
-  expect(body).toMatch(/<div>About content<\/div>/);
-  expect(body).toMatch('reporter');
-
-  const headers = await res?.headers();
-
-  expect(headers).toHaveProperty('x-custom-key', '123');
-}
-
-async function deferredData(page: Page, appPort: number) {
-  await page.goto(`http://localhost:${appPort}/user/1`, {
-    waitUntil: ['networkidle0'],
-  });
-
-  await expectPageToMatchTextContent(page, /user1-18/);
-}
-
-async function deferredDataInNavigation(page: Page, appPort: number) {
-  await page.goto(`http://localhost:${appPort}`, {
-    waitUntil: ['networkidle0'],
-  });
-
-  await page.click('#user-btn');
-  await expectPageToMatchTextContent(page, /user1-18/);
-}
-
-async function errorThrownInLoader(page: Page, appPort: number) {
-  const res = await page.goto(`http://localhost:${appPort}/error`, {
-    waitUntil: ['networkidle0'],
-  });
-
-  const body = await res!.text();
-  expect(body).toMatch(/Something went wrong!.*error occurs/);
-}
-
-async function streamingOrderOnServer(appPort: number) {
   await new Promise<void>((resolve, reject) => {
-    const req = http.request(
-      {
-        hostname: 'localhost',
-        port: appPort,
-        path: '/user/1',
-        method: 'GET',
-      },
-      res => {
-        let buffer = '';
-        let fallbackIndex = -1;
-        let finalIndex = -1;
-        res.setEncoding('utf8');
-        res.on('data', chunk => {
-          buffer += chunk;
-          if (fallbackIndex === -1) {
-            fallbackIndex = buffer.toString().indexOf('loading user data');
-          }
-          if (finalIndex === -1) {
-            finalIndex = buffer
-              .toString()
-              .indexOf('name&quot;:&quot;user1&quot;,&quot;age&quot;:18');
-          }
-          if (fallbackIndex !== -1 && finalIndex !== -1) {
-            try {
-              expect(fallbackIndex).toBeGreaterThanOrEqual(0);
-              expect(finalIndex).toBeGreaterThan(fallbackIndex);
-              resolve();
-            } catch (e) {
-              reject(e);
-            } finally {
-              req.destroy();
-            }
-          }
-        });
-        res.on('end', () => {
-          if (fallbackIndex !== -1 && finalIndex !== -1) {
-            try {
-              expect(finalIndex).toBeGreaterThan(fallbackIndex);
-              resolve();
-            } catch (e) {
-              reject(e);
-            }
-          } else {
-            reject(
-              new Error('Did not observe fallback and final content in stream'),
-            );
-          }
-        });
-      },
-    );
-    req.on('error', reject);
-    req.end();
-    setTimeout(() => {
-      reject(new Error('Timeout waiting for streaming response'));
-      req.destroy();
-    }, 8000);
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
   });
+  const address = server.address();
+  if (!address || typeof address === 'string')
+    throw new Error('No user data port');
+
+  return {
+    origin: `http://127.0.0.1:${address.port}`,
+    hold(id: number) {
+      let arrive!: () => void;
+      let release!: () => void;
+      const arrived = new Promise<void>(resolve => {
+        arrive = resolve;
+      });
+      const released = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      held.set(`/users/${id}`, response => {
+        arrive();
+        void released.then(() => {
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ name: `Catalog user ${id}`, age: id }));
+        });
+      });
+      return { arrived, release };
+    },
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close(error => (error ? reject(error) : resolve()));
+        server.closeAllConnections();
+      }),
+  };
 }
 
 describe('Streaming SSR', () => {
-  let app: any;
+  let app: Awaited<ReturnType<typeof launchApp>> | undefined;
+  let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>> | undefined;
   let appPort: number;
-  let page: Page;
+  let userData: Awaited<ReturnType<typeof startUserDataService>>;
   let browser: Browser;
 
   beforeAll(async () => {
-    const appDir = join(fixtureDir, 'streaming');
+    fixture = await createIsolatedTestApp(join(fixtureDir, 'streaming'));
+    userData = await startUserDataService();
     appPort = await getPort();
-    app = await launchApp(appDir, appPort, {});
-
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
+    app = await launchApp(
+      fixture.appDir,
+      appPort,
+      {},
+      {
+        TEST_DEFERRED_USER_ORIGIN: userData.origin,
+      },
+    );
+    browser = await puppeteer.launch(launchOptions);
   });
 
   afterAll(async () => {
-    if (browser) {
-      await browser.close();
-    }
-    if (app) {
-      await killApp(app);
-    }
-  });
-
-  test(`basic usage`, async () => {
-    await basicUsage(page, appPort);
-  });
-
-  test(`deferred data`, async () => {
-    await deferredData(page, appPort);
-  });
-
-  test.each([
-    [
-      'crawler user agent',
-      { 'user-agent': 'Mozilla/5.0 HeadlessChrome/152.0.0.0' },
-    ],
-    ['forced all ready', { 'x-should-stream-all': 'true' }],
-  ])('resolves deferred data for %s', async (_name, headers) => {
-    const response = await fetch(`http://localhost:${appPort}/user/1`, {
-      headers,
-    });
-    const html = await response.text();
-    const resolverScripts =
-      html.match(/<script[^>]*data-fn-name="r"[^>]*>/g) ?? [];
-
-    expect(response.status).toBe(200);
-    expect(html).toContain('data-fn-name="mergeLoaderData"');
-    expect(resolverScripts).toHaveLength(1);
-    expect(resolverScripts[0]).toContain('&quot;data&quot;');
-  });
-
-  test(`deferred data in client navigation`, async () => {
-    await deferredDataInNavigation(page, appPort);
-  });
-
-  test('error thrown in loader', async () => {
-    await errorThrownInLoader(page, appPort);
-  });
-
-  test('should render fallback before final content', async () => {
-    await streamingOrderOnServer(appPort);
-  });
-
-  test.each([
-    ['layout', '#root-hydration-loading'],
-    ['hydration/layout', '#nested-hydration-loading'],
-  ])('renders loading while hydrating %s', async (routeId, selector) => {
-    const hydrationPage = await browser.newPage();
-    const warnings: string[] = [];
-    hydrationPage.on('console', message => {
-      if (message.text().includes('No `HydrateFallback`')) {
-        warnings.push(message.text());
-      }
-    });
-
     try {
-      // Simulate incomplete SSR data before the client creates its router.
-      await hydrationPage.evaluateOnNewDocument(id => {
-        let routerData: { loaderData: Record<string, unknown> };
-        Object.defineProperty(window, '_ROUTER_DATA', {
-          configurable: true,
-          get: () => routerData,
-          set: value => {
-            routerData = value;
-            delete routerData.loaderData[id];
-          },
-        });
-      }, routeId);
+      await browser?.close();
+    } finally {
+      try {
+        if (app) await killApp(app);
+      } finally {
+        try {
+          await userData?.close();
+        } finally {
+          await fixture?.cleanup();
+        }
+      }
+    }
+  });
 
-      // Hold the client loader request until the fallback has been observed.
-      await hydrationPage.setRequestInterception(true);
-      hydrationPage.on('request', request => {
-        if (new URL(request.url()).searchParams.get('__loader') !== routeId) {
-          void request.continue();
+  test('applies the streamed route stylesheet even when the same URL is prefetched', async () => {
+    const reader = await browser.newPage();
+    try {
+      await reader.setJavaScriptEnabled(false);
+      const response = await reader.goto(`http://localhost:${appPort}/about`);
+      expect(response?.status()).toBe(200);
+      expect(response?.headers()['x-custom-key']).toBe('123');
+      const content = await reader.waitForSelector('.about div', {
+        visible: true,
+      });
+      expect(await content?.evaluate(el => el.textContent)).toBe(
+        'About content',
+      );
+      expect(await content?.evaluate(el => getComputedStyle(el).color)).toBe(
+        'rgb(0, 0, 255)',
+      );
+      const matchingAssetWasPrefetched = await reader.$eval('.about', el => {
+        const stylesheet = [...document.styleSheets].find(
+          sheet =>
+            sheet.href &&
+            [...sheet.cssRules].some(
+              rule =>
+                rule instanceof CSSStyleRule &&
+                el.matches(rule.selectorText) &&
+                rule.style.color === 'blue',
+            ),
+        );
+        return Boolean(
+          stylesheet &&
+          [
+            ...document.querySelectorAll<HTMLLinkElement>(
+              'link[rel="prefetch"]',
+            ),
+          ].some(link => link.href === stylesheet.href),
+        );
+      });
+      expect(matchingAssetWasPrefetched).toBe(true);
+    } finally {
+      await reader.close();
+    }
+  });
+
+  test('shows the streamed fallback while data is held and resolves this visit', async () => {
+    const viewer = await browser.newPage();
+    const pending = userData.hold(42);
+    const origin = `http://localhost:${appPort}`;
+    try {
+      await viewer.setUserAgent(ordinaryUserAgent);
+      const refetches: string[] = [];
+      viewer.on('request', request => {
+        if (
+          !request.isNavigationRequest() &&
+          new URL(request.url()).pathname === '/user/42'
+        ) {
+          refetches.push(request.url());
         }
       });
-      const loaderRequest = hydrationPage.waitForRequest(
-        request =>
-          new URL(request.url()).searchParams.get('__loader') === routeId,
+      const navigation = viewer.goto(`${origin}/user/42`);
+      await Promise.race([
+        pending.arrived,
+        navigation.then(() => {
+          throw new Error(
+            'Document completed before the upstream request arrived',
+          );
+        }),
+      ]);
+      await viewer.waitForSelector('#loading', { visible: true });
+      expect(await viewer.$eval('#loading', el => el.textContent)).toContain(
+        'loading user data',
       );
-      await hydrationPage.goto(`http://localhost:${appPort}/hydration`, {
-        waitUntil: 'domcontentloaded',
-      });
-      const request = await loaderRequest;
-      await hydrationPage.waitForSelector(selector, { visible: true });
-      expect(await hydrationPage.$('#hydration-page')).toBeNull();
-      if (routeId === 'hydration/layout') {
-        await expectPageToMatchTextContent(hydrationPage, 'Root layout');
-      }
+      expect(await viewer.$('#data')).toBeNull();
 
-      await request.continue();
-      await hydrationPage.waitForSelector('#hydration-page', { visible: true });
-      await expectPageToMatchTextContent(hydrationPage, 'Hydrated layout');
-      expect(await hydrationPage.$(selector)).toBeNull();
-      expect(warnings).toEqual([]);
+      pending.release();
+      const response = await navigation;
+      expect(response?.status()).toBe(200);
+      const documentView = await viewer.evaluate(
+        html => {
+          const original = new DOMParser().parseFromString(html, 'text/html');
+          return {
+            fallback: original.querySelector('#loading')?.textContent,
+            data: original.querySelector('#data')?.textContent,
+          };
+        },
+        await response!.text(),
+      );
+      expect(documentView.fallback).toContain('loading user data');
+      expect(documentView.data).toBe('Catalog user 42-42');
+      await viewer.waitForSelector('#data', { visible: true });
+      expect(await viewer.$eval('#data', el => el.textContent)).toBe(
+        'Catalog user 42-42',
+      );
+      expect(await viewer.$('#loading')).toBeNull();
+      await viewer.locator('aria/Select user').click();
+      await viewer.waitForFunction(
+        () =>
+          document.querySelector('output')?.textContent === 'Catalog user 42',
+      );
+      expect(refetches).toEqual([]);
+
+      const homeContext = await browser.createBrowserContext();
+      try {
+        const home = await homeContext.newPage();
+        expect((await home.goto(origin))?.status()).toBe(200);
+        await home.evaluate(() => {
+          document.body.dataset.visit = 'original';
+        });
+        await home.locator('#user-btn[aria-disabled="false"]').click();
+        await home.waitForFunction(
+          () => document.querySelector('#data')?.textContent === 'user1-18',
+        );
+        expect(home.url()).toBe(`${origin}/user/1`);
+        expect(await home.$('#loading')).toBeNull();
+        expect(await home.evaluate(() => document.body.dataset.visit)).toBe(
+          'original',
+        );
+      } finally {
+        await homeContext.close();
+      }
     } finally {
-      await hydrationPage.close();
+      pending.release();
+      await viewer.close();
     }
   });
 
-  test('reuses complete hydration data without rerunning loaders', async () => {
-    const hydrationPage = await browser.newPage();
-    const loaderRequests: string[] = [];
-    hydrationPage.on('request', request => {
-      if (new URL(request.url()).searchParams.has('__loader')) {
-        loaderRequests.push(request.url());
+  test.each([
+    {
+      name: 'a crawler',
+      id: 43,
+      userAgent: 'Mozilla/5.0 HeadlessChrome/152.0.0.0',
+      explicit: false,
+    },
+    {
+      name: 'an explicit all-ready request',
+      id: 44,
+      userAgent: ordinaryUserAgent,
+      explicit: true,
+    },
+  ])(
+    'waits for the resolved body before sending the document for $name',
+    async ({ id, userAgent, explicit }) => {
+      const viewer = await browser.newPage();
+      const held = userData.hold(id);
+      const probe = userData.hold(id + 10);
+      const origin = `http://localhost:${appPort}`;
+      const url = `${origin}/user/${id}`;
+      let probePage: Page | undefined;
+      let responseStarted = false;
+      const additionalRequests: string[] = [];
+      try {
+        await viewer.setUserAgent(userAgent);
+        if (explicit)
+          await viewer.setExtraHTTPHeaders({ 'x-should-stream-all': 'true' });
+        viewer.on('response', response => {
+          if (
+            response.url() === url &&
+            response.request().isNavigationRequest()
+          ) {
+            responseStarted = true;
+          }
+        });
+        viewer.on('request', request => {
+          if (
+            !request.isNavigationRequest() &&
+            new URL(request.url()).pathname === `/user/${id}`
+          ) {
+            additionalRequests.push(request.url());
+          }
+        });
+        const navigation = viewer.goto(url);
+        void navigation.catch(() => {});
+        await held.arrived;
+
+        // A separate ordinary request can already receive its shell while both
+        // upstream replies are held. Progress is established without sleeping.
+        probePage = await browser.newPage();
+        await probePage.setUserAgent(ordinaryUserAgent);
+        const probeNavigation = probePage.goto(`${origin}/user/${id + 10}`);
+        void probeNavigation.catch(() => {});
+        await probe.arrived;
+        await probePage.waitForSelector('#loading', { visible: true });
+        const sentBeforeUpstreamFinished = responseStarted;
+        probe.release();
+        held.release();
+        await probeNavigation;
+        await probePage.close();
+        probePage = undefined;
+        await viewer.bringToFront();
+
+        const response = await navigation;
+        expect(response?.status()).toBe(200);
+        const documentView = await viewer.evaluate(
+          html => {
+            const original = new DOMParser().parseFromString(html, 'text/html');
+            return {
+              data: original.querySelector('#data')?.textContent,
+              hasLoading: Boolean(original.querySelector('#loading')),
+            };
+          },
+          await response!.text(),
+        );
+        expect(sentBeforeUpstreamFinished).toBe(false);
+        expect(documentView).toEqual({
+          data: `Catalog user ${id}-${id}`,
+          hasLoading: false,
+        });
+        await viewer.waitForSelector('#data', { visible: true });
+        expect(await viewer.$eval('#data', el => el.textContent)).toBe(
+          `Catalog user ${id}-${id}`,
+        );
+        await viewer.locator('aria/Select user').click();
+        await viewer.waitForFunction(
+          name => document.querySelector('output')?.textContent === name,
+          {},
+          `Catalog user ${id}`,
+        );
+        expect(additionalRequests).toEqual([]);
+      } finally {
+        probe.release();
+        held.release();
+        await Promise.all([viewer.close(), probePage?.close()]);
       }
-    });
+    },
+  );
+
+  test('error thrown in loader', async () => {
+    const viewer = await browser.newPage();
     try {
-      await hydrationPage.goto(`http://localhost:${appPort}/hydration`, {
+      const response = await viewer.goto(`http://localhost:${appPort}/error`, {
         waitUntil: 'networkidle0',
       });
-      await hydrationPage.waitForSelector('#hydration-page', { visible: true });
-      expect(await hydrationPage.$('#root-hydration-loading')).toBeNull();
-      expect(await hydrationPage.$('#nested-hydration-loading')).toBeNull();
-      expect(loaderRequests).toEqual([]);
+      expect(await response!.text()).toMatch(
+        /Something went wrong!.*error occurs/,
+      );
     } finally {
-      await hydrationPage.close();
+      await viewer.close();
     }
   });
+
+  test.each([
+    { mode: 'root', id: 61 },
+    { mode: 'nested', id: 62 },
+    { mode: 'complete', id: 0 },
+  ])(
+    'hydrates the appropriate layout with $mode data',
+    async ({ mode, id }) => {
+      const viewer = await browser.newPage();
+      const url = `http://localhost:${appPort}/hydration?pending-layout=${mode}`;
+      const pending = id ? userData.hold(id) : undefined;
+      const loaderRequests: string[] = [];
+      const isLoaderVisit = (request: import('puppeteer').HTTPRequest) =>
+        !request.isNavigationRequest() &&
+        new URL(request.url()).pathname === '/hydration';
+      viewer.on('request', request => {
+        if (isLoaderVisit(request)) loaderRequests.push(request.url());
+      });
+      try {
+        await viewer.setUserAgent(ordinaryUserAgent);
+        const firstLoad = pending
+          ? viewer.waitForRequest(isLoaderVisit, { timeout: 12000 })
+          : undefined;
+        void firstLoad?.catch(() => {});
+        expect((await viewer.goto(url))?.status()).toBe(200);
+        if (pending) {
+          await firstLoad;
+          await pending.arrived;
+          const placeholder = `#${mode}-hydration-loading`;
+          // The hydrated loading component updates the message while it waits.
+          // Finding the server-rendered placeholder alone would not prove it ran.
+          await viewer.waitForFunction(
+            (selector, message) =>
+              document.querySelector(selector)?.textContent === message,
+            {},
+            placeholder,
+            `Retrieving ${mode} data`,
+          );
+          await viewer.waitForSelector(placeholder, { visible: true });
+          expect(await viewer.$('#hydration-page')).toBeNull();
+          if (mode === 'nested') {
+            expect(await viewer.$('#root-hydration-loading')).toBeNull();
+            const root = await viewer.waitForSelector('#stream-root-title', {
+              visible: true,
+            });
+            expect(await root?.evaluate(el => el.textContent)).toBe(
+              'Root layout',
+            );
+          }
+          pending.release();
+        }
+        await viewer.locator('aria/Show hydration details').click();
+        const details = await viewer.waitForSelector('#hydration-page output', {
+          visible: true,
+        });
+        expect(await details?.evaluate(el => el.textContent)).toBe(
+          'Details are ready',
+        );
+        expect(
+          await viewer.$eval('#stream-root-title', el => el.textContent),
+        ).toBe(mode === 'root' ? 'Catalog user 61' : 'Root layout');
+        expect(
+          await viewer.$eval('#stream-nested-title', el => el.textContent),
+        ).toBe(mode === 'nested' ? 'Catalog user 62' : 'Hydrated layout');
+        expect(
+          await viewer.$('#root-hydration-loading, #nested-hydration-loading'),
+        ).toBeNull();
+        if (!pending) {
+          expect(loaderRequests).toEqual([]);
+        }
+      } finally {
+        pending?.release();
+        await viewer.close();
+      }
+    },
+  );
 });

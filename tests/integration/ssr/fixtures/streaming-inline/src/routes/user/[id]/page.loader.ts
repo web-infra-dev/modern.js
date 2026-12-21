@@ -13,5 +13,5 @@ export default ({ params }: LoaderFunctionArgs) => {
     }, 200);
   });
 
-  return defer({ data: user });
+  return defer({ account: `Account ${userId}`, data: user });
 };

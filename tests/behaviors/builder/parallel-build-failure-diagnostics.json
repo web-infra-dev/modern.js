@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/parallel-build.test.ts",
+    "configFile": "modern.parallel-build.config.ts",
+    "testNamePattern": "fails the build when the server environment fails|fails the build when the two processes evaluate"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "const enableBuildFaults = true;",
+    "to": "const enableBuildFaults = false;"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { ...base.server, useJsonScript: true }"
+    }
+  ]
+}

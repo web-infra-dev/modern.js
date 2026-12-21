@@ -21,6 +21,13 @@ export default applyBaseConfig({
       },
     },
   ],
+  tools: {
+    rspack(config, { isServer }) {
+      if (!isServer) {
+        config.output.chunkFilename = 'lazy-components/[name].js';
+      }
+    },
+  },
   server: {
     ssr: {
       mode: 'string',

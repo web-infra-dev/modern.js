@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/init",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/index.test.ts",
+    "testNamePattern": "retains request-specific initial data and uses the browser default only when absent"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/modern.runtime.ts"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

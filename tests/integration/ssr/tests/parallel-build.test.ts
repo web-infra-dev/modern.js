@@ -1,4 +1,6 @@
+import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { createServer, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fs } from '@modern-js/utils';
 import {
@@ -32,10 +34,23 @@ const normalizeJson = (value: unknown): unknown => {
 
 const digestFile = async (file: string): Promise<string> => {
   const content = await fs.readFile(file);
-  const payload = file.endsWith('.json')
-    ? JSON.stringify(normalizeJson(JSON.parse(content.toString('utf-8'))))
-    : content;
-  return createHash('md5').update(payload).digest('hex');
+  let payload: string | Buffer = content;
+  if (file.endsWith('.json')) {
+    const value = JSON.parse(content.toString('utf-8'));
+    // The resolved config publishes the explicitly chosen build option.
+    if (path.basename(file) === 'modern.config.json') {
+      // References in the published config are serialized as a table. Leave
+      // every record and reference intact except for the selected option.
+      const records = Array.isArray(value) ? value : [value.performance];
+      for (const record of records) {
+        if (typeof record?.parallelBuild === 'boolean') {
+          delete record.parallelBuild;
+        }
+      }
+    }
+    payload = JSON.stringify(normalizeJson(value));
+  }
+  return createHash('sha256').update(payload).digest('hex');
 };
 
 const digestDirectory = async (
@@ -73,7 +88,60 @@ const readFiles = async (dir: string, pattern: RegExp): Promise<string[]> => {
   return contents;
 };
 
-const WORKER_STARTED = 'Compiling the server environment in a worker process';
+function expectCompilerProcesses(
+  output: string,
+  parallel: boolean,
+  mainPid?: string,
+) {
+  const ids = (environment: string) =>
+    [
+      ...output.matchAll(new RegExp(`APP_COMPILE ${environment} (\\d+)`, 'g')),
+    ].map(match => match[1]);
+  const client = ids('client');
+  const server = ids('server');
+  expect(client).toHaveLength(1);
+  expect(server).toHaveLength(1);
+  if (mainPid) expect(client[0]).toBe(mainPid);
+  expect(client[0] !== server[0]).toBe(parallel);
+}
+
+async function provideBuildInput(
+  value: string,
+  run: (url: string) => ReturnType<typeof modernBuild>,
+) {
+  let announce!: (response: ServerResponse) => void;
+  const requested = new Promise<ServerResponse>(resolve => {
+    announce = resolve;
+  });
+  const server = createServer((_request, response) => {
+    announce(response);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string')
+    throw new Error('No build input server port');
+  try {
+    const result = run(`http://127.0.0.1:${address.port}/input`);
+    const response = await Promise.race([
+      requested,
+      result.then(build => {
+        throw new Error(
+          `Build finished without requesting its input\n${build.stdout}\n${build.stderr}`,
+        );
+      }),
+    ]);
+    response.writeHead(200, { 'content-type': 'text/plain' }).end(value);
+    return await result;
+  } finally {
+    await new Promise<void>(resolve => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  }
+}
 
 describe('performance.parallelBuild', () => {
   let appDir: string;
@@ -89,53 +157,89 @@ describe('performance.parallelBuild', () => {
     await cleanup?.();
   });
 
-  const run = (parallel: boolean, scenario = '') =>
-    modernBuild(appDir, ['-c', 'modern.parallel-build.config.ts'], {
-      env: {
-        TEST_PARALLEL_BUILD: String(parallel),
-        TEST_PARALLEL_BUILD_CASE: scenario,
+  const run = async (
+    parallel: boolean,
+    scenario = '',
+    extraEnv: Record<string, string> = {},
+  ) => {
+    await fs.remove(path.join(appDir, 'dist'));
+    let mainPid: string | undefined;
+    const result = await modernBuild(
+      appDir,
+      ['-c', 'modern.parallel-build.config.ts'],
+      {
+        rejectOnCompileError: !['server-error', 'unstable-config'].includes(
+          scenario,
+        ),
+        instance: (child: ChildProcess) => {
+          mainPid = child.pid?.toString();
+        },
+        env: {
+          TEST_PARALLEL_BUILD: String(parallel),
+          TEST_PARALLEL_BUILD_CASE: scenario,
+          ...extraEnv,
+        },
       },
-    });
+    );
+    expect(mainPid).toBeDefined();
+    return { ...result, mainPid };
+  };
 
   const build = async (parallel: boolean) => {
     const result = await run(parallel);
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
     const digests = await digestDirectory(path.join(appDir, 'dist'));
-    // The resolved config dump records the option itself.
-    delete digests['modern.config.json'];
-    return { digests, output: `${result.stdout}\n${result.stderr}` };
+    return {
+      digests,
+      output: `${result.stdout}\n${result.stderr}`,
+      mainPid: result.mainPid,
+    };
   };
 
   test('emits the same files as the single-process build', async () => {
     const single = await build(false);
     const parallel = await build(true);
 
-    expect(single.output).not.toContain(WORKER_STARTED);
-    expect(parallel.output).toContain(WORKER_STARTED);
-    expect(Object.keys(parallel.digests).length).toBeGreaterThan(0);
+    expectCompilerProcesses(single.output, false, single.mainPid);
+    expectCompilerProcesses(parallel.output, true, parallel.mainPid);
+    const paths = Object.keys(parallel.digests);
+    expect(paths.some(file => file.startsWith(`static${path.sep}`))).toBe(true);
+    expect(paths.some(file => file.startsWith(`bundles${path.sep}`))).toBe(
+      true,
+    );
     expect(parallel.digests).toEqual(single.digests);
-    // The server directory is compiled once, by the main process only.
-    expect(parallel.output.match(/Compiling server code/g)).toHaveLength(1);
+    const serverBuilds = parallel.output
+      .split('\n')
+      .filter(line => line.includes('Compiling server code'));
+    expect(serverBuilds).toHaveLength(1);
+    expect(serverBuilds[0]).not.toMatch(/\[server\]/);
+    expect(paths).toContain(path.join('server', 'cache.js'));
   });
 
   test('fails the build when the server environment fails in the worker', async () => {
+    await fs.outputFile(
+      path.join(appDir, '.build-input/server-fault.js'),
+      "import './missing-catalog-server-dependency';\n",
+    );
     const result = await run(true, 'server-error');
     const output = `${result.stdout}\n${result.stderr}`;
-    expect(result.code).not.toBe(0);
-    expect(output).toContain('server environment config error');
+    expect(result.code, output).toBeGreaterThan(0);
+    expect(output).toMatch(/\[server\][^\n]*missing-catalog-server-dependency/);
     expect(output).toContain('The server environment failed to compile');
   });
 
   test('fails the build when the two processes evaluate the config differently', async () => {
     const result = await run(true, 'unstable-config');
     const output = `${result.stdout}\n${result.stderr}`;
-    expect(result.code).not.toBe(0);
+    expect(result.code, output).toBeGreaterThan(0);
     expect(output).toContain('evaluated differently');
     expect(output).toContain('source.globalVars');
   });
 
   test('evaluates the config for the same command in both processes', async () => {
     const commands = async (parallel: boolean) => {
+      await fs.remove(path.join(appDir, 'dist'));
+      await fs.remove(path.join(appDir, 'dist-deploy'));
       const result = await runModernCommand(
         ['deploy', '-c', 'modern.parallel-build.config.ts'],
         {
@@ -167,8 +271,8 @@ describe('performance.parallelBuild', () => {
     const single = await commands(false);
     const parallel = await commands(true);
 
-    expect(single.output).not.toContain(WORKER_STARTED);
-    expect(parallel.output).toContain(WORKER_STARTED);
+    expectCompilerProcesses(single.output, false);
+    expectCompilerProcesses(parallel.output, true);
     expect(single.client.length).toBeGreaterThan(0);
     expect(single.server.length).toBeGreaterThan(0);
     for (const result of [single, parallel]) {
@@ -184,10 +288,7 @@ describe('performance.parallelBuild', () => {
   });
 
   test('compiles the server environment after onBeforeBuild has prepared the inputs', async () => {
-    const generatedModule = path.join(
-      appDir,
-      'node_modules/.parallel-build-test/generated.js',
-    );
+    const generatedModule = path.join(appDir, '.build-input/generated.js');
     const values = async (parallel: boolean, value: string) => {
       // A previous build leaves the generated module behind. Reset it to a
       // stale value, so a compile that starts too early is visible in the
@@ -196,16 +297,8 @@ describe('performance.parallelBuild', () => {
         generatedModule,
         'globalThis.__TEST_GENERATED__ = "STALE_VALUE";\n',
       );
-      const result = await modernBuild(
-        appDir,
-        ['-c', 'modern.parallel-build.config.ts'],
-        {
-          env: {
-            TEST_PARALLEL_BUILD: String(parallel),
-            TEST_PARALLEL_BUILD_CASE: 'generated-module',
-            TEST_GENERATED_VALUE: value,
-          },
-        },
+      const result = await provideBuildInput(value, url =>
+        run(parallel, 'generated-module', { TEST_PREPARED_INPUT_URL: url }),
       );
       const output = `${result.stdout}\n${result.stderr}`;
       expect(result.code, output).toBe(0);
@@ -224,35 +317,48 @@ describe('performance.parallelBuild', () => {
     };
 
     const single = await values(false, 'FRESH_VALUE_SINGLE');
-    expect(single.output).not.toContain(WORKER_STARTED);
+    expectCompilerProcesses(single.output, false);
+    for (const environment of ['client', 'server']) {
+      expect(single.output).toContain(
+        `APP_BUILD_INPUT ${environment} FRESH_VALUE_SINGLE`,
+      );
+    }
     expect(single.client).toEqual(['FRESH_VALUE_SINGLE']);
     expect(single.server).toEqual(['FRESH_VALUE_SINGLE']);
 
     const parallel = await values(true, 'FRESH_VALUE_PARALLEL');
-    expect(parallel.output).toContain(WORKER_STARTED);
+    expectCompilerProcesses(parallel.output, true);
+    for (const environment of ['client', 'server']) {
+      expect(parallel.output).toContain(
+        `APP_BUILD_INPUT ${environment} FRESH_VALUE_PARALLEL`,
+      );
+    }
     expect(parallel.client).toEqual(['FRESH_VALUE_PARALLEL']);
     expect(parallel.server).toEqual(['FRESH_VALUE_PARALLEL']);
   });
 
-  test('resolves builderPlugins in the worker like the main process', async () => {
-    const single = await run(false, 'nested-builder-plugins');
-    const singleOutput = `${single.stdout}\n${single.stderr}`;
-    expect(single.code, singleOutput).toBe(0);
-    expect(singleOutput).not.toContain(WORKER_STARTED);
-    expect(
-      singleOutput.match(/test-nested-builder-plugin setup/g),
-    ).toHaveLength(1);
-
-    const parallel = await run(true, 'nested-builder-plugins');
-    const parallelOutput = `${parallel.stdout}\n${parallel.stderr}`;
-    expect(parallel.code, parallelOutput).toBe(0);
-    expect(parallelOutput).toContain(WORKER_STARTED);
-    // Once in the main process and once, with the log prefix, in the worker.
-    expect(
-      parallelOutput.match(/test-nested-builder-plugin setup/g),
-    ).toHaveLength(2);
-    expect(parallelOutput).toMatch(
-      /\[server\].*test-nested-builder-plugin setup/,
-    );
+  test('applies nested builderPlugins to the client and server artifacts', async () => {
+    for (const parallel of [false, true]) {
+      const result = await run(parallel, 'nested-builder-plugins');
+      const output = `${result.stdout}\n${result.stderr}`;
+      expect(result.code, output).toBe(0);
+      expectCompilerProcesses(output, parallel, result.mainPid);
+      const [client, server] = await Promise.all([
+        readFiles(path.join(appDir, 'dist/static/js'), /\.js$/),
+        readFiles(path.join(appDir, 'dist/bundles'), /\.js$/),
+      ]);
+      expect(
+        client.some(artifact => artifact.includes('NESTED_PLUGIN_CLIENT')),
+      ).toBe(true);
+      expect(
+        client.some(artifact => artifact.includes('NESTED_PLUGIN_SERVER')),
+      ).toBe(false);
+      expect(
+        server.some(artifact => artifact.includes('NESTED_PLUGIN_SERVER')),
+      ).toBe(true);
+      expect(
+        server.some(artifact => artifact.includes('NESTED_PLUGIN_CLIENT')),
+      ).toBe(false);
+    }
   });
 });

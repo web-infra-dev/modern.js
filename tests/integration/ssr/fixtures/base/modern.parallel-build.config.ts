@@ -5,44 +5,62 @@ import baseConfig from './modern.config';
 const base = baseConfig as {
   performance?: object;
   plugins?: unknown[];
+  server?: object;
   source?: { globalVars?: Record<string, string> };
   tools?: object;
 };
 
-// The regular config with the server environment compiled in a worker.
-// TEST_PARALLEL_BUILD_CASE selects a scenario.
-const scenario = process.env.TEST_PARALLEL_BUILD_CASE;
+const enableBuildFaults = true;
+const requestedScenario = process.env.TEST_PARALLEL_BUILD_CASE;
+const scenario =
+  !enableBuildFaults &&
+  (requestedScenario === 'server-error' ||
+    requestedScenario === 'unstable-config')
+    ? undefined
+    : requestedScenario;
+const generatedModule = path.join(__dirname, '.build-input/generated.js');
 
-// Written by the `generated-module` scenario and compiled by both
-// environments as an extra entry.
-const generatedModule = path.join(
-  __dirname,
-  'node_modules/.parallel-build-test/generated.js',
-);
-
-// Produces a compile input in `onBeforeBuild`, after a delay longer than the
-// start-up of the worker process.
 const generateModulePlugin = () => ({
   name: 'test-generate-module',
   setup(api: { onBeforeBuild: (fn: () => Promise<void>) => void }) {
     api.onBeforeBuild(async () => {
-      await new Promise(resolve => setTimeout(resolve, 3000));
+      const input = await fetch(process.env.TEST_PREPARED_INPUT_URL!);
+      if (!input.ok) throw new Error('Could not prepare build input');
+      const value = await input.text();
       fs.mkdirSync(path.dirname(generatedModule), { recursive: true });
       fs.writeFileSync(
         generatedModule,
-        `globalThis.__TEST_GENERATED__ = ${JSON.stringify(
-          process.env.TEST_GENERATED_VALUE,
-        )};\n`,
+        `globalThis.__TEST_GENERATED__ = ${JSON.stringify(value)};\n`,
       );
     });
   },
 });
 
-// Allowed by the type of `builderPlugins`: a promise inside a nested array.
+type FixtureConfig = { entry?: Record<string, unknown>; plugins?: unknown[] };
+type FixtureUtils = {
+  isServer: boolean;
+  rspack: { BannerPlugin: new (options: object) => unknown };
+};
+
+// A promise nested in a list is an allowed form of builderPlugins. Check what
+// it adds to each actual compilation, not whether plugin setup was logged.
 const nestedBuilderPlugin = {
   name: 'test-nested-builder-plugin',
-  setup() {
-    console.log('test-nested-builder-plugin setup');
+  setup(api: {
+    modifyRspackConfig: (
+      callback: (config: FixtureConfig, utils: FixtureUtils) => void,
+    ) => void;
+  }) {
+    api.modifyRspackConfig((config, { isServer, rspack }) => {
+      config.plugins ??= [];
+      config.plugins.push(
+        new rspack.BannerPlugin({
+          banner: `globalThis.__TEST_NESTED_PLUGIN__ = "NESTED_PLUGIN_${isServer ? 'SERVER' : 'CLIENT'}";`,
+          raw: true,
+          entryOnly: true,
+        }),
+      );
+    });
   },
 };
 
@@ -63,30 +81,46 @@ export default ({ command }: { command: string }) => ({
     ...base.source,
     globalVars: {
       ...base.source?.globalVars,
-      // Evaluates to a different value in every process.
       ...(scenario === 'unstable-config'
-        ? { 'process.env.BUILD_STAMP': `${process.pid}-${Date.now()}` }
+        ? { 'process.env.BUILD_STAMP': `${process.pid}` }
         : {}),
     },
   },
   tools: {
     ...base.tools,
-    rspack: (
-      config: { entry?: Record<string, unknown>; plugins?: unknown[] },
-      {
-        isServer,
-        rspack,
-      }: {
-        isServer: boolean;
-        rspack: { BannerPlugin: new (options: object) => unknown };
-      },
-    ) => {
+    rspack: (config: FixtureConfig, { isServer, rspack }: FixtureUtils) => {
       if (scenario === 'server-error' && isServer) {
-        throw new Error('server environment config error');
+        config.entry = {
+          ...config.entry,
+          'test-server-compilation-fault': path.join(
+            __dirname,
+            '.build-input/server-fault.js',
+          ),
+        };
       }
+      const environment = isServer ? 'server' : 'client';
+      config.plugins ??= [];
+      config.plugins.push({
+        apply(compiler: {
+          hooks: {
+            beforeRun: { tap(name: string, callback: () => void): void };
+            beforeCompile: { tap(name: string, callback: () => void): void };
+          };
+        }) {
+          compiler.hooks.beforeRun.tap('test-build-process', () => {
+            console.log(`APP_COMPILE ${environment} ${process.pid}`);
+          });
+          if (scenario === 'generated-module') {
+            compiler.hooks.beforeCompile.tap('test-read-build-input', () => {
+              const input = fs.readFileSync(generatedModule, 'utf8');
+              const value = input.match(/(?:STALE|FRESH)_VALUE\w*/)?.[0];
+              console.log(`APP_BUILD_INPUT ${environment} ${value}`);
+            });
+          }
+        },
+      });
       if (scenario === 'command') {
-        // Records the command the config was evaluated for in every entry.
-        config.plugins?.push(
+        config.plugins.push(
           new rspack.BannerPlugin({
             banner: `globalThis.__TEST_CONFIG_COMMAND__ = "TEST_CONFIG_COMMAND=${command}";`,
             raw: true,

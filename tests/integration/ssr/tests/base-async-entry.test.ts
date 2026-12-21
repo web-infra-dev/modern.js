@@ -1,80 +1,108 @@
-import dns from 'node:dns';
-import path, { join } from 'path';
-import { fs } from '@modern-js/utils';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import path from 'node:path';
+import puppeteer from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../utils/modernTestUtils';
 
-const fixtureDir = path.resolve(__dirname, '../fixtures');
+const fixture = path.resolve(__dirname, '../fixtures/base-async-entry');
 
-dns.setDefaultResultOrder('ipv4first');
+test('delivers styled, interactive SSR with the async entry assets in the document', async () => {
+  const app = await createIsolatedTestApp(fixture);
+  let server: Awaited<ReturnType<typeof launchApp>> | undefined;
+  let browser: Awaited<ReturnType<typeof puppeteer.launch>> | undefined;
 
-describe('init with SSR', () => {
-  let app: any;
-  let appPort: number;
-  let page: Page;
-  let browser: Browser;
-  let appDir: string;
+  try {
+    const port = await getPort();
+    server = await launchApp(app.appDir, port);
+    const origin = `http://localhost:${port}`;
+    browser = await puppeteer.launch(launchOptions);
 
-  beforeAll(async () => {
-    appDir = join(fixtureDir, 'base-async-entry');
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
+    const reader = await browser.newPage();
+    try {
+      await reader.setJavaScriptEnabled(false);
+      expect((await reader.goto(origin))?.status()).toBe(200);
+      const shell = 'section[aria-label="Application shell"]';
+      const heading = await reader.waitForSelector(`${shell} main h1`, {
+        visible: true,
+      });
+      expect(await heading?.evaluate(el => el.textContent)).toBe(
+        'Async entry counter',
+      );
+      expect(
+        await reader.$eval('main', el => getComputedStyle(el).backgroundColor),
+      ).toBe('rgb(240, 240, 240)');
+      expect(await reader.$eval('main output', el => el.textContent)).toBe('0');
+      const stylesheet = await reader.$eval('main', el => {
+        const sheet = [...document.styleSheets].find(
+          candidate =>
+            candidate.ownerNode instanceof HTMLLinkElement &&
+            [...candidate.cssRules].some(
+              rule =>
+                rule instanceof CSSStyleRule &&
+                el.matches(rule.selectorText) &&
+                rule.style.backgroundColor === 'rgb(240, 240, 240)',
+            ),
+        );
+        return sheet?.href;
+      });
+      expect(stylesheet).toBeTruthy();
+      const css = await fetch(stylesheet!);
+      expect(css.status).toBe(200);
+      expect(css.headers.get('content-type')).toContain('text/css');
+      await css.text();
 
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-  });
-
-  afterAll(async () => {
-    if (browser) {
-      await browser.close();
-    }
-    if (app) {
-      await killApp(app);
-    }
-  });
-
-  test('should get assets correctly', async () => {
-    page.setJavaScriptEnabled(false);
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: 'load',
-    });
-    const scriptAry = await page.$$eval('body > script', scripts =>
-      scripts
-        .filter(script => script.src && script.type !== 'application/json')
-        .map(script => {
-          return new URL(script.src).pathname;
+      // Use the fixture's public chunk path and identify the script containing
+      // the application shell, not just any asynchronously split route module.
+      const scriptUrls = await reader.$$eval('script[src]', scripts =>
+        scripts
+          .map(script => (script as HTMLScriptElement).src)
+          .filter(url => new URL(url).pathname.startsWith('/on-demand/')),
+      );
+      const deliveredScripts = await Promise.all(
+        scriptUrls.map(async url => {
+          const response = await fetch(url);
+          expect(response.status, url).toBe(200);
+          return response.text();
         }),
-    );
-    const cssAry = await page.$$eval('head > link', links =>
-      links
-        .filter(link => link.rel === 'stylesheet')
-        .map(link => {
-          return new URL(link.href).pathname;
-        }),
-    );
+      );
+      expect(
+        deliveredScripts.some(source => source.includes('Application shell')),
+      ).toBe(true);
+    } finally {
+      await reader.close();
+    }
 
-    const loadableStats = fs.readJSONSync(
-      path.join(appDir, 'dist/loadable-stats.json'),
-    );
-    const chunks = loadableStats.namedChunkGroups['async-index'].assets;
-    const urls: string[] = chunks.map((chunk: { name: string }) => {
-      return `/${chunk.name}`;
-    });
-    const existAssets = loadableStats.entrypoints.index.assets.map(
-      (asset: { name: string }) => `/${asset.name}`,
-    );
-
-    const allInHTML = urls.every(
-      url =>
-        existAssets.includes(url) ||
-        scriptAry.includes(url) ||
-        cssAry.includes(url),
-    );
-    expect(allInHTML).toBeTruthy();
-  });
+    const page = await browser.newPage();
+    try {
+      expect((await page.goto(origin))?.status()).toBe(200);
+      const count = () => page.$eval('main output', el => el.textContent);
+      expect(await count()).toBe('0');
+      await expect
+        .poll(async () => {
+          if ((await count()) === '0') {
+            await page.locator('aria/Increment').click();
+          }
+          return count();
+        })
+        .toBe('1');
+    } finally {
+      await page.close();
+    }
+  } finally {
+    try {
+      await browser?.close();
+    } finally {
+      try {
+        if (server) {
+          await killApp(server);
+        }
+      } finally {
+        await app.cleanup();
+      }
+    }
+  }
 });

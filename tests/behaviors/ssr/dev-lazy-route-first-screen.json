@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming-lazy",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/streaming-lazy.test.ts",
+    "testNamePattern": "renders the cold lazy-compiled route with its nested styles and working control"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "const compileAboutOnDemand = false;",
+    "to": "const compileAboutOnDemand = true;"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

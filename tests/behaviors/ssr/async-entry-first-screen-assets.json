@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base-async-entry",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/base-async-entry.test.ts",
+    "testNamePattern": "delivers styled, interactive SSR with the async entry assets in the document"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "enableAsyncEntry: true",
+    "to": "enableAsyncEntry: false"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

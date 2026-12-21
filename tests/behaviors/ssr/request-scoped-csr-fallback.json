@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/fallback",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/base-fallback.test.ts",
+    "testNamePattern": "falls back to CSR only for requests that are allowed to do so"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "process.env.ALLOW_CLIENT_FALLBACK !== 'false'",
+    "to": "false"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

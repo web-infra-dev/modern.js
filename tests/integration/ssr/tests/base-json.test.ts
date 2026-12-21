@@ -1,89 +1,143 @@
-import path, { join } from 'path';
-import puppeteer, { type Page, type Browser } from 'puppeteer';
+import path from 'node:path';
+import puppeteer from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../utils/modernTestUtils';
-import { expectPageToMatchTextContent } from '../../../utils/rstestPuppeteer';
 
-const fixtureDir = path.resolve(__dirname, '../fixtures');
+const fixture = path.resolve(__dirname, '../fixtures/base-json');
 
-async function basicUsage(page: Page, appPort: number) {
-  await page.goto(`http://localhost:${appPort}/user/1`, {
-    waitUntil: ['networkidle0'],
-  });
-  await expectPageToMatchTextContent(page, 'user1-18');
+function containsData(
+  node: unknown,
+  matches: (value: Record<string, unknown>) => boolean,
+): boolean {
+  if (!node || typeof node !== 'object') return false;
+  const value = node as Record<string, unknown>;
+  return (
+    matches(value) ||
+    Object.values(value).some(item => containsData(item, matches))
+  );
 }
 
-async function errorThrown(page: Page, appPort: number) {
-  await page.goto(`http://localhost:${appPort}/error`, {
-    waitUntil: ['networkidle0'],
-  });
+test('delivers inert JSON data and preserves string SSR loader outcomes', async () => {
+  const app = await createIsolatedTestApp(fixture);
+  let server: Awaited<ReturnType<typeof launchApp>> | undefined;
+  let browser: Awaited<ReturnType<typeof puppeteer.launch>> | undefined;
 
-  await expectPageToMatchTextContent(page, /error occurs/);
-}
+  try {
+    const port = await getPort();
+    server = await launchApp(app.appDir, port);
+    const origin = `http://localhost:${port}`;
+    browser = await puppeteer.launch(launchOptions);
 
-async function errorThrownInClientNavigation(page: Page, appPort: number) {
-  await page.goto(`http://localhost:${appPort}`, {
-    waitUntil: ['networkidle0'],
-  });
+    const reader = await browser.newPage();
+    try {
+      await reader.setJavaScriptEnabled(false);
+      for (const id of ['1', '2']) {
+        const pathname = `/user/${id}`;
+        expect((await reader.goto(`${origin}${pathname}`))?.status()).toBe(200);
+        expect(await reader.$eval('#data', el => el.textContent)).toBe(
+          `user${id}-18`,
+        );
+        const payloads: unknown[] = await reader.$$eval(
+          'script[type="application/json"]',
+          scripts =>
+            scripts.map(script => JSON.parse(script.textContent ?? '')),
+        );
+        expect(
+          payloads.some(data =>
+            containsData(data, value => value.pathname === pathname),
+          ),
+        ).toBe(true);
+        expect(
+          payloads.some(data =>
+            containsData(
+              data,
+              value => value.name === `user${id}` && value.age === 18,
+            ),
+          ),
+        ).toBe(true);
+        const executable = await reader.$$eval('script:not([src])', scripts =>
+          scripts
+            .filter(
+              script =>
+                !script.type ||
+                script.type === 'module' ||
+                /(?:java|ecma)script/i.test(script.type),
+            )
+            .map(script => script.textContent)
+            .join('\n'),
+        );
+        expect(executable).not.toMatch(
+          new RegExp(`"pathname"\\s*:\\s*"${pathname}"`),
+        );
+        expect(executable).not.toMatch(
+          new RegExp(`"name"\\s*:\\s*"user${id}"`),
+        );
+      }
 
-  await page.click('#error-btn');
-  await page.waitForSelector('.error');
-  const element = await page.$('.error');
-  const elementContent = await page.evaluate(el => el?.textContent, element);
-  expect(elementContent).toBe('error occurs');
-}
+      expect((await reader.goto(`${origin}/error`))?.status()).toBe(500);
+      expect(await reader.$eval('.error h2', el => el.textContent)).toBe(
+        'error occurs',
+      );
+      expect(await reader.$('text/never shown')).toBeNull();
 
-async function redirectInLoader(page: Page, appPort: number) {
-  const res = await page.goto(`http://localhost:${appPort}/redirect`, {
-    waitUntil: ['networkidle0'],
-  });
-
-  const body = await res!.text();
-  expect(body).toMatch(/Root layout/);
-  expect(body).not.toMatch(/Redirect page/);
-}
-
-describe('Traditional SSR in json data', () => {
-  let app: any;
-  let appPort: number;
-  let page: Page;
-  let browser: Browser;
-
-  beforeAll(async () => {
-    const appDir = join(fixtureDir, 'base-json');
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort, {});
-
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-  });
-
-  afterAll(async () => {
-    if (browser) {
-      await browser.close();
+      const redirect = await fetch(`${origin}/redirect`, {
+        redirect: 'manual',
+      });
+      expect(redirect.status).toBe(302);
+      expect(
+        new URL(redirect.headers.get('location') ?? '/missing', origin).href,
+      ).toBe(`${origin}/`);
+      expect((await reader.goto(`${origin}/redirect`))?.status()).toBe(200);
+      expect(reader.url()).toBe(`${origin}/`);
+      expect(await reader.$eval('h1', el => el.textContent)).toBe('Accounts');
+      expect(await reader.$('text/Redirect page')).toBeNull();
+    } finally {
+      await reader.close();
     }
-    if (app) {
-      await killApp(app);
+
+    const page = await browser.newPage();
+    try {
+      expect((await page.goto(`${origin}/user/2`))?.status()).toBe(200);
+      expect(await page.$eval('#data', el => el.textContent)).toBe('user2-18');
+      await page.evaluate(() => {
+        document.body.dataset.visit = 'original';
+      });
+      await page.locator('aria/Switch to user 1').click();
+      await page.waitForFunction(
+        () => document.querySelector('#data')?.textContent === 'user1-18',
+      );
+      expect(page.url()).toBe(`${origin}/user/1`);
+      expect(await page.evaluate(() => document.body.dataset.visit)).toBe(
+        'original',
+      );
+
+      await page.locator('aria/Go Error').click();
+      await page.waitForSelector('.error h2', { visible: true });
+      expect(await page.$eval('.error h2', el => el.textContent)).toBe(
+        'error occurs',
+      );
+      expect(page.url()).toBe(`${origin}/error`);
+      expect(await page.$('text/never shown')).toBeNull();
+      expect(await page.evaluate(() => document.body.dataset.visit)).toBe(
+        'original',
+      );
+    } finally {
+      await page.close();
     }
-  });
-
-  test(`basic usage`, async () => {
-    await basicUsage(page, appPort);
-  });
-
-  test('error thrown in loader', async () => {
-    await errorThrown(page, appPort);
-  });
-
-  test('error thrown in client navigation', async () => {
-    await errorThrownInClientNavigation(page, appPort);
-  });
-
-  test('redirect in loader', async () => {
-    await redirectInLoader(page, appPort);
-  });
+  } finally {
+    try {
+      await browser?.close();
+    } finally {
+      try {
+        if (server) await killApp(server);
+      } finally {
+        await app.cleanup();
+      }
+    }
+  }
 });

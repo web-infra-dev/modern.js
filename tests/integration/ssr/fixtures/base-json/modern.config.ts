@@ -2,8 +2,7 @@ import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 
 export default applyBaseConfig({
   server: {
-    ssr: {
-      inlineScript: false,
-    },
+    ssr: { mode: 'string' },
+    useJsonScript: true,
   },
 });

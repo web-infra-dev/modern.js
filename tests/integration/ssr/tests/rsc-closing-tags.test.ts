@@ -1,105 +1,85 @@
-import path, { join } from 'path';
-import { isVersionAtLeast18 } from '@modern-js/utils';
+import path from 'node:path';
+import puppeteer from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
+  launchOptions,
   modernBuild,
   modernServe,
 } from '../../../utils/modernTestUtils';
 
-rstest.setConfig({ testTimeout: 1000 * 60, hookTimeout: 1000 * 60 });
+const fixture = path.resolve(__dirname, '../fixtures/rsc-closing-tags');
+const catalogTitle = 'Delivered catalog';
 
-const fixtureDir = path.resolve(__dirname, '../fixtures');
+test.each(['development', 'production'])(
+  'keeps all delivered RSC data within a single complete document in %s',
+  async mode => {
+    const app = await createIsolatedTestApp(fixture);
+    let server: Awaited<ReturnType<typeof launchApp>> | undefined;
+    let browser: Awaited<ReturnType<typeof puppeteer.launch>> | undefined;
 
-function expectFlightScriptsBeforeClosingTags(html: string) {
-  const lastFlightScriptIndex = html.lastIndexOf(
-    '<script>(self.__FLIGHT_DATA||=[]).push(',
-  );
-  const lastBodyClosingTagIndex = html.lastIndexOf('</body>');
-  const lastHtmlClosingTagIndex = html.lastIndexOf('</html>');
+    try {
+      const port = await getPort();
+      if (mode === 'production') {
+        const build = await modernBuild(app.appDir);
+        expect(build.code, build.stderr || build.stdout).toBe(0);
+        server = await modernServe(app.appDir, port);
+      } else {
+        server = await launchApp(app.appDir, port);
+      }
+      const origin = `http://localhost:${port}`;
+      const response = await fetch(origin);
+      expect(response.status).toBe(200);
+      const html = await response.text();
 
-  expect(lastFlightScriptIndex).toBeGreaterThan(-1);
-  expect(lastBodyClosingTagIndex).toBeGreaterThan(-1);
-  expect(lastHtmlClosingTagIndex).toBeGreaterThan(-1);
-  expect(lastFlightScriptIndex).toBeLessThan(lastBodyClosingTagIndex);
-  expect(lastFlightScriptIndex).toBeLessThan(lastHtmlClosingTagIndex);
-}
+      expect([...html.matchAll(/<\/body>/gi)]).toHaveLength(1);
+      expect([...html.matchAll(/<\/html>/gi)]).toHaveLength(1);
+      const end = /<\/body>\s*<\/html>\s*$/i.exec(html);
+      expect(end).not.toBeNull();
+      const bodyOpen = /<body\b[^>]*>/i.exec(html);
+      expect(bodyOpen).not.toBeNull();
 
-describe('RSC serve HTML closing tags', () => {
-  let app: any;
-  let appPort: number;
+      // The CSR document carries the server component's content as data, not
+      // rendered markup. Locate that application-owned content in the scripts
+      // without depending on the framework's Flight global or chunk encoding.
+      const payloads = [
+        ...html.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi),
+      ].filter(script => script[0].includes(catalogTitle));
+      expect(payloads.length).toBeGreaterThan(0);
+      for (const script of payloads) {
+        expect(script.index).toBeGreaterThanOrEqual(
+          bodyOpen!.index + bodyOpen![0].length,
+        );
+        expect(script.index! + script[0].length).toBeLessThanOrEqual(
+          end!.index,
+        );
+      }
 
-  beforeAll(async () => {
-    if (!isVersionAtLeast18()) {
-      return;
+      browser = await puppeteer.launch(launchOptions);
+      const page = await browser.newPage();
+      try {
+        expect((await page.goto(origin))?.status()).toBe(200);
+        const heading = await page.waitForSelector('main h1', {
+          visible: true,
+        });
+        expect(await heading?.evaluate(element => element.textContent)).toBe(
+          catalogTitle,
+        );
+      } finally {
+        await page.close();
+      }
+    } finally {
+      try {
+        await browser?.close();
+      } finally {
+        try {
+          if (server) await killApp(server);
+        } finally {
+          await app.cleanup();
+        }
+      }
     }
-
-    const appDir = join(fixtureDir, 'rsc-closing-tags');
-    appPort = await getPort();
-    const buildRes = await modernBuild(appDir);
-    expect(buildRes.code === 0).toBe(true);
-    app = await modernServe(appDir, appPort, {
-      cwd: appDir,
-    });
-  });
-
-  afterAll(async () => {
-    if (app) {
-      await killApp(app);
-    }
-  });
-
-  test('modern serve should end the response with body and html closing tags', async () => {
-    if (!isVersionAtLeast18()) {
-      expect(true).toBe(true);
-      return;
-    }
-
-    const res = await fetch(`http://127.0.0.1:${appPort}`);
-    const html = await res.text();
-
-    expect(res.status).toBe(200);
-    expect((html.match(/<\/body>/g) || []).length).toBe(1);
-    expect((html.match(/<\/html>/g) || []).length).toBe(1);
-    expect(html.trimEnd().endsWith('</html>')).toBe(true);
-    expectFlightScriptsBeforeClosingTags(html);
-  });
-});
-
-describe('RSC dev HTML closing tags', () => {
-  let app: any;
-  let appPort: number;
-
-  beforeAll(async () => {
-    if (!isVersionAtLeast18()) {
-      return;
-    }
-
-    const appDir = join(fixtureDir, 'rsc-closing-tags');
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
-  });
-
-  afterAll(async () => {
-    if (app) {
-      await killApp(app);
-    }
-  });
-
-  test('modern dev should not duplicate body and html closing tags', async () => {
-    if (!isVersionAtLeast18()) {
-      expect(true).toBe(true);
-      return;
-    }
-
-    const res = await fetch(`http://127.0.0.1:${appPort}`);
-    const html = await res.text();
-
-    expect(res.status).toBe(200);
-    expect((html.match(/<\/body>/g) || []).length).toBe(1);
-    expect((html.match(/<\/html>/g) || []).length).toBe(1);
-    expect(html.trimEnd().endsWith('</html>')).toBe(true);
-    expectFlightScriptsBeforeClosingTags(html);
-  });
-});
+  },
+);

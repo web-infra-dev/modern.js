@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "configFile": "modern.resource-stages.config.ts",
+    "testNamePattern": "combines the entry, the layout and the page into one budget|counts an entry stylesheet once and keeps route JS in the budget"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "const bypassRequestBudget = false;",
+    "to": "const bypassRequestBudget = true;"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

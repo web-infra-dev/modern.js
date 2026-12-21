@@ -1,0 +1,24 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/route-module-error.test.ts",
+    "configFile": "modern.route-module-error.config.ts",
+    "testNamePattern": "route module errors in string.*preserves each SSR route module error and delivers a usable client fallback"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "const enableServerRendering = true;",
+    "to": "const enableServerRendering = false;"
+  },
+  "matrix": [
+    {
+      "name": "stream-ssr",
+      "configAppend": "server: { ssr: { mode: 'stream' } }"
+    },
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

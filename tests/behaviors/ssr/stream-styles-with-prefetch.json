@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/streaming.test.ts",
+    "testNamePattern": "applies the streamed route stylesheet even when the same URL is prefetched"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssr: true",
+    "to": "ssr: false"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

@@ -1,10 +1,8 @@
 import type { ChildProcess } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
-import http from 'node:http';
-import type { ServerResponse } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import path from 'node:path';
-import puppeteer from 'puppeteer';
-import type { Browser } from 'puppeteer';
+import puppeteer, { type Browser } from 'puppeteer';
 import {
   createIsolatedTestApp,
   getPort,
@@ -16,13 +14,85 @@ import {
 } from '../../../utils/modernTestUtils';
 
 const fixtureDir = path.resolve(__dirname, '../fixtures/streaming');
+const layoutTitle = 'Hydrated layout';
+const bootData = 'Catalog boot data from server';
+const runtimeMarker = 'data-catalog-runtime-marker';
+const entryScript = /\/index(?:\.[^/]+)?\.js$/;
+const separateScript = /\/builder-runtime(?:\.[^/]+)?\.js$/;
+
+const scriptTags = (html: string) =>
+  [...html.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi)].map(match => ({
+    tag: match[0],
+    attrs: match[0].slice(0, match[0].indexOf('>')),
+    offset: match.index,
+    src: match[0].match(/\ssrc="([^"]+)"/)?.[1],
+  }));
+
+function documentPlan(html: string, separateRuntime: boolean) {
+  const headEnd = html.indexOf('</head>');
+  const end = html.indexOf('</body>');
+  const scripts = scriptTags(html);
+  const data = scripts.find(
+    ({ tag, src }) => !src && tag.includes(layoutTitle),
+  );
+  const context = scripts.find(
+    ({ tag, src }) => !src && tag.includes(bootData),
+  );
+  const entries = scripts.filter(({ src }) => src && entryScript.test(src));
+  expect(entries).toHaveLength(1);
+  const [entry] = entries;
+  expect(data).toBeDefined();
+  expect(context).toBeDefined();
+  expect(data!.offset).toBeGreaterThan(headEnd);
+  expect(context!.offset).toBeGreaterThan(headEnd);
+  expect(headEnd).toBeGreaterThan(0);
+  const runtimes = separateRuntime
+    ? scripts.filter(({ src, tag }) =>
+        src ? separateScript.test(src) : tag.includes(runtimeMarker),
+      )
+    : entries;
+  expect(runtimes).toHaveLength(1);
+  const [runtime] = runtimes;
+  expect(runtime.offset).toBeGreaterThanOrEqual(
+    Math.max(
+      data!.offset + data!.tag.length,
+      context!.offset + context!.tag.length,
+    ),
+  );
+  expect(runtime.offset + runtime.tag.length).toBeLessThanOrEqual(end);
+  if (runtime.src) expect(runtime.attrs).toMatch(/\sasync(?:[\s=>]|$)/);
+  const headScripts = scripts.filter(
+    script => script.src && script !== runtime,
+  );
+  expect(headScripts.length).toBeGreaterThan(0);
+  for (const script of headScripts) {
+    expect(script.offset, script.src).toBeLessThan(headEnd);
+    expect(script.attrs).toMatch(/\sasync(?:[\s=>]|$)/);
+  }
+  if (!separateRuntime) {
+    const headLinks = html.slice(0, headEnd).match(/<link\b[^>]*>/gi) ?? [];
+    expect(
+      headLinks.filter(
+        link =>
+          /\brel="preload"/.test(link) &&
+          /\bas="script"/.test(link) &&
+          link.includes(`href="${entry!.src}"`),
+      ),
+    ).toHaveLength(1);
+  }
+  return {
+    entry: entry.src!,
+    runtimeSource: runtime.src,
+    head: headScripts.map(script => script.src!),
+    split: data!.offset + data!.tag.indexOf(layoutTitle),
+  };
+}
 
 describe.each([
   ['development', true, false],
   ['production', true, false],
   ['development', false, false],
   ['production', false, false],
-  // A custom Document renders the script tags itself.
   ['production', true, true],
   ['production', false, true],
 ] as const)(
@@ -34,8 +104,23 @@ describe.each([
     let html: string;
 
     beforeAll(async () => {
-      // Build/dev must not share generated files with the other streaming tests.
       fixture = await createIsolatedTestApp(fixtureDir);
+      await writeFile(
+        path.join(fixture.appDir, 'src/modern.runtime.ts'),
+        `
+import { defineRuntimeConfig } from '@modern-js/runtime';
+export default defineRuntimeConfig({
+  plugins: [{
+    name: 'catalog-boot-data',
+    setup(api) {
+      api.onBeforeRender(context => {
+        if (!context.isBrowser) context.initialData = { catalog: ${JSON.stringify(bootData)} };
+        return {};
+      });
+    },
+  }],
+});`,
+      );
       if (customDocument) {
         await writeFile(
           path.join(fixture.appDir, 'src/Document.tsx'),
@@ -45,37 +130,26 @@ export default () => (
     <Head />
     <Body>
       <Root />
+      <footer>Catalog document footer</footer>
     </Body>
   </Html>
 );`,
         );
       }
-      if (!separateRuntime) {
-        await writeFile(
-          path.join(fixture.appDir, 'modern.config.ts'),
-          `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
-export default applyBaseConfig({
-  server: { ssr: true },
-  performance: { prefetch: true },
-  tools: {
-    rspack(config, { isServer }) {
-      if (!isServer) config.optimization.runtimeChunk = false;
-    },
-  },
-});`,
-        );
-      }
       const port = await getPort();
+      const env = {
+        TEST_STREAM_RUNTIME: separateRuntime ? 'separate' : 'combined',
+      };
       origin = `http://127.0.0.1:${port}`;
       if (mode === 'production') {
-        const result = await modernBuild(fixture.appDir);
+        const result = await modernBuild(fixture.appDir, [], { env });
         expect(result.code, result.stderr || result.stdout).toBe(0);
         app = await modernServe(fixture.appDir, port);
       } else {
-        app = await launchApp(fixture.appDir, port);
+        app = await launchApp(fixture.appDir, port, {}, env);
       }
       const response = await fetch(`${origin}/hydration`, {
-        headers: { 'user-agent': 'Mozilla/5.0' },
+        headers: { 'user-agent': 'Mozilla/5.0 Chrome/148.0.0.0' },
       });
       expect(response.status).toBe(200);
       html = await response.text();
@@ -89,113 +163,56 @@ export default applyBaseConfig({
       }
     });
 
-    test('places runtime after router data and keeps other initial scripts in head', () => {
-      const scripts = [...html.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/g)];
-      // This is also used by the builder inline-chunk e2e tests to identify runtime.
-      const runtimeScripts = scripts.filter(script =>
-        !separateRuntime
-          ? /\ssrc="[^"]*\/index(?:\.[^"]+)?\.js"/.test(script[0])
-          : mode === 'production'
-            ? script[0].includes('Loading chunk')
-            : /\ssrc="[^"]*\/builder-runtime\.js"/.test(script[0]),
-      );
-      expect(runtimeScripts).toHaveLength(1);
-      const runtime = runtimeScripts[0];
-      const initialData = scripts.find(script =>
-        script[0].includes('data-script-src="modern-inline"'),
-      );
-      expect(initialData).toBeDefined();
-      expect(runtime.index).toBeGreaterThan(html.indexOf('<body>'));
-      expect(runtime.index).toBeGreaterThan(
-        initialData!.index! + initialData![0].length,
-      );
-      const ssrData = scripts.find(script =>
-        script[0].includes('window._SSR_DATA ='),
-      );
-      expect(ssrData).toBeDefined();
-      expect(runtime.index).toBeGreaterThanOrEqual(
-        ssrData!.index! + ssrData![0].length,
-      );
-      expect(runtime.index! + runtime[0].length).toBeLessThanOrEqual(
-        html.indexOf('</body>'),
-      );
-      if (mode === 'production' && separateRuntime) {
-        expect(runtime[0].slice(0, runtime[0].indexOf('>'))).not.toContain(
-          'src=',
-        );
+    test('streams application scripts in the correct order', async () => {
+      const plan = documentPlan(html, separateRuntime);
+      expect(plan.split).toBeGreaterThan(html.indexOf('<body'));
+      if (plan.runtimeSource) {
+        const asset = await fetch(new URL(plan.runtimeSource, origin));
+        expect(asset.status).toBe(200);
+        expect(await asset.text()).toContain(runtimeMarker);
       }
-      if (!separateRuntime) {
-        expect(html).not.toContain('/builder-runtime');
-        expect(runtime[0]).toContain('async');
-        const src = runtime[0].match(/\ssrc="([^"]+)"/)![1];
-        const preloads = [...html.matchAll(/<link\b[^>]*>/g)].filter(
-          link =>
-            link[0].includes('rel="preload"') &&
-            link[0].includes('as="script"') &&
-            link[0].includes(`href="${src}"`),
-        );
-        expect(preloads).toHaveLength(1);
-        expect(preloads[0].index).toBeLessThan(html.indexOf('</head>'));
-      }
-      const initialScripts = scripts.filter(
-        script => /<script\b[^>]*\ssrc="/.test(script[0]) && script !== runtime,
-      );
-      expect(initialScripts.length).toBeGreaterThan(0);
-      for (const script of initialScripts) {
-        expect(script.index).toBeLessThan(html.indexOf('</head>'));
-        expect(script[0]).toContain('async');
-      }
+      if (customDocument)
+        expect(html).toContain('<footer>Catalog document footer</footer>');
     });
 
     if (mode === 'production') {
-      test('waits for split router data before hydrating with cached entry scripts', async () => {
-        const entrySrc = html.match(/\ssrc="([^"]*\/index\.[^"]+\.js)"/)?.[1];
-        expect(entrySrc).toBeDefined();
-        const initialScriptSrcs = [
-          ...html
-            .slice(0, html.indexOf('</head>'))
-            .matchAll(/<script\b[^>]*\ssrc="([^"]+)"/g),
-        ].map(script => script[1]);
-        expect(initialScriptSrcs.length).toBeGreaterThan(0);
-        if (separateRuntime) expect(initialScriptSrcs).toContain(entrySrc);
-        const initialDataOffset = html.indexOf(
-          'data-script-src="modern-inline"',
-        );
-        const loaderDataOffset = html.indexOf(
-          '"loaderData":',
-          initialDataOffset,
-        );
-        expect(initialDataOffset).toBeGreaterThan(-1);
-        expect(loaderDataOffset).toBeGreaterThan(initialDataOffset);
-        const splitOffset = loaderDataOffset + '"loaderData":'.length;
+      test('uses delivered layout data after warm scripts wait for the document', async () => {
+        const { entry, head, split } = documentPlan(html, separateRuntime);
         let pendingResponse: ServerResponse | undefined;
-        let notifySplit: () => void = () => {};
+        let notifySplit!: () => void;
         const splitStarted = new Promise<void>(resolve => {
           notifySplit = resolve;
         });
-        const proxy = http.createServer(async (request, response) => {
+        const proxy = createServer(async (request, response) => {
           try {
-            if (request.url === '/hydration?split') {
+            const upstream = new URL(request.url ?? '/', origin);
+            if (upstream.origin !== origin) {
+              response.writeHead(404).end();
+              return;
+            }
+            if (
+              upstream.pathname === '/hydration' &&
+              upstream.search === '?split'
+            ) {
               response.writeHead(200, {
                 'content-type': 'text/html; charset=utf-8',
               });
               response.flushHeaders();
-              response.write(html.slice(0, splitOffset));
+              response.write(html.slice(0, split));
               pendingResponse = response;
               notifySplit();
               return;
             }
-            const upstream = await fetch(new URL(request.url!, origin));
-            response.writeHead(upstream.status, {
+            const delivered = await fetch(upstream);
+            response.writeHead(delivered.status, {
               'content-type':
-                upstream.headers.get('content-type') ||
+                delivered.headers.get('content-type') ??
                 'application/octet-stream',
-              // Warm and reuse the actual production assets in the browser cache.
-              'cache-control': request.url!.startsWith('/static/')
+              'cache-control': upstream.pathname.startsWith('/static/')
                 ? 'public, max-age=3600'
                 : 'no-store',
             });
-            response.end(Buffer.from(await upstream.arrayBuffer()));
+            response.end(Buffer.from(await delivered.arrayBuffer()));
           } catch (error) {
             response.destroy(
               error instanceof Error ? error : new Error(String(error)),
@@ -204,138 +221,130 @@ export default applyBaseConfig({
         });
         await new Promise<void>((resolve, reject) => {
           proxy.once('error', reject);
-          proxy.listen(0, '127.0.0.1', () => {
-            proxy.off('error', reject);
-            resolve();
-          });
+          proxy.listen(0, '127.0.0.1', resolve);
         });
-        const proxyAddress = proxy.address();
-        if (!proxyAddress || typeof proxyAddress === 'string') {
-          throw new Error('Expected the proxy to listen on a TCP port');
-        }
-        const proxyPort = proxyAddress.port;
+        const address = proxy.address();
+        if (!address || typeof address === 'string')
+          throw new Error('No document proxy port');
         let navigation: Promise<unknown> | undefined;
         let browser: Browser | undefined;
         try {
-          browser = await puppeteer.launch({
-            ...launchOptions,
-            headless: true,
-          });
+          browser = await puppeteer.launch(launchOptions);
           const page = await browser.newPage();
-          const proxyOrigin = `http://127.0.0.1:${proxyPort}`;
-          await page.goto(`${proxyOrigin}/hydration`, {
-            waitUntil: 'networkidle0',
+          const proxyOrigin = `http://127.0.0.1:${address.port}`;
+          await page.goto(`${proxyOrigin}/hydration`);
+          await page.waitForSelector('#hydration-page button:not(:disabled)', {
+            visible: true,
           });
-          const errors: string[] = [];
+
           const loaderRequests: string[] = [];
-          let entryFromCache = false;
+          const errors: string[] = [];
           page.on('pageerror', error => errors.push(error.message));
           page.on('request', request => {
-            if (new URL(request.url()).searchParams.has('__loader')) {
+            if (
+              !request.isNavigationRequest() &&
+              new URL(request.url()).pathname === '/hydration'
+            ) {
               loaderRequests.push(request.url());
             }
           });
-          page.on('response', response => {
-            if (new URL(response.url()).pathname === entrySrc) {
-              entryFromCache = response.fromCache();
-            }
-          });
-          await page.evaluateOnNewDocument(
-            sources => {
-              const state = window as Window & {
-                __loadedInitialScripts?: string[];
-              };
-              state.__loadedInitialScripts = [];
-              document.addEventListener(
-                'load',
-                event => {
-                  const script = event.target;
-                  if (
-                    script instanceof HTMLScriptElement &&
-                    sources.includes(new URL(script.src).pathname)
-                  ) {
-                    state.__loadedInitialScripts!.push(
-                      new URL(script.src).pathname,
-                    );
-                  }
-                },
-                true,
-              );
-            },
-            [...new Set([...initialScriptSrcs, entrySrc!])],
+          const warmedEntry = page.waitForResponse(
+            response => new URL(response.url()).pathname === entry,
           );
-          navigation = page.goto(`${proxyOrigin}/hydration?split`, {
-            waitUntil: 'networkidle0',
+          void warmedEntry.catch(() => {});
+          await page.evaluateOnNewDocument(() => {
+            const loaded: string[] = [];
+            Object.defineProperty(document, 'loadedCatalogScripts', {
+              value: loaded,
+            });
+            document.addEventListener(
+              'load',
+              event => {
+                if (
+                  event.target instanceof HTMLScriptElement &&
+                  event.target.src
+                ) {
+                  loaded.push(new URL(event.target.src).pathname);
+                }
+              },
+              true,
+            );
           });
+          navigation = page.goto(`${proxyOrigin}/hydration?split`);
+          void navigation.catch(() => {});
           await Promise.race([splitStarted, navigation]);
           expect(pendingResponse).toBeDefined();
           await page.waitForFunction(
-            sources =>
-              sources.every(src =>
-                (
-                  window as Window & { __loadedInitialScripts?: string[] }
-                ).__loadedInitialScripts?.includes(src),
-              ),
+            sources => {
+              const observed = (
+                document as Document & { loadedCatalogScripts: string[] }
+              ).loadedCatalogScripts;
+              return sources.every(source => observed.includes(source));
+            },
             {},
-            initialScriptSrcs,
+            head,
           );
-          expect(entryFromCache).toBe(true);
-          // All initial JS files have executed. Leave the parser paused so
-          // premature hydration can run if runtime was incorrectly emitted in head.
-          await page.evaluate(
-            () => new Promise(resolve => setTimeout(resolve, 250)),
-          );
-          if (!separateRuntime) {
-            expect(
-              await page.evaluate(
-                src =>
-                  (
-                    window as Window & { __loadedInitialScripts?: string[] }
-                  ).__loadedInitialScripts?.includes(src),
-                entrySrc!,
-              ),
-            ).toBe(false);
-          }
-          pendingResponse!.end(html.slice(splitOffset));
-          await navigation;
-          const title = await page.evaluate(() => {
-            const state = window as Window & {
-              _ROUTER_DATA?: { loaderData: Record<string, { title: string }> };
-            };
-            return state._ROUTER_DATA?.loaderData['hydration/layout']?.title;
-          });
-          expect(title).toBe('Hydrated layout');
-          expect(loaderRequests).toEqual([]);
-          // SSR markup alone does not prove hydration. A same-document route
-          // change confirms the entry actually started and attached handlers.
-          await page.evaluate(() => {
-            document.body.dataset.runtimeNavigation = 'same-document';
-          });
-          await page.click('#about-btn');
-          await page.waitForFunction(
-            () =>
-              location.pathname === '/about' &&
-              document.body.textContent?.includes('About content'),
+          expect((await warmedEntry).fromCache()).toBe(true);
+          const initialButton = await page.waitForSelector(
+            '#hydration-page button',
+            { visible: true },
           );
           expect(
-            await page.evaluate(() => document.body.dataset.runtimeNavigation),
-          ).toBe('same-document');
+            await initialButton?.evaluate(
+              button => (button as HTMLButtonElement).disabled,
+            ),
+          ).toBe(true);
+          expect(
+            await page.evaluate(
+              marker => document.documentElement.hasAttribute(marker),
+              runtimeMarker,
+            ),
+          ).toBe(false);
+          expect(loaderRequests).toEqual([]);
+          expect(errors).toEqual([]);
+
+          pendingResponse!.end(html.slice(split));
+          await navigation;
+          expect(
+            await page.evaluate(
+              marker => document.documentElement.getAttribute(marker),
+              runtimeMarker,
+            ),
+          ).toBe('started');
+          expect(
+            await page.$eval('#stream-nested-title', el => el.textContent),
+          ).toBe(layoutTitle);
+          await page.locator('aria/Show hydration details').click();
+          await page.waitForFunction(
+            () =>
+              document.querySelector('#hydration-page output')?.textContent ===
+              'Details are ready',
+          );
+          expect(loaderRequests).toEqual([]);
+          await page.evaluate(() => {
+            document.body.dataset.visit = 'original';
+          });
+          await page.locator('#about-btn').click();
+          await page.waitForSelector('.about', { visible: true });
+          expect(await page.$eval('.about', el => el.textContent)).toContain(
+            'About content',
+          );
+          expect(new URL(page.url()).pathname).toBe('/about');
+          expect(await page.evaluate(() => document.body.dataset.visit)).toBe(
+            'original',
+          );
           expect(errors).toEqual([]);
         } finally {
-          if (pendingResponse && !pendingResponse.writableEnded) {
-            pendingResponse.end(html.slice(splitOffset));
-          }
+          if (pendingResponse && !pendingResponse.writableEnded)
+            pendingResponse.end(html.slice(split));
           try {
+            await browser?.close();
             await navigation?.catch(() => {});
           } finally {
-            try {
-              await browser?.close();
-            } finally {
-              await new Promise<void>((resolve, reject) => {
-                proxy.close(error => (error ? reject(error) : resolve()));
-                proxy.closeAllConnections();
-              });
-            }
+            await new Promise<void>((resolve, reject) => {
+              proxy.close(error => (error ? reject(error) : resolve()));
+              proxy.closeAllConnections();
+            });
           }
         }
       });

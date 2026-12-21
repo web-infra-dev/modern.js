@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/startup-warmup.test.ts",
+    "testNamePattern": "does not listen before delayed loader warmup finishes"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "test-startup.json",
+    "from": "\"serveNodeEnv\": \"production\"",
+    "to": "\"serveNodeEnv\": \"development\""
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

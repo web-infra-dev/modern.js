@@ -1,6 +1,4 @@
-import fs from 'fs/promises';
+import type { LoaderFunctionArgs } from '@modern-js/runtime/router';
 
-export const loader = () => {
-  typeof fs;
-  return 'PageB Data';
-};
+export const loader = ({ request }: LoaderFunctionArgs) =>
+  request.headers.get('x-catalog-selection') ?? 'No selection received';

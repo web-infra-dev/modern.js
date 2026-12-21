@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "configFile": "modern.resource-stages.config.ts",
+    "testNamePattern": "renders a staged loadable component in the initial document"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "const renderStagedLoadableOnServer = true;",
+    "to": "const renderStagedLoadableOnServer = false;"
+  },
+  "matrix": [
+    {
+      "name": "async-entry",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}

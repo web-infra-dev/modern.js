@@ -9,4 +9,11 @@ export default applyBaseConfig({
   source: {
     enableAsyncEntry: true,
   },
+  tools: {
+    rspack(config, { isServer }) {
+      if (!isServer) {
+        config.output.chunkFilename = 'on-demand/[name].js';
+      }
+    },
+  },
 });

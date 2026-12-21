@@ -1,0 +1,21 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "configFile": "modern.resource-stages.config.ts",
+    "testNamePattern": "prefetches stage assets in browser order without evaluating interaction-only code"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "from": "const enableStages = true;",
+    "to": "const enableStages = false;"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

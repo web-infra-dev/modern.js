@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming-inline",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/streaming-inline.test.ts",
+    "testNamePattern": "hydrates the streamed route from JSON without refetching initial data"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "from": "useJsonScript: true",
+    "to": "useJsonScript: false"
+  },
+  "matrix": [
+    {
+      "name": "async-entry",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}

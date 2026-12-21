@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "configFile": "modern.resource-stages.config.ts",
+    "testNamePattern": "publishes stage declaration locations and emitted files|reports browser link prefetch separately from application use|publishes source lines for named and awaited declarations"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "const enableStages = true;",
+    "to": "const enableStages = false;"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

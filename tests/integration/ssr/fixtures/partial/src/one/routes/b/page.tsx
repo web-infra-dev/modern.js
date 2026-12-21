@@ -4,7 +4,7 @@ export default () => {
   const data = useLoaderData() as string;
   return (
     <div className="page-b">
-      {data}
+      <p>{data}</p>
       <Link to="/a">jupmp to A</Link>
     </div>
   );

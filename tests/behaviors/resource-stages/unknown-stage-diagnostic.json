@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "configFile": "modern.resource-stages.config.ts",
+    "testNamePattern": "warns about an unknown stage but the application can load it on demand"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "const declareUnknownStage = false;",
+    "to": "const declareUnknownStage = true;"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

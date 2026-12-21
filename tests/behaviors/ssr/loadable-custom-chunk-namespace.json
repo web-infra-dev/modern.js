@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/loadable",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/loadable.test.ts",
+    "testNamePattern": "serves and hydrates the loadable component using the configured chunk namespace"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssr: {\n      mode: 'string',\n    }",
+    "to": "ssr: false"
+  },
+  "matrix": [
+    {
+      "name": "async-entry",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}

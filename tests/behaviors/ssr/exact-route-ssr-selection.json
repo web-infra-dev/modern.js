@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/partial",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/partial.test.ts",
+    "testNamePattern": "renders only the selected route on the server and loads its data on navigation"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssrByRouteIds: ['one_b/page']",
+    "to": "ssrByRouteIds: ['one_a/page']"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

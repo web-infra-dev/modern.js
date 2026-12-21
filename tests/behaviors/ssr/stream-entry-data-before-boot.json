@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/streaming-runtime.test.ts",
+    "testNamePattern": "streams application scripts in the correct order|uses delivered layout data after warm scripts wait for the document"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssr: true",
+    "to": "ssr: { mode: 'string' }"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

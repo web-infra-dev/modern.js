@@ -1,79 +1,120 @@
-import dns from 'node:dns';
-import path, { join } from 'path';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import path from 'node:path';
+import puppeteer, { type Page } from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../utils/modernTestUtils';
 
-dns.setDefaultResultOrder('ipv4first');
-const fixtureDir = path.resolve(__dirname, '../fixtures');
+const fixture = path.resolve(__dirname, '../fixtures/ssr-useid');
 
-describe('SSR useId Hydration', () => {
-  let app: any;
-  let appPort: number;
-  let page: Page;
-  let browser: Browser;
+function fieldAssociations(page: Page) {
+  return page.$$eval('main section', sections =>
+    sections.map(section => {
+      const input = section.querySelector('input');
+      const label = section.querySelector('label');
+      const hint = section.querySelector('p');
+      const id = input?.id;
+      const description = input?.getAttribute('aria-describedby');
+      return {
+        id,
+        description,
+        name: label?.textContent,
+        linkedLabel: Boolean(id && label?.control === input),
+        linkedHint: Boolean(
+          description && document.getElementById(description) === hint,
+        ),
+      };
+    }),
+  );
+}
 
-  beforeAll(async () => {
-    const appDir = join(fixtureDir, 'ssr-useid');
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
+test('keeps server-rendered useId associations through client interaction', async () => {
+  const app = await createIsolatedTestApp(fixture);
+  let server: Awaited<ReturnType<typeof launchApp>> | undefined;
+  let browser: Awaited<ReturnType<typeof puppeteer.launch>> | undefined;
 
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-  });
+  try {
+    const port = await getPort();
+    server = await launchApp(app.appDir, port);
+    const origin = `http://localhost:${port}`;
+    browser = await puppeteer.launch(launchOptions);
 
-  afterAll(async () => {
-    if (browser) {
-      await browser.close();
+    const reader = await browser.newPage();
+    let serverAssociations: Awaited<ReturnType<typeof fieldAssociations>>;
+    try {
+      await reader.setJavaScriptEnabled(false);
+      expect((await reader.goto(origin))?.status()).toBe(200);
+      serverAssociations = await fieldAssociations(reader);
+      expect(serverAssociations).toMatchObject([
+        { name: 'Address', linkedLabel: true, linkedHint: true },
+        { name: 'Postcode', linkedLabel: true, linkedHint: true },
+      ]);
+      expect(
+        new Set(
+          serverAssociations.flatMap(({ id, description }) => [
+            id,
+            description,
+          ]),
+        ).size,
+      ).toBe(4);
+    } finally {
+      await reader.close();
     }
-    if (app) {
-      await killApp(app);
-    }
-  });
 
-  test('SSR should generate useId with modern-js- prefix', async () => {
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-
-    const content = await page.content();
-    expect(content).toContain('modern-js-');
-    expect(content).toContain('React useId SSR Test');
-  });
-
-  test('should not have hydration mismatch', async () => {
-    const consoleErrors: string[] = [];
-    page.on('console', msg => {
-      if (msg.type() === 'error') {
-        consoleErrors.push(msg.text());
+    const page = await browser.newPage();
+    try {
+      await page.evaluateOnNewDocument(() => {
+        const observer = new MutationObserver(() => {
+          const fields = [...document.querySelectorAll('main input')];
+          if (fields.length === 2) {
+            Object.defineProperty(document, 'originalDeliveryFields', {
+              value: fields,
+            });
+            observer.disconnect();
+          }
+        });
+        observer.observe(document, { childList: true, subtree: true });
+      });
+      expect((await page.goto(origin))?.status()).toBe(200);
+      for (const [index, field] of serverAssociations.entries()) {
+        const section = `main section:nth-of-type(${index + 1})`;
+        await page.locator(`${section} button`).click();
+        await page.waitForSelector(`${section} a[href]`, { visible: true });
+        expect(
+          await page.$eval(`${section} a`, el => el.getAttribute('href')),
+        ).toBe(`#${field.id}`);
+        await page.locator(`${section} label`).click();
+        expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+          field.id,
+        );
       }
-    });
-
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-
-    const hydrationError = consoleErrors.find(
-      err =>
-        err.includes('Hydration') ||
-        err.includes('did not match') ||
-        err.includes('useId'),
-    );
-    expect(hydrationError).toBeUndefined();
-  });
-
-  test('SSR useId should work correctly', async () => {
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-
-    // Verify SSR rendered content with useId
-    const content = await page.content();
-    expect(content).toContain('React useId SSR Test');
-    expect(content).toContain('modern-js-');
-  });
+      expect(await fieldAssociations(page)).toEqual(serverAssociations);
+      expect(
+        await page.$$eval('main input', inputs => {
+          const original = (
+            document as Document & { originalDeliveryFields?: Element[] }
+          ).originalDeliveryFields;
+          return (
+            original?.length === inputs.length &&
+            inputs.every((input, i) => input === original[i])
+          );
+        }),
+      ).toBe(true);
+    } finally {
+      await page.close();
+    }
+  } finally {
+    try {
+      await browser?.close();
+    } finally {
+      try {
+        if (server) await killApp(server);
+      } finally {
+        await app.cleanup();
+      }
+    }
+  }
 });

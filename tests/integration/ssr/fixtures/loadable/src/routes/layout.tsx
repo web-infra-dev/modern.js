@@ -1,7 +1,11 @@
 import loadable from '@modern-js/runtime/loadable';
 import React from 'react';
 
-const MyComponent = loadable(() => import('../components/MyComponent'), {});
+const MyComponent = loadable(
+  () =>
+    import(/* webpackChunkName: "account-card" */ '../components/MyComponent'),
+  {},
+);
 
 const Page = () => {
   return (

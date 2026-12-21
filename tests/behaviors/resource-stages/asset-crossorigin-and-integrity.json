@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "configFile": "modern.resource-policy.config.ts",
+    "testNamePattern": "applies the configured policy to actual staged resource hints"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "const enableAssetPolicy = true;",
+    "to": "const enableAssetPolicy = false;"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

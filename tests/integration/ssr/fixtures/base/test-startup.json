@@ -1,0 +1,4 @@
+{
+  "serveNodeEnv": "production",
+  "optionalLoader": "absent"
+}

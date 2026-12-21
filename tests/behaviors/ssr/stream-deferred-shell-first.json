@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/streaming.test.ts",
+    "testNamePattern": "shows the streamed fallback while data is held and resolves this visit"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssr: true",
+    "to": "ssr: false"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

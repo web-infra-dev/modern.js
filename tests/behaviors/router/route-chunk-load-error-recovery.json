@@ -1,0 +1,25 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/route-module-error.test.ts",
+    "configFile": "modern.route-module-error.config.ts",
+    "testNamePattern": "reports a failed route script and reloads normally"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "splitRouteChunks: true",
+    "to": "splitRouteChunks: false"
+  },
+  "safety": {
+    "allowErrors": [
+      "/^503 http:\\/\\/127\\.0\\.0\\.1:\\d+\\/static\\/js\\/async\\/chunk-error\\/page(?:\\.[^/]+)?\\.js(?:\\?[^ ]*)?$/"
+    ]
+  },
+  "matrix": [
+    {
+      "name": "async-entry",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}

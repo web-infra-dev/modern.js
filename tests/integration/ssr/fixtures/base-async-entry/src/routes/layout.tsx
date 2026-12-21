@@ -3,9 +3,8 @@ import './index.css';
 
 export default function Layout() {
   return (
-    <div>
-      Root layout
+    <section aria-label="Application shell">
       <Outlet />
-    </div>
+    </section>
   );
 }

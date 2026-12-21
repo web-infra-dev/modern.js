@@ -5,6 +5,7 @@ export default applyBaseConfig({
     useJsonScript: true,
     ssr: {
       mode: 'stream',
+      unsafeHeaders: ['x-account-region'],
     },
   },
 });

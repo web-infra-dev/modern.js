@@ -1,102 +1,96 @@
-import dns from 'node:dns';
-import path, { join } from 'path';
-import axios from 'axios';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import path from 'node:path';
+import puppeteer from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../utils/modernTestUtils';
 
-dns.setDefaultResultOrder('ipv4first');
-const fixtureDir = path.resolve(__dirname, '../fixtures');
+const fixture = path.resolve(__dirname, '../fixtures/partial');
+const csrRoutes = [
+  { pathname: '/one', selector: 'text/root page', text: 'root page' },
+  { pathname: '/one/a', selector: '.page-a', text: 'PageA Data' },
+  { pathname: '/one/b/d', selector: '.page-d', text: 'PageD Data' },
+];
 
-describe('test partial ssr', () => {
-  let app: any;
-  let appPort: number;
-  let page: Page;
-  let browser: Browser;
+test('renders only the selected route on the server and loads its data on navigation', async () => {
+  const app = await createIsolatedTestApp(fixture);
+  let server: Awaited<ReturnType<typeof launchApp>> | undefined;
+  let browser: Awaited<ReturnType<typeof puppeteer.launch>> | undefined;
 
-  beforeAll(async () => {
-    const appDir = join(fixtureDir, 'partial');
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
+  try {
+    const port = await getPort();
+    server = await launchApp(app.appDir, port);
+    const origin = `http://localhost:${port}`;
+    browser = await puppeteer.launch(launchOptions);
 
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-  });
+    const reader = await browser.newPage();
+    try {
+      await reader.setJavaScriptEnabled(false);
+      await reader.setExtraHTTPHeaders({
+        'x-catalog-selection': 'Direct inventory',
+      });
+      expect((await reader.goto(`${origin}/one/b`))?.status()).toBe(200);
+      expect(await reader.$eval('#root_layout h1', el => el.textContent)).toBe(
+        'root layout',
+      );
+      expect(await reader.$eval('.page-b p', el => el.textContent)).toBe(
+        'Direct inventory',
+      );
+      await reader.setExtraHTTPHeaders({});
 
-  afterAll(async () => {
-    if (browser) {
-      await browser.close();
+      for (const { pathname, selector } of csrRoutes) {
+        expect((await reader.goto(`${origin}${pathname}`))?.status()).toBe(200);
+        expect(await reader.$('#root_layout'), pathname).toBeNull();
+        expect(await reader.$(selector), pathname).toBeNull();
+      }
+    } finally {
+      await reader.close();
     }
-    if (app) {
-      await killApp(app);
+
+    const page = await browser.newPage();
+    try {
+      for (const { pathname, selector, text } of csrRoutes) {
+        expect((await page.goto(`${origin}${pathname}`))?.status()).toBe(200);
+        await page.waitForSelector('#root_layout h1', { visible: true });
+        expect(await page.$eval('#root_layout h1', el => el.textContent)).toBe(
+          'root layout',
+        );
+        const content = await page.waitForSelector(selector, { visible: true });
+        expect(await content?.evaluate(el => el.textContent)).toContain(text);
+      }
+      await page.goto(`${origin}/one/a`);
+      await page.waitForSelector('.page-a', { visible: true });
+      await page.evaluate(() => {
+        document.body.dataset.visit = 'initial';
+      });
+      await page.setExtraHTTPHeaders({
+        'x-catalog-selection': 'Navigated inventory',
+      });
+      await page.locator('#root_layout .b-btn').click();
+      await page.waitForSelector('.page-b p', { visible: true });
+      expect(page.url()).toBe(`${origin}/one/b`);
+      expect(await page.$eval('.page-b p', el => el.textContent)).toBe(
+        'Navigated inventory',
+      );
+      expect(await page.$('.page-a')).toBeNull();
+      expect(await page.evaluate(() => document.body.dataset.visit)).toBe(
+        'initial',
+      );
+    } finally {
+      await page.close();
     }
-  });
-
-  test('should render / with CSR', async () => {
-    const res = await axios.get(`http://localhost:${appPort}/one`);
-    const content = res.data;
-    expect(content).not.toContain('root layout');
-
-    await page.goto(`http://localhost:${appPort}/one`);
-    await page.waitForSelector('#root_layout');
-    const pageContent = await page.content();
-    expect(pageContent).toContain('root layout');
-  });
-
-  test('should render /a with CSR', async () => {
-    const res = await axios.get(`http://localhost:${appPort}/one/a`);
-    const content = res.data;
-    expect(content).not.toContain('root layout');
-
-    await page.goto(`http://localhost:${appPort}/one/a`);
-    await page.waitForSelector('#root_layout');
-    await page.waitForSelector('.page-a');
-    const pageContent = await page.content();
-    expect(pageContent).toContain('root layout');
-    expect(pageContent).toContain('PageA Data');
-  });
-
-  test('should render /b with SSR', async () => {
-    const res = await axios.get(`http://localhost:${appPort}/one/b`);
-    const content = res.data;
-    expect(content).toContain('root layout');
-
-    await page.goto(`http://localhost:${appPort}/one/b`);
-    await page.waitForSelector('#root_layout');
-    await page.waitForSelector('.page-b');
-
-    const pageContent = await page.content();
-    expect(pageContent).toContain('root layout');
-    expect(pageContent).toContain('PageB Data');
-  });
-
-  // This test case ensures that the data loader for b is executed on the server side
-  test('should navigate to /b correctly', async () => {
-    await page.goto(`http://localhost:${appPort}/one/a`, {
-      waitUntil: ['networkidle0'],
-    });
-    await Promise.all([page.click('.b-btn'), page.waitForSelector('.page-b')]);
-    const pageBElm = await page.$('.page-b');
-    const text = await page.evaluate(el => el?.textContent, pageBElm);
-    expect(text).toContain('PageB Data');
-  });
-
-  test('should render nested route with CSR', async () => {
-    const res = await axios.get(`http://localhost:${appPort}/one/b/d`);
-    const content = res.data;
-    expect(content).not.toContain('root layout');
-
-    await page.goto(`http://localhost:${appPort}/one/b/d`);
-    await page.waitForSelector('#root_layout');
-    await page.waitForSelector('.page-d');
-
-    const pageContent = await page.content();
-    expect(pageContent).toContain('root layout');
-
-    expect(pageContent).toContain('PageD Data');
-  });
+  } finally {
+    try {
+      await browser?.close();
+    } finally {
+      try {
+        if (server) await killApp(server);
+      } finally {
+        await app.cleanup();
+      }
+    }
+  }
 });

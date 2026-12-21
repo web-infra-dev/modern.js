@@ -7,15 +7,11 @@ const initPlugin = (): RuntimePlugin => {
       api.onBeforeRender(async context => {
         const { request } = context.requestContext!;
 
-        if (context.isBrowser && !context?.initialData?.name) {
-          context.initialData = {
-            ...context.initialData,
-            name: 'client',
-          };
+        if (context.isBrowser) {
+          context.initialData ??= { name: 'Browser default' };
         } else if (!request.query.browser) {
           context.initialData = {
-            ...(context.initialData || {}),
-            name: 'server',
+            name: `Server profile ${request.query.profile ?? 'default'}`,
           };
         }
 

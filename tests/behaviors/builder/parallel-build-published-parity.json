@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/parallel-build.test.ts",
+    "configFile": "modern.parallel-build.config.ts",
+    "testNamePattern": "emits the same files as the single-process build|evaluates the config for the same command|compiles the server environment after onBeforeBuild|applies nested builderPlugins"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "parallelBuild: process.env.TEST_PARALLEL_BUILD === 'true'",
+    "to": "parallelBuild: false"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { ...base.server, useJsonScript: true }"
+    }
+  ]
+}

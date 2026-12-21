@@ -1,3 +1,11 @@
+import { useEffect, useState } from 'react';
+
 export default function Loading() {
-  return <div id="root-hydration-loading">Loading root data</div>;
+  const [connected, setConnected] = useState(false);
+  useEffect(() => setConnected(true), []);
+  return (
+    <div id="root-hydration-loading">
+      {connected ? 'Retrieving root data' : 'Loading root data'}
+    </div>
+  );
 }

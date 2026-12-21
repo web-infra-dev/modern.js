@@ -30,7 +30,7 @@ beforeAll(async () => {
   builtApp = isolated.appDir;
   cleanupBuild = isolated.cleanup;
   await fs.copy(
-    path.join(fixtures, 'route-module-error/module-error'),
+    path.resolve(__dirname, '../route-module-error-support/module-error'),
     path.join(builtApp, 'src/routes/module-error'),
   );
   const result = await modernBuild(builtApp);
@@ -73,9 +73,12 @@ async function isolatedBuild() {
 
 function startServe(appDir: string, port: number) {
   let output = '';
+  const { serveNodeEnv } = fs.readJSONSync(
+    path.join(appDir, 'test-startup.json'),
+  );
   const app = spawn(process.execPath, [modernBin, 'serve'], {
     cwd: appDir,
-    env: { ...process.env, NODE_ENV: 'production', PORT: String(port) },
+    env: { ...process.env, NODE_ENV: serveNodeEnv, PORT: String(port) },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   app.stdout.on('data', chunk => {
@@ -155,9 +158,21 @@ describe('Node production SSR startup warmup', () => {
         }
         const port = await getPort();
         child = startServe(isolated.appDir, port);
+        let state = 'starting';
         await expect
-          .poll(() => child!.app.exitCode, { timeout: 15_000 })
-          .not.toBeNull();
+          .poll(
+            async () => {
+              state = (await isListening(port))
+                ? 'accepted a connection'
+                : child!.app.exitCode !== null || child!.app.signalCode !== null
+                  ? 'exited'
+                  : 'starting';
+              return state;
+            },
+            { timeout: 15_000 },
+          )
+          .not.toBe('starting');
+        expect(state, child.output()).toBe('exited');
         expect(await child.closed, child.output()).toBe(1);
         expect(child.output()).toContain(expectedError);
         expect(child.output()).toContain(target);
@@ -191,16 +206,44 @@ describe('Node production SSR startup warmup', () => {
         );
         const port = await getPort();
         child = startServe(isolated.appDir, port);
+        let state = 'starting';
         await expect
-          .poll(() => child!.output(), { timeout: 15_000 })
-          .toContain('SSR_WARMUP_WAITING');
-        expect(child.output()).not.toMatch(/> Local:/i);
-        expect(await isListening(port)).toBe(false);
+          .poll(
+            async () => {
+              state = (await isListening(port))
+                ? 'accepted a connection'
+                : child!.output().includes('SSR_WARMUP_WAITING')
+                  ? 'waiting for warmup'
+                  : child!.app.exitCode !== null ||
+                      child!.app.signalCode !== null
+                    ? 'exited'
+                    : 'starting';
+              return state;
+            },
+            { timeout: 15_000 },
+          )
+          .not.toBe('starting');
+        expect(state, child.output()).toBe('waiting for warmup');
+        // This is a bounded observation of a negative condition, not a delay
+        // used to infer progress. Every connection attempt can fail the test.
+        const until = AbortSignal.timeout(250);
+        do {
+          expect(await isListening(port)).toBe(false);
+          expect(child.output()).not.toMatch(/> Local:/i);
+        } while (!until.aborted);
         child.app.stdin!.write('continue\n');
         if (outcome === 'failure') {
+          let acceptedConnection = false;
           await expect
-            .poll(() => child!.app.exitCode, { timeout: 15_000 })
+            .poll(
+              async () => {
+                acceptedConnection ||= await isListening(port);
+                return child!.app.exitCode;
+              },
+              { timeout: 15_000 },
+            )
             .not.toBeNull();
+          expect(acceptedConnection).toBe(false);
           expect(await child.closed, child.output()).toBe(1);
           expect(child.output()).toContain('Error: SSR_DELAYED_WARMUP_FAILED');
           expect(child.output()).not.toMatch(/> Local:/i);
@@ -208,14 +251,17 @@ describe('Node production SSR startup warmup', () => {
           return;
         }
         await expect
-          .poll(() => child!.output(), { timeout: 15_000 })
-          .toMatch(/> Local:/i);
+          .poll(() => isListening(port), { timeout: 15_000 })
+          .toBe(true);
         const response = await fetch(
           `http://localhost:${port}/user/1?no-cache=1`,
+          { redirect: 'manual' },
         );
         expect(response.status).toBe(200);
-        const html = (await response.text()).replace(/<!--[\s\S]*?-->/g, '');
-        expect(html).toContain('user1-18');
+        const markup = (await response.text())
+          .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+          .replace(/<!--[\s\S]*?-->/g, '');
+        expect(markup).toContain('<div id="data">user1-18</div>');
       } finally {
         await stopServe(child?.app);
         await isolated.cleanup();
@@ -227,20 +273,47 @@ describe('Node production SSR startup warmup', () => {
     const isolated = await isolatedBuild();
     let child: ReturnType<typeof startServe> | undefined;
     try {
+      const { optionalLoader } = await fs.readJSON(
+        path.join(isolated.appDir, 'test-startup.json'),
+      );
       for (const file of [
-        loaderRelativePath,
         LOADABLE_STATS_FILE,
         NESTED_ROUTE_SPEC_FILE,
         ROUTE_MANIFEST_FILE,
       ]) {
         await fs.remove(path.join(isolated.appDir, 'dist', file));
       }
-      child = startServe(isolated.appDir, await getPort());
+      const loaderPath = path.join(isolated.appDir, 'dist', loaderRelativePath);
+      if (optionalLoader === 'broken') {
+        await fs.writeFile(
+          loaderPath,
+          "throw new Error('Optional loader could not initialize');",
+        );
+      } else {
+        await fs.remove(loaderPath);
+      }
+      const port = await getPort();
+      child = startServe(isolated.appDir, port);
+      let state = 'starting';
+      await expect
+        .poll(
+          async () => {
+            state = (await isListening(port))
+              ? 'accepting connections'
+              : child!.app.exitCode !== null || child!.app.signalCode !== null
+                ? 'exited'
+                : 'starting';
+            return state;
+          },
+          { timeout: 15_000 },
+        )
+        .not.toBe('starting');
+      expect(state, child.output()).toBe('accepting connections');
       await expect
         .poll(() => child!.output(), { timeout: 15_000 })
         .toMatch(/> Local:/i);
       expect(child.app.exitCode).toBeNull();
-      expect(child.output()).not.toContain('bundle failed');
+      expect(child.output()).not.toMatch(/bundle failed/i);
     } finally {
       await stopServe(child?.app);
       await isolated.cleanup();
