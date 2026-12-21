@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/async-entry",
+    "testFile": "tests/integration/async-entry/tests/index.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "enableAsyncEntry: true",
+    "to": "enableAsyncEntry: false"
+  },
+  "matrix": [
+    {
+      "name": "renamed-static-js-directory",
+      "configAppend": "output: { distPath: { js: 'assets/js' } }"
+    }
+  ]
+}
