@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/transform-import",
+    "testFile": "tests/integration/transform-import/tests/index.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "transformImport: widgetImports",
+    "to": "transformImport: false"
+  },
+  "matrix": [
+    {
+      "name": "function-config",
+      "configAppend": "source: { transformImport: () => widgetImports }"
+    }
+  ]
+}
