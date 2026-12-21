@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-csr-app",
+    "testFile": "tests/integration/rsc-csr-app/tests/index.test.ts",
+    "testNamePattern": "paints the first visible homepage with its server component styles"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/App.tsx",
+    "from": "import styles from './App.module.less';",
+    "to": "const styles = { root: '' };"
+  },
+  "matrix": [
+    {
+      "name": "single-initial-bundle",
+      "configAppend": "performance: { chunkSplit: { strategy: 'all-in-one' } }"
+    }
+  ]
+}
