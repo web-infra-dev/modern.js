@@ -224,7 +224,12 @@ export const routerPlugin = (
             }
           }
 
-          payload = createServerPayload(routerContext, routes);
+          if (!isRSCNavigation) context.rscDocumentStyles = new Set<string>();
+          payload = createServerPayload(
+            routerContext,
+            routes,
+            context.rscDocumentStyles,
+          );
           setServerPayload(payload);
         }
 

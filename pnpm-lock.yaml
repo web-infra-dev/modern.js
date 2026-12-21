@@ -1301,6 +1301,9 @@ importers:
       isbot:
         specifier: 3.8.0
         version: 3.8.0
+      parse5:
+        specifier: 7.3.0
+        version: 7.3.0
       react-helmet:
         specifier: ^6.1.0
         version: 6.1.0(react@19.3.1)
