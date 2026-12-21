@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssg/fixtures/mega-list-routes",
+    "fixtureRoot": "tests/integration/ssg",
+    "testFile": "tests/integration/ssg/tests/mega-list-routes.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "Array(10_000)",
+    "to": "Array(0)"
+  },
+  "matrix": [
+    {
+      "name": "async-entry",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}
