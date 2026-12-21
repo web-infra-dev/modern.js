@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "isolates each tool result in the local resource card"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/components/LocalTodos.tsx",
+    "from": "} satisfies McpCapabilities;",
+    "to": "} satisfies McpCapabilities;\nexport const mcpErrorView = () => <p role=\"alert\">Application-supplied error view</p>;"
+  },
+  "matrix": [
+    {
+      "name": "eager-dev-compilation",
+      "configAppend": "dev: { lazyCompilation: false }"
+    }
+  ]
+}

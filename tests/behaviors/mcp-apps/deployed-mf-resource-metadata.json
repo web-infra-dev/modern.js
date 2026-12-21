@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "delivers the deployed MF address"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "{ views: process.env.MCP_TEST_VIEWS }",
+    "to": "{ views: process.env.MCP_TEST_LOCAL_REMOTE_VIEWS ?? process.env.MCP_TEST_VIEWS }"
+  },
+  "matrix": [
+    {
+      "name": "public-asset-prefix",
+      "configAppend": "output: { assetPrefix: 'https://assets.example/mcp/' }"
+    }
+  ]
+}

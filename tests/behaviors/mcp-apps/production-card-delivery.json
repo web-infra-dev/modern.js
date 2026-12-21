@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "publishes usable and distinct production cards"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "api/lambda/mcp.ts",
+    "from": "registerUiResources(server, { request })",
+    "to": "registerUiResources(server, { request, assetBase: 'http://127.0.0.1:1/' })"
+  },
+  "matrix": [
+    {
+      "name": "custom-build-output",
+      "configAppend": "output: { distPath: { root: 'dist-custom-mcp' } }"
+    }
+  ]
+}

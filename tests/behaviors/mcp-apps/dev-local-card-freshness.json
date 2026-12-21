@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "rebuilds the shared dependency for both local cards"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "const ignoreLocalDependency = false;",
+    "to": "const ignoreLocalDependency = true;"
+  },
+  "matrix": [
+    {
+      "name": "eager-dev-compilation",
+      "configAppend": "dev: { lazyCompilation: false }"
+    }
+  ]
+}

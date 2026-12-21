@@ -14,7 +14,9 @@ async function createServer(request: Request) {
     server,
     'list_todos',
     {
-      description: 'List todos and open the todo card.',
+      description:
+        process.env.MCP_TEST_STDIO_ENDPOINT ??
+        'List todos and open the todo card.',
       inputSchema: z.object({}),
       _meta: { ui: { resourceUri: ui.todos } },
     },

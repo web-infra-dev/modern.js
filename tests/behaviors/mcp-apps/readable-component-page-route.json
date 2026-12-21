@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "maps the readable component entry"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "{ 'mcp-ui-local': { route: process.env.MCP_TEST_CUSTOM_ROUTE } }",
+    "to": "{}"
+  },
+  "matrix": [
+    {
+      "name": "custom-build-output",
+      "configAppend": "output: { distPath: { root: 'dist-custom-mcp' } }"
+    }
+  ]
+}

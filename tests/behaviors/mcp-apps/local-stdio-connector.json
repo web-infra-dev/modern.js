@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "uses the printed stdio connector"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "tempDir: 'node_modules/.mcp-test-wrapper'",
+    "to": "tempDir: process.env.MCP_TEST_STDIO_RESTART ? 'node_modules/.mcp-test-other-wrapper' : 'node_modules/.mcp-test-wrapper'"
+  },
+  "matrix": [
+    {
+      "name": "always-inline",
+      "configAppend": "plugins: [appTools(), bffPlugin(), moduleFederationPlugin(), mcpAppsPlugin({ views: './mcp-views.json', inline: true })]"
+    }
+  ]
+}

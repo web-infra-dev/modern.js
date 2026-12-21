@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "rejects a misplaced tools declaration"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "{ views: process.env.MCP_TEST_VIEWS }",
+    "to": "{ views: './mcp-views.json' }"
+  },
+  "matrix": [
+    {
+      "name": "inline",
+      "configAppend": "plugins: [appTools(), bffPlugin(), moduleFederationPlugin(), mcpAppsPlugin({ views: process.env.MCP_TEST_VIEWS, inline: true })]"
+    }
+  ]
+}
