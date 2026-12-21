@@ -99,21 +99,79 @@ test('keeps the custom Document usable and scoped to its entry', async () => {
         hasFooterOutsideRoot: Boolean(footer?.textContent?.trim()),
       };
     }, readHtml('sub'));
+    const defaultShell = (html: string) =>
+      page.evaluate(
+        (html, id) => {
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          const roots = [...doc.querySelectorAll('[id]')].filter(
+            el => el.id === id,
+          );
+          return {
+            rootCount: roots.length,
+            titles: [...doc.querySelectorAll('title')].map(title => ({
+              inHead: title.parentElement === doc.head,
+              text: title.textContent,
+            })),
+            rootText: roots[0]?.textContent?.trim(),
+            heading: roots[0]?.querySelector('h1')?.textContent,
+            hasCustomLang: doc.documentElement.lang.toLowerCase() === 'zh-cn',
+            hasCustomBodyDir: doc.body.dir.toLowerCase() === 'ltr',
+            hasCustomShell: Boolean(
+              doc.querySelector('head.head, body > .root, footer'),
+            ),
+          };
+        },
+        html,
+        mountId,
+      );
+    const defaultCsrShell = {
+      rootCount: 1,
+      titles: [{ inHead: true, text: 'test-title' }],
+      rootText: '',
+      heading: undefined,
+      hasCustomLang: false,
+      hasCustomBodyDir: false,
+      hasCustomShell: false,
+    };
+    const defaultSsrShell = {
+      ...defaultCsrShell,
+      rootText: 'A',
+      heading: 'A',
+    };
+    expect(await defaultShell(readHtml('differentProperities'))).toEqual(
+      defaultCsrShell,
+    );
+    await withProduction(async url => {
+      const response = await fetch(`${url}/test`);
+      expect(response.status).toBe(200);
+      expect(await defaultShell(await response.text())).toEqual(
+        defaultSsrShell,
+      );
+    });
 
-    // Exercise the same routes with either template before comparing the shells.
+    // Exercise the custom entry and both default templates in the same app.
     const pageErrors: string[] = [];
     page.on('pageerror', error => pageErrors.push(error.message));
     await withDev(async url => {
       expect((await page.goto(`${url}/sub`))?.status()).toBe(200);
-      const linkToA = `${mount} a[href="/sub/a"]`;
-      await page.waitForSelector(linkToA, { visible: true });
+      const expectLink = async (href: string, label: string) => {
+        const link = await page.waitForSelector(`${mount} a[href="${href}"]`, {
+          visible: true,
+        });
+        expect(await link?.evaluate(el => el.textContent)).toBe(label);
+      };
+      const expectHomeLinks = async () => {
+        await expectLink('/sub/a', '去 A');
+        await expectLink('/sub/b', '去 B');
+      };
+      await expectHomeLinks();
       const footer = async () =>
         page.evaluate(
           () => document.querySelector('body > footer')?.textContent,
         );
       const homeFooter = await footer();
       const loadingAfterMount = await page.$(`${mount} [role="status"]`);
-      await page.click(linkToA);
+      await page.click(`${mount} a[href="/sub/a"]`);
       const pageA = async () => {
         const heading = await page.waitForSelector(
           `${mount} h1:not([role="status"])`,
@@ -123,11 +181,12 @@ test('keeps the custom Document usable and scoped to its entry', async () => {
           'Here is page A',
         );
         expect(new URL(page.url()).pathname).toBe('/sub/a');
+        await expectLink('/sub', '返回 Home');
         return footer();
       };
       const navigatedFooter = await pageA();
       await page.click(`${mount} a[href="/sub"]`);
-      await page.waitForSelector(linkToA, { visible: true });
+      await expectHomeLinks();
       expect((await page.goto(`${url}/sub/a`))?.status()).toBe(200);
       const directFooter = await pageA();
 
@@ -141,23 +200,19 @@ test('keeps the custom Document usable and scoped to its entry', async () => {
         visible: true,
       });
       expect(await heading?.evaluate(el => el.textContent)).toBe('A');
-      const sibling = await page.evaluate(
-        (html, id) => {
-          const doc = new DOMParser().parseFromString(html, 'text/html');
-          const roots = [...doc.querySelectorAll('[id]')].filter(
-            el => el.id === id,
-          );
-          return {
-            rootCount: roots.length,
-            serverHeading: roots[0]?.querySelector('h1')?.textContent,
-            hasCustomShell: Boolean(
-              doc.querySelector('head.head, body > .root, body > footer'),
-            ),
-          };
-        },
-        await ssr.text(),
-        mountId,
-      );
+      expect(await defaultShell(await ssr.text())).toEqual(defaultSsrShell);
+
+      const csr = await page.goto(`${url}/differentProperities`, {
+        waitUntil: ['load', 'networkidle0'],
+      });
+      if (!csr || !csr.ok()) {
+        throw new Error(
+          `Expected /differentProperities to load, got ${csr?.status()}`,
+        );
+      }
+      expect(await defaultShell(await csr.text())).toEqual(defaultCsrShell);
+      await expectLink('/differentProperities/a', '去 A');
+
       expect(shell).toEqual({
         lang: 'zh-CN',
         headClass: 'head',
@@ -175,11 +230,6 @@ test('keeps the custom Document usable and scoped to its entry', async () => {
         'Document footer',
         'Document footer',
       ]);
-      expect(sibling).toEqual({
-        rootCount: 1,
-        serverHeading: 'A',
-        hasCustomShell: false,
-      });
       expect(pageErrors).toEqual([]);
     });
   });
@@ -246,6 +296,15 @@ describe('default production build', () => {
   });
 
   test('injects ordered HTML partials only into the selected entry', async () => {
+    for (const entry of ['sub', 'test', 'differentProperities']) {
+      // Check the entire delivered markup, including comments and encoded text.
+      const html = readHtml(entry).replace(/%([\da-f]{2})/gi, (_, byte) =>
+        String.fromCharCode(Number.parseInt(byte, 16)),
+      );
+      expect(html, entry).not.toMatch(
+        /(?:<|&lt;)\?[-=]\s*partials\.(?:top|head|body)\s*\?(?:>|&gt;)/i,
+      );
+    }
     await withProduction(url =>
       withPage(async page => {
         const visit = async (entry: string) => {
@@ -326,6 +385,8 @@ describe('default production build', () => {
 
 test('loads the external rem runtime on custom and default pages', async () => {
   const args = ['-c', 'modern-rem.config.ts'];
+  const { default: config } = await import('../modern-rem.config');
+  const scriptDir = config.output.distPath.js;
   await build(args, 'dist-1');
   await withProduction(
     url =>
@@ -359,15 +420,48 @@ test('loads the external rem runtime on custom and default pages', async () => {
             fontSize: getComputedStyle(document.documentElement).fontSize,
           }));
           expect(state.custom).toBe(entry.custom);
-          expect(state.fontSize).toBe('40px');
-          await page.setViewport({ width: 375, height: 600 });
+          expect(state.externalRem).toHaveLength(1);
+          const [remUrl] = state.externalRem;
+          expect(new URL(remUrl).pathname).toMatch(
+            new RegExp(`^/${scriptDir}/convert-rem\\.[^/]+\\.js$`),
+          );
+          // The second visit can revalidate the previously loaded script.
+          expect([200, 304]).toContain(loaded.get(remUrl));
+          expect(state.fontSize).toBe('45px');
+          await page.setViewport({ width: 400, height: 600 });
           await page.waitForFunction(
             () =>
-              getComputedStyle(document.documentElement).fontSize === '50px',
+              getComputedStyle(document.documentElement).fontSize === '60px',
           );
-          expect(state.externalRem).toHaveLength(1);
-          // The second visit can revalidate the previously loaded script.
-          expect([200, 304]).toContain(loaded.get(state.externalRem[0]));
+
+          // Blocking only this one resource must leave no inline REM fallback.
+          const blocked = await page.browser().newPage();
+          try {
+            const session = await blocked.createCDPSession();
+            const blockedRequests: string[] = [];
+            blocked.on('requestfailed', request => {
+              blockedRequests.push(request.url());
+            });
+            await session.send('Network.enable');
+            await session.send('Network.setBlockedURLs', { urls: [remUrl] });
+            await blocked.setViewport({ width: 300, height: 600 });
+            const blockedResponse = await blocked.goto(`${url}${entry.path}`, {
+              waitUntil: ['load', 'networkidle0'],
+            });
+            expect(blockedResponse?.status()).toBe(200);
+            await blocked.waitForSelector(
+              entry.custom ? '#root a[href="/sub/a"]' : '#root h1',
+              { visible: true },
+            );
+            expect(blockedRequests).toEqual([remUrl]);
+            expect(
+              await blocked.evaluate(
+                () => getComputedStyle(document.documentElement).fontSize,
+              ),
+            ).toBe('16px');
+          } finally {
+            await blocked.close();
+          }
         }
       }),
     args,

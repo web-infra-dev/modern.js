@@ -12,11 +12,12 @@ export default applyBaseConfig({
   output: {
     distPath: {
       root: 'dist-1',
+      js: 'static/js',
     },
     convertToRem: {
       inlineRuntime: false,
-      screenWidth: 375,
-      rootFontSize: 50,
+      screenWidth: 400,
+      rootFontSize: 60,
     },
   },
   performance: {
