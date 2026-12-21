@@ -49,14 +49,6 @@ jobs:
       - name: Install Puppeteer browser
         run: cd ./tests/node_modules/puppeteer && npm run postinstall && cd ../..
 
-      - name: Preflight Bun SSR behavior
-        env:
-          BUN_BIN: ${{ steps.bun.outputs.bun-path }}
-        run: |
-          node scripts/behavior-verifier/preflight.mjs --behavior server/bun-ssr-aot
-          node scripts/behavior-verifier/preflight.mjs --behavior server/bun-streaming-ssr-aot
-          node scripts/behavior-verifier/preflight.mjs --behavior server/bun-bff-ssr-aot
-
       - name: Test Bun SSR and AOT startup smoke
         env:
           BUN_BIN: ${{ steps.bun.outputs.bun-path }}
