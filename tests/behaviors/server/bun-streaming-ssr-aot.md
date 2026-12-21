@@ -4,10 +4,10 @@
 
 ## 必须做到的
 
-Bun 开发服务、CLI AOT 生产服务和独立产物 AOT 服务返回的响应流都先交付 `loading user data` fallback，再交付延迟 loader 提供的 `user1` 和 18 岁数据，并保留自定义响应头 `x-custom-key: 123`。
+Bun 开发服务、CLI AOT 生产服务和独立产物 AOT 服务返回的响应流都在不同读取分块中先交付 `loading user data` fallback，再交付延迟 loader 提供的 `user1` 和 18 岁数据，并保留自定义响应头 `x-custom-key: 123`。
 
 CLI AOT 路径不得出现 TS100050。独立产物仅使用 `--aot` 时应出现 TS100064，加入 `--aot-allow-code-from-disk` 后完整流式响应过程中不得出现该诊断。这些信号只验证 AOT 分析及启动参数路径，不断言完整 AOT 代码生成、编译代码执行或性能收益。
 
 ## 绝不能出现的
 
-把完整 HTML 一次性返回却缺少流式 fallback 与最终数据的先后顺序，丢失延迟 loader 数据或自定义响应头，CLI 仍因 Rsdoctor HTML import 出现 TS100050，或者独立产物 allow-disk 启动后出现 TS100064。
+把 fallback 和最终数据合并到同一读取分块，丢失延迟 loader 数据或自定义响应头，CLI 仍因 Rsdoctor HTML import 出现 TS100050，或者独立产物 allow-disk 启动后出现 TS100064。

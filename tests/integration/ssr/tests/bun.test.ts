@@ -10,7 +10,7 @@ import {
   launchOptions,
 } from '../../../utils/modernTestUtils';
 
-const bun = process.env.BUN_BIN!;
+const bun = process.env.BUN_BIN || 'bun';
 
 type ServerProcess = {
   child: ChildProcess;
@@ -36,11 +36,27 @@ async function runBun(appDir: string, args: string[]) {
   child.stderr.on('data', chunk => {
     output += chunk;
   });
-  const code = await new Promise<number | null>((resolve, reject) => {
+  const closed = new Promise<number | null>((resolve, reject) => {
     child.once('error', reject);
     child.once('close', resolve);
   });
-  expect(code, output).toBe(0);
+  const timeout = AbortSignal.timeout(60_000);
+  let onTimeout = () => {};
+  const expired = new Promise<never>((_, reject) => {
+    onTimeout = () =>
+      reject(new Error(`Bun command timed out after 60s:\n${output}`));
+    timeout.addEventListener('abort', onTimeout, { once: true });
+  });
+  try {
+    const code = await Promise.race([closed, expired]);
+    expect(code, output).toBe(0);
+  } finally {
+    timeout.removeEventListener('abort', onTimeout);
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      await killApp(child, true);
+    }
+    await closed.catch(() => {});
+  }
 }
 
 async function startServer(
@@ -208,20 +224,30 @@ async function expectStreamingSSR(host: string) {
   let html = '';
   let fallbackIndex = -1;
   let finalIndex = -1;
+  let fallbackChunk = -1;
+  let finalChunk = -1;
+  let chunkIndex = 0;
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     html += decoder.decode(value, { stream: true });
-    if (fallbackIndex === -1) fallbackIndex = html.indexOf('loading user data');
+    if (fallbackIndex === -1) {
+      fallbackIndex = html.indexOf('loading user data');
+      if (fallbackIndex !== -1) fallbackChunk = chunkIndex;
+    }
     if (finalIndex === -1) {
       finalIndex = html.indexOf(
         'name&quot;:&quot;user1&quot;,&quot;age&quot;:18',
       );
+      if (finalIndex !== -1) finalChunk = chunkIndex;
     }
+    chunkIndex++;
   }
   html += decoder.decode();
   expect(fallbackIndex).toBeGreaterThanOrEqual(0);
   expect(finalIndex).toBeGreaterThan(fallbackIndex);
+  expect(fallbackChunk).toBeGreaterThanOrEqual(0);
+  expect(finalChunk).toBeGreaterThan(fallbackChunk);
 }
 
 async function expectBffAndSSR(host: string) {

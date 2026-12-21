@@ -48,4 +48,4 @@ MODERNJS_DEPLOY=node bun --bun x modern deploy --skip-build
 bun --aot --aot-allow-code-from-disk .output/index.js
 ```
 
-CLI `serve` 需要 `--aot-allow-code-from-disk`，因为 CLI 会按需从磁盘加载构建期集成。直接通过独立产物执行 `bun --aot` 时，建议携带该参数，以避免动态加载路由 bundle 和 loader 时产生 TS100064 诊断。对于由 `bun build --compile --aot` 生成并通过 `--aot-program-file` 运行的程序，该参数是必需的。CI 覆盖字符串 SSR、流式 SSR 和 BFF/API 的 CLI serve 与独立入口 AOT 启动冒烟，不断言完整 AOT 代码生成或编译代码执行。开发和构建命令不在 CI 支持的 AOT 范围内。AOT 可能增加启动耗时，启用前请对目标应用进行基准测试。默认 Node.js 和 Bun 启动方式不会开启 AOT。
+直接通过 `bun --aot` 启动 CLI `serve` 或独立入口时，建议携带 `--aot-allow-code-from-disk`，以避免按需从磁盘加载代码时产生 TS100064 诊断。对于由 `bun build --compile --aot` 生成并通过 `--aot-program-file` 运行的程序，该参数是必需的。CI 覆盖字符串 SSR、流式 SSR 和 BFF/API 的 CLI serve 与独立入口 AOT 启动冒烟，不断言完整 AOT 代码生成或编译代码执行。开发和构建命令不在 CI 支持的 AOT 范围内。AOT 可能增加启动耗时，启用前请对目标应用进行基准测试。默认 Node.js 和 Bun 启动方式不会开启 AOT。
