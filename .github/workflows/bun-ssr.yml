@@ -52,7 +52,10 @@ jobs:
       - name: Preflight Bun SSR behavior
         env:
           BUN_BIN: ${{ steps.bun.outputs.bun-path }}
-        run: node scripts/behavior-verifier/preflight.mjs --behavior server/bun-ssr-aot
+        run: |
+          node scripts/behavior-verifier/preflight.mjs --behavior server/bun-ssr-aot
+          node scripts/behavior-verifier/preflight.mjs --behavior server/bun-streaming-ssr-aot
+          node scripts/behavior-verifier/preflight.mjs --behavior server/bun-bff-ssr-aot
 
       - name: Test Bun SSR and AOT startup smoke
         env:

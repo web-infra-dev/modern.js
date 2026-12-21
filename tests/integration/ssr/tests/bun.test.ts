@@ -49,6 +49,7 @@ async function startServer(
   cwd: string,
   nodeEnv = 'production',
   waitForOutput?: RegExp,
+  readyPath = '/user/1',
 ): Promise<{ host: string; server: ServerProcess }> {
   const port = await getPort();
   const host = `http://127.0.0.1:${port}`;
@@ -89,7 +90,7 @@ async function startServer(
             if (!/> Local:|Server is listening/.test(output)) return 0;
             if (waitForOutput) return waitForOutput.test(output) ? 200 : 0;
             try {
-              return (await fetch(`${host}/user/1`)).status;
+              return (await fetch(`${host}${readyPath}`)).status;
             } catch {
               return 0;
             }
@@ -127,6 +128,113 @@ async function expectSSR(host: string) {
   expect(await loader.text()).toContain('loader-result:GET:preserved:false');
 }
 
+async function startCliAot(appDir: string, readyPath = '/user/1') {
+  // AOT needs a file entry, so use the same local bin resolved by the scripts.
+  const modernBin = path.join(
+    appDir,
+    'node_modules/@modern-js/app-tools/bin/modern.js',
+  );
+  return startServer(
+    bun,
+    ['--aot', '--aot-allow-code-from-disk', modernBin, 'serve'],
+    appDir,
+    'production',
+    undefined,
+    readyPath,
+  );
+}
+
+async function createStandaloneDeployment(appDir: string) {
+  const deployDirectory = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'modern-bun-aot-'),
+  );
+  try {
+    await fs.copy(path.join(appDir, '.output'), deployDirectory);
+    return deployDirectory;
+  } catch (error) {
+    await fs.remove(deployDirectory);
+    throw error;
+  }
+}
+
+async function startStandaloneAot(
+  deployDirectory: string,
+  readyPath = '/user/1',
+) {
+  // The negative control proves that Bun analyzes this entry in AOT mode.
+  // Together with the allow-disk assertion, this is a startup-smoke check,
+  // not evidence of full code generation or compiled-code execution.
+  const diagnostics = await startServer(
+    bun,
+    ['--aot', path.join(deployDirectory, 'index.js')],
+    deployDirectory,
+    'production',
+    /TS100064/,
+  );
+  try {
+    expect(diagnostics.server.output()).toContain('TS100064');
+  } finally {
+    await stopServer(diagnostics.server);
+  }
+  return startServer(
+    bun,
+    [
+      '--aot',
+      '--aot-allow-code-from-disk',
+      path.join(deployDirectory, 'index.js'),
+    ],
+    deployDirectory,
+    'production',
+    undefined,
+    readyPath,
+  );
+}
+
+function expectAotStartupSmoke(server: ServerProcess) {
+  expect(server.output()).not.toContain('TS100050');
+  expect(server.output()).not.toContain('TS100064');
+}
+
+async function expectStreamingSSR(host: string) {
+  const response = await fetch(`${host}/user/1`, {
+    headers: { 'user-agent': 'Mozilla/5.0 Chrome/120.0.0.0 Safari/537.36' },
+    signal: AbortSignal.timeout(10_000),
+  });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('x-custom-key')).toBe('123');
+
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let html = '';
+  let fallbackIndex = -1;
+  let finalIndex = -1;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    html += decoder.decode(value, { stream: true });
+    if (fallbackIndex === -1) fallbackIndex = html.indexOf('loading user data');
+    if (finalIndex === -1) {
+      finalIndex = html.indexOf(
+        'name&quot;:&quot;user1&quot;,&quot;age&quot;:18',
+      );
+    }
+  }
+  html += decoder.decode();
+  expect(fallbackIndex).toBeGreaterThanOrEqual(0);
+  expect(finalIndex).toBeGreaterThan(fallbackIndex);
+}
+
+async function expectBffAndSSR(host: string) {
+  const api = await fetch(`${host}/api/context`);
+  expect(api.status).toBe(200);
+  expect(api.headers.get('x-id')).toBe('1');
+  expect(await api.json()).toEqual({ message: 'Hello Modern.js' });
+
+  const page = await fetch(`${host}/one?name=bun`);
+  expect(page.status).toBe(200);
+  expect(await page.text()).toContain('<div id="item">Hello bun</div>');
+}
+
 describe.sequential('Bun SSR', () => {
   let appDir: string;
   let cleanupApp: (() => Promise<void>) | undefined;
@@ -150,10 +258,10 @@ describe.sequential('Bun SSR', () => {
     await cleanupApp?.();
   });
 
-  test('runs SSR on Bun and smoke-tests standalone AOT startup', async () => {
+  test('runs SSR on Bun and smoke-tests CLI and standalone AOT startup', async () => {
     let devServer: ServerProcess | undefined;
     let prodServer: ServerProcess | undefined;
-    let aotDiagnosticServer: ServerProcess | undefined;
+    let cliAotServer: ServerProcess | undefined;
     let aotServer: ServerProcess | undefined;
     let browser: Browser | undefined;
     let deployDirectory: string | undefined;
@@ -191,35 +299,16 @@ describe.sequential('Bun SSR', () => {
       await stopServer(prodServer);
       prodServer = undefined;
 
-      await runBun(appDir, ['--bun', 'x', 'modern', 'deploy', '--skip-build']);
-      deployDirectory = await fs.mkdtemp(
-        path.join(os.tmpdir(), 'modern-bun-aot-'),
-      );
-      await fs.copy(path.join(appDir, '.output'), deployDirectory);
-      // This negative control proves that Bun analyzes the entry in AOT mode.
-      // Together with the allow-disk assertion below, it checks the AOT startup
-      // and flag path only, not full code generation or compiled-code execution.
-      const diagnostics = await startServer(
-        bun,
-        ['--aot', path.join(deployDirectory, 'index.js')],
-        deployDirectory,
-        'production',
-        /TS100064/,
-      );
-      aotDiagnosticServer = diagnostics.server;
-      expect(aotDiagnosticServer.output()).toContain('TS100064');
-      await stopServer(aotDiagnosticServer);
-      aotDiagnosticServer = undefined;
+      const cliAot = await startCliAot(appDir);
+      cliAotServer = cliAot.server;
+      await expectSSR(cliAot.host);
+      expectAotStartupSmoke(cliAotServer);
+      await stopServer(cliAotServer);
+      cliAotServer = undefined;
 
-      const aot = await startServer(
-        bun,
-        [
-          '--aot',
-          '--aot-allow-code-from-disk',
-          path.join(deployDirectory, 'index.js'),
-        ],
-        deployDirectory,
-      );
+      await runBun(appDir, ['--bun', 'x', 'modern', 'deploy', '--skip-build']);
+      deployDirectory = await createStandaloneDeployment(appDir);
+      const aot = await startStandaloneAot(deployDirectory);
       aotServer = aot.server;
       await expectSSR(aot.host);
 
@@ -243,13 +332,133 @@ describe.sequential('Bun SSR', () => {
         () => document.querySelector('#data')?.textContent === 'user1-18',
       );
       await page.close();
-      expect(aotServer.output()).not.toContain('TS100064');
+      expectAotStartupSmoke(aotServer);
     } finally {
       await browser?.close();
       await Promise.all(
-        [devServer, prodServer, aotDiagnosticServer, aotServer].map(server =>
+        [devServer, prodServer, cliAotServer, aotServer].map(server =>
           stopServer(server),
         ),
+      );
+      if (deployDirectory) await fs.remove(deployDirectory);
+    }
+  }, 90_000);
+});
+
+describe.sequential('Bun streaming SSR', () => {
+  let appDir: string;
+  let cleanupApp: (() => Promise<void>) | undefined;
+
+  beforeAll(async () => {
+    const isolated = await createIsolatedTestApp(
+      path.resolve(__dirname, '../fixtures/streaming'),
+    );
+    appDir = isolated.appDir;
+    cleanupApp = isolated.cleanup;
+  });
+
+  afterAll(async () => {
+    await cleanupApp?.();
+  });
+
+  test('streams deferred SSR content on Bun and AOT entrypoints', async () => {
+    let devServer: ServerProcess | undefined;
+    let cliAotServer: ServerProcess | undefined;
+    let aotServer: ServerProcess | undefined;
+    let deployDirectory: string | undefined;
+    try {
+      const dev = await startServer(
+        bun,
+        ['--bun', 'run', 'dev'],
+        appDir,
+        'development',
+      );
+      devServer = dev.server;
+      await expectStreamingSSR(dev.host);
+      await stopServer(devServer);
+      devServer = undefined;
+
+      await runBun(appDir, ['--bun', 'run', 'build']);
+      const cliAot = await startCliAot(appDir);
+      cliAotServer = cliAot.server;
+      await expectStreamingSSR(cliAot.host);
+      expectAotStartupSmoke(cliAotServer);
+      await stopServer(cliAotServer);
+      cliAotServer = undefined;
+
+      await runBun(appDir, ['--bun', 'x', 'modern', 'deploy', '--skip-build']);
+      deployDirectory = await createStandaloneDeployment(appDir);
+      const aot = await startStandaloneAot(deployDirectory);
+      aotServer = aot.server;
+      await expectStreamingSSR(aot.host);
+      expectAotStartupSmoke(aotServer);
+    } finally {
+      await Promise.all(
+        [devServer, cliAotServer, aotServer].map(server => stopServer(server)),
+      );
+      if (deployDirectory) await fs.remove(deployDirectory);
+    }
+  }, 90_000);
+});
+
+describe.sequential('Bun BFF and SSR', () => {
+  let appDir: string;
+  let cleanupApp: (() => Promise<void>) | undefined;
+
+  beforeAll(async () => {
+    const isolated = await createIsolatedTestApp(
+      path.resolve(__dirname, '../../deploy'),
+    );
+    appDir = isolated.appDir;
+    cleanupApp = isolated.cleanup;
+  });
+
+  afterAll(async () => {
+    await cleanupApp?.();
+  });
+
+  test('serves BFF JSON and SSR data on Bun and AOT entrypoints', async () => {
+    // This fixture's pnpm shim assumes the full monorepo layout. Invoke the
+    // linked package bin directly so verifier-owned shallow copies also work.
+    const modernBin = path.join(
+      appDir,
+      'node_modules/@modern-js/app-tools/bin/modern.js',
+    );
+    let prodServer: ServerProcess | undefined;
+    let cliAotServer: ServerProcess | undefined;
+    let aotServer: ServerProcess | undefined;
+    let deployDirectory: string | undefined;
+    try {
+      await runBun(appDir, [modernBin, 'build']);
+      const production = await startServer(
+        bun,
+        [modernBin, 'serve'],
+        appDir,
+        'production',
+        undefined,
+        '/one',
+      );
+      prodServer = production.server;
+      await expectBffAndSSR(production.host);
+      await stopServer(prodServer);
+      prodServer = undefined;
+
+      const cliAot = await startCliAot(appDir, '/one');
+      cliAotServer = cliAot.server;
+      await expectBffAndSSR(cliAot.host);
+      expectAotStartupSmoke(cliAotServer);
+      await stopServer(cliAotServer);
+      cliAotServer = undefined;
+
+      await runBun(appDir, [modernBin, 'deploy', '--skip-build']);
+      deployDirectory = await createStandaloneDeployment(appDir);
+      const aot = await startStandaloneAot(deployDirectory, '/one');
+      aotServer = aot.server;
+      await expectBffAndSSR(aot.host);
+      expectAotStartupSmoke(aotServer);
+    } finally {
+      await Promise.all(
+        [prodServer, cliAotServer, aotServer].map(server => stopServer(server)),
       );
       if (deployDirectory) await fs.remove(deployDirectory);
     }

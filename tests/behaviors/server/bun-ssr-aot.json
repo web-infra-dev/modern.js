@@ -4,7 +4,7 @@
     "buildInRepo": true,
     "fixtureRoot": "tests/integration/ssr",
     "testFile": "tests/integration/ssr/tests/bun.test.ts",
-    "testNamePattern": "runs SSR on Bun and smoke-tests standalone AOT startup"
+    "testNamePattern": "runs SSR on Bun and smoke-tests CLI and standalone AOT startup"
   },
   "control": {
     "type": "none"
