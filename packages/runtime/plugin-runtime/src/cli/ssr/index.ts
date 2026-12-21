@@ -128,7 +128,11 @@ const ssrBuilderPlugin = (
                       .end()
                       .enforce('pre')
                       .use('loadable-staged-import')
-                      .loader(require.resolve('./loadableStagedImport'))
+                      .loader(
+                        require.resolve(
+                          `./loadableStagedImport${path.extname(__filename)}`,
+                        ),
+                      )
                       .options({
                         sources: ['@loadable/component', exportLoadablePath],
                       });
