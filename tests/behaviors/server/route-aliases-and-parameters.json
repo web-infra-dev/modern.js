@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/server",
+    "testFile": "tests/integration/server/tests/index.test.ts",
+    "testNamePattern": "serves custom aliases and distinct captured parameters"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "routes: { custom: { route: customRoutes } },",
+    "to": "routes: {},"
+  },
+  "matrix": [
+    {
+      "name": "ssr-with-opt-in-csr-fallback",
+      "configAppend": "server: { ssrByEntries: { custom: { mode: 'string', forceCSR: true } } }"
+    }
+  ]
+}

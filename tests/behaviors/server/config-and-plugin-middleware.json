@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/server",
+    "testFile": "tests/integration/server/tests/index.test.ts",
+    "testNamePattern": "delivers application and plugin middleware effects only on their responses"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "server/modern.server.ts",
+    "from": "plugins: [plugin1()],",
+    "to": "plugins: [],"
+  },
+  "matrix": [
+    {
+      "name": "client-rendered-main-entry",
+      "configAppend": "server: { ssrByEntries: { index: false } }"
+    }
+  ]
+}

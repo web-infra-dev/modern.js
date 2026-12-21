@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/server",
+    "testFile": "tests/integration/server/tests/index.test.ts",
+    "testNamePattern": "serves root public files by their literal names"
+  },
+  "control": { "type": "removeFile", "file": "config/public/test(bug.txt" },
+  "matrix": [
+    {
+      "name": "static-cache-policy-disabled",
+      "configAppend": "server: { staticCacheControl: false }"
+    }
+  ]
+}

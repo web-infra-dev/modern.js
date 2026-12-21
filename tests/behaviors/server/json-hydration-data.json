@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/server",
+    "testFile": "tests/integration/server/tests/index.test.ts",
+    "testNamePattern": "delivers separate non-executable JSON payloads for hydration"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "useJsonScript: true,",
+    "to": "useJsonScript: false,"
+  },
+  "matrix": [
+    {
+      "name": "string-router-ssr",
+      "configAppend": "server: { ssrByEntries: { monitors: { mode: 'string' } } }"
+    }
+  ]
+}

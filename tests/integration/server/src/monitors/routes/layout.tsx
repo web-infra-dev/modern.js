@@ -4,14 +4,10 @@ import { use } from 'react';
 
 export default () => {
   const { context } = use(RuntimeContext);
-  let exist = false;
-
+  const monitors = getMonitors();
+  const exist = typeof monitors.warn === 'function';
   if (!context.isBrowser) {
-    const monitors = getMonitors();
-    exist = Boolean(monitors);
-    monitors.warn('monitors in component');
-  } else {
-    exist = true;
+    monitors.warn('report:layout');
   }
 
   return (

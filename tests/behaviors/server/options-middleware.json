@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/server",
+    "testFile": "tests/integration/server/tests/index.test.ts",
+    "testNamePattern": "answers OPTIONS only with the matching production handler"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "server/modern.server.ts",
+    "from": "method: 'options',",
+    "to": "method: 'patch',"
+  },
+  "matrix": [
+    {
+      "name": "development-cors-origin-configured",
+      "configAppend": "dev: { server: { cors: { origin: 'https://example.test' } } }"
+    }
+  ]
+}
