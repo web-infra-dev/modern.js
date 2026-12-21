@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-hono",
+    "testFile": "tests/integration/bff-hono/tests/index.test.ts",
+    "testNamePattern": "round-trips declared route inputs"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "api/lambda/index.ts",
+    "from": "  Middleware(async (c, next) => {\n    c.res.headers.set('x-bff-fn-middleware', '1');\n    await next();\n  }),\n",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "string-ssr",
+      "configAppend": "server: { ssr: { mode: 'string' } }"
+    }
+  ]
+}
