@@ -153,6 +153,44 @@ describe('manifest-based MCP Apps', () => {
   let app: unknown;
   let port: number;
   let browser: Browser | undefined;
+
+  async function startDev(
+    directory: string,
+    options: {
+      env?: Record<string, string>;
+      onStdout?: (chunk: string) => void;
+    } = {},
+  ) {
+    const requestedPort = await getPort();
+    let output = '';
+    let listeningPort: number | undefined;
+    app = await launchApp(
+      directory,
+      requestedPort,
+      {
+        onStdout(chunk: string) {
+          const text = stripVTControlCharacters(chunk);
+          options.onStdout?.(text);
+          if (listeningPort === undefined) {
+            output += chunk;
+            // A port can be taken after getPort() releases it. Modern's local
+            // URL reports the port that actually won, including fallback.
+            const local = stripVTControlCharacters(output).match(
+              /> Local:([\s\S]*?)(?:> Network:|$)/,
+            )?.[1];
+            const announced = local?.match(
+              /https?:\/\/localhost:(\d+)(?=[/\s])/,
+            )?.[1];
+            if (announced) listeningPort = Number(announced);
+          }
+        },
+      },
+      options.env,
+    );
+    await expect.poll(() => listeningPort).toBeDefined();
+    port = listeningPort!;
+  }
+
   afterEach(async () => {
     await browser?.close();
     browser = undefined;
@@ -303,7 +341,6 @@ describe('manifest-based MCP Apps', () => {
       });
     });
     try {
-      port = await getPort();
       let output = '';
       const connector = () => {
         const snippet = output.match(
@@ -316,16 +353,12 @@ describe('manifest-based MCP Apps', () => {
             })
           : null;
       };
-      app = await launchApp(
-        isolated.appDir,
-        port,
-        {
-          onStdout(chunk: string) {
-            output += stripVTControlCharacters(chunk);
-          },
+      await startDev(isolated.appDir, {
+        env: { MCP_INLINE: 'dev' },
+        onStdout(chunk) {
+          output += chunk;
         },
-        { MCP_INLINE: 'dev' },
-      );
+      });
       const http = await rpc(port, 'tools/list');
       const toolNames = (result: { tools: { name: string }[] }) =>
         result.tools.map(tool => tool.name).sort();
@@ -649,8 +682,7 @@ describe('manifest-based MCP Apps', () => {
       parentDir: path.resolve(appDir, '../..'),
     });
     try {
-      port = await getPort();
-      app = await launchApp(isolated.appDir, port);
+      await startDev(isolated.appDir);
       browser = await puppeteer.launch(sandboxedLaunchOptions);
       const page = await browser.newPage();
       await page.setCacheEnabled(false);
@@ -749,8 +781,7 @@ describe('manifest-based MCP Apps', () => {
       const viewsConfig = JSON.parse(await readFile(viewsFile, 'utf8'));
       viewsConfig.views.todos = './src/components/Todos.tsx';
       await writeFile(viewsFile, JSON.stringify(viewsConfig));
-      port = await getPort();
-      app = await launchApp(isolated.appDir, port);
+      await startDev(isolated.appDir);
       const { contents } = await rpc(port, 'resources/read', {
         uri: 'ui://app/local',
       });
@@ -852,8 +883,7 @@ describe('manifest-based MCP Apps', () => {
   });
 
   it('opens the federated card and adds a todo from the sandbox', async () => {
-    port = await getPort();
-    app = await launchApp(appDir, port);
+    await startDev(appDir);
     browser = await puppeteer.launch(sandboxedLaunchOptions);
     const page = await browser.newPage();
     await page.exposeFunction('forwardToolCall', (params: unknown) =>
