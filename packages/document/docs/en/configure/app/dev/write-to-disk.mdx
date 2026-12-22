@@ -9,8 +9,6 @@ title: writeToDisk
 
 Controls whether the build output from development mode is written to disk.
 
-For streaming or string SSR, set `dev.writeToDisk: false` and `environments.server.dev.writeToDisk: true` to keep client build output in memory. SSR can read the client asset manifests from memory, but the server JavaScript output still needs to be written to disk.
-
 import RsbuildConfig from '@site-docs-en/components/rsbuild-config-tooltip';
 
 <RsbuildConfig configName="dev.writeToDisk" />
