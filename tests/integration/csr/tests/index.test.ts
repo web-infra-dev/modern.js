@@ -34,6 +34,7 @@ const userLayout = 'main section[aria-label="User records"]';
 
 async function expectUserRecord(page: Page, id: string, loadedId = id) {
   await page.waitForSelector(`${userLayout} .item-page`, { visible: true });
+  await page.waitForSelector(`${userLayout} > p`, { visible: true });
   expect(await page.$eval(`${userLayout} > p`, el => el.innerText)).toBe(
     'user layout',
   );
