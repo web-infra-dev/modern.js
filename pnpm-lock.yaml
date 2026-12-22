@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@rspack/core': npm:@rspack-canary/core@2.3.4-canary-24cae013-20261120083057
+  '@rspack/core': npm:@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517
   micromatch: ^4.0.8
   read-yaml-file>js-yaml: 3.15.2
   '@remix-run/router': '>=1.23.2'
@@ -1020,13 +1020,13 @@ importers:
         version: link:../../toolkit/utils
       '@module-federation/bridge-react':
         specifier: 0.0.0-feat-enhanced-runtime-unification-20261218035725
-        version: 0.0.0-feat-enhanced-runtime-unification-20261218035725(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        version: 0.0.0-feat-enhanced-runtime-unification-20261218035725(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@module-federation/node':
         specifier: 0.0.0-feat-enhanced-runtime-unification-20261218035725
-        version: 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+        version: 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
       '@module-federation/rsbuild-plugin':
         specifier: 0.0.0-feat-enhanced-runtime-unification-20261218035725
-        version: 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rsbuild/core@2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(core-js@3.50.0))(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+        version: 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rsbuild/core@2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(core-js@3.50.0))(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
       '@module-federation/sdk':
         specifier: 0.0.0-feat-enhanced-runtime-unification-20261218035725
         version: 0.0.0-feat-enhanced-runtime-unification-20261218035725
@@ -1044,7 +1044,7 @@ importers:
         version: 2.7.0
       react-server-dom-rspack:
         specifier: 0.1.0
-        version: 0.1.0(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 0.1.0(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
       '@modern-js/rslib':
         specifier: workspace:*
@@ -1054,13 +1054,13 @@ importers:
         version: link:../../server/server-runtime
       '@module-federation/enhanced':
         specifier: 0.0.0-feat-enhanced-runtime-unification-20261218035725
-        version: 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+        version: 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
       '@module-federation/runtime-tools':
         specifier: 0.0.0-feat-enhanced-runtime-unification-20261218035725
         version: 0.0.0-feat-enhanced-runtime-unification-20261218035725
       '@rspack/core':
-        specifier: npm:@rspack-canary/core@2.3.4-canary-24cae013-20261120083057
-        version: '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24)'
+        specifier: npm:@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517
+        version: '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24)'
       '@scripts/rstest-config':
         specifier: workspace:*
         version: link:../../../scripts/rstest-config
@@ -8571,80 +8571,80 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@rspack-canary/binding-darwin-arm64@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-DyGqDqqPre3MYvIhDm7GsYkc2JxYWKQHMYbSW3mK97+HMHKydPGrbs9/CUG/HPcH6MFlZaHZXLUJJliKHmkIZw==}
+  '@rspack-canary/binding-darwin-arm64@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-IG5rfLSkh4wpyF5TY/mv4mxgUnlHmW5vYZ+CCi00r2BGSNjmM5II0mr3OMB5o2orEXAU2KPIWU63a6uZStrFCg==}
     cpu: [arm64]
     os: [darwin]
 
-  '@rspack-canary/binding-darwin-x64@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-Xb3jLskkP/R14xb3VT6WOuH5nomPpepc4pwXkABe4HKtGjrtmhKe3vH+1tT+UC3M//EhQFyjsdL8A+NvwZfAGQ==}
+  '@rspack-canary/binding-darwin-x64@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-z6PKayc3YS1WzkpF8uIafpJDgSnSHBQ7HX+AUuJYICK/CaSvYxD8+FKpahachFc78Ai9nwFfejUMDZQ5SGyX7g==}
     cpu: [x64]
     os: [darwin]
 
-  '@rspack-canary/binding-linux-arm64-gnu@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-R/OxDq5PUzT8ikVvs6Z5UJMpjY/A6gcy/a1qIGRbpe8tpV3URby6Vy7xQf7PglIzgIzxYlUuwfeRyNChMHdk4w==}
+  '@rspack-canary/binding-linux-arm64-gnu@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-YwDYGS2ngD8CkjO5JOfC0cjGwMaxiEH8CDBv9SdASkAvsISVKlzt9J6cvDKtqftjW8wKCiGrEFCtF35s+n+zlg==}
     cpu: [arm64]
     os: [linux]
 
-  '@rspack-canary/binding-linux-arm64-musl@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-DbNlrQ5kKao5rwdvhV9srE9chRBE+Gu3WyU/MGAi9OOrCpJXOk37AqwOc3BO/AzVS5DeoZ/yNA1j0lyOSrsCvw==}
+  '@rspack-canary/binding-linux-arm64-musl@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-SjARddtW7avqXlsrRj0uvYA0n2IuuHp7TMV/jrynBwMzD5+1DEGOM3/bpAcQ5VlDKDf8Zi5jlVnEys72Ib6V2w==}
     cpu: [arm64]
     os: [linux]
 
-  '@rspack-canary/binding-linux-ppc64-gnu@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-qegE5xWTrC6i7A6GK0mGEPy1obdgbl+Zz1R1kzimrVXXyWt3P4MQkAsuTrDXzOZ7UZxMt3jEtxUUfotAsmMoyA==}
+  '@rspack-canary/binding-linux-ppc64-gnu@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-lfApOMGYKjCq+kFZk7oAzT0gme1gfGoH09YWnsjxZYzRZqZETU/DfMC1NWRB/gyF8VpJBD+8qvxtqTQXOSquxQ==}
     cpu: [ppc64]
     os: [linux]
 
-  '@rspack-canary/binding-linux-riscv64-gnu@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-o3W7WbiX8iRpVTeBxMVsSStTextMR1K94Gfhr0LN4Tp+JIYA8tTPVdJ+gYvsGl/6vCo/1BBbtgyqGtUN62lHCg==}
+  '@rspack-canary/binding-linux-riscv64-gnu@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-OVKmDu0SMVC5jdJn113JhnPGe4+1xEqIJneSKTfjq+ak1voRIOQtDIRtm01F3i9vqFUrgGYzacIWOcy8j9Doqg==}
     cpu: [riscv64]
     os: [linux]
 
-  '@rspack-canary/binding-linux-riscv64-musl@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-Bs9Kzp166m+JNdCIZLSV8OL5e6lbK55ILYUr8DLiMkGkWXRle6wbov10l/OQiy7eaoJ2AvX4R5q1/zOMGx9jxA==}
+  '@rspack-canary/binding-linux-riscv64-musl@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-ndKlOHqWweqi2QtsT6ZFHexT5V2+mtoU0Tz7eRA7SMrxbvq5+iGPDK2/ix25FiyxupKcPxLpsaXpdKbh1hzetw==}
     cpu: [riscv64]
     os: [linux]
 
-  '@rspack-canary/binding-linux-s390x-gnu@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-SneR292wqBR6V32whAOpke9840d4igJeQmqqsxYe8VRRj8mK8xJ2/R/13wT0fpEYerJwMne48q6TmKZo2v5rug==}
+  '@rspack-canary/binding-linux-s390x-gnu@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-BRxtdscqU/ovxILG8UzMgy2eJsH8rZ5rRZ6LQ5Azp2/09ZvTmz4fiQj1W0D5OxMmt/il2k6Z3c1JdxOEWSmK4g==}
     cpu: [s390x]
     os: [linux]
 
-  '@rspack-canary/binding-linux-x64-gnu@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-vKKCbBsmHF2FbAY8z7KO7i8+3MtiIKK64RbnxttH0LaHAakPqtXv1crFvhoxgpPfMmWxJt8ot95sAWAW0s3UKA==}
+  '@rspack-canary/binding-linux-x64-gnu@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-lD5rQudvoCmhttLrF42i2nEeEjBSyMifvJsW2GcpPEwFIvgeBNdnPnhlhiZoeQD+82rmu6R2PRpgG+opasoHBA==}
     cpu: [x64]
     os: [linux]
 
-  '@rspack-canary/binding-linux-x64-musl@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-vhtIK+iJLDN1WmJvpiQ0Y0j90DzsD+NfvYZ30p5YUi32Yy6vPkUodyh8MkUEkhvx4bVY8Vv00dYph79wlbF7uw==}
+  '@rspack-canary/binding-linux-x64-musl@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-SosKgCtf2uXcr9iQYvjhl48XNP0c8jieW5VXSyW6TFhiTWzDwWfEUBLOMOfk4OdPFKZiNqvoUFGwTV+xqpg5pA==}
     cpu: [x64]
     os: [linux]
 
-  '@rspack-canary/binding-wasm32-wasi@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-CajbLAYyDFmBV7PhTvnPJgG3oau8iROgImwAe0oH6/Y8Zfdok1sR8K6dvUqbxpm4iJ6h+c520pz2xpLGghLFng==}
+  '@rspack-canary/binding-wasm32-wasi@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-0qYs4BgsUFem1xYw8e3DL82r2eZywNGUWRb55DZMIuUASfEU9vJOooXh94U7Y00GNdwPatRUmmsOsv3mw1IASw==}
     cpu: [wasm32]
 
-  '@rspack-canary/binding-win32-arm64-msvc@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-ar3FRQit/7EAYn3ZUAHw3tXsU7WLjoUUVuUqDiGvA+7AF69SNIEmKuWEnROh/8u/DsnZwB72zw5nZ13SUbGXiQ==}
+  '@rspack-canary/binding-win32-arm64-msvc@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-Y4kghiGDBd9OkKg6LV/U9uH04HfSeVaPUY74rjYy5xIEqvgjgkfI/9YXwLggLSU1fBRuazLtveBGaFvwtv+LKQ==}
     cpu: [arm64]
     os: [win32]
 
-  '@rspack-canary/binding-win32-ia32-msvc@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-AUK177g8yM2T+YSIvKlUK7Hv7mM62BUyT6kPT/fc3Q0/ClGCQO/GKDVmg8X+3sXJhTJvrOepIUQM9+r5RzHubw==}
+  '@rspack-canary/binding-win32-ia32-msvc@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-IQ3aehXZm0ejdrUttGO2anHkZAxEbvZly3ty8FMQ/RLKe1zGC8IHnR0arn2o+y1gX7asjlQxBf6SqDGb38pCzQ==}
     cpu: [ia32]
     os: [win32]
 
-  '@rspack-canary/binding-win32-x64-msvc@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-+xAsy3UhQL7yuyvoOniCsBOuYpJybgNW69EeVh3MuT/ew4qSueLrTSyitJ4U7w7RQvI9XOiW2YhKLLxItO9FQA==}
+  '@rspack-canary/binding-win32-x64-msvc@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-52bxlzZi++9P1dcfHSq6ut5+p6OpoSuj5vpqYL+Vvi0usMnMqhOJAD6M8J1MUCiDiTyMdQj3IYPB7WbNNUsxIQ==}
     cpu: [x64]
     os: [win32]
 
-  '@rspack-canary/binding@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-sg8C5QRm62nUmSjxfPoZjpLh6kmvNSfa8Nedc3ZS5o3Vpiwe9k0b4+/0LLOO9uDMJegxD6os0mmsd4THgSZogg==}
+  '@rspack-canary/binding@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-QLN3vIJ+GReeCkfLM/Qr/kRf+TE1Mv0LW25al/QAyKt1owoMmVYC3lcPLqqwGDFrXq71ROKJF+cdf7mveQxUiw==}
 
-  '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057':
-    resolution: {integrity: sha512-aKFl1FgzSIw9tfYARffcC+C85TBVhJAVI7PWQy73rY1x6CbZDXTit0bvjNO3OHGNsP+NPQkVeuQH8Az7157sUA==}
+  '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517':
+    resolution: {integrity: sha512-q1vLjtYIlGfyBbKPslP85eukmn/KBqQs3zoYnkHQ3qk8zlJqdwDbe1+o+opapaPSepUQ/kPaGSQ9C3PKKOubJw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@module-federation/runtime-tools': ^0.24.1 || ^2.0.0
@@ -21064,10 +21064,10 @@ snapshots:
     dependencies:
       '@module-federation/sdk': 2.9.2
 
-  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261218035725(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
+  '@module-federation/bridge-react@0.0.0-feat-enhanced-runtime-unification-20261218035725(@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))))(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@module-federation/bridge-shared': 0.0.0-feat-enhanced-runtime-unification-20261218035725
-      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
       '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261218035725
       acorn: 8.15.0
       react: 19.3.1
@@ -21304,7 +21304,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
+  '@module-federation/enhanced@0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
     dependencies:
       '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261218035725
       '@module-federation/cli': 0.0.0-feat-enhanced-runtime-unification-20261218035725(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
@@ -21313,7 +21313,7 @@ snapshots:
       '@module-federation/inject-external-runtime-core-plugin': 0.0.0-feat-enhanced-runtime-unification-20261218035725(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)
       '@module-federation/managers': 0.0.0-feat-enhanced-runtime-unification-20261218035725
       '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261218035725(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
-      '@module-federation/rspack': 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@module-federation/rspack': 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
       '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261218035725
       '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261218035725
       '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261218035725
@@ -21730,9 +21730,9 @@ snapshots:
       - utf-8-validate
       - webpack
 
-  '@module-federation/node@0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
+  '@module-federation/node@0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
     dependencies:
-      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
       '@module-federation/runtime': 0.0.0-feat-enhanced-runtime-unification-20261218035725
       '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261218035725
       '@module-federation/webpack-bundler-runtime': 0.0.0-feat-enhanced-runtime-unification-20261218035725
@@ -21861,10 +21861,10 @@ snapshots:
       - vue-tsc
       - webpack
 
-  '@module-federation/rsbuild-plugin@0.0.0-feat-enhanced-runtime-unification-20261218035725(@rsbuild/core@2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(core-js@3.50.0))(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
+  '@module-federation/rsbuild-plugin@0.0.0-feat-enhanced-runtime-unification-20261218035725(@rsbuild/core@2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(core-js@3.50.0))(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))':
     dependencies:
-      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
-      '@module-federation/node': 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+      '@module-federation/enhanced': 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
+      '@module-federation/node': 0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24)))
       '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261218035725
     optionalDependencies:
       '@rsbuild/core': 2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(core-js@3.50.0)
@@ -21947,7 +21947,7 @@ snapshots:
       - vue-tsc
       - webpack
 
-  '@module-federation/rspack@0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
+  '@module-federation/rspack@0.0.0-feat-enhanced-runtime-unification-20261218035725(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
     dependencies:
       '@module-federation/bridge-react-webpack-plugin': 0.0.0-feat-enhanced-runtime-unification-20261218035725
       '@module-federation/dts-plugin': 0.0.0-feat-enhanced-runtime-unification-20261218035725(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
@@ -21956,7 +21956,7 @@ snapshots:
       '@module-federation/manifest': 0.0.0-feat-enhanced-runtime-unification-20261218035725(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)
       '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261218035725
       '@module-federation/sdk': 0.0.0-feat-enhanced-runtime-unification-20261218035725
-      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24)'
+      '@rspack/core': '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24)'
     optionalDependencies:
       typescript: 5.9.3
     transitivePeerDependencies:
@@ -22713,7 +22713,7 @@ snapshots:
 
   '@rsbuild/core@2.0.0-beta.1(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0)':
     dependencies:
-      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24)'
+      '@rspack/core': '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24)'
       '@swc/helpers': 0.5.24
       jiti: 2.7.0
     optionalDependencies:
@@ -22723,7 +22723,7 @@ snapshots:
 
   '@rsbuild/core@2.1.13(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0)':
     dependencies:
-      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24)'
+      '@rspack/core': '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24)'
       '@swc/helpers': 0.5.24
     optionalDependencies:
       core-js: 3.50.0
@@ -22732,7 +22732,7 @@ snapshots:
 
   '@rsbuild/core@2.2.14(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0)':
     dependencies:
-      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24)'
+      '@rspack/core': '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24)'
       '@swc/helpers': 0.5.24
     optionalDependencies:
       core-js: 3.50.0
@@ -22741,7 +22741,7 @@ snapshots:
 
   '@rsbuild/core@2.3.2(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0)':
     dependencies:
-      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24)'
+      '@rspack/core': '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24)'
       '@swc/helpers': 0.5.24
     optionalDependencies:
       core-js: 3.50.0
@@ -22750,7 +22750,7 @@ snapshots:
 
   '@rsbuild/core@2.3.2(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0)':
     dependencies:
-      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24)'
+      '@rspack/core': '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24)'
       '@swc/helpers': 0.5.24
     optionalDependencies:
       core-js: 3.50.0
@@ -22759,7 +22759,7 @@ snapshots:
 
   '@rsbuild/core@2.3.9(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(core-js@3.50.0)':
     dependencies:
-      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24)'
+      '@rspack/core': '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24)'
       '@swc/helpers': 0.5.24
     optionalDependencies:
       core-js: 3.50.0
@@ -22768,7 +22768,7 @@ snapshots:
 
   '@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.9.2)(core-js@3.50.0)':
     dependencies:
-      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24)'
+      '@rspack/core': '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24)'
       '@swc/helpers': 0.5.24
     optionalDependencies:
       core-js: 3.50.0
@@ -23394,86 +23394,86 @@ snapshots:
   '@rslint/native-win32-x64-msvc@0.9.5':
     optional: true
 
-  '@rspack-canary/binding-darwin-arm64@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-darwin-arm64@2.4.0-canary-fdcadca3-20261222101517':
     optional: true
 
-  '@rspack-canary/binding-darwin-x64@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-darwin-x64@2.4.0-canary-fdcadca3-20261222101517':
     optional: true
 
-  '@rspack-canary/binding-linux-arm64-gnu@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-linux-arm64-gnu@2.4.0-canary-fdcadca3-20261222101517':
     optional: true
 
-  '@rspack-canary/binding-linux-arm64-musl@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-linux-arm64-musl@2.4.0-canary-fdcadca3-20261222101517':
     optional: true
 
-  '@rspack-canary/binding-linux-ppc64-gnu@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-linux-ppc64-gnu@2.4.0-canary-fdcadca3-20261222101517':
     optional: true
 
-  '@rspack-canary/binding-linux-riscv64-gnu@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-linux-riscv64-gnu@2.4.0-canary-fdcadca3-20261222101517':
     optional: true
 
-  '@rspack-canary/binding-linux-riscv64-musl@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-linux-riscv64-musl@2.4.0-canary-fdcadca3-20261222101517':
     optional: true
 
-  '@rspack-canary/binding-linux-s390x-gnu@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-linux-s390x-gnu@2.4.0-canary-fdcadca3-20261222101517':
     optional: true
 
-  '@rspack-canary/binding-linux-x64-gnu@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-linux-x64-gnu@2.4.0-canary-fdcadca3-20261222101517':
     optional: true
 
-  '@rspack-canary/binding-linux-x64-musl@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-linux-x64-musl@2.4.0-canary-fdcadca3-20261222101517':
     optional: true
 
-  '@rspack-canary/binding-wasm32-wasi@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-wasm32-wasi@2.4.0-canary-fdcadca3-20261222101517':
     dependencies:
       '@emnapi/core': 2.0.0-beta.3
       '@emnapi/runtime': 2.0.0-beta.3
       '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
     optional: true
 
-  '@rspack-canary/binding-win32-arm64-msvc@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-win32-arm64-msvc@2.4.0-canary-fdcadca3-20261222101517':
     optional: true
 
-  '@rspack-canary/binding-win32-ia32-msvc@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-win32-ia32-msvc@2.4.0-canary-fdcadca3-20261222101517':
     optional: true
 
-  '@rspack-canary/binding-win32-x64-msvc@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding-win32-x64-msvc@2.4.0-canary-fdcadca3-20261222101517':
     optional: true
 
-  '@rspack-canary/binding@2.3.4-canary-24cae013-20261120083057':
+  '@rspack-canary/binding@2.4.0-canary-fdcadca3-20261222101517':
     optionalDependencies:
-      '@rspack/binding-darwin-arm64': '@rspack-canary/binding-darwin-arm64@2.3.4-canary-24cae013-20261120083057'
-      '@rspack/binding-darwin-x64': '@rspack-canary/binding-darwin-x64@2.3.4-canary-24cae013-20261120083057'
-      '@rspack/binding-linux-arm64-gnu': '@rspack-canary/binding-linux-arm64-gnu@2.3.4-canary-24cae013-20261120083057'
-      '@rspack/binding-linux-arm64-musl': '@rspack-canary/binding-linux-arm64-musl@2.3.4-canary-24cae013-20261120083057'
-      '@rspack/binding-linux-ppc64-gnu': '@rspack-canary/binding-linux-ppc64-gnu@2.3.4-canary-24cae013-20261120083057'
-      '@rspack/binding-linux-riscv64-gnu': '@rspack-canary/binding-linux-riscv64-gnu@2.3.4-canary-24cae013-20261120083057'
-      '@rspack/binding-linux-riscv64-musl': '@rspack-canary/binding-linux-riscv64-musl@2.3.4-canary-24cae013-20261120083057'
-      '@rspack/binding-linux-s390x-gnu': '@rspack-canary/binding-linux-s390x-gnu@2.3.4-canary-24cae013-20261120083057'
-      '@rspack/binding-linux-x64-gnu': '@rspack-canary/binding-linux-x64-gnu@2.3.4-canary-24cae013-20261120083057'
-      '@rspack/binding-linux-x64-musl': '@rspack-canary/binding-linux-x64-musl@2.3.4-canary-24cae013-20261120083057'
-      '@rspack/binding-wasm32-wasi': '@rspack-canary/binding-wasm32-wasi@2.3.4-canary-24cae013-20261120083057'
-      '@rspack/binding-win32-arm64-msvc': '@rspack-canary/binding-win32-arm64-msvc@2.3.4-canary-24cae013-20261120083057'
-      '@rspack/binding-win32-ia32-msvc': '@rspack-canary/binding-win32-ia32-msvc@2.3.4-canary-24cae013-20261120083057'
-      '@rspack/binding-win32-x64-msvc': '@rspack-canary/binding-win32-x64-msvc@2.3.4-canary-24cae013-20261120083057'
+      '@rspack/binding-darwin-arm64': '@rspack-canary/binding-darwin-arm64@2.4.0-canary-fdcadca3-20261222101517'
+      '@rspack/binding-darwin-x64': '@rspack-canary/binding-darwin-x64@2.4.0-canary-fdcadca3-20261222101517'
+      '@rspack/binding-linux-arm64-gnu': '@rspack-canary/binding-linux-arm64-gnu@2.4.0-canary-fdcadca3-20261222101517'
+      '@rspack/binding-linux-arm64-musl': '@rspack-canary/binding-linux-arm64-musl@2.4.0-canary-fdcadca3-20261222101517'
+      '@rspack/binding-linux-ppc64-gnu': '@rspack-canary/binding-linux-ppc64-gnu@2.4.0-canary-fdcadca3-20261222101517'
+      '@rspack/binding-linux-riscv64-gnu': '@rspack-canary/binding-linux-riscv64-gnu@2.4.0-canary-fdcadca3-20261222101517'
+      '@rspack/binding-linux-riscv64-musl': '@rspack-canary/binding-linux-riscv64-musl@2.4.0-canary-fdcadca3-20261222101517'
+      '@rspack/binding-linux-s390x-gnu': '@rspack-canary/binding-linux-s390x-gnu@2.4.0-canary-fdcadca3-20261222101517'
+      '@rspack/binding-linux-x64-gnu': '@rspack-canary/binding-linux-x64-gnu@2.4.0-canary-fdcadca3-20261222101517'
+      '@rspack/binding-linux-x64-musl': '@rspack-canary/binding-linux-x64-musl@2.4.0-canary-fdcadca3-20261222101517'
+      '@rspack/binding-wasm32-wasi': '@rspack-canary/binding-wasm32-wasi@2.4.0-canary-fdcadca3-20261222101517'
+      '@rspack/binding-win32-arm64-msvc': '@rspack-canary/binding-win32-arm64-msvc@2.4.0-canary-fdcadca3-20261222101517'
+      '@rspack/binding-win32-ia32-msvc': '@rspack-canary/binding-win32-ia32-msvc@2.4.0-canary-fdcadca3-20261222101517'
+      '@rspack/binding-win32-x64-msvc': '@rspack-canary/binding-win32-x64-msvc@2.4.0-canary-fdcadca3-20261222101517'
 
-  '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24)':
+  '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24)':
     dependencies:
-      '@rspack/binding': '@rspack-canary/binding@2.3.4-canary-24cae013-20261120083057'
+      '@rspack/binding': '@rspack-canary/binding@2.4.0-canary-fdcadca3-20261222101517'
     optionalDependencies:
       '@module-federation/runtime-tools': 0.0.0-feat-enhanced-runtime-unification-20261218035725
       '@swc/helpers': 0.5.24
 
-  '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24)':
+  '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24)':
     dependencies:
-      '@rspack/binding': '@rspack-canary/binding@2.3.4-canary-24cae013-20261120083057'
+      '@rspack/binding': '@rspack-canary/binding@2.4.0-canary-fdcadca3-20261222101517'
     optionalDependencies:
       '@module-federation/runtime-tools': 2.0.0
       '@swc/helpers': 0.5.24
 
-  '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24)':
+  '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@2.9.2)(@swc/helpers@0.5.24)':
     dependencies:
-      '@rspack/binding': '@rspack-canary/binding@2.3.4-canary-24cae013-20261120083057'
+      '@rspack/binding': '@rspack-canary/binding@2.4.0-canary-fdcadca3-20261222101517'
     optionalDependencies:
       '@module-federation/runtime-tools': 2.9.2
       '@swc/helpers': 0.5.24
@@ -31365,9 +31365,9 @@ snapshots:
     optionalDependencies:
       react-dom: 19.3.1(react@19.3.1)
 
-  react-server-dom-rspack@0.1.0(@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  react-server-dom-rspack@0.1.0(@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
-      '@rspack/core': '@rspack-canary/core@2.3.4-canary-24cae013-20261120083057(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24)'
+      '@rspack/core': '@rspack-canary/core@2.4.0-canary-fdcadca3-20261222101517(@module-federation/runtime-tools@0.0.0-feat-enhanced-runtime-unification-20261218035725)(@swc/helpers@0.5.24)'
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
