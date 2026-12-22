@@ -26,6 +26,7 @@ export const RSC_ASSET_PREFIX_SYMBOL = Symbol.for(
 type ExposeObjectEntry = {
   import: string | string[];
   name?: string;
+  layer?: string;
   isService?: boolean;
   [key: string]: unknown;
 };
@@ -45,6 +46,7 @@ type NormalizedExpose = {
   preloadRequests: string[];
   rawValue: RawExposeValue;
   name?: string;
+  layer?: string;
   explicitIsService?: boolean;
 };
 
@@ -106,6 +108,7 @@ function normalizeExposes(
             import: Array.isArray(obj.import) ? [...imports] : imports[0],
           },
           name: obj.name,
+          layer: obj.layer,
           explicitIsService:
             typeof isService === 'boolean' ? isService : undefined,
         });
@@ -954,12 +957,16 @@ export default createBridgeComponent<TargetProps>({
 
     rscExposeKeys.push(entry.key);
     serverWrapperSlugs.push(slug);
-    csrExposes[entry.key] = entry.name
-      ? { import: clientWrapperFile, name: entry.name }
-      : clientWrapperFile;
-    ssrExposes[entry.key] = entry.name
-      ? { import: serverWrapperFile, name: entry.name }
-      : serverWrapperFile;
+    const wrapper = (file: string): RawExposeValue => {
+      if (entry.name === undefined && entry.layer === undefined) return file;
+      return {
+        import: file,
+        ...(entry.name !== undefined && { name: entry.name }),
+        ...(entry.layer !== undefined && { layer: entry.layer }),
+      };
+    };
+    csrExposes[entry.key] = wrapper(clientWrapperFile);
+    ssrExposes[entry.key] = wrapper(serverWrapperFile);
   }
 
   if (!rscExposeKeys.length) return undefined;

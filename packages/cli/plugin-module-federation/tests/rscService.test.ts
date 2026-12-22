@@ -98,7 +98,12 @@ export default React.memo(Inner);\n`,
                 ],
                 isService: true,
               },
-              './SubpathImport': { import: '#Product?rsc', isService: true },
+              './SubpathImport': {
+                import: '#Product?rsc',
+                isService: true,
+                name: 'subpath',
+                layer: 'catalog',
+              },
               './Tools': {
                 import: ['./src/init.ts', './src/Tools.ts'],
                 name: 'tools_chunk',
@@ -148,8 +153,17 @@ export default React.memo(Inner);\n`,
       expect(csrSource).toContain('isService: true');
       expect(csrSource).not.toMatch(/^import\s+(?!type\b).*ProductList/m);
       expect(csrSource).not.toContain('SERVER_ONLY_SECRET_DB_TOKEN');
+      for (const config of [state.csrConfig, state.ssrConfig]) {
+        expect(config.exposes['./SubpathImport']).toMatchObject({
+          name: 'subpath',
+          layer: 'catalog',
+        });
+      }
       expect(
-        fs.readFileSync(state.csrConfig.exposes['./SubpathImport'], 'utf8'),
+        fs.readFileSync(
+          state.csrConfig.exposes['./SubpathImport'].import,
+          'utf8',
+        ),
       ).toContain('import type * as TargetModule from "#Product";');
       expect(state.csrConfig.exposes['./Tools']).toEqual({
         import: ['./src/init.ts', './src/Tools.ts'],
