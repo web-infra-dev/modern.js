@@ -211,7 +211,7 @@ export const routerPlugin = (
             state: activeMemoryEntry.state,
           };
         }
-        if (!enableRsc && ssrMode === 'stream') {
+        if (!enableRsc) {
           // JSON omits undefined loader results. Give the static router the same
           // missing keys so it renders the same hydration fallback as the client.
           const { loaderData } = routerContext;

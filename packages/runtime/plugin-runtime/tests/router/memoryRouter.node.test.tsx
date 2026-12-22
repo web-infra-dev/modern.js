@@ -93,42 +93,44 @@ describe('Modern.js memory router SSR (Node)', () => {
     });
   });
 
-  it.each([undefined, null, false, 0, ''])(
-    'renders the streaming shell for loader result %j',
-    async value => {
-      function Detail() {
-        const data = useLoaderData();
-        return <p>{`Value: ${data}`}</p>;
-      }
-      const { html } = await renderMemoryRoute(
-        {
-          memory: { initialEntries: ['/detail'] },
-          createRoutes: () => [
-            {
-              path: '/',
-              element: (
-                <main>
-                  <Outlet />
-                </main>
-              ),
-              children: [
-                {
-                  path: 'detail',
-                  loader: () => value,
-                  element: <Detail />,
-                  hydrateFallbackElement: <p>Loading detail</p>,
-                },
-              ],
-            },
-          ],
-        },
-        'stream',
-      );
-      const expected =
-        value === undefined ? 'Loading detail' : `Value: ${value}`;
-      expect(html).toContain(`<main><p>${expected}</p></main>`);
-    },
-  );
+  describe.each(['string', 'stream'] as const)('%s SSR', mode => {
+    it.each([undefined, null, false, 0, ''])(
+      'renders the shell for loader result %j',
+      async value => {
+        function Detail() {
+          const data = useLoaderData();
+          return <p>{`Value: ${data}`}</p>;
+        }
+        const { html } = await renderMemoryRoute(
+          {
+            memory: { initialEntries: ['/detail'] },
+            createRoutes: () => [
+              {
+                path: '/',
+                element: (
+                  <main>
+                    <Outlet />
+                  </main>
+                ),
+                children: [
+                  {
+                    path: 'detail',
+                    loader: () => value,
+                    element: <Detail />,
+                    hydrateFallbackElement: <p>Loading detail</p>,
+                  },
+                ],
+              },
+            ],
+          },
+          mode,
+        );
+        const expected =
+          value === undefined ? 'Loading detail' : `Value: ${value}`;
+        expect(html).toContain(`<main><p>${expected}</p></main>`);
+      },
+    );
+  });
 
   it('preserves active entry location.state during SSR to match client memory hydration', async () => {
     function DetailStatePage() {
