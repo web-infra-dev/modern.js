@@ -12,6 +12,8 @@
 | RENDER_STREAM | An error occurs during streaming SSR          | error |
 | RENDER_SHELL  | An error occurs during streaming render shell | error |
 
+当 SSR 的 `loader` 通过 `throw new Response('Not Found', { status: 404 })` 或 `throw data(null, { status: 404 })` 展示 404 页面时，Modern.js 在 `debug` 级别记录状态码和请求路径。HTTP 状态码和 `ErrorBoundary` 的渲染行为保持不变。如果同一次请求中还有其他 loader 错误，Modern.js 优先以 `error` 级别记录第一个此类错误。
+
 ## 内置 Monitor
 
 import InternalLogger from '@site-docs/components/internal-logger.mdx';
