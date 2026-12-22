@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-corss-project/bff-api-app",
+    "fixtureRoot": "tests/integration/bff-corss-project",
+    "testFile": "tests/integration/bff-corss-project/tests/types-portability.test.ts",
+    "testNamePattern": "resolves public declarations from an isolated consumer"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "tsconfig.json",
+    "from": "\"declaration\": true",
+    "to": "\"declaration\": false"
+  },
+  "matrix": [
+    {
+      "name": "relocated-sdk-output",
+      "configAppend": "output: { distPath: { root: 'dist-sdk-pack' } }"
+    }
+  ]
+}
