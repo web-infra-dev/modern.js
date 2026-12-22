@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "opens the federated card and adds a todo from the sandbox"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "mcp-views.json",
+    "from": "\"expose\": \"./Todos\"",
+    "to": "\"component\": \"./src/components/Todos.tsx\""
+  },
+  "matrix": [
+    {
+      "name": "custom-work-directory",
+      "configAppend": "output: { tempDir: 'node_modules/.custom-work' }"
+    }
+  ]
+}
