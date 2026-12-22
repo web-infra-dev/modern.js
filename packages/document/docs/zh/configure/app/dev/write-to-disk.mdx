@@ -9,6 +9,8 @@ title: writeToDisk
 
 用于控制是否将开发环境的构建产物写入到磁盘上。
 
+如果应用使用流式或字符串 SSR，并希望客户端构建产物只保存在内存中，可以设置 `dev.writeToDisk: false`，并同时设置 `environments.server.dev.writeToDisk: true`。SSR 所需的客户端资源清单可从内存读取，但服务端 JavaScript 产物仍需写盘。
+
 import RsbuildConfig from '@site-docs/components/rsbuild-config-tooltip';
 
 <RsbuildConfig configName="dev.writeToDisk" />

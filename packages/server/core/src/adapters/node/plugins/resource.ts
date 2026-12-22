@@ -9,6 +9,7 @@ import {
   ROUTE_MANIFEST_FILE,
   SERVER_BUNDLE_DIRECTORY,
   compatibleRequire,
+  isDev,
   isProd,
 } from '@modern-js/utils';
 import type {
@@ -120,6 +121,20 @@ const loadBundle = async (
   }
 };
 
+async function loadClientSsrManifest(filepath: string) {
+  try {
+    if (!isDev()) {
+      return await compatibleRequire(filepath);
+    }
+
+    // The client compiler can serve these manifests without writing them to disk.
+    const json = await fileReader.readFile(filepath, 'utf-8');
+    return json === null ? {} : JSON.parse(json);
+  } catch {
+    return {};
+  }
+}
+
 export async function getServerManifest(
   pwd: string,
   routes: ServerRoute[],
@@ -168,14 +183,11 @@ export async function getServerManifest(
       }),
   );
 
-  const loadableUri = path.join(pwd, LOADABLE_STATS_FILE);
-
-  const loadableStats = await compatibleRequire(loadableUri).catch(_ => ({}));
-
-  const routesManifestUri = path.join(pwd, ROUTE_MANIFEST_FILE);
-
-  const routeManifest = await compatibleRequire(routesManifestUri).catch(
-    _ => ({}),
+  const loadableStats = await loadClientSsrManifest(
+    path.join(pwd, LOADABLE_STATS_FILE),
+  );
+  const routeManifest = await loadClientSsrManifest(
+    path.join(pwd, ROUTE_MANIFEST_FILE),
   );
 
   const nestedRoutesJsonPath = path.join(pwd, NESTED_ROUTE_SPEC_FILE);
