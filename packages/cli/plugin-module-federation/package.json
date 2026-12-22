@@ -1,6 +1,6 @@
 {
   "name": "@modern-js/plugin-module-federation",
-  "version": "3.16.0",
+  "version": "0.0.0-canary-20261222035232",
   "files": [
     "dist",
     "LICENSE",
