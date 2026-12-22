@@ -1,9 +1,14 @@
 import { RouterProvider, createBrowserRouter } from '@modern-js/runtime/router';
+import { useEffect } from 'react';
+import { showStartupStatus } from './client-startup';
 import { routes } from './routes';
 
 const App = () => {
-  const router = createBrowserRouter(routes);
-  return <RouterProvider router={router} />;
+  useEffect(() => {
+    showStartupStatus('Browser router ready');
+  }, []);
+  if (typeof document === 'undefined') return null;
+  return <RouterProvider router={createBrowserRouter(routes)} />;
 };
 
 export default App;
