@@ -12,6 +12,8 @@ Based on server-side runtime logic, Modern.js provides the following log events:
 | RENDER_STREAM | An error occurs during streaming SSR          | error |
 | RENDER_SHELL  | An error occurs during streaming render shell | error |
 
+When an SSR loader throws `new Response('Not Found', { status: 404 })` or `data(null, { status: 404 })` to display a 404 page, Modern.js logs the status and request path at `debug` level. The HTTP status and `ErrorBoundary` rendering stay the same. If other loaders fail during the same request, Modern.js logs the first error other than a thrown 404 at `error` level.
+
 ## Built-in Monitor
 
 import InternalLogger from '@site-docs-en/components/internal-logger.mdx';
