@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/entries/fixtures/app-server-entry",
+    "fixtureRoot": "tests/integration/entries",
+    "testFile": "tests/integration/entries/tests/entries.test.ts",
+    "testNamePattern": "serves the current self-managed route in HTML before the browser app starts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssr: profile === 'server' ? { mode: 'string' } : false,",
+    "to": "ssr: false,"
+  },
+  "matrix": [
+    {
+      "name": "flat-html-output",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}
