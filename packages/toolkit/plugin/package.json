@@ -92,7 +92,7 @@
     "@modern-js/types": "workspace:*",
     "@modern-js/utils": "workspace:*",
     "@rsbuild/core": "2.3.9",
-    "@swc/helpers": "^0.5.17",
+    "@swc/helpers": "^0.5.24",
     "jiti": "^2.7.0"
   },
   "devDependencies": {

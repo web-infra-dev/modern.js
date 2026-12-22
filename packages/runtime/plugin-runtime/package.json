@@ -224,7 +224,7 @@
     "@modern-js/types": "workspace:*",
     "@modern-js/utils": "workspace:*",
     "@swc/core": "1.16.22",
-    "@swc/helpers": "^0.5.17",
+    "@swc/helpers": "^0.5.24",
     "@swc/plugin-loadable-components": "^12.0.0",
     "@types/loadable__component": "^5.13.10",
     "@types/react-helmet": "^6.1.11",
