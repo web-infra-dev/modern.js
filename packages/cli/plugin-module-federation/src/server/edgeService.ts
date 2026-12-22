@@ -182,6 +182,12 @@ export function resolveServiceAssetPrefix(
   return new URL(prefix, origin).href;
 }
 
+const CSS_CONTENT_HASH_RE = /\.([0-9a-f]{8,})\.css(?:[?#].*)?$/i;
+
+function isWildcardRouteAsset(asset: string): boolean {
+  return /(?:^|\/)\$\//.test(asset);
+}
+
 export function resolveServiceExposeStylesheets(
   snapshot: ModuleInfo | undefined,
   expose: string,
@@ -199,16 +205,39 @@ export function resolveServiceExposeStylesheets(
       normalize(item.modulePath) === normalized ||
       normalize(item.moduleName) === normalized,
   );
-  if (!metadata?.assets?.css?.sync?.length) return [];
+  const syncCss = metadata?.assets?.css?.sync ?? [];
+  const asyncCss = metadata?.assets?.css?.async ?? [];
+  if (!syncCss.length && !asyncCss.length) return [];
+
+  // Conventional file-system route Service Apps expose `.` with React.lazy
+  // route chunks, so Rspack / MF manifest records route CSS under `css.async`
+  // while `css.sync` is empty. Collect both (sync first, then async) so the
+  // initial NDJSON `meta` frame carries route stylesheets and avoids FOUC.
+  // Re-exported wildcard routes (`src/routes/$/page.tsx`) can emit duplicate
+  // CSS chunks with the same contenthash as `src/routes/page.tsx`; prefer
+  // non-wildcard paths and skip duplicate contenthashes.
+  const orderedAsyncCss = [...asyncCss].sort(
+    (a, b) => Number(isWildcardRouteAsset(a)) - Number(isWildcardRouteAsset(b)),
+  );
+  const seenAssets = new Set<string>();
+  const seenHashes = new Set<string>();
+  const dedupedAssets: string[] = [];
+  for (const asset of [...syncCss, ...orderedAsyncCss]) {
+    if (!asset || seenAssets.has(asset)) continue;
+    const hash = asset.match(CSS_CONTENT_HASH_RE)?.[1]?.toLowerCase();
+    if (hash && seenHashes.has(hash)) continue;
+    seenAssets.add(asset);
+    if (hash) seenHashes.add(hash);
+    dedupedAssets.push(asset);
+  }
+
   // `meta.stylesheets` is consumed by the browser `<head>`, so always resolve
   // against client `publicPath` rather than server-only `ssrPublicPath`.
   const browserSnapshot =
     'ssrPublicPath' in snapshot
       ? { ...snapshot, ssrPublicPath: undefined }
       : snapshot;
-  return metadata.assets.css.sync.map(asset =>
-    getResourceUrl(browserSnapshot, asset),
-  );
+  return dedupedAssets.map(asset => getResourceUrl(browserSnapshot, asset));
 }
 
 export function attachProducerRscAssetPrefix<T extends object>(

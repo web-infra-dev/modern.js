@@ -14,7 +14,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInstance } from '@module-federation/enhanced/runtime';
 import nodeRuntimePlugin from '@module-federation/node/runtimePlugin';
-import { loadScriptNode, type Manifest } from '@module-federation/sdk';
+import {
+  generateSnapshotFromManifest,
+  loadScriptNode,
+  type Manifest,
+} from '@module-federation/sdk';
+import { resolveServiceExposeStylesheets } from './edgeService';
 import {
   MF_SERVICE_CACHE_SCOPE_KEY,
   createBridgeServiceMiddleware,
@@ -3362,5 +3367,197 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
         (globalThis as Record<symbol, unknown>)[alsSymbol] = prevAls;
       }
     }
+  });
+});
+
+describe('resolveServiceExposeStylesheets', () => {
+  function createSnapshot(options: {
+    publicPath?: string;
+    ssrPublicPath?: string;
+    exposePath?: string;
+    exposeName?: string;
+    syncCss?: string[];
+    asyncCss?: string[];
+  }) {
+    const name = 'service_stylesheets_test';
+    const exposePath = options.exposePath ?? '.';
+    const exposeName = options.exposeName ?? '.';
+    const manifest: Manifest = {
+      id: name,
+      name,
+      metaData: {
+        name,
+        globalName: name,
+        type: 'app',
+        publicPath: options.publicPath ?? 'https://cdn.example.com/app/',
+        ...(options.ssrPublicPath !== undefined
+          ? { ssrPublicPath: options.ssrPublicPath }
+          : {}),
+        serviceBaseUrl: 'https://service.example.com/_modern/mf/service/',
+        buildInfo: { buildVersion: 'css-unit-1', buildName: name },
+        remoteEntry: { name: 'remoteEntry.js', path: '', type: 'global' },
+        ssrRemoteEntry: {
+          name: 'ssr-remote-entry.js',
+          path: '',
+          type: 'commonjs-module',
+        },
+      },
+      exposes: [
+        {
+          id: `${name}:${exposeName}`,
+          name: exposeName,
+          path: exposePath,
+          render: 'bridge',
+          servicePath: 'render',
+          assets: {
+            js: { sync: [], async: [] },
+            css: {
+              sync: options.syncCss ?? [],
+              async: options.asyncCss ?? [],
+            },
+          },
+        },
+      ],
+      shared: [],
+      remotes: [],
+    };
+    return {
+      manifest,
+      snapshot: generateSnapshotFromManifest(manifest, {
+        version: 'https://cdn.example.com/app/mf-manifest.json',
+      }),
+    };
+  }
+
+  it('returns stylesheets when only assets.css.sync is present', () => {
+    const { snapshot } = createSnapshot({
+      exposePath: './App',
+      exposeName: 'App',
+      syncCss: [
+        'static/css/vendor.a1b2c3d4.css',
+        'static/css/app.e5f60718.css',
+      ],
+      asyncCss: [],
+    });
+
+    expect(resolveServiceExposeStylesheets(snapshot, './App')).toEqual([
+      'https://cdn.example.com/app/static/css/vendor.a1b2c3d4.css',
+      'https://cdn.example.com/app/static/css/app.e5f60718.css',
+    ]);
+  });
+
+  it('collects assets.css.async when assets.css.sync is empty for conventional route Service Apps', async () => {
+    const { manifest, snapshot } = createSnapshot({
+      exposePath: '.',
+      exposeName: '.',
+      syncCss: [],
+      asyncCss: [
+        'static/css/async/l.11223344.css',
+        'static/css/async/page.aabbccdd.css',
+      ],
+    });
+
+    expect(resolveServiceExposeStylesheets(snapshot, '.')).toEqual([
+      'https://cdn.example.com/app/static/css/async/l.11223344.css',
+      'https://cdn.example.com/app/static/css/async/page.aabbccdd.css',
+    ]);
+    expect(resolveServiceExposeStylesheets(snapshot, './')).toEqual([
+      'https://cdn.example.com/app/static/css/async/l.11223344.css',
+      'https://cdn.example.com/app/static/css/async/page.aabbccdd.css',
+    ]);
+
+    const edgeProvider = createStaticBridgeServiceProvider({
+      manifest,
+      providers: {
+        '.': () => ({
+          render: () => {},
+          destroy: () => {},
+          renderStream: async () => ({
+            stream: new ReadableStream({
+              start(controller) {
+                controller.enqueue(
+                  new TextEncoder().encode('<div>route</div>'),
+                );
+                controller.close();
+              },
+            }),
+            snapshot: Promise.resolve({}),
+            abort() {},
+          }),
+        }),
+      },
+    });
+    const res = await edgeProvider.fetch(
+      new Request('https://service.example.com/_modern/mf/service/render', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          protocol,
+          request: {
+            instanceId: 'route-css-1',
+            identifierPrefix: 'route-css-1-',
+            moduleName: manifest.name,
+            url: 'https://host.example/',
+            props: {},
+          },
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    const [metaLine] = (await res.text()).trim().split('\n');
+    expect(JSON.parse(metaLine).stylesheets).toEqual([
+      'https://cdn.example.com/app/static/css/async/l.11223344.css',
+      'https://cdn.example.com/app/static/css/async/page.aabbccdd.css',
+    ]);
+  });
+
+  it('orders sync before async, deduplicates exact paths, prefers non-/$/ routes, and skips duplicate contenthashes', () => {
+    const { snapshot } = createSnapshot({
+      exposePath: '.',
+      exposeName: '.',
+      syncCss: ['static/css/app.1111aaaa.css', 'static/css/shared.css'],
+      asyncCss: [
+        'static/css/shared.css',
+        'static/css/async/$/page.deadbeef.css',
+        '$/page.DEADBEEF.css',
+        'static/css/async/l.2222bbbb.css',
+        'static/css/async/page.deadbeef.css',
+        'static/css/async/dup-sync.1111aaaa.css',
+        'static/css/async/$/unique.3333cccc.css',
+        'static/css/async/other.css',
+        'static/css/async/$/page.deadbeef.css',
+      ],
+    });
+
+    expect(resolveServiceExposeStylesheets(snapshot, '.')).toEqual([
+      'https://cdn.example.com/app/static/css/app.1111aaaa.css',
+      'https://cdn.example.com/app/static/css/shared.css',
+      'https://cdn.example.com/app/static/css/async/l.2222bbbb.css',
+      'https://cdn.example.com/app/static/css/async/page.deadbeef.css',
+      'https://cdn.example.com/app/static/css/async/other.css',
+      'https://cdn.example.com/app/static/css/async/$/unique.3333cccc.css',
+    ]);
+  });
+
+  it('strips ssrPublicPath and resolves URLs against browser publicPath without mutating the snapshot', () => {
+    const { snapshot } = createSnapshot({
+      publicPath: 'https://cdn.example.com/browser-assets/',
+      ssrPublicPath: 'https://internal-ssr.example.com/bundles/',
+      exposePath: '.',
+      exposeName: '.',
+      syncCss: ['static/css/app.aaaa1111.css'],
+      asyncCss: [
+        'static/css/async/$/page.bbbb2222.css',
+        'static/css/async/page.bbbb2222.css',
+      ],
+    });
+
+    expect(resolveServiceExposeStylesheets(snapshot, '.')).toEqual([
+      'https://cdn.example.com/browser-assets/static/css/app.aaaa1111.css',
+      'https://cdn.example.com/browser-assets/static/css/async/page.bbbb2222.css',
+    ]);
+    expect(
+      'ssrPublicPath' in snapshot ? snapshot.ssrPublicPath : undefined,
+    ).toBe('https://internal-ssr.example.com/bundles/');
   });
 });
