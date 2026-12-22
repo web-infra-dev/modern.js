@@ -1,6 +1,8 @@
 import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import puppeteer from 'puppeteer';
 import {
   getPort,
@@ -61,6 +63,47 @@ const getStaticFiles = () => {
     },
   ];
 };
+
+// `fetch` decodes compressed bodies, so read the bytes as sent.
+const rawRequest = (
+  url: string,
+  options: { method?: string; headers?: Record<string, string> } = {},
+) =>
+  new Promise<{
+    status: number;
+    headers: http.IncomingHttpHeaders;
+    body: Buffer;
+  }>((resolve, reject) => {
+    http
+      .request(url, options, res => {
+        const chunks: Buffer[] = [];
+        res
+          .on('data', chunk => chunks.push(chunk))
+          .on('end', () =>
+            resolve({
+              status: res.statusCode!,
+              headers: res.headers,
+              body: Buffer.concat(chunks),
+            }),
+          )
+          .on('error', reject);
+      })
+      .on('error', reject)
+      .end();
+  });
+
+const decode = (encoding: string | undefined, body: Buffer) => {
+  if (encoding === 'br') {
+    return zlib.brotliDecompressSync(body);
+  }
+  return encoding === 'gzip' ? zlib.gunzipSync(body) : body;
+};
+
+const varyNames = (headers: http.IncomingHttpHeaders) =>
+  (headers.vary ?? '')
+    .split(',')
+    .map(name => name.trim().toLowerCase())
+    .filter(Boolean);
 
 describe.each(['dev', 'prod'])('server in %s', mode => {
   let app: ChildProcess | undefined;
@@ -304,6 +347,87 @@ describe.each(['dev', 'prod'])('server in %s', mode => {
       expect((await res.text()).trim()).toBe('no-store');
       expect(res.headers.get('cache-control')).toBe('private, no-store');
       expect(res.headers.get('etag')).toMatch(ETAG_REGEX);
+    });
+
+    test('compresses static files and varies them on Accept-Encoding', async () => {
+      const jsDir = path.join(appDir, 'dist/static/js');
+      const [js] = fs
+        .readdirSync(jsDir)
+        .filter(file => /\.[0-9a-f]{8,}\.js$/.test(file))
+        .map(file => ({
+          file,
+          content: fs.readFileSync(path.join(jsDir, file)),
+        }))
+        .sort((a, b) => b.content.byteLength - a.content.byteLength);
+      // Above the default threshold.
+      expect(js.content.byteLength).toBeGreaterThan(1024);
+      const url = `${baseUrl}/static/js/${js.file}`;
+
+      for (const [acceptEncoding, encoding] of [
+        ['br', 'br'],
+        ['gzip', 'gzip'],
+        ['identity', undefined],
+        // Brotli is preferred by default.
+        ['gzip, br', 'br'],
+      ]) {
+        const headers = { 'Accept-Encoding': acceptEncoding! };
+        const res = await rawRequest(url, { headers });
+        expect({
+          acceptEncoding,
+          status: res.status,
+          encoding: res.headers['content-encoding'],
+        }).toEqual({ acceptEncoding, status: 200, encoding });
+        expect(varyNames(res.headers), acceptEncoding).toContain(
+          'accept-encoding',
+        );
+        expect(decode(encoding, res.body)).toEqual(js.content);
+        if (encoding) {
+          expect(res.body.byteLength).toBeLessThan(js.content.byteLength);
+          expect(res.headers['content-length']).toBe(
+            String(res.body.byteLength),
+          );
+        }
+
+        const head = await rawRequest(url, { method: 'HEAD', headers });
+        expect({ acceptEncoding, status: head.status }).toEqual({
+          acceptEncoding,
+          status: 200,
+        });
+        expect(head.body.byteLength).toBe(0);
+        expect(varyNames(head.headers), acceptEncoding).toContain(
+          'accept-encoding',
+        );
+
+        const notModified = await rawRequest(url, {
+          headers: { ...headers, 'If-None-Match': res.headers.etag! },
+        });
+        expect({ acceptEncoding, status: notModified.status }).toEqual({
+          acceptEncoding,
+          status: 304,
+        });
+        expect(notModified.body.byteLength).toBe(0);
+        expect(varyNames(notModified.headers), acceptEncoding).toContain(
+          'accept-encoding',
+        );
+      }
+    });
+
+    test('does not compress HTML pages', async () => {
+      // `/` is rendered on the client, `/a` on the server.
+      for (const route of ['/', '/a']) {
+        const res = await rawRequest(baseUrl + route, {
+          headers: { 'Accept-Encoding': 'br, gzip' },
+        });
+        expect({
+          route,
+          status: res.status,
+          encoding: res.headers['content-encoding'],
+        }).toEqual({ route, status: 200, encoding: undefined });
+        expect(varyNames(res.headers), route).not.toContain('accept-encoding');
+        expect(res.body.toString()).toContain('<html');
+        // Large enough to be compressed if it were a static file.
+        expect(res.body.byteLength, route).toBeGreaterThan(1024);
+      }
     });
 
     test('maps all custom routes to the configured entry', async () => {

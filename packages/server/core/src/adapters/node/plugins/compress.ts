@@ -121,21 +121,7 @@ type CompressedFile = {
   size: number;
 };
 
-let maxCachedBytes = 64 * 1024 * 1024;
-
-/**
- * @internal for tests
- */
-export function setCompressedFileCacheLimit(bytes: number) {
-  maxCachedBytes = bytes;
-}
-
-/**
- * @internal for tests
- */
-export function getCompressedFileCacheSize() {
-  return cachedBytes;
-}
+const MAX_CACHED_BYTES = 64 * 1024 * 1024;
 
 // Keyed by file path, in least recently used order. Concurrent first requests
 // may read a file into different buffers, so the content is compared when the
@@ -158,7 +144,7 @@ function addCachedBytes(filepath: string, file: CompressedFile, bytes: number) {
   file.size += bytes;
   cachedBytes += bytes;
   for (const [key, entry] of compressedFiles) {
-    if (cachedBytes <= maxCachedBytes) {
+    if (cachedBytes <= MAX_CACHED_BYTES) {
       break;
     }
     removeFile(key, entry);

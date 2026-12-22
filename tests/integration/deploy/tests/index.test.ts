@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fs as fse } from '@modern-js/utils';
 import puppeteer from 'puppeteer';
 import {
@@ -61,6 +63,101 @@ async function checkStaticCacheControl(host: string, outputDirectory: string) {
     });
     expect(changed.status, url).toBe(200);
     expect(Buffer.from(await changed.arrayBuffer()), url).toEqual(body);
+  }
+}
+
+// `fetch` decodes compressed bodies, so read the bytes as sent.
+function rawRequest(
+  url: string,
+  options: { method?: string; headers?: Record<string, string> } = {},
+) {
+  return new Promise<{
+    status: number;
+    headers: http.IncomingHttpHeaders;
+    body: Buffer;
+  }>((resolve, reject) => {
+    http
+      .request(url, options, res => {
+        const chunks: Buffer[] = [];
+        res
+          .on('data', chunk => chunks.push(chunk))
+          .on('end', () =>
+            resolve({
+              status: res.statusCode!,
+              headers: res.headers,
+              body: Buffer.concat(chunks),
+            }),
+          )
+          .on('error', reject);
+      })
+      .on('error', reject)
+      .end();
+  });
+}
+
+function decode(encoding: string | undefined, body: Buffer) {
+  if (encoding === 'br') {
+    return zlib.brotliDecompressSync(body);
+  }
+  return encoding === 'gzip' ? zlib.gunzipSync(body) : body;
+}
+
+function varyNames(headers: http.IncomingHttpHeaders) {
+  return (headers.vary ?? '')
+    .split(',')
+    .map(name => name.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+async function checkCompression(host: string, outputDirectory: string) {
+  const page = await rawRequest(`${host}/one`, {
+    headers: { 'Accept-Encoding': 'br, gzip' },
+  });
+  expect(page.status).toBe(200);
+  expect(page.headers['content-encoding']).toBeUndefined();
+  expect(varyNames(page.headers)).not.toContain('accept-encoding');
+  // Large enough to be compressed if it were a static file.
+  expect(page.body.byteLength).toBeGreaterThan(1024);
+
+  const scripts = await Promise.all(
+    scriptPaths(page.body.toString(), `${host}/one`).map(async url => ({
+      url,
+      content: await fse.readFile(path.join(outputDirectory, url)),
+    })),
+  );
+  const [script] = scripts.sort(
+    (a, b) => b.content.byteLength - a.content.byteLength,
+  );
+  expect(script?.content.byteLength).toBeGreaterThan(1024);
+  const url = host + script.url;
+
+  for (const [acceptEncoding, encoding] of [
+    ['br', 'br'],
+    ['gzip', 'gzip'],
+    ['identity', undefined],
+    // In the order of `server.compress.encodings`.
+    ['br, gzip', 'gzip'],
+  ]) {
+    const headers = { 'Accept-Encoding': acceptEncoding! };
+    const res = await rawRequest(url, { headers });
+    expect(res.status, acceptEncoding).toBe(200);
+    expect(res.headers['content-encoding'], acceptEncoding).toBe(encoding);
+    expect(varyNames(res.headers), acceptEncoding).toContain('accept-encoding');
+    expect(decode(encoding, res.body), acceptEncoding).toEqual(script.content);
+
+    const head = await rawRequest(url, { method: 'HEAD', headers });
+    expect(head.status, acceptEncoding).toBe(200);
+    expect(varyNames(head.headers), acceptEncoding).toContain(
+      'accept-encoding',
+    );
+
+    const notModified = await rawRequest(url, {
+      headers: { ...headers, 'If-None-Match': res.headers.etag! },
+    });
+    expect(notModified.status, acceptEncoding).toBe(304);
+    expect(varyNames(notModified.headers), acceptEncoding).toContain(
+      'accept-encoding',
+    );
   }
 }
 
@@ -431,9 +528,12 @@ describe.sequential('deploy server', () => {
     });
   });
 
-  test('preserves static cache control in the deployed Node server', async () => {
+  test('preserves static cache control and compression in the deployed Node server', async () => {
     await deploy('server', 'node');
-    await withStandaloneNodeOutput(checkStaticCacheControl);
+    await withStandaloneNodeOutput(async (host, deployDirectory) => {
+      await checkStaticCacheControl(host, deployDirectory);
+      await checkCompression(host, deployDirectory);
+    });
   });
 });
 

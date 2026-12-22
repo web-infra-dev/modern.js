@@ -4,8 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { createServerBase } from '@modern-js/server-core';
-import { applyPlugins } from '../src/apply';
-import type { ProdServerOptions } from '../src/types';
+import { type ProdServerOptions, applyPlugins } from '../src';
 
 const html = `<!doctype html><html><body>${'<p>page</p>'.repeat(200)}</body></html>`;
 const js = 'console.log("app");\n'.repeat(200);
