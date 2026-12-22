@@ -1,6 +1,5 @@
-import path from 'path';
-import { fs, glob } from '@modern-js/utils';
-import puppeteer from 'puppeteer';
+import path from 'node:path';
+import puppeteer, { type Browser, type Page } from 'puppeteer';
 import {
   getPort,
   killApp,
@@ -8,50 +7,48 @@ import {
   launchOptions,
 } from '../../../utils/modernTestUtils';
 
-export const fixtures = path.resolve(__dirname, '../fixtures');
-
-const { readdirSync, readFileSync, copySync } = fs;
-
-export const getCssFiles = (appDir: string) =>
-  readdirSync(path.resolve(appDir, 'dist/static/css')).filter(filepath =>
-    /\.css$/.test(filepath),
-  );
-
-export const readCssFile = (appDir: string, filename: string) =>
-  readFileSync(path.resolve(appDir, `dist/static/css/${filename}`), 'utf8');
-
-export const copyModules = (appDir: string) => {
-  copySync(
-    path.resolve(appDir, '_node_modules'),
-    path.resolve(appDir, 'node_modules'),
-  );
-};
-
-export const getCssMaps = (appDir: string) =>
-  readdirSync(path.resolve(appDir, 'dist/static/css')).filter(filepath =>
-    /\.css\.map$/.test(filepath),
-  );
-
-export const getPreCssFiles = (appDir: string, ext: string) =>
-  glob
-    .sync(path.resolve(appDir, 'dist/**/*'))
-    .filter(filepath => new RegExp(`\\.${ext}$`).test(filepath));
-
-export async function launchAppWithPage(appDir: string) {
+export async function withDevPage(
+  fixture: string,
+  checkPage: (page: Page) => Promise<void>,
+) {
   const port = await getPort();
-  const app = await launchApp(appDir, port);
-  const browser = await puppeteer.launch(launchOptions as any);
-  const page = await browser.newPage();
-
-  await page.goto(`http://localhost:${port}`);
-
-  return {
-    app,
-    page,
-    async clear() {
+  const app = await launchApp(
+    path.resolve(__dirname, '../fixtures', fixture),
+    port,
+  );
+  let browser: Browser | undefined;
+  try {
+    browser = await puppeteer.launch({ ...launchOptions, headless: true });
+    const page = await browser.newPage();
+    await page.goto(`http://localhost:${port}`);
+    await checkPage(page);
+  } finally {
+    try {
+      await browser?.close();
+    } finally {
       await killApp(app);
-      await page.close();
-      await browser.close();
-    },
-  };
+    }
+  }
+}
+
+export async function expectThemeSwatches(page: Page) {
+  for (const [label, color] of [
+    ['bg-primary', 'rgb(0, 0, 255)'],
+    ['bg-secondary', 'rgb(255, 255, 0)'],
+  ]) {
+    const caption = await page.waitForSelector(`::-p-text(${label})`, {
+      visible: true,
+    });
+    const appearance = await caption?.evaluate(el => {
+      const swatch = el.closest('figure')?.querySelector('[role="img"]');
+      if (!swatch) return null;
+      const { width, height } = swatch.getBoundingClientRect();
+      const style = getComputedStyle(swatch);
+      return {
+        visible: width > 0 && height > 0 && style.visibility === 'visible',
+        background: style.backgroundColor,
+      };
+    });
+    expect(appearance, label).toEqual({ visible: true, background: color });
+  }
 }
