@@ -174,8 +174,8 @@ export default function CatalogPage() {
 ## Shared Dependency Boundaries
 
 - **Enable `moduleFederation.autoShared: true`**: Automatically shares `react`, `react-dom`, and `react-dom/client` as singletons on the client with unified `requiredVersion` resolved from `package.json`, avoiding a ~65 KB gzipped duplicate `react-dom/client` in producers.
-- On Rspack 2.4.0-beta.0 or later, Node and Worker builds share configured `react` and `react-dom` only for imports in the `server-side-rendering` layer. This works with `autoShared` and explicit `shared` entries. Server Components resolve the local `react-server` exports.
-- Older compilers keep React local on the server. So do entries with `import: false` or a layer restriction incompatible with SSR. React subpaths stay local on the server. Modern.js excludes `react-server-dom-rspack` from sharing in all builds.
+- On Rspack 2.4 (`2.4.0-beta.0`, `2.4.0-canary-*`, or `>=2.4.0`), Node and Worker builds share configured `react` and `react-dom` for imports in the `server-side-rendering` layer (and custom non-RSC expose layers in Node SSR) on the default share scope so RSC and non-RSC SSR apps can share a single React instance. Server Components (`react-server-components`) and `rsc-common` stay isolated and resolve local `react-server` exports without polluting `shareScope.default`.
+- Node SSR preserves consumer-only `import: false` entries for `react` and `react-dom`, while standalone Worker builds keep `import: false` entries local to avoid `RUNTIME-006`. Older compilers, entries targeting `react-server-components`/`rsc-common`, and React subpaths stay local on the server. Modern.js excludes `react-server-dom-rspack` from sharing in all builds.
 
 ## Next Steps
 

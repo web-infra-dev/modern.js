@@ -19,9 +19,12 @@ import {
 } from './rscServiceExposes';
 import {
   applyAutoShared,
+  collectCustomExposeLayers,
+  createNonRscPackageEntryResolver,
   createPackageVersionResolver,
   resolveSharedRequiredVersions,
   sanitizeRscSharedConfig,
+  supportsRspackSharedIssuerLayer,
 } from './sharedConfig';
 import {
   moduleFederationPlugin,
@@ -34,7 +37,8 @@ import {
   autoDeleteSplitChunkCacheGroups,
   addDataFetchExposes,
 } from '@module-federation/rsbuild-plugin/utils';
-import { SERVER_BUNDLE_DIRECTORY, logger, semver } from '@modern-js/utils';
+import { rspack } from '@rsbuild/core';
+import { SERVER_BUNDLE_DIRECTORY, logger } from '@modern-js/utils';
 import { isDev } from './utils';
 import { markRootExposes } from './rootExposes';
 import { SERVICE_INGRESS_PREFIX } from '../servicePath';
@@ -533,6 +537,9 @@ export const moduleFederationConfigPlugin = (
     const resolveVersion = appDirectory
       ? createPackageVersionResolver(appDirectory)
       : undefined;
+    const resolveEntry = appDirectory
+      ? createNonRscPackageEntryResolver(appDirectory)
+      : undefined;
     const autoShared = userConfig.originPluginOptions.autoShared;
     if (autoShared) {
       for (const cfg of [csrConfig, ssrConfig, workerConfig]) {
@@ -566,6 +573,14 @@ export const moduleFederationConfigPlugin = (
       Object.keys(services).length > 0 ||
       discovery.enabled,
     );
+    const rawSsrShared = ssrConfig.shared;
+    const rawWorkerShared = workerConfig.shared;
+    let extraSsrIssuerLayers: string[] = [];
+    const initialSupportsIssuerLayer = supportsRspackSharedIssuerLayer(
+      rspack?.rspackVersion,
+    );
+    let ssrSupportsIssuerLayer = initialSupportsIssuerLayer;
+    let workerSupportsIssuerLayer = initialSupportsIssuerLayer;
     if (preparedRscExposes || isRscEnabled) {
       if (preparedRscExposes) {
         csrConfig.exposes = preparedRscExposes.csrExposes;
@@ -573,11 +588,25 @@ export const moduleFederationConfigPlugin = (
         userConfig.rscServiceExposeKeys = preparedRscExposes.rscExposeKeys;
         userConfig.rscServerAnchorPath = preparedRscExposes.serverAnchorPath;
       }
+      extraSsrIssuerLayers = collectCustomExposeLayers(ssrConfig.exposes);
       csrConfig.shared = sanitizeRscSharedConfig(csrConfig.shared, {
         appDirectory,
         reactSharing:
           preparedRscExposes || isRscConsumerHost ? 'paired-client' : 'client',
         resolveVersion,
+      });
+      ssrConfig.shared = sanitizeRscSharedConfig(rawSsrShared, {
+        appDirectory,
+        reactSharing: initialSupportsIssuerLayer ? 'ssr' : 'local',
+        extraIssuerLayers: extraSsrIssuerLayers,
+        resolveVersion,
+        resolveEntry,
+      });
+      workerConfig.shared = sanitizeRscSharedConfig(rawWorkerShared, {
+        appDirectory,
+        reactSharing: initialSupportsIssuerLayer ? 'worker-ssr' : 'local',
+        resolveVersion,
+        resolveEntry,
       });
     }
     if (
@@ -837,18 +866,34 @@ export const moduleFederationConfigPlugin = (
       preparedRscExposes?.ensureFiles();
       const isWeb = isWebTarget(target);
       const isWorker = isWebWorkerTarget(target);
-      if (isRscEnabled && !isWeb) {
-        const cfg = isWorker ? workerConfig : ssrConfig;
-        const supportsIssuerLayer = semver.satisfies(
-          utils?.rspack?.rspackVersion ?? '',
-          '>=2.4.0-beta.0',
-          { includePrerelease: true },
+      if (
+        isRscEnabled &&
+        !isWeb &&
+        utils?.rspack?.rspackVersion !== undefined
+      ) {
+        const supportsIssuerLayer = supportsRspackSharedIssuerLayer(
+          utils.rspack.rspackVersion,
         );
-        cfg.shared = sanitizeRscSharedConfig(cfg.shared, {
-          appDirectory,
-          reactSharing: supportsIssuerLayer ? 'ssr' : 'local',
-          resolveVersion,
-        });
+        if (isWorker) {
+          if (supportsIssuerLayer !== workerSupportsIssuerLayer) {
+            workerSupportsIssuerLayer = supportsIssuerLayer;
+            workerConfig.shared = sanitizeRscSharedConfig(rawWorkerShared, {
+              appDirectory,
+              reactSharing: supportsIssuerLayer ? 'worker-ssr' : 'local',
+              resolveVersion,
+              resolveEntry,
+            });
+          }
+        } else if (supportsIssuerLayer !== ssrSupportsIssuerLayer) {
+          ssrSupportsIssuerLayer = supportsIssuerLayer;
+          ssrConfig.shared = sanitizeRscSharedConfig(rawSsrShared, {
+            appDirectory,
+            reactSharing: supportsIssuerLayer ? 'ssr' : 'local',
+            extraIssuerLayers: extraSsrIssuerLayers,
+            resolveVersion,
+            resolveEntry,
+          });
+        }
       }
 
       if (isWorker) {

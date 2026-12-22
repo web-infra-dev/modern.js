@@ -174,8 +174,8 @@ export default function CatalogPage() {
 ## 共享依赖边界
 
 - **推荐开启 `moduleFederation.autoShared: true`**：自动在客户端共享 `react`、`react-dom` 与 `react-dom/client`，并从 `package.json` 补齐统一的 `requiredVersion`，避免生产者重复打包约 65 KB（gzip）的 `react-dom/client` 副本。
-- 使用 Rspack 2.4.0-beta.0 及以上版本时，Node 和 Worker 构建只在 `server-side-rendering` 层共享通过 `autoShared` 或 `shared` 配置的 `react` 和 `react-dom`。服务端组件仍使用本地的 `react-server` 条件导出。
-- 使用旧版编译器、设置了 `import: false` 或配置的层与 SSR 不兼容时，服务端仍使用本地 React。服务端不共享 React 子路径。所有构建均不共享 `react-server-dom-rspack`。
+- 使用 Rspack 2.4（`2.4.0-beta.0`、`2.4.0-canary-*` 或 `>=2.4.0`）时，Node 和 Worker 构建会在 `server-side-rendering` 层（以及 Node SSR 中自定义的非 RSC expose 层）按配置共享 `react` 和 `react-dom`，并保持在默认共享域中与普通非 RSC SSR 应用互通；服务端组件（`react-server-components`）与 `rsc-common` 保持隔离，继续解析本地 `react-server` 条件导出且不会污染 `shareScope.default`。
+- Node SSR 会保留 `react` / `react-dom` 的 consumer-only `import: false` 配置；独立 Edge Worker 产物会自动将 `import: false` 保持为本地依赖以规避 `RUNTIME-006`。旧版编译器、指向 `react-server-components` / `rsc-common` 层的配置以及 React 子路径在服务端仍保持本地；所有构建均不共享 `react-server-dom-rspack`。
 
 ## 下一步
 
