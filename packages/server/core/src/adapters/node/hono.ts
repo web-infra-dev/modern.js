@@ -1,4 +1,5 @@
 import type { NodeRequest, NodeResponse } from '@modern-js/types/server';
+import { run } from '../../context';
 import type { Context, Middleware, Next, ServerEnv } from '../../types';
 import { type NodeBindings, isResFinalized } from './helper';
 
@@ -73,7 +74,9 @@ export const connectMid2HonoMid = (handler: ConnectMiddleware): Middleware => {
           if (err) {
             reject(err);
           } else {
-            resolve(next());
+            // Connect may resume from a compiler callback. Restore only Hono's
+            // context so async stores set by the middleware remain visible.
+            resolve(run(context, next));
           }
         });
       }
@@ -89,28 +92,20 @@ export const connectMid2HonoMid = (handler: ConnectMiddleware): Middleware => {
 export const connectMockMid2HonoMid = (
   handler: ConnectMiddleware,
 ): Middleware => {
-  return async (context: Context<ServerNodeEnv>, next: Next) => {
-    return new Promise((resolve, reject) => {
+  if (handler.length >= 3) {
+    return connectMid2HonoMid(handler);
+  }
+
+  return async (context: Context<ServerNodeEnv>) => {
+    return new Promise(resolve => {
       const { req, res } = context.env.node;
-      // The function lenth < 3 means the handler is not a function with next
-      if (handler.length < 3) {
-        res.once('finish', () => {
-          // Fix: ensure context.res is initialized before setting finalized
-          // This prevents c.#res from being undefined in Hono
-          const _ = context.res;
-          context.finalized = true;
-          resolve();
-        });
-        handler(req, res, noop);
-      } else {
-        handler(req, res, err => {
-          if (err) {
-            reject(err);
-          } else {
-            resolve(next());
-          }
-        });
-      }
+      res.once('finish', () => {
+        // Initialize context.res before marking the direct response as finalized.
+        const _ = context.res;
+        context.finalized = true;
+        resolve();
+      });
+      handler(req, res, noop);
     });
   };
 };

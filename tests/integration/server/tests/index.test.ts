@@ -5,6 +5,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import puppeteer from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
@@ -16,6 +17,81 @@ import {
 rstest.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 const appDir = path.resolve(__dirname, '..');
+
+test('delivers streaming and string SSR without writing client assets to disk', async () => {
+  const fixture = await createIsolatedTestApp(appDir);
+  const dist = path.join(fixture.appDir, 'dist');
+  let app: ChildProcess | undefined;
+
+  try {
+    const port = await getPort();
+    const origin = `http://127.0.0.1:${port}`;
+    app = await launchApp(
+      fixture.appDir,
+      port,
+      {},
+      {
+        SERVER_ONLY_SSR_ASSETS: '1',
+      },
+    );
+    const { routes } = JSON.parse(
+      fs.readFileSync(path.join(dist, 'route.json'), 'utf-8'),
+    ) as { routes: { urlPath: string; entryPath: string }[] };
+    const clientFiles = new Set([
+      'routes-manifest.json',
+      'loadable-stats.json',
+    ]);
+
+    for (const { route, entry, rendered } of [
+      {
+        route: '/monitors',
+        entry: 'monitors',
+        rendered: '<div id="indexSign">monitors exist in page index: 1</div>',
+      },
+      { route: '/a', entry: 'custom', rendered: '<div>Hello Modern.js</div>' },
+    ]) {
+      const url = new URL(route, origin);
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      expect(response.status, route).toBe(200);
+      const html = await response.text();
+      expect(html.replace(/<!--[^]*?-->/g, ''), route).toContain(rendered);
+
+      const scripts = [...html.matchAll(/<script\b[^>]*\ssrc="([^"]+)"/g)].map(
+        ([, src]) => new URL(src, url),
+      );
+      const entryScript = scripts.find(script =>
+        script.pathname.endsWith(`/${entry}.js`),
+      );
+      expect(entryScript, route).toBeDefined();
+      expect(entryScript!.origin).toBe(origin);
+      const script = await fetch(entryScript!, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      expect(script.status, entry).toBe(200);
+      expect(script.headers.get('content-type')).toContain('javascript');
+      expect(await script.text()).not.toBe('');
+
+      const template = routes.find(item => item.urlPath === route)?.entryPath;
+      expect(template, route).toMatch(/\.html$/);
+      clientFiles.add(template!);
+      for (const script of scripts) {
+        clientFiles.add(decodeURIComponent(script.pathname.slice(1)));
+      }
+    }
+
+    expect(
+      [...clientFiles].filter(file => fs.existsSync(path.join(dist, file))),
+    ).toEqual([]);
+  } finally {
+    try {
+      if (app) await killApp(app);
+    } finally {
+      await fixture.cleanup();
+    }
+  }
+}, 60_000);
 
 const HASHED_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const ETAG_REGEX = /^W\/"([0-9a-f]+)-[\w-]{22}"$/;

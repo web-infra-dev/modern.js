@@ -2,9 +2,8 @@ import { Outlet } from '@modern-js/runtime/router';
 
 export default function Layout() {
   return (
-    <div>
-      root layout
+    <main aria-label="Account">
       <Outlet />
-    </div>
+    </main>
   );
 }

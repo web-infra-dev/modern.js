@@ -1,0 +1,13 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-corss-project/bff-indep-client-app",
+    "fixtureRoot": "tests/integration/bff-corss-project",
+    "testFile": "tests/integration/bff-corss-project/tests/index.test.ts",
+    "testNamePattern": "excludes BFF JSON from default dev compression"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "plugins: [bffPlugin()],",
+    "to": "dev: { server: { compress: true } },\n  plugins: [bffPlugin()],"
+  }
+}
