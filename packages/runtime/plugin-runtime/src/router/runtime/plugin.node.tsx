@@ -211,6 +211,14 @@ export const routerPlugin = (
             state: activeMemoryEntry.state,
           };
         }
+        if (!enableRsc && ssrMode === 'stream') {
+          // JSON omits undefined loader results. Give the static router the same
+          // missing keys so it renders the same hydration fallback as the client.
+          const { loaderData } = routerContext;
+          for (const id of Object.keys(loaderData)) {
+            if (loaderData[id] === undefined) delete loaderData[id];
+          }
+        }
         context.routerContext = routerContext;
 
         let payload: ServerPayload;

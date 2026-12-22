@@ -349,7 +349,7 @@ export const shouldRevalidate: ShouldRevalidateFunction = ({
 
 ## 错误用法
 
-1. `loader` 中只能返回可序列化的数据，在 SSR 环境下，`loader` 函数的返回值会被序列化为 JSON 字符串，然后在浏览器端被反序列化为对象。因此，`loader` 函数中不能返回不可序列化的数据（如函数）。
+1. `loader` 中只能返回可序列化的数据，在 SSR 环境下，`loader` 函数的返回值会被序列化为 JSON 字符串，然后在浏览器端被反序列化为对象。因此，`loader` 函数中不能返回不可序列化的数据（如函数）。如果数据已加载但结果为空，请返回 `null` 或 `{ items: [] }`，不要返回 `undefined`。在非 RSC 的流式 SSR 中，顶层返回值为 `undefined` 的路由不会出现在初始数据中，浏览器水合时可能会重新请求它的 loader。
 
 :::warning
 目前 CSR 下没有这个限制，但我们强烈推荐你遵循该限制，且未来我们可能在 CSR 下也加上该限制。

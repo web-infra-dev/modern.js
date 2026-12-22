@@ -348,7 +348,7 @@ For more details on the `shouldRevalidate` function, refer to the [react-router]
 
 ## Incorrect Usages
 
-1. The `loader` can only return serializable data. In an SSR environment, the return value of the `loader` function will be serialized as a JSON string and then deserialized as an object on the client side. Therefore, the `loader` function should not return non-serializable data such as functions.
+1. The `loader` can only return serializable data. In an SSR environment, the return value of the `loader` function will be serialized as a JSON string and then deserialized as an object on the client side. Therefore, the `loader` function should not return non-serializable data such as functions. For a completed but empty result, return `null` or `{ items: [] }` instead of `undefined`. In non-RSC streaming SSR, a route whose loader returns `undefined` is omitted from the initial data, so the browser may request its loader again during hydration.
 
 :::warning
 This limitation currently does not exist in CSR, but we strongly recommend adhering to it, as future versions may enforce this restriction in CSR as well.
