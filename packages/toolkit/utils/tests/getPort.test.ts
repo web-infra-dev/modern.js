@@ -5,12 +5,21 @@ import { getPort } from '../src';
 describe('get port', () => {
   const listen = async () => {
     const server = net.createServer();
-    server.listen(0, '0.0.0.0');
-    await once(server, 'listening');
-    const { port } = server.address() as net.AddressInfo;
     const close = () =>
       new Promise<void>(resolve => server.close(() => resolve()));
-    return { port, close };
+
+    // getPort(port + 1) can probe up to 20 more ports by default.
+    const maxStartPort = 65535 - 1 - 20;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      server.listen(0, '0.0.0.0');
+      await once(server, 'listening');
+      const { port } = server.address() as net.AddressInfo;
+      if (port <= maxStartPort) {
+        return { port, close };
+      }
+      await close();
+    }
+    throw new Error('Could not allocate a port with room for getPort retries');
   };
 
   test('should get port number correctly', async () => {
