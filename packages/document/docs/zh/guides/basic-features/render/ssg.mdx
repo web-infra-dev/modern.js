@@ -193,6 +193,8 @@ export default defineConfig({
 | `/blog/hello`          | 返回文章页的静态 HTML             |
 | `/blog/does-not-exist` | 未命中 SSG 页面，交给可用入口处理 |
 
+内置生产服务器按需读取预渲染的 HTML，并在容量有限的文件缓存中保留最近访问的页面。服务运行期间，请确保生成的 HTML 文件始终可读。
+
 访问 `/blog/` 这样的尾部斜杠形式时，服务器会通过 HTTP 308 重定向到 `/blog`，并保留查询参数。例如，`/blog/?preview=1` 会重定向到 `/blog?preview=1`。
 
 `/blog` 的 SSG 页面不会作为 `/blog/*` 的回退页面。即使应用定义了 `[slug]` 动态路由，也不会自动为所有 slug 生成静态 HTML，可以在 `routes` 中列出具体路径，通过 `ssgParams` 生成，或组合使用两者。

@@ -20,22 +20,26 @@ import type {
 } from '../../../types';
 import { uniqueKeyByRoute } from '../../../utils';
 
+async function readHtml(pwd: string, entryPath: string) {
+  try {
+    const html = await fileReader.readFile(path.join(pwd, entryPath), 'utf-8');
+    return html ?? undefined;
+  } catch {
+    // A missing or unreadable page is handled as a 404 by the renderer.
+    return undefined;
+  }
+}
+
 export async function getHtmlTemplates(pwd: string, routes: ServerRoute[]) {
   // Only process routes with entryName, which are HTML template routes.
   // Public static file routes don't have entryName and shouldn't be processed here.
   const htmlRoutes = routes.filter(route => route.entryName);
 
   const htmls = await Promise.all(
-    htmlRoutes.map(async route => {
-      let html: string | undefined;
-      try {
-        const htmlPath = path.join(pwd, route.entryPath);
-        html = (await fileReader.readFile(htmlPath, 'utf-8'))?.toString();
-      } catch {
-        // ignore error
-      }
-      return [uniqueKeyByRoute(route), html];
-    }) || [],
+    htmlRoutes.map(async route => [
+      uniqueKeyByRoute(route),
+      await readHtml(pwd, route.entryPath),
+    ]),
   );
 
   const templates: Record<string, string> = Object.fromEntries(htmls);
@@ -48,11 +52,19 @@ export function injectTemplates(
   routes?: ServerRoute[],
   htmlTemplatePromise?: ReturnType<typeof getHtmlTemplates>,
 ): Middleware<ServerEnv> {
+  const loadSsgHtml =
+    htmlTemplatePromise && routes?.some(route => route.isSSG)
+      ? (entryPath: string) => readHtml(pwd, entryPath)
+      : undefined;
+
   return async (c, next) => {
     if (routes && !c.get('templates')) {
       const templates = await (htmlTemplatePromise ||
         getHtmlTemplates(pwd, routes));
       c.set('templates', templates);
+      if (loadSsgHtml) {
+        c.set('loadSsgHtml', loadSsgHtml);
+      }
     }
 
     await next();
@@ -281,7 +293,12 @@ export const injectResourcePlugin = (): ServerPlugin => ({
         manifestPromise = getServerManifest(pwd!, warmupRoutes, undefined, {
           failOnError,
         });
-        htmlTemplatePromise = getHtmlTemplates(pwd!, routes || []);
+        // Prerendered pages are final HTML. Only keep reusable entry templates
+        // in memory and let the bounded file reader cache requested SSG pages.
+        htmlTemplatePromise = getHtmlTemplates(
+          pwd!,
+          warmupRoutes.filter(route => !route.isSSG),
+        );
         if (failOnError) {
           await manifestPromise;
         }

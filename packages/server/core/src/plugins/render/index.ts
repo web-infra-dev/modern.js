@@ -100,6 +100,7 @@ function createRenderHandler(
       nodeReq,
       monitors,
       templates,
+      loadSsgHtml: c.get('loadSsgHtml'),
       serverManifest,
       rscServerManifest,
       rscClientManifest,
