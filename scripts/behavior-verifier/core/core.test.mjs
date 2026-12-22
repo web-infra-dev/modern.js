@@ -509,6 +509,46 @@ it.each([
   expect(JSON.parse(formatJsonReport([r])).ok).toBe(false);
 });
 
+it('runs an explicit local counterexample on restored ON input, without claiming an automatic kill', async () => {
+  let mode = 'on';
+  const evidence = { assertion: 'secondary' };
+  const result = await run({
+    resetWorkspace() {
+      mode = 'on';
+    },
+    createControl: () => ({
+      type: 'replace',
+      supportsOffGate: true,
+      supportsMutation: true,
+      setMode(value) {
+        mode = value;
+      },
+      runOff() {
+        expect(mode).toBe('off');
+        return { failed: 1 };
+      },
+      runLocalMutation() {
+        expect(mode).toBe('on');
+        mode = 'changed';
+        return { detail: 'local counterexample', evidence };
+      },
+    }),
+    discoverMutants() {
+      throw new Error('unexpected discovery');
+    },
+    applyMatrixVariant() {
+      expect(mode).toBe('on');
+    },
+  });
+  expect(result.ok).toBe(true);
+  expect(result.gates[3]).toMatchObject({
+    gate: 'gate4-local-mutation',
+    status: 'PASS',
+    evidence,
+  });
+  expect(result.mutants).toEqual([]);
+});
+
 it('reports an adapter timing skip', async () => {
   const result = await run({
     runTimingPerturbation: () => ({ skipped: true, detail: 'unused' }),

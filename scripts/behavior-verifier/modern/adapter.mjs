@@ -20,6 +20,11 @@ import { checkControlBuild } from './builder-hook.mjs';
 import { referencesApp } from './integration-scan.mjs';
 import { collectBundled } from './node-coverage.mjs';
 import { runTest } from './runner.mjs';
+import {
+  checkStyleControlTarget,
+  planStyleMutation,
+  validateStyleMutation,
+} from './style-mutation.mjs';
 import { inspectTest, appendConfig } from './static-rules.mjs';
 import {
   repo,
@@ -84,6 +89,7 @@ export function validateBinding(binding) {
     'control',
     'safety',
     'matrix',
+    'styleMutation',
   ]);
   const { modern, safety, control, matrix = [], runtime = 'node' } = binding;
   validateKeys(modern, 'modern', modernKeys);
@@ -151,6 +157,7 @@ export function validateBinding(binding) {
     );
     assert.notEqual(control.on, control.off, 'Expected different routes');
   }
+  if (binding.styleMutation !== undefined) validateStyleMutation(binding);
   if (safety !== undefined) {
     validateKeys(safety, 'safety', safetyKeys);
     assert.ok(
@@ -418,14 +425,114 @@ export class ModernHostAdapter {
     };
   }
 
-  createControl(ctx, { control, modern }) {
+  async runStyleProbe(ctx, binding, mode) {
+    const local = mode === 'local';
+    const code = local ? 'LOCAL_MUTATION_INVALID' : 'CONTROL_OFF_INVALID';
+    const dir = path.join(ctx.temp, `style-${mode}`);
+    mkdirSync(dir);
+    const safetyFile = path.join(dir, 'safety.jsonl');
+    const marker = path.join(dir, 'browser-used');
+    writeFileSync(safetyFile, '');
+    const result = await runTest(
+      ctx.testRoot,
+      ctx.target,
+      {
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${coveragePreload}`]
+          .filter(Boolean)
+          .join(' '),
+        BEHAVIOR_BUILD_LOG_DIR: dir,
+        BEHAVIOR_ASSERTION_EVIDENCE: '1',
+        BEHAVIOR_SAFETY_FILE: safetyFile,
+        BEHAVIOR_BROWSER_USED_FILE: marker,
+      },
+      ctx.testNamePattern,
+    );
+    checkControlBuild(dir, binding, {
+      requireReady: true,
+      code: local ? code : 'CONTROL_OFF_UNBUILDABLE',
+    });
+    const safety = readSafetyEvidence(safetyFile);
+    if (
+      !existsSync(marker) ||
+      read(marker) !== '1' ||
+      Object.values(safety).some(list => list.length)
+    ) {
+      throw gateError(code, {
+        message: 'Expected a browser run without safety violations',
+        ...safety,
+      });
+    }
+    if (!result.failed) {
+      if (!local) return result;
+      throw gateError('LOCAL_MUTATION_SURVIVED', {
+        message: 'The selected test still passed',
+        ...binding.styleMutation,
+      });
+    }
+    const failure = result.assertionFailure;
+    if (
+      !failure ||
+      typeof failure.actual !== 'string' ||
+      typeof failure.expected !== 'string' ||
+      (local &&
+        !failure.message.startsWith(
+          `${binding.styleMutation.assertion}: expected `,
+        ))
+    ) {
+      throw gateError(code, {
+        message: local
+          ? `Expected only the assertion labeled ${binding.styleMutation.assertion} to fail`
+          : 'Expected one OFF assertion failure with actual and expected comparison values',
+        output: result.output,
+      });
+    }
+    return result;
+  }
+
+  createControl(ctx, binding) {
+    const { control, modern, styleMutation } = binding;
     const { type } = control;
     return {
       type,
       supportsOffGate: type === 'configReplace' || type === 'removeFile',
       supportsMutation: type !== 'none',
-      setMode: switchControl(ctx.app, control, modern.configFile),
-      runOff: ctx => runTest(ctx.testRoot, ctx.target, {}, ctx.testNamePattern),
+      setMode: styleMutation
+        ? mode => {
+            checkStyleControlTarget(ctx.app, binding);
+            switchControl(ctx.app, control, modern.configFile)(mode);
+          }
+        : switchControl(ctx.app, control, modern.configFile),
+      runOff: ctx =>
+        styleMutation
+          ? this.runStyleProbe(ctx, binding, 'off')
+          : runTest(ctx.testRoot, ctx.target, {}, ctx.testNamePattern),
+      ...(styleMutation && {
+        runLocalMutation: async (ctx, off) => {
+          const { file, changed } = planStyleMutation(ctx.app, binding);
+          writeFileSync(file, changed);
+          const { assertionFailure } = await this.runStyleProbe(
+            ctx,
+            binding,
+            'local',
+          );
+          if (
+            off?.name !== assertionFailure.name ||
+            (off.actual === assertionFailure.actual &&
+              off.expected === assertionFailure.expected)
+          ) {
+            throw gateError('LOCAL_MUTATION_INVALID', {
+              message:
+                'Expected an observable counterexample distinct from OFF in the same test',
+              off,
+              local: assertionFailure,
+            });
+          }
+          return {
+            detail: `${styleMutation.file}: ${styleMutation.from} => ${styleMutation.to}, assertion: ${styleMutation.assertion}`,
+            evidence: { ...styleMutation, failure: assertionFailure },
+          };
+        },
+      }),
     };
   }
 

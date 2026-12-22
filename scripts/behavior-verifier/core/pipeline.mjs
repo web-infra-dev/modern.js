@@ -119,9 +119,16 @@ export async function verifyBehavior(
   let testFile;
   let variant;
   let failure = null;
-  const record = (status, detail) => {
-    const [gate, label] = gates[gateResults.length];
-    gateResults.push({ gate, label, status, detail });
+  const activeGates = [...gates];
+  const record = (status, detail, evidence) => {
+    const [gate, label] = activeGates[gateResults.length];
+    gateResults.push({
+      gate,
+      label,
+      status,
+      detail,
+      ...(evidence && { evidence }),
+    });
   };
   try {
     testFile = adapter.getTargetLabel(binding);
@@ -137,20 +144,33 @@ export async function verifyBehavior(
     record('PASS', baseline.detail);
 
     const control = await adapter.createControl(ctx, binding);
+    let offEvidence;
     if (control.supportsOffGate) {
       await adapter.resetWorkspace(ctx);
       await control.setMode('off');
-      const { failed } = await control.runOff(ctx, binding);
+      const { failed, assertionFailure } = await control.runOff(ctx, binding);
       if (!failed)
         throw gateError('CONTROL_OFF_PASSED', {
           testFile,
           control: binding.control,
         });
-      record('PASS', `${failed} failed as expected`);
+      offEvidence = assertionFailure;
+      record('PASS', `${failed} failed as expected`, offEvidence);
       await adapter.resetWorkspace(ctx);
     } else record('SKIP', control.type);
 
-    if (control.supportsMutation) {
+    if (control.runLocalMutation) {
+      activeGates[3] = [
+        'gate4-local-mutation',
+        'Local Mutation',
+        'LOCAL_MUTATION_INVALID',
+      ];
+      const { detail, evidence } = await control.runLocalMutation(
+        ctx,
+        offEvidence,
+      );
+      record('PASS', detail, evidence);
+    } else if (control.supportsMutation) {
       const candidates = await adapter.discoverMutants(ctx, binding, control);
       mutants = await runWorkers(
         tempDir,
@@ -193,7 +213,7 @@ export async function verifyBehavior(
       record(result.skipped ? 'SKIP' : 'PASS', result.detail);
     } else record('SKIP', 'not supported');
   } catch (error) {
-    const [gate, , fallback] = gates[gateResults.length];
+    const [gate, , fallback] = activeGates[gateResults.length];
     const code = error.gateCode ?? fallback;
     failure = {
       gate,

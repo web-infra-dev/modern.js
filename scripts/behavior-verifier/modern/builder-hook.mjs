@@ -33,7 +33,12 @@ export function instrumentBuilder(source, file) {
   );
 }
 
-export function checkControlBuild(dir, { modern: { testFile }, control }) {
+export function checkControlBuild(
+  dir,
+  { modern: { testFile }, control },
+  { requireReady = false, code = 'CONTROL_OFF_UNBUILDABLE' } = {},
+) {
+  let sawCompiler = false;
   for (const name of readdirSync(dir).sort()) {
     if (!/^modern-(build|dev)-\d+\.log$/.test(name)) continue;
     const lines = stripVTControlCharacters(
@@ -49,13 +54,28 @@ export function checkControlBuild(dir, { modern: { testFile }, control }) {
         /^(?:error\s+)?compile errors?\b/i.test(line) ||
         /^modern build exited with code [1-9]\d*$/.test(line),
     );
-    if (failure) {
+    sawCompiler = true;
+    if (
+      failure ||
+      (requireReady && !lines.some(line => /^ready\s+built in\b/i.test(line)))
+    ) {
       const detail = lines.find(line => /^[×✖]\s+\S/.test(line));
-      throw gateError('CONTROL_OFF_UNBUILDABLE', {
+      throw gateError(code, {
         testFile,
         control,
-        message: [failure, detail].filter(Boolean).join('\n').slice(0, 600),
+        message: [
+          failure || 'Compiler did not report a successful build',
+          detail,
+        ]
+          .filter(Boolean)
+          .join('\n')
+          .slice(0, 600),
       });
     }
   }
+  if (requireReady && !sawCompiler)
+    throw gateError(code, {
+      testFile,
+      message: 'No Modern.js compiler log was recorded',
+    });
 }

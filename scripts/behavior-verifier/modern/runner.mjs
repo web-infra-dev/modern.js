@@ -35,6 +35,8 @@ export async function runTest(
 ) {
   const resultFile = path.join(testRoot, `rstest-result-${randomUUID()}.json`);
   const args = ['run', testFile, '--retry', '0'];
+  const collectAssertion = env.BEHAVIOR_ASSERTION_EVIDENCE === '1';
+  if (collectAssertion) args.push('--includeTaskLocation');
   if (testNamePattern) args.push('--testNamePattern', testNamePattern);
   if (bail) args.push('--bail', '1');
   const child = spawn(path.join(repo, 'node_modules/.bin/rstest'), args, {
@@ -51,6 +53,7 @@ export async function runTest(
       BEHAVIOR_PERTURB_STAGGER_MS: undefined,
       BEHAVIOR_PERTURB_CPU_RATE: undefined,
       ...env,
+      BEHAVIOR_ASSERTION_EVIDENCE: collectAssertion ? '1' : undefined,
       BEHAVIOR_RSTEST_RESULT: resultFile,
       NO_COLOR: '1',
     },
@@ -98,6 +101,7 @@ export async function runTest(
     failed: failedTests,
     total,
     filesFailed,
+    assertionFailure,
   } = JSON.parse(readFileSync(resultFile, 'utf8'));
   rmSync(resultFile);
   // A hook can fail a file after collection without failing a test. A load
@@ -108,5 +112,10 @@ export async function runTest(
     (status === 0 && passed > 0) || (status === 1 && failed > 0),
     `Invalid execution evidence (exit ${status}, collected ${total}, passed ${passed}, failed ${failed})\n${output}`,
   );
-  return { passed, failed, output };
+  return {
+    passed,
+    failed,
+    output,
+    ...(assertionFailure && { assertionFailure }),
+  };
 }

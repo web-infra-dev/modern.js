@@ -22,7 +22,7 @@ const help = `Usage & Options
 Binding schema (<id>.json)
   Each JSON file contains a single binding object for the adjacent .md file.
   Each binding requires modern and control. Optional: runtime (node
-  by default, or browser), safety and matrix. Legacy flat keys are rejected:
+  by default, or browser), safety, matrix and styleMutation. Legacy flat keys are rejected:
   appDir, testFile, fixtureRoot, configFile, testNamePattern, ignoreUrls, allowErrors.
 
   modern   appDir and testFile are required. If the test lives outside the app,
@@ -38,6 +38,16 @@ Binding schema (<id>.json)
            removeFile     Remove file (relative to appDir) for the OFF run.
            routeDiff      Compare distinct on and off paths starting with / (browser only).
            none           No OFF comparison or mutation run.
+  styleMutation  Opt-in Gate 4 for externally generated styles (see README).
+           Requires a buildable removeFile/configReplace OFF control and one
+           executed browser test. Supply {file, from, to, assertion}: replace
+           one token in a static JSX className or twin.macro template under src/.
+           assertion is the exact custom label of expect(value, label).
+           The OFF target must be an app source file under src/ or a root
+           modern/postcss/tailwind config, not a symlink. Both negative runs
+           must build, use a clean browser, and report different expected/actual
+           comparisons for the same test. Only the named assertion may fail
+           in the style mutation run.
   safety   Omit when unused. Each supplied field must be a non-empty array of
            non-empty strings. ignoreUrls ignores HTTP errors by URL (/favicon.ico
            is ignored by default). allowErrors matches a page error, hydration
@@ -61,6 +71,7 @@ Gates, Output & Failure Codes
                          and observed handling status. A later handler does not undo a failure.
   Gate 3  Control (OFF)  Require the OFF test to fail (skip for routeDiff or none).
   Gate 4  Auto-Mutation  Mutate ON/OFF coverage differences. Require at least one kill.
+          Local Mutation  Only for styleMutation bindings, restore ON and test the declared local counterexample instead. Its evidence is not an automatic kill.
   Gate 5  Matrix         Rerun the guarded baseline for each configured variant.
   Gate 6  Timing         Rerun browser tests with delayed requests and CPU throttling.
 
@@ -84,6 +95,8 @@ Gates, Output & Failure Codes
   CONTROL_OFF_UNBUILDABLE    OFF configuration did not build or compile.
   MUTATION_RUN_FAILED        Mutation run failed, e.g. the target did not load.
   NO_MUTANT_KILLED           No executed mutant caused a test failure.
+  LOCAL_MUTATION_INVALID     Missing successful build/browser/named assertion evidence.
+  LOCAL_MUTATION_SURVIVED    The test still passed with the declared style token changed.
   MUTANT_SURVIVED            Mutated expression ran but the test passed.
   MUTANT_NOT_EXECUTED        Mutant loaded but its expression never ran.
   MATRIX_VARIANT_FAILED      A named variant failed. Inspect its evidence.

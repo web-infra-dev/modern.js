@@ -339,6 +339,64 @@ it.each([
       });
     }),
 );
+it('returns evidence only for one selected case with a single test-body assertion failure', async () =>
+  temporary(async dir => {
+    miniSuite(
+      dir,
+      `const check = () => expect({ visible: true, color: 'red' }, 'marker')
+         .toEqual({ visible: true, color: 'blue' });
+       test('red', async () => { await Promise.resolve(); check() });
+       test('green', () => {});
+       test('greater', () => expect(0, 'marker').toBeGreaterThan(1));
+       test('short stack', () => {
+         try { expect(0, 'marker').toBe(1) } catch (error) {
+           error.stack = error.stack.split('\\n').slice(0, 2).join('\\n');
+           throw error;
+         }
+       });
+       test('unrelated', () => { throw Error('AssertionError: marker') });
+       test('multiple', () => { expect.soft(0).toBe(1); expect.soft(1).toBe(2) });
+       describe('mixed', () => { afterEach(() => { throw Error('cleanup') }); test('red and cleanup', check) });
+       describe('setup', () => { beforeEach(check); test('before', () => {}) });
+       describe('cleanup', () => { afterEach(check); test('after', () => {}) });
+       test('finished', ({onTestFinished}) => onTestFinished(check));
+       test('nested-hook', ({onTestFinished}) => onTestFinished(() => check()));
+       test.each([1])('parameter %s', () => check());
+       describe('file', () => { afterAll(check); test('both', check) });`,
+    );
+    const run = (pattern, env = { BEHAVIOR_ASSERTION_EVIDENCE: '1' }) =>
+      runTest(dir, 'sample.test.js', env, pattern);
+    expect((await run('^red$')).assertionFailure).toEqual({
+      name: 'red',
+      message: expect.stringMatching(/^marker: expected /),
+      actual: expect.stringContaining('"color": "red"'),
+      expected: expect.stringContaining('"color": "blue"'),
+    });
+    expect((await run('greater')).assertionFailure).toEqual({
+      name: 'greater',
+      message: expect.stringMatching(/^marker: expected /),
+    });
+    expect((await run('parameter 1')).assertionFailure?.name).toBe(
+      'parameter 1',
+    );
+    expect((await run('short stack')).assertionFailure?.name).toBe(
+      'short stack',
+    );
+    expect(await run('^red$', {})).not.toHaveProperty('assertionFailure');
+    for (const pattern of [
+      '^green$',
+      '^(red|green)$',
+      'unrelated',
+      'multiple',
+      'mixed',
+      'before',
+      'after',
+      'finished',
+      'nested-hook',
+      'both',
+    ])
+      expect((await run(pattern)).assertionFailure, pattern).toBeUndefined();
+  }));
 it.each([
   [
     "import './broken.mjs'; test('unreachable',()=>{})",

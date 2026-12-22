@@ -10,6 +10,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { traverse } from '@babel/core';
 import { validateBinding } from './adapter.mjs';
+import {
+  checkStyleControlTarget,
+  planStyleMutation,
+} from './style-mutation.mjs';
 import { runnerExcludes } from './integration-scan.mjs';
 import { appendConfig, inspectTest, member, parse } from './static-rules.mjs';
 import { isOutputDir, repo } from './workspace.mjs';
@@ -305,8 +309,15 @@ export async function preflightBindings(
       }
       if (modern.configFile || matrix.length) pathCheck(config);
       if (['configReplace', 'removeFile'].includes(control.type)) {
-        const target = control.file ? path.join(app, control.file) : config;
-        if (pathCheck(target) && control.type === 'configReplace')
+        const target = binding.styleMutation
+          ? contained &&
+            attempt('PREFLIGHT_CONTROL', () =>
+              checkStyleControlTarget(app, binding),
+            )
+          : control.file
+            ? path.join(app, control.file)
+            : config;
+        if (target && pathCheck(target) && control.type === 'configReplace')
           attempt('PREFLIGHT_CONTROL', () => {
             const count = read(target).split(control.from).length - 1;
             if (count !== 1)
@@ -315,6 +326,11 @@ export async function preflightBindings(
                 `Expected control.from exactly once in ${path.relative(root, target)}, found ${count}`,
               );
           });
+      }
+      if (contained && binding.styleMutation) {
+        attempt('PREFLIGHT_STYLE_MUTATION', () =>
+          planStyleMutation(app, binding),
+        );
       }
       for (const entry of matrix)
         attempt(

@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,11 @@ import { pathToFileURL } from 'node:url';
 import { parseSync } from '@babel/core';
 import { expect, it, rs } from '@rstest/core';
 import { selectBehaviors } from '../core/behaviors.mjs';
-import { guardSharedApp, validateBinding } from './adapter.mjs';
+import {
+  guardSharedApp,
+  ModernHostAdapter,
+  validateBinding,
+} from './adapter.mjs';
 import builderPlugin from './browser-builder-plugin.mjs';
 import {
   checkControlBuild,
@@ -514,6 +519,24 @@ it.each([
     }),
 );
 
+it('requires positive compilation evidence for style probes, even when the test has a matching assertion', () =>
+  temporary(dir => {
+    const binding = Object.values(bindings)[0];
+    const check = () =>
+      checkControlBuild(dir, binding, {
+        requireReady: true,
+        code: 'LOCAL_MUTATION_INVALID',
+      });
+    expect(check).toThrow(/LOCAL_MUTATION_INVALID/);
+    const log = path.join(dir, 'modern-dev-123.log');
+    writeFileSync(log, 'started dev server\n');
+    expect(check).toThrow(/LOCAL_MUTATION_INVALID/);
+    writeFileSync(log, 'ready   built in 0.3s\n');
+    expect(check).not.toThrow();
+    writeFileSync(log, 'ready   built in 0.3s\nerror   Build failed in 0.1s\n');
+    expect(check).toThrow(/LOCAL_MUTATION_INVALID/);
+  }));
+
 const fixture = 'tests/integration/fixture';
 const appDir = `${fixture}/fixtures/app`;
 const testFile = `${fixture}/tests/index.test.ts`;
@@ -649,6 +672,96 @@ it('collects control, matrix and transitive copy failures without editing config
       ]),
     );
   }));
+it('preflights one in-source style token, independently of the OFF control', async () =>
+  temporary(async root => {
+    const { check, write, binding } = sample(root, {
+      control: { type: 'removeFile', file: 'modern.config.ts' },
+    });
+    const m = {
+      file: 'src/App.jsx',
+      from: 'bg-secondary',
+      to: 'bg-primary',
+      assertion: 'secondary color',
+    };
+    binding.styleMutation = m;
+    const src = "const app = <i className='px-2 bg-secondary'>bg-secondary</i>";
+    write(`${appDir}/${m.file}`, src);
+    expect((await check(unexpected)).ok).toBe(true);
+    expect(read(path.join(root, appDir, m.file))).toBe(src);
+    const macroImport = "import tw from 'twin.macro'; ";
+    write(
+      `${appDir}/${m.file}`,
+      macroImport + 'const app = tw.div`bg-secondary`',
+    );
+    expect((await check(unexpected)).ok).toBe(true);
+    write(`${appDir}/${m.file}`, 'const app = sql`bg-secondary`');
+    expect((await check(unexpected)).ok).toBe(false);
+    write(
+      `${appDir}/${m.file}`,
+      macroImport + 'const app = tw.div`bg-secondary bg-secondary`',
+    );
+    expect((await check(unexpected)).failures[0].checks[0].code).toBe(
+      'PREFLIGHT_STYLE_MUTATION',
+    );
+    write(`${appDir}/${m.file}`, 'const app = tw.div`bg-secondary ${theme}`');
+    expect((await check(unexpected)).ok).toBe(false);
+    write(`${appDir}/${m.file}`, src);
+    binding.control = {
+      type: 'configReplace',
+      file: m.file,
+      from: 'px-2 bg-secondary',
+      to: 'px-2 bg-primary',
+    };
+    expect((await check(unexpected)).failures[0].checks).toMatchObject([
+      { code: 'PREFLIGHT_STYLE_MUTATION' },
+    ]);
+    for (const invalid of [
+      { file: 'src/../tests/check.ts' },
+      { file: 'src/node_modules/tool.js' },
+      { to: '' },
+      { from: m.to },
+      { assertion: '' },
+    ]) {
+      expect(() =>
+        validateBinding({ ...binding, styleMutation: { ...m, ...invalid } }),
+      ).toThrow();
+    }
+    expect(() =>
+      validateBinding({ ...binding, control: { type: 'none' } }),
+    ).toThrow(/independent OFF/);
+  }));
+
+it('limits both style probe targets to regular application files, even without preflight', async () =>
+  temporary(async root => {
+    const { binding, write, check } = sample(root, {
+      control: { type: 'removeFile', file: 'postcss.config.js' },
+    });
+    binding.styleMutation = {
+      file: 'src/App.jsx',
+      from: 'bg-secondary',
+      to: 'bg-primary',
+      assertion: 'secondary',
+    };
+    write(
+      `${appDir}/src/App.jsx`,
+      "const app = <i className='bg-secondary' />",
+    );
+    const app = path.join(root, appDir);
+    const config = path.join(app, 'postcss.config.js');
+    // The candidate is an allowed config name, but is not itself a regular app file.
+    symlinkSync(path.join(app, 'src/App.jsx'), config, 'file');
+    expect((await check(unexpected)).ok).toBe(false);
+    const host = new ModernHostAdapter();
+    const control = host.createControl({ app }, binding);
+    expect(() => control.setMode('off')).toThrow(/regular file/);
+    expect(lstatSync(config).isSymbolicLink()).toBe(true);
+    binding.control.file = 'node_modules/unused/package.json';
+    expect((await check(unexpected)).ok).toBe(false);
+    expect(() => host.createControl({ app }, binding).setMode('off')).toThrow(
+      /app source or configuration/,
+    );
+  }));
+
 it('partitions every real integration directory, reports evidence and counts each binding', () => {
   const r = scanIntegrationCompatibility(repo);
   const active = [...r.ready, ...r.supportedEdge, ...r.redlineE2eFix];
