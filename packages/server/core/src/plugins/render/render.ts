@@ -119,6 +119,7 @@ export async function createRender({
       monitors,
       nodeReq,
       templates,
+      loadSsgHtml,
       serverManifest,
       rscClientManifest,
       rscSSRManifest,
@@ -155,7 +156,11 @@ export async function createRender({
       });
     }
 
-    const html = templates[uniqueKeyByRoute(routeInfo)];
+    const html =
+      templates[uniqueKeyByRoute(routeInfo)] ??
+      (routeInfo.isSSG && routeInfo.entryName
+        ? await loadSsgHtml?.(routeInfo.entryPath)
+        : undefined);
     if (!html) {
       return new Response(createErrorHtml(404), {
         status: 404,

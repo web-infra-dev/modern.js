@@ -192,6 +192,8 @@ Each path generates its own static HTML. The built-in production server matches 
 | `/blog/hello`          | Returns the static HTML for the article                         |
 | `/blog/does-not-exist` | Does not match an SSG page and falls back to an available entry |
 
+The built-in production server reads prerendered HTML on demand and caches recently requested files in a bounded cache. Keep the generated HTML files available to the server while it runs.
+
 Requests to a trailing-slash URL such as `/blog/` receive an HTTP 308 redirect to `/blog`, preserving the query string. For example, `/blog/?preview=1` redirects to `/blog?preview=1`.
 
 The SSG page at `/blog` does not act as a fallback for `/blog/*`. Defining a `[slug]` route does not automatically generate static HTML for every slug. List concrete paths in `routes`, generate them with `ssgParams`, or combine both.
