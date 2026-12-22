@@ -1,0 +1,24 @@
+{
+  "modern": {
+    "appDir": "tests/integration/tailwindcss/fixtures/tailwindcss-v3",
+    "fixtureRoot": "tests/integration/tailwindcss",
+    "testFile": "tests/integration/tailwindcss/tests/tailwindcss-v3.test.ts",
+    "testNamePattern": "renders the project theme"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "postcss.config.cjs"
+  },
+  "styleMutation": {
+    "file": "src/App.jsx",
+    "from": "bg-secondary",
+    "to": "bg-primary",
+    "assertion": "bg-secondary"
+  },
+  "matrix": [
+    {
+      "name": "injected-styles",
+      "configAppend": "output: { injectStyles: true }"
+    }
+  ]
+}

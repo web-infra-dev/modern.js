@@ -1,0 +1,26 @@
+{
+  "modern": {
+    "appDir": "tests/integration/tailwindcss/fixtures/tailwindcss-v3",
+    "fixtureRoot": "tests/integration/tailwindcss",
+    "testFile": "tests/integration/tailwindcss/tests/tailwindcss-v3.test.ts",
+    "testNamePattern": "displays the size and background"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/Macro.jsx",
+    "from": "tw.div`w-[200px] h-[50px] bg-yellow-300`",
+    "to": "'div'"
+  },
+  "styleMutation": {
+    "file": "src/Macro.jsx",
+    "from": "w-[200px]",
+    "to": "w-[160px]",
+    "assertion": "macro appearance"
+  },
+  "matrix": [
+    {
+      "name": "injected-styles",
+      "configAppend": "output: { injectStyles: true }"
+    }
+  ]
+}

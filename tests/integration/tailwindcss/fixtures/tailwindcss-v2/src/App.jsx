@@ -32,18 +32,32 @@ const App = () => {
 
       <section className="mb-10 bg-white dark:bg-gray-800 p-6 rounded-lg shadow-md dark:shadow-gray-900/30 transition-colors duration-300">
         <div className="flex flex-wrap gap-4">
-          <div className="flex flex-col items-center">
-            <div className="w-12 h-12 rounded-full bg-primary dark:bg-dark-primary mb-1" />
-            <span className="text-xs text-gray-600 dark:text-gray-300">
+          <figure className="flex flex-col items-center">
+            <div
+              role="img"
+              aria-labelledby="primary-label"
+              className="w-12 h-12 rounded-full bg-primary dark:bg-dark-primary mb-1"
+            />
+            <figcaption
+              id="primary-label"
+              className="text-xs text-gray-600 dark:text-gray-300"
+            >
               bg-primary
-            </span>
-          </div>
-          <div className="flex flex-col items-center">
-            <div className="w-12 h-12 rounded-full bg-secondary dark:bg-dark-secondary mb-1" />
-            <span className="text-xs text-gray-600 dark:text-gray-300">
+            </figcaption>
+          </figure>
+          <figure className="flex flex-col items-center">
+            <div
+              role="img"
+              aria-labelledby="secondary-label"
+              className="w-12 h-12 rounded-full bg-secondary dark:bg-dark-secondary mb-1"
+            />
+            <figcaption
+              id="secondary-label"
+              className="text-xs text-gray-600 dark:text-gray-300"
+            >
               bg-secondary
-            </span>
-          </div>
+            </figcaption>
+          </figure>
         </div>
       </section>
 

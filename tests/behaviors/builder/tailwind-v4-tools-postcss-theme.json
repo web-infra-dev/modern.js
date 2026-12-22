@@ -1,0 +1,24 @@
+{
+  "modern": {
+    "appDir": "tests/integration/tailwindcss/fixtures/tailwindcss-v4-tools",
+    "fixtureRoot": "tests/integration/tailwindcss",
+    "testFile": "tests/integration/tailwindcss/tests/tailwindcss-v4-tools.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "addPlugins([require('@tailwindcss/postcss')])",
+    "to": "addPlugins([])"
+  },
+  "styleMutation": {
+    "file": "src/App.jsx",
+    "from": "bg-secondary",
+    "to": "bg-primary",
+    "assertion": "bg-secondary"
+  },
+  "matrix": [
+    {
+      "name": "injected-styles",
+      "configAppend": "output: { injectStyles: true }"
+    }
+  ]
+}
