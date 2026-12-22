@@ -8,13 +8,15 @@ import Suspended from './components/Suspended';
 const App = () => {
   const countStateFromServer = getCountState();
   return (
-    <div className={styles.root}>
+    <main className={styles.root}>
       <Suspense fallback={<div>Loading...</div>}>
         <Suspended />
       </Suspense>
       <Counter />
-      <div>countStateFromServer: {countStateFromServer}</div>
-    </div>
+      <p>
+        countStateFromServer: <output>{countStateFromServer}</output>
+      </p>
+    </main>
   );
 };
 

@@ -1,4 +1,7 @@
-import { transformNestedRoutes } from '@modern-js/runtime-utils/browser';
+import {
+  isPlainObject,
+  transformNestedRoutes,
+} from '@modern-js/runtime-utils/browser';
 import type { DeferredData } from '@modern-js/runtime-utils/browser';
 import {
   createRequestContext,
@@ -14,7 +17,6 @@ import { matchEntry } from '@modern-js/runtime-utils/server';
 import { time } from '@modern-js/runtime-utils/time';
 import { parseHeaders } from '@modern-js/runtime-utils/universal/request';
 import type { ServerLoaderBundle } from '@modern-js/server-core';
-import { isPlainObject } from '@modern-js/utils/lodash';
 import { LOADER_REPORTER_NAME } from '@modern-js/utils/universal/constants';
 import { CONTENT_TYPE_DEFERRED, LOADER_ID_PARAM } from '../common/constants';
 import { errorResponseToJson, serializeError } from './errors';

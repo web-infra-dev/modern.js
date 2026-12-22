@@ -1,5 +1,24 @@
 # @modern-js/server-runtime
 
+## 3.17.0
+
+### Patch Changes
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [2b3359b]
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/server-core@3.17.0
+  - @modern-js/types@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- Updated dependencies [da347ba]
+  - @modern-js/server-core@3.16.1
+  - @modern-js/runtime-utils@3.16.1
+  - @modern-js/types@3.16.1
+
 ## 3.16.0
 
 ### Patch Changes

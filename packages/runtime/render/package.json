@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.16.0",
+  "version": "3.17.0",
   "files": [
     "dist",
     "hook.d.ts"
@@ -59,6 +59,10 @@
     "./client": {
       "types": "./dist/types/client/index.d.ts",
       "default": "./dist/esm/client/index.js"
+    },
+    "./css-links": {
+      "types": "./dist/types/server/CSSLinks.d.ts",
+      "default": "./dist/esm/server/CSSLinks.js"
     }
   },
   "typesVersions": {
@@ -71,6 +75,9 @@
       ],
       "client": [
         "./dist/types/client/index.d.ts"
+      ],
+      "css-links": [
+        "./dist/types/server/CSSLinks.d.ts"
       ]
     }
   },

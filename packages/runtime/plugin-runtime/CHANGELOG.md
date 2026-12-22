@@ -1,5 +1,58 @@
 # @modern-js/runtime
 
+## 3.17.0
+
+### Patch Changes
+
+- b32320c: perf(runtime): run the Document child compiler only for the web target, because HTML is not generated in the other compilations
+
+  perf(runtime): Document 的子编译器只在 web 环境运行，其他环境的编译不生成 HTML
+
+- 2b3359b: refactor: the runtime router and `renderSSRStream` render the stylesheet links of an RSC page with the same `CSSLinks` component. `@modern-js/render/css-links` is an internal entry through which `@modern-js/runtime` imports this component. It is not an API for applications
+
+  refactor: runtime 的路由与 `renderSSRStream` 使用同一个 `CSSLinks` 组件输出 RSC 页面的样式链接。`@modern-js/render/css-links` 是供 `@modern-js/runtime` 引用该组件的内部入口，不是面向应用的 API
+
+- 2b3359b: refactor: move `getServerCombinedModuleFile` to `@modern-js/utils`, so the runtime CLI that writes the combined server loader module and app-tools that adds it to the server build resolve the path with the same function
+
+  refactor: 将 `getServerCombinedModuleFile` 移到 `@modern-js/utils`，写入合并后的 server loader 模块的 runtime CLI 与把它加入服务端构建的 app-tools 使用同一个函数计算路径
+
+- 2b3359b: refactor: keep a single implementation of two rules that were written more than once. String SSR and stream SSR now share one `serializeErrors`, and app-tools and the runtime CLI share the new `isStreamSSRConfig` helper from `@modern-js/utils`. Also remove two unreferenced copies of `formatPath` and `replaceWithAlias`
+
+  refactor: 合并写了多份的两条规则。String SSR 与 Stream SSR 共用同一个 `serializeErrors`；app-tools 与 runtime 的 CLI 共用 `@modern-js/utils` 新增的 `isStreamSSRConfig`。同时删除没有任何引用的 `formatPath` 和 `replaceWithAlias` 副本
+
+- 2b6943a: perf(runtime): parse the `<link>` tags of the HTML template once per SSR request when checking which route stylesheets are already present, instead of once per css asset
+
+  perf(runtime): SSR 判断路由样式表是否已存在时，每个请求只解析一次 HTML 模板里的 `<link>` 标签，不再对每个 css 资源各解析一次
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/plugin-data-loader@3.17.0
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/render@3.17.0
+  - @modern-js/plugin@3.17.0
+  - @modern-js/types@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- 6b91e25: perf(runtime): avoid pulling lodash-es into Document builds when filtering the Root element's id prop
+
+  perf(runtime): 在 Root 组件中过滤 id 属性时避免将 lodash-es 引入 Document 构建
+
+  - @modern-js/plugin-data-loader@3.16.1
+  - @modern-js/render@3.16.1
+  - @modern-js/plugin@3.16.1
+  - @modern-js/runtime-utils@3.16.1
+  - @modern-js/types@3.16.1
+  - @modern-js/utils@3.16.1
+
 ## 3.16.0
 
 ### Patch Changes

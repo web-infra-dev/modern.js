@@ -1,6 +1,6 @@
 {
   "name": "ssr-base-json-test",
-  "version": "2.66.12",
+  "version": "2.66.14",
   "private": true,
   "scripts": {
     "dev": "modern dev"

@@ -1,5 +1,35 @@
 # @modern-js/server-plugin
 
+## 3.17.0
+
+### Patch Changes
+
+- 2b3359b: refactor: the server uses `parseQuery` and `getPathname` from `@modern-js/runtime-utils/universal/request` instead of its own copies, and that export now has a CommonJS entry for Node.js. Also remove the unreferenced `getHost` and `parseCookie` copies from the server
+
+  refactor: server 改用 `@modern-js/runtime-utils/universal/request` 的 `parseQuery` 和 `getPathname`，不再保留自己的副本，该导出同时为 Node.js 补充了 CommonJS 入口。同时删除 server 中没有任何引用的 `getHost` 和 `parseCookie` 副本
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/plugin@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- da347ba: fix(server-core): let `c.set('forceCSR', ...)` from server middlewares fall back to CSR without requiring `server.ssr.forceCSR`
+
+  fix(server-core): 服务端中间件调用 `c.set('forceCSR', ...)` 时无需开启 `server.ssr.forceCSR` 即可降级到 CSR
+
+  - @modern-js/plugin@3.16.1
+  - @modern-js/runtime-utils@3.16.1
+  - @modern-js/utils@3.16.1
+
 ## 3.16.0
 
 ### Patch Changes

@@ -1,5 +1,21 @@
 # @scripts/release-node
 
+## 2.66.14
+
+### Patch Changes
+
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/utils@3.17.0
+
+## 2.66.13
+
+### Patch Changes
+
+- @modern-js/utils@3.16.1
+
 ## 2.66.12
 
 ### Patch Changes

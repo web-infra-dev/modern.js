@@ -1,5 +1,27 @@
 # @modern-js/plugin-ssg
 
+## 3.17.0
+
+### Patch Changes
+
+- 2b3359b: refactor: keep a single implementation of two rules that were written more than once. String SSR and stream SSR now share one `serializeErrors`, and app-tools and the runtime CLI share the new `isStreamSSRConfig` helper from `@modern-js/utils`. Also remove two unreferenced copies of `formatPath` and `replaceWithAlias`
+
+  refactor: 合并写了多份的两条规则。String SSR 与 Stream SSR 共用同一个 `serializeErrors`；app-tools 与 runtime 的 CLI 共用 `@modern-js/utils` 新增的 `isStreamSSRConfig`。同时删除没有任何引用的 `formatPath` 和 `replaceWithAlias` 副本
+
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/utils@3.17.0
+  - @modern-js/prod-server@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- @modern-js/prod-server@3.16.1
+- @modern-js/utils@3.16.1
+
 ## 3.16.0
 
 ### Patch Changes

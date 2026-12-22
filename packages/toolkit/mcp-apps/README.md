@@ -41,11 +41,29 @@ Local card entries mount React directly through `createMcpView` without the fram
 
 `await registerUiResources(server, { request })` returns view names mapped to `ui://app/<encoded-name>`. Register tools with the official `registerAppTool` helper and put the chosen URI in `_meta.ui.resourceUri`. MF selection is injected into the resource HTML rather than tool results.
 
-`assetBase` is a public directory URL or `request`. Request mode uses the request origin, honoring a sanitized `x-forwarded-proto`. Override `assetBase` at registration for an external static origin or path prefix. Resources add their required asset, connection and base URI origins to CSP while preserving configured metadata. Other chunk/CDN origins must be declared in `csp` or `mcp-views.json`.
+`assetBase` is a public directory URL or `request`. Request mode uses the request origin, honoring sanitized `x-forwarded-host` and `x-forwarded-proto` headers (the first value in each comma-separated list). Override `assetBase` at registration for an external static origin or path prefix. Resources add their required asset, connection and base URI origins to CSP while preserving configured metadata. Other chunk/CDN origins must be declared in `csp` or `mcp-views.json`.
+
+Reverse proxies must overwrite or sanitize these forwarded headers before requests reach the MCP handler. This restores public resource URLs when the upstream Host is an internal IP, without requiring an explicit `assetBase`. Forwarded hosts do not extend the MCP endpoint Origin allowlist. Use `allowedOrigins` for additional trusted browser origins.
 
 `createFetchHandler(createServer)` returns a standard Request/Response handler. It uses the SDK's stateless HTTP serving and rejects foreign browser origins unless configured through `allowedOrigins`. Authentication and authorization belong to the surrounding middleware or server factory. `createServer` must return a fresh official `McpServer` per request. `createBffHandlers` adapts the same factory to Modern BFF's consumed request body and exports POST, GET and DELETE handlers. The stateless SDK rejects unsupported session operations.
 
-Card component props are the latest successful `structuredContent` plus the reserved `mcpApp` field. Input arguments are not merged into props. New input, cancellation and teardown clear previous output. The default wrapper shows loading, cancellation and error states.
+Card component props are the latest successful `structuredContent` plus the reserved `mcpApp` field. Input arguments are not merged into props. New input, cancellation and teardown clear previous output. The default wrapper shows loading, cancellation and error states. Tool failures (`isError: true`) display the non-empty text blocks in `content`, with `Tool execution failed` used only when no error text is available. Text is rendered as plain React text.
+
+Local component modules and MF exposes can export `mcpErrorView` to render a business error card. It receives the complete failed `result` (including `content`, `structuredContent`, and `isError`) and `mcpApp`, after the host handshake. Failed structured content is not passed to the successful card component. Direct callers can set `createMcpView(View, appInfo, capabilities, { errorView: ErrorCard })`.
+
+```tsx
+import type { McpErrorViewProps } from '@modern-js/mcp-apps/react';
+
+export function mcpErrorView({ result }: McpErrorViewProps) {
+  return (
+    <p role="alert">
+      {String(result.structuredContent?.message ?? 'Request failed')}
+    </p>
+  );
+}
+```
+
+This handles error results delivered to the App by the host. A host that does not open the App or forward failed tool results needs its own error rendering support.
 
 See the MCP Apps guide in the Modern.js documentation for configuration and deployment examples.
 
@@ -149,7 +167,7 @@ and `render(signal?)` function for host-specific adapters. It also exposes a `ur
 property for use in tool metadata. Component and expose views with `http: true` use
 `/mcp-views/<encoded-view-name>`. Reading `.url` on a resource-only card throws an error. Entry views use their configured `url` path or
 absolute HTTP(S) URL. Relative paths resolve against `publicBaseUrl`, when supplied,
-or the request origin, honoring a sanitized `x-forwarded-proto`. `publicBaseUrl`
+or the request origin, honoring sanitized `x-forwarded-host` and `x-forwarded-proto` headers (the first value in each comma-separated list). `publicBaseUrl`
 must be an HTTP(S) origin without a path, query or fragment. Static `assetBase`
 may point to a CDN and is never used as the application origin. The URL resolves
 when read, so resource-only services do not need an application origin. Reading an
@@ -254,7 +272,26 @@ The generated `dist/plugin/mcp.json` contains:
 }
 ```
 
-The source `plugin.json` is always copied. Set `plugin.resources` to explicitly include additional files or directories relative to the source package, such as `['com.doubao']` for this example or `['assets', 'vendor.example']` for other hosts. The default is `[]`. Declared paths must exist and cannot be absolute, contain empty, `.` or `..` segments, or target the reserved `plugin.json` and `mcp.json` paths. Symbolic links in resource paths or their contents are rejected. A source `mcp.json` is not consumed. Source and output package directories must not overlap, and symbolic links are rejected. Each successful package build replaces `dist/plugin/` to remove stale resources. A custom application output directory also relocates its `plugin/` subdirectory. Without `mcpServers`, no package is generated. Providing `plugin` without `mcpServers` is an error. Development mode does not generate deployment packages.
+The source `plugin.json` is always copied. The standard `skills/` directory is also copied automatically when present, including all supporting files, even when `plugin.resources` is configured. Set `plugin.resources` to explicitly include additional files or directories relative to the source package, such as `['com.doubao']` for this example or `['assets', 'vendor.example']` for other hosts. The default is `[]`. Declared paths must exist and cannot be absolute, contain empty, `.` or `..` segments, or target the reserved `plugin.json` and `mcp.json` paths. Symbolic links in resource paths or their contents are rejected. A source `mcp.json` is not consumed. Source and output package directories must not overlap, and symbolic links are rejected. Each successful package build replaces `dist/plugin/` to remove stale resources. A custom application output directory also relocates its `plugin/` subdirectory. Without `mcpServers`, no package is generated. Providing `plugin` without `mcpServers` is an error. Development mode does not generate deployment packages.
+
+### Package Skills
+
+Place each Skill in a direct subdirectory of the plugin source package's `skills/` directory. Include `SKILL.md` and any supporting references, scripts and assets:
+
+```text
+plugin/
+├── plugin.json
+└── skills/
+    └── find-tasks/
+        ├── SKILL.md
+        ├── references/guide.md
+        ├── scripts/check.mjs
+        └── assets/icon.svg
+```
+
+Run `modern build` with `mcpServers` configured, then check that `dist/plugin/skills/find-tasks/SKILL.md` and its supporting files match the source. No `plugin.resources` entry is required for Skills. With `plugin.directory`, put `skills/` in that configured source directory. Listing `skills` or one of its subdirectories in `plugin.resources` remains supported. A missing `skills/` directory is allowed. A file named `skills` or symbolic links in the directory are rejected. Skill contents are copied without validating their instructions or metadata. Verify Skill loading in the target client after importing the package.
+
+Bundled Skills belong to the current plugin. A workbench's `preinstall-resources.json` instead references other published Skill or Plugin resources by ID. Bundling Skills does not replace that declaration or the resource IDs required by workbench suggestions.
 
 Deploy the application server and MCP UI assets separately from this declaration and resource package. Packaging does not validate the full Doubao workbench protocol or discover remote tools. It does not generate navigation, compile `web/` pages, or add startup result claims. Author these configurations and pages according to the host protocol and publish them together with the MCP server.
 

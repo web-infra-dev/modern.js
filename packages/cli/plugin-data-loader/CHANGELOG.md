@@ -1,5 +1,29 @@
 # @modern-js/plugin-data-loader
 
+## 3.17.0
+
+### Patch Changes
+
+- d4aa1e0: perf(plugin-data-loader): avoid importing lodash in the data loader runtime, so the server compilation no longer builds all of `lodash-es`. The runtime now uses the `isPlainObject` check exported from `@modern-js/runtime-utils/browser`
+
+  perf(plugin-data-loader): data loader 运行时不再引用 lodash，server 编译不再构建整个 `lodash-es`。运行时改用 `@modern-js/runtime-utils/browser` 导出的 `isPlainObject` 判断
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/utils@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- @modern-js/runtime-utils@3.16.1
+- @modern-js/utils@3.16.1
+
 ## 3.16.0
 
 ### Patch Changes

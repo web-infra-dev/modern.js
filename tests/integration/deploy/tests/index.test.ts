@@ -1,67 +1,200 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
-import { execa, fs as fse } from '@modern-js/utils';
+import { fs as fse } from '@modern-js/utils';
+import puppeteer from 'puppeteer';
 import {
   getPort,
   killApp,
+  launchOptions,
   modernBuild,
-  runContinuousTask,
+  runModernCommand,
 } from '../../../utils/modernTestUtils';
 
 rstest.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 const appDir = path.resolve(__dirname, '../');
 
-async function checkAppRun(host: string) {
-  // Page render
-  const onePage = await fetch(`${host}/one`);
-  expect(onePage.status).toBe(200);
-  expect(await onePage.text()).toContain('<div id="item">');
-
-  // Loader
-  const oneLoader = await fetch(`${host}/one?__loader=one_page`);
-  expect(oneLoader.status).toBe(200);
-  expect(await oneLoader.text()).toContain('Hello Modern.js');
-
-  // API
-  const api = await fetch(`${host}/api/context`);
-  expect(api.status).toBe(200);
-  expect(api.headers.get('x-id')).toBe('1');
-  expect(await api.json()).toEqual({
-    message: 'Hello Modern.js',
-  });
+async function expectBffResponse(response: Response) {
+  expect(response.status).toBe(200);
+  expect(response.headers.get('x-id')).toBe('1');
+  expect(await response.json()).toEqual({ message: 'Hello Modern.js' });
 }
 
-// The deployed server uses `server.staticCacheControl` from build time.
+function scriptPaths(html: string, pageUrl: string) {
+  const page = new URL(pageUrl);
+  return [...html.matchAll(/<script\b[^>]*\ssrc\s*=\s*["']([^"']+)["']/gi)]
+    .map(([, src]) => new URL(src, page))
+    .filter(url => url.origin === page.origin)
+    .map(url => url.pathname);
+}
+
 async function checkStaticCacheControl(host: string, outputDirectory: string) {
-  const js = (await fse.readdir(path.join(outputDirectory, 'static/js'))).find(
-    file => /\.[0-9a-f]{8,}\.js$/.test(file),
+  const page = await fetch(`${host}/one`);
+  expect(page.status).toBe(200);
+  expect(page.headers.get('cache-control')).toBeNull();
+  const script = scriptPaths(await page.text(), page.url).find(url =>
+    /[.-][0-9a-f]{8,}\.js$/i.test(url),
   );
-  expect(js).toBeDefined();
+  expect(script, 'the delivered page references a hashed script').toBeDefined();
   for (const [url, file, cacheControl] of [
-    [`/static/js/${js}`, `static/js/${js}`, 'public, max-age=86400'],
+    [script!, script!.slice(1), 'public, max-age=86400'],
     ['/robots.txt', 'public/robots.txt', 'public, max-age=300'],
   ]) {
-    const res = await fetch(host + url);
-    expect({
-      url,
-      status: res.status,
-      cacheControl: res.headers.get('cache-control'),
-    }).toEqual({ url, status: 200, cacheControl });
-    expect(Buffer.from(await res.arrayBuffer())).toEqual(
-      await fse.readFile(path.join(outputDirectory, file)),
-    );
-    const etag = res.headers.get('etag');
-    expect(etag).toMatch(/^W\/"[0-9a-f]+-[\w-]{22}"$/);
-    const notModified = await fetch(host + url, {
+    const body = await fse.readFile(path.join(outputDirectory, file));
+    const response = await fetch(host + url);
+    expect(response.status, url).toBe(200);
+    expect(response.headers.get('cache-control'), url).toBe(cacheControl);
+    expect(Buffer.from(await response.arrayBuffer()), url).toEqual(body);
+    const etag = response.headers.get('etag');
+    expect(etag, url).toBeTruthy();
+
+    const unchanged = await fetch(host + url, {
       headers: { 'If-None-Match': etag! },
     });
-    expect({ url, status: notModified.status }).toEqual({ url, status: 304 });
+    expect(unchanged.status, url).toBe(304);
+    expect(await unchanged.text(), url).toBe('');
+
+    const changed = await fetch(host + url, {
+      headers: { 'If-None-Match': '"other-version"' },
+    });
+    expect(changed.status, url).toBe(200);
+    expect(Buffer.from(await changed.arrayBuffer()), url).toEqual(body);
   }
 }
 
-type Mode = 'csr' | 'server';
-type Target = 'node' | 'vercel' | 'netlify';
+type VercelRoute = {
+  src?: string;
+  dest?: string;
+  continue?: boolean;
+  handle?: string;
+  headers?: Record<string, string>;
+};
+
+async function readVercelOutput() {
+  const root = path.join(appDir, '.vercel/output');
+  const { version, routes } = (await fse.readJson(
+    path.join(root, 'config.json'),
+  )) as {
+    version: number;
+    routes: VercelRoute[];
+  };
+  expect(version).toBe(3);
+  return { root, routes, publishDir: path.join(root, 'static') };
+}
+
+// Interpret only the Build Output API rules exercised by these requests.
+async function resolveVercelRequest(
+  publishDir: string,
+  routes: VercelRoute[],
+  url: string,
+) {
+  const headers = new Headers();
+  for (const rule of routes) {
+    if (rule.handle) {
+      expect(rule, url).toEqual({ handle: 'filesystem' });
+      if (await fse.pathExists(path.join(publishDir, url))) {
+        return { kind: 'file', destination: url, headers };
+      }
+    }
+    if (rule.src && new RegExp(`^(?:${rule.src})$`).test(url)) {
+      const supportedKeys = ['src', 'dest', 'headers', 'continue'];
+      expect(
+        Object.keys(rule).filter(key => !supportedKeys.includes(key)),
+        url,
+      ).toEqual([]);
+      for (const [name, value] of Object.entries(rule.headers ?? {})) {
+        headers.set(name, value);
+      }
+      if (!rule.continue)
+        return { kind: 'rewrite', destination: rule.dest, headers };
+    }
+  }
+  throw new Error(`No Vercel deployment route matched ${url}`);
+}
+
+async function readNetlifyRedirects(publishDir: string) {
+  const redirects = await fse.readFile(
+    path.join(publishDir, '_redirects'),
+    'utf8',
+  );
+  return redirects.split(/\r?\n/).flatMap(line => {
+    const text = line.trim();
+    if (!text || text.startsWith('#')) return [];
+    const [source, destination, status, ...conditions] = text.split(/\s+/);
+    // The generated rules use literal paths or a trailing splat.
+    expect(source, text).toMatch(/^\/[^:*?#]*\*?$/);
+    return [{ source, destination, status, conditions }];
+  });
+}
+
+type NetlifyRoutes = Awaited<ReturnType<typeof readNetlifyRedirects>>;
+
+function matchesNetlifyPath(source: string, url: string) {
+  return source.endsWith('*')
+    ? url.startsWith(source.slice(0, -1))
+    : source === url;
+}
+
+function netlifyRewrite(routes: NetlifyRoutes, url: string) {
+  const route = routes.find(({ source }) => matchesNetlifyPath(source, url));
+  expect(route?.status, url).toBe('200');
+  expect(route?.conditions, url).toEqual([]);
+  return route!.destination;
+}
+
+async function expectNetlifyPublishedScript(
+  publishDir: string,
+  routes: NetlifyRoutes,
+  script: string,
+) {
+  // An existing publish file wins unless a rule forces a rewrite or redirect.
+  const forced = routes.filter(
+    ({ source, status }) =>
+      status?.endsWith('!') && matchesNetlifyPath(source, script),
+  );
+  expect(forced, script).toEqual([]);
+  await expectPublishedScript(publishDir, script);
+}
+
+const entryDeepLinks = [
+  ['/one/user', 'one'],
+  ['/two/settings/profile', 'two'],
+] as const;
+
+async function publishedPageScripts(
+  publishDir: string,
+  page: string,
+  url: string,
+  entry: string,
+) {
+  const html = await fse.readFile(path.join(publishDir, page), 'utf8');
+  expect(html, url).toContain(`<title>Deploy site: ${entry}</title>`);
+  const scripts = scriptPaths(
+    html,
+    new URL(url, 'https://deploy.example').href,
+  );
+  expect(scripts.length, url).toBeGreaterThan(0);
+  return scripts;
+}
+
+async function expectPublishedScript(publishDir: string, script: string) {
+  const body = await fse.readFile(path.join(publishDir, script), 'utf8');
+  expect(body.trim().length, script).toBeGreaterThan(0);
+  expect(body, script).not.toMatch(/^\s*<(?:!doctype|html)/i);
+}
+
+async function expectRenderedHomepage(response: Response) {
+  expect(response.status).toBe(200);
+  expect(response.headers.get('content-type')).toMatch(/^text\/html\b/i);
+  const html = await response.text();
+  expect(html).toContain('<div id="item">Hello Modern.js</div>');
+  return html;
+}
+
+type Mode = 'csr' | 'server' | 'ssr';
+type Target = 'node' | 'vercel' | 'netlify' | 'ghPages';
 
 async function cleanOutputs() {
   await Promise.all(
@@ -71,22 +204,86 @@ async function cleanOutputs() {
   );
 }
 
-async function deploy(mode: Mode, target: Target) {
-  // Server-side Netlify deployment rewrites its publish directory.
-  const rebuild = mode === 'server' && target === 'netlify';
-  await execa(
-    'pnpm',
-    ['exec', 'modern', 'deploy', ...(rebuild ? [] : ['--skip-build'])],
+async function deploy(mode: Mode, target: Target, publishDirectory?: string) {
+  const rebuild = mode === 'ssr' || publishDirectory !== undefined;
+  const result = await runModernCommand(
+    ['deploy', ...(rebuild ? [] : ['--skip-build'])],
     {
       cwd: appDir,
-      stdio: 'inherit',
+      stderr: true,
       env: {
+        NODE_ENV: 'production',
         DEPLOY_MODE: mode,
         MODERNJS_DEPLOY: target,
-        ...(rebuild ? { TEST_DIST: 'dist-netlify' } : {}),
+        TEST_DIST: publishDirectory,
       },
     },
   );
+  expect(result.code, result.stderr || result.stdout).toBe(0);
+}
+
+function withStandaloneNodeOutput(
+  visit: (host: string, deployDirectory: string) => Promise<void>,
+) {
+  return withDeploymentServer(
+    path.join(appDir, '.output'),
+    ['index.js'],
+    visit,
+  );
+}
+
+async function withDeploymentServer(
+  outputDirectory: string,
+  args: string[],
+  visit: (host: string, deployDirectory: string) => Promise<void>,
+) {
+  const deployDirectory = await fse.mkdtemp(
+    path.join(os.tmpdir(), 'modern-deploy-'),
+  );
+  try {
+    await fse.copy(outputDirectory, deployDirectory);
+    const port = await getPort();
+    const host = `http://127.0.0.1:${port}`;
+    const app = spawn(process.execPath, ['--no-global-search-paths', ...args], {
+      cwd: deployDirectory,
+      env: { ...process.env, NODE_ENV: 'production', PORT: String(port) },
+      stdio: 'inherit',
+    });
+    const exited = once(app, 'close');
+    try {
+      await Promise.race([
+        exited.then(([code, signal]) => {
+          throw new Error(
+            `Deployment exited before serving HTTP (${signal ?? code})`,
+          );
+        }),
+        expect
+          .poll(
+            async () => {
+              try {
+                await fetch(`${host}/one`, {
+                  method: 'HEAD',
+                  signal: AbortSignal.timeout(1_000),
+                });
+                return true;
+              } catch {
+                return false;
+              }
+            },
+            { timeout: 10_000 },
+          )
+          .toBe(true),
+      ]);
+      await visit(host, deployDirectory);
+    } finally {
+      if (app.pid && app.exitCode === null && app.signalCode === null) {
+        await killApp(app, true);
+      }
+      await exited.catch(() => {});
+    }
+  } finally {
+    await fse.remove(deployDirectory);
+  }
 }
 
 describe.sequential('deploy csr', () => {
@@ -100,48 +297,78 @@ describe.sequential('deploy csr', () => {
 
   afterAll(cleanOutputs);
 
-  test('support csr when deploy target is node', async () => {
+  test('serves multi-entry CSR from a standalone Node deployment', async () => {
     await deploy('csr', 'node');
-    const outputDirectory = path.join(appDir, '.output');
-    const bootstrapJs = path.join(outputDirectory, 'index.js');
-    const staticDirectory = path.join(outputDirectory, 'static');
-    const htmlDirectory = path.join(outputDirectory, 'html');
-
-    expect(await fse.pathExists(bootstrapJs)).toBe(true);
-    expect(await fse.pathExists(path.join(outputDirectory, 'api'))).toBe(false);
-    expect(await fse.pathExists(staticDirectory)).toBe(true);
-    expect(await fse.pathExists(htmlDirectory)).toBe(true);
+    await withStandaloneNodeOutput(async host => {
+      const browser = await puppeteer.launch({
+        ...launchOptions,
+        headless: true,
+      });
+      try {
+        const page = await browser.newPage();
+        for (const [url, selector, text] of [
+          ['/one', '#item', 'Hello Modern.js'],
+          ['/two', '#item', 'Hello from entry two'],
+          ['/one/user', '#home-btn', 'To Home Page'],
+        ]) {
+          const response = await page.goto(host + url);
+          expect(response?.status(), url).toBe(200);
+          const content = await page.waitForSelector(selector, {
+            visible: true,
+          });
+          expect(await content?.evaluate(el => el.textContent), url).toBe(text);
+        }
+        const api = await fetch(`${host}/api/context`);
+        expect(api.status).toBe(404);
+      } finally {
+        await browser.close();
+      }
+    });
   });
 
-  test('support csr when deploy target is vercel', async () => {
+  test('publishes Vercel CSR deep links for the correct entries', async () => {
     await deploy('csr', 'vercel');
-
-    const outputDirectory = path.join(appDir, '.vercel/output');
-    const staticDirectory = path.join(outputDirectory, 'static');
-    const htmlDirectory = path.join(staticDirectory, 'html');
-    const publicDirectory = path.join(staticDirectory, 'static');
-    const configPath = path.join(outputDirectory, 'config.json');
-    const config = await fse.readJson(configPath);
-
-    expect(await fse.pathExists(staticDirectory)).toBe(true);
-    expect(await fse.pathExists(htmlDirectory)).toBe(true);
-    expect(await fse.pathExists(publicDirectory)).toBe(true);
-    expect(config.version).toBe(3);
-    expect(config).toMatchSnapshot();
+    const { root, routes, publishDir } = await readVercelOutput();
+    for (const [url, entry] of entryDeepLinks) {
+      const page = await resolveVercelRequest(publishDir, routes, url);
+      expect(page.kind, url).toBe('rewrite');
+      expect(page.destination, url).toBeDefined();
+      expect(page.headers.get('cache-control'), url).toBe('s-maxage=0');
+      for (const script of await publishedPageScripts(
+        publishDir,
+        page.destination!,
+        url,
+        entry,
+      )) {
+        const asset = await resolveVercelRequest(publishDir, routes, script);
+        expect(asset.kind, script).toBe('file');
+        expect(asset.headers.get('cache-control'), script).toBe(
+          's-maxage=31536000, immutable',
+        );
+        await expectPublishedScript(publishDir, script);
+      }
+    }
+    expect(await fse.pathExists(path.join(root, 'functions'))).toBe(false);
   });
 
-  test('support csr when deploy target is netlify', async () => {
+  test('publishes Netlify CSR deep links for the correct entries', async () => {
     await deploy('csr', 'netlify');
-
-    const outputDirectory = path.join(appDir, 'dist');
-    const staticDirectory = path.join(outputDirectory, 'static');
-    const htmlDirectory = path.join(outputDirectory, 'html');
-    const redirectPath = path.join(outputDirectory, '_redirects');
-    const redirects = (await fse.readFile(redirectPath)).toString();
-
-    expect(await fse.pathExists(staticDirectory)).toBe(true);
-    expect(await fse.pathExists(htmlDirectory)).toBe(true);
-    expect(redirects).toMatchSnapshot();
+    const publishDir = path.join(appDir, 'dist');
+    const routes = await readNetlifyRedirects(publishDir);
+    for (const [url, entry] of entryDeepLinks) {
+      const destination = netlifyRewrite(routes, url);
+      for (const script of await publishedPageScripts(
+        publishDir,
+        destination,
+        url,
+        entry,
+      )) {
+        await expectNetlifyPublishedScript(publishDir, routes, script);
+      }
+    }
+    expect(await fse.pathExists(path.join(appDir, '.netlify/functions'))).toBe(
+      false,
+    );
   });
 });
 
@@ -156,90 +383,167 @@ describe.sequential('deploy server', () => {
 
   afterAll(cleanOutputs);
 
-  test('support server when deploy target is node', async () => {
+  test('serves SSR navigation and BFF from a standalone Node deployment', async () => {
     await deploy('server', 'node');
-    const outputDirectory = path.join(appDir, '.output');
-    const staticDirectory = path.join(outputDirectory, 'static');
-    const htmlDirectory = path.join(outputDirectory, 'html');
-    const apiFile = path.join(outputDirectory, 'api/lambda/index.js');
-    const bootstrapPath = path.join(outputDirectory, 'index.js');
+    await withStandaloneNodeOutput(async host => {
+      await expectBffResponse(await fetch(`${host}/api/context`));
+      const browser = await puppeteer.launch({
+        ...launchOptions,
+        headless: true,
+      });
+      try {
+        const ssr = await browser.newPage();
+        await ssr.setJavaScriptEnabled(false);
+        const document = await ssr.goto(`${host}/one`);
+        expect(document?.status()).toBe(200);
+        expect(await ssr.$eval('#item', el => el.textContent)).toBe(
+          'Hello Modern.js',
+        );
 
-    expect(await fse.pathExists(staticDirectory)).toBe(true);
-    expect(await fse.pathExists(htmlDirectory)).toBe(true);
-    expect(await fse.pathExists(apiFile)).toBe(true);
-    expect(await fse.pathExists(bootstrapPath)).toBe(true);
-
-    // Run the server outside the repository, so a dependency missing from
-    // the output cannot be resolved from the workspace.
-    const deployDirectory = await fse.mkdtemp(
-      path.join(os.tmpdir(), 'modern-deploy-'),
-    );
-    await fse.copy(outputDirectory, deployDirectory);
-    const port = await getPort();
-    const app = await runContinuousTask(['index.js'], undefined, {
-      cwd: deployDirectory,
-      env: {
-        ...process.env,
-        NODE_ENV: 'production',
-        PORT: port,
-      },
-      waitMessage: /Server is listening on/i,
+        const page = await browser.newPage();
+        const entry = await page.goto(`${host}/one/user`);
+        expect(entry?.status()).toBe(200);
+        const home = await page.waitForSelector('#home-btn', { visible: true });
+        const destination = new URL(`${host}/one?name=modernjs`);
+        const [data] = await Promise.all([
+          page.waitForResponse(response => {
+            const url = new URL(response.url());
+            return (
+              url.origin === destination.origin &&
+              url.pathname === destination.pathname &&
+              url.searchParams.get('name') ===
+                destination.searchParams.get('name')
+            );
+          }),
+          home!.click(),
+        ]);
+        expect(data.request().resourceType()).toBe('fetch');
+        expect(data.status()).toBe(200);
+        expect(data.headers()['content-type']).not.toMatch(/text\/html/i);
+        const greeting = await page.waitForSelector('#item', { visible: true });
+        expect(await greeting?.evaluate(el => el.textContent)).toBe(
+          'Hello modernjs',
+        );
+        expect(page.url()).toBe(destination.href);
+      } finally {
+        await browser.close();
+      }
     });
-    try {
-      const host = `http://127.0.0.1:${port}`;
-      await checkAppRun(host);
-      await checkStaticCacheControl(host, deployDirectory);
-    } finally {
-      if (app) await killApp(app, true);
-      await fse.remove(deployDirectory);
-    }
   });
 
-  test('support server when deploy target is vercel', async () => {
-    await deploy('server', 'vercel');
+  test('preserves static cache control in the deployed Node server', async () => {
+    await deploy('server', 'node');
+    await withStandaloneNodeOutput(checkStaticCacheControl);
+  });
+});
 
-    const outputDirectory = path.join(appDir, '.vercel/output');
-    const staticDirectory = path.join(outputDirectory, 'static');
-    const funcsDirectory = path.join(
-      outputDirectory,
+const loadPackagedFunction = `
+  const path = require('node:path');
+  const { realpathSync } = require('node:fs');
+  const entry = process.argv[1];
+  if (path.isAbsolute(entry)) throw new Error('Expected a relative function entry');
+  const resolved = realpathSync(entry);
+  const relative = path.relative(realpathSync('.'), resolved);
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+    throw new Error('Function entry resolves outside the deployment package');
+  }
+  const packagedFunction = require(resolved);
+`;
+
+describe.sequential('deploy platform functions', () => {
+  beforeAll(cleanOutputs);
+  afterAll(cleanOutputs);
+
+  test('routes Vercel SSR pages to the packaged function', async () => {
+    await deploy('ssr', 'vercel');
+    const url = '/one';
+    const { root, routes, publishDir } = await readVercelOutput();
+    const page = await resolveVercelRequest(publishDir, routes, url);
+    expect(page.kind, url).toBe('rewrite');
+    expect(page.destination, url).toBeDefined();
+    const functionDirectory = path.join(
+      root,
       'functions',
-      'index.func',
+      `${page.destination}.func`,
     );
-    const funcsConfigPath = path.join(funcsDirectory, '.vc-config.json');
-    const funcsConfig = await fse.readJson(funcsConfigPath);
-    const bootstrapFile = path.join(funcsDirectory, 'index.js');
-    const htmlDirectory = path.join(funcsDirectory, 'html');
-    const publicDirectory = path.join(staticDirectory, 'static');
-    const configPath = path.join(outputDirectory, 'config.json');
-    const config = await fse.readJson(configPath);
+    const { handler, launcherType, runtime } = await fse.readJson(
+      path.join(functionDirectory, '.vc-config.json'),
+    );
+    expect(launcherType).toBe('Nodejs');
+    expect(runtime).toBe(`nodejs${process.versions.node.split('.')[0]}.x`);
+    expect(typeof handler).toBe('string');
 
-    expect(await fse.pathExists(staticDirectory)).toBe(true);
-    expect(await fse.pathExists(htmlDirectory)).toBe(true);
-    expect(await fse.pathExists(publicDirectory)).toBe(true);
-    expect(await fse.pathExists(bootstrapFile)).toBe(true);
-    expect(config).toMatchSnapshot();
-    expect({
-      ...funcsConfig,
-      runtime: expect.any(String),
-    }).toMatchSnapshot();
+    // Vercel calls a Node HTTP handler. Run the declared entry out of the workspace.
+    const serve = `${loadPackagedFunction}
+      require('node:http').createServer(packagedFunction).listen(Number(process.env.PORT), '127.0.0.1');
+    `;
+    await withDeploymentServer(
+      functionDirectory,
+      ['-e', serve, handler],
+      async host => {
+        const response = await fetch(host + url);
+        const html = await expectRenderedHomepage(response);
+        const scripts = scriptPaths(html, response.url);
+        expect(scripts.length).toBeGreaterThan(0);
+        for (const script of scripts) {
+          const asset = await resolveVercelRequest(publishDir, routes, script);
+          expect(asset.kind, script).toBe('file');
+          await expectPublishedScript(publishDir, script);
+        }
+      },
+    );
   });
 
-  test('support server when deploy target is netlify', async () => {
-    await deploy('server', 'netlify');
+  test('publishes Netlify SSR and BFF through a standalone function', async () => {
+    const publishDirectory = 'dist-netlify';
+    await deploy('server', 'netlify', publishDirectory);
+    const publishDir = path.join(appDir, publishDirectory);
+    const routes = await readNetlifyRedirects(publishDir);
+    const page = '/one';
+    const api = '/api/context';
+    const destination = netlifyRewrite(routes, page);
+    expect(netlifyRewrite(routes, api)).toBe(destination);
+    const functionPrefix = '/.netlify/functions/';
+    expect(destination).toMatch(/^\/\.netlify\/functions\/[^/]+$/);
+    const entry = `${destination.slice(functionPrefix.length)}.js`;
+    for (const privatePath of ['.netlify', 'api', 'bundles', 'node_modules']) {
+      expect(
+        await fse.pathExists(path.join(publishDir, privatePath)),
+        privatePath,
+      ).toBe(false);
+    }
 
-    const publishDir = path.join(appDir, 'dist-netlify');
-    const outputDirectory = path.join(appDir, '.netlify');
-    const staticDirectory = path.join(publishDir, 'static');
-    const funcsDirectory = path.join(outputDirectory, 'functions');
-    const redirectFilePath = path.join(publishDir, '_redirects');
-    const redirects = (await fse.readFile(redirectFilePath)).toString();
-
-    const bootstrapFile = path.join(funcsDirectory, 'index.js');
-    const htmlDirectory = path.join(funcsDirectory, 'html');
-
-    expect(await fse.pathExists(staticDirectory)).toBe(true);
-    expect(await fse.pathExists(htmlDirectory)).toBe(true);
-    expect(await fse.pathExists(bootstrapFile)).toBe(true);
-    expect(redirects).toMatchSnapshot();
+    // Netlify passes a Web Request to the function's default export.
+    const serve = `${loadPackagedFunction}
+      const handler = packagedFunction.default;
+      require('node:http').createServer(async (req, res) => {
+        try {
+          const response = await handler(new Request(new URL(req.url, 'http://' + req.headers.host), {
+            method: req.method,
+            headers: req.headers,
+          }), {});
+          const body = Buffer.from(await response.arrayBuffer());
+          res.writeHead(response.status, Object.fromEntries(response.headers));
+          res.end(body);
+        } catch (error) {
+          res.writeHead(500);
+          res.end(String(error));
+        }
+      }).listen(Number(process.env.PORT), '127.0.0.1');
+    `;
+    await withDeploymentServer(
+      path.join(appDir, '.netlify/functions'),
+      ['-e', serve, entry],
+      async host => {
+        const response = await fetch(host + page);
+        const html = await expectRenderedHomepage(response);
+        const scripts = scriptPaths(html, response.url);
+        expect(scripts.length).toBeGreaterThan(0);
+        for (const script of scripts) {
+          await expectNetlifyPublishedScript(publishDir, routes, script);
+        }
+        await expectBffResponse(await fetch(host + api));
+      },
+    );
   });
 });

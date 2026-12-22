@@ -1,5 +1,31 @@
 # @modern-js/runtime-utils
 
+## 3.17.0
+
+### Patch Changes
+
+- d4aa1e0: perf(plugin-data-loader): avoid importing lodash in the data loader runtime, so the server compilation no longer builds all of `lodash-es`. The runtime now uses the `isPlainObject` check exported from `@modern-js/runtime-utils/browser`
+
+  perf(plugin-data-loader): data loader 运行时不再引用 lodash，server 编译不再构建整个 `lodash-es`。运行时改用 `@modern-js/runtime-utils/browser` 导出的 `isPlainObject` 判断
+
+- 2b3359b: refactor: the server uses `parseQuery` and `getPathname` from `@modern-js/runtime-utils/universal/request` instead of its own copies, and that export now has a CommonJS entry for Node.js. Also remove the unreferenced `getHost` and `parseCookie` copies from the server
+
+  refactor: server 改用 `@modern-js/runtime-utils/universal/request` 的 `parseQuery` 和 `getPathname`，不再保留自己的副本，该导出同时为 Node.js 补充了 CommonJS 入口。同时删除 server 中没有任何引用的 `getHost` 和 `parseCookie` 副本
+
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/utils@3.17.0
+  - @modern-js/types@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- @modern-js/types@3.16.1
+- @modern-js/utils@3.16.1
+
 ## 3.16.0
 
 ### Patch Changes

@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.16.0",
+  "version": "3.17.0",
   "engines": {
     "node": ">=20"
   },
@@ -60,6 +60,10 @@
     "./head": {
       "types": "./dist/types/exports/head.d.ts",
       "default": "./dist/esm/exports/head.mjs"
+    },
+    "./resources": {
+      "types": "./dist/types/exports/resources.d.ts",
+      "default": "./dist/esm/exports/resources.mjs"
     },
     "./ssr": {
       "types": "./dist/types/core/server/index.d.ts",
@@ -162,6 +166,9 @@
       "head": [
         "./dist/types/exports/head.d.ts"
       ],
+      "resources": [
+        "./dist/types/exports/resources.d.ts"
+      ],
       "document": [
         "./dist/types/document/index.d.ts"
       ],
@@ -226,6 +233,7 @@
     "es-module-lexer": "^1.7.0",
     "invariant": "^2.2.4",
     "isbot": "3.8.0",
+    "parse5": "7.3.0",
     "react-helmet": "^6.1.0",
     "react-is": "^18.3.1"
   },

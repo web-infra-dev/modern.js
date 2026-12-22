@@ -1,5 +1,59 @@
 # @modern-js/app-tools
 
+## 3.17.0
+
+### Minor Changes
+
+- 3600660: feat: add the experimental `performance.parallelBuild` option, which compiles the `server` build environment (present when SSR or SSG is enabled) in a worker process while the client environment is compiled in the main process
+
+  feat: 新增实验性配置 `performance.parallelBuild`，构建中的 `server` 环境（开启 SSR 或 SSG 时存在）在 worker 进程中编译，client 环境留在主进程
+
+### Patch Changes
+
+- 2b3359b: refactor: move `getServerCombinedModuleFile` to `@modern-js/utils`, so the runtime CLI that writes the combined server loader module and app-tools that adds it to the server build resolve the path with the same function
+
+  refactor: 将 `getServerCombinedModuleFile` 移到 `@modern-js/utils`，写入合并后的 server loader 模块的 runtime CLI 与把它加入服务端构建的 app-tools 使用同一个函数计算路径
+
+- 2b3359b: refactor: keep a single implementation of two rules that were written more than once. String SSR and stream SSR now share one `serializeErrors`, and app-tools and the runtime CLI share the new `isStreamSSRConfig` helper from `@modern-js/utils`. Also remove two unreferenced copies of `formatPath` and `replaceWithAlias`
+
+  refactor: 合并写了多份的两条规则。String SSR 与 Stream SSR 共用同一个 `serializeErrors`；app-tools 与 runtime 的 CLI 共用 `@modern-js/utils` 新增的 `isStreamSSRConfig`。同时删除没有任何引用的 `formatPath` 和 `replaceWithAlias` 副本
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [f3dd614]
+- Updated dependencies [82fb29d]
+- Updated dependencies [ef05ce6]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/plugin-data-loader@3.17.0
+  - @modern-js/server@3.17.0
+  - @modern-js/builder@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/server-core@3.17.0
+  - @modern-js/prod-server@3.17.0
+  - @modern-js/plugin@3.17.0
+  - @modern-js/server-utils@3.17.0
+  - @modern-js/i18n-utils@3.17.0
+  - @modern-js/types@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- Updated dependencies [da347ba]
+  - @modern-js/server-core@3.16.1
+  - @modern-js/plugin-data-loader@3.16.1
+  - @modern-js/prod-server@3.16.1
+  - @modern-js/server@3.16.1
+  - @modern-js/server-utils@3.16.1
+  - @modern-js/builder@3.16.1
+  - @modern-js/i18n-utils@3.16.1
+  - @modern-js/plugin@3.16.1
+  - @modern-js/types@3.16.1
+  - @modern-js/utils@3.16.1
+
 ## 3.16.0
 
 ### Minor Changes

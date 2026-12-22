@@ -1,5 +1,25 @@
 # i18n-mf-consumer
 
+## 2.66.14
+
+### Patch Changes
+
+- Updated dependencies [b32320c]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b6943a]
+  - @modern-js/runtime@3.17.0
+  - @modern-js/plugin-i18n@3.17.0
+
+## 2.66.13
+
+### Patch Changes
+
+- Updated dependencies [6b91e25]
+  - @modern-js/runtime@3.16.1
+  - @modern-js/plugin-i18n@3.16.1
+
 ## 2.66.12
 
 ### Patch Changes

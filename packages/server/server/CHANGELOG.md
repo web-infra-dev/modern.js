@@ -1,5 +1,40 @@
 # @modern-js/server
 
+## 3.17.0
+
+### Patch Changes
+
+- f3dd614: perf(server): compile the ignore globs of the dev server's dependency tree once, instead of for every cached module on each server-side file change
+
+  perf(server): 开发服务器的依赖树只编译一次 ignore glob，不再在每次 server 端文件变更时对每个已缓存模块重新编译
+
+- ef05ce6: fix(server): reload server dependencies and HTTP mocks during development when the app is under a hidden directory
+
+  fix(server): 修复应用位于隐藏目录下时，开发服务无法热更新服务端依赖和 HTTP mock 的问题
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/server-core@3.17.0
+  - @modern-js/server-utils@3.17.0
+  - @modern-js/types@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- Updated dependencies [da347ba]
+  - @modern-js/server-core@3.16.1
+  - @modern-js/server-utils@3.16.1
+  - @modern-js/runtime-utils@3.16.1
+  - @modern-js/types@3.16.1
+  - @modern-js/utils@3.16.1
+
 ## 3.16.0
 
 ### Patch Changes

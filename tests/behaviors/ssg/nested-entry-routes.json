@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssg/fixtures/nested-routes",
+    "fixtureRoot": "tests/integration/ssg",
+    "testFile": "tests/integration/ssg/tests/nested-routes.test.ts",
+    "testNamePattern": "publishes the configured nested pages"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "index: { routes }",
+    "to": "index: { routes: ['/'] }"
+  },
+  "matrix": [
+    {
+      "name": "async-entry",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}

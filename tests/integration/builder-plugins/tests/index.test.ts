@@ -1,20 +1,61 @@
-import { readFileSync } from 'fs';
-import path from 'path';
-import { modernBuild } from '../../../utils/modernTestUtils';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import {
+  createIsolatedTestApp,
+  modernBuild,
+} from '../../../utils/modernTestUtils';
 
-const appDir = path.resolve(__dirname, '../');
+const fixture = path.resolve(__dirname, '..');
 
-describe('builder-plugins', () => {
-  test(`should allow to register builder plugins`, async () => {
-    await modernBuild(appDir);
-    const log = readFileSync(path.join(appDir, 'dist/log'), 'utf-8');
-    expect(log).toEqual(`before create compiler
-before create compiler 2
-after create compiler
-after create compiler 2
-before build
-before build 2
-after build
-after build 2`);
-  });
+test('publishes a release manifest from both builder plugins after a successful build', async () => {
+  const app = await createIsolatedTestApp(fixture);
+  try {
+    const build = await modernBuild(app.appDir);
+    expect(build.code, `${build.stdout}\n${build.stderr}`).toBe(0);
+
+    const dist = path.join(app.appDir, 'dist');
+    const html = await readFile(
+      path.join(dist, 'html/index/index.html'),
+      'utf8',
+    );
+    // Match a real src attribute, not data-src or text inside another attribute.
+    const scripts = Array.from(
+      html.matchAll(
+        /<script(?=\s|>)(?:[^>"']|"[^"]*"|'[^']*')*?\ssrc="\/([^"]+)"/g,
+      ),
+      match => match[1],
+    );
+    expect(scripts.length).toBeGreaterThan(0);
+    const expectedInventory = await Promise.all(
+      scripts.map(async script => {
+        const content = await readFile(path.join(dist, script));
+        expect(content.length, script).toBeGreaterThan(0);
+        return {
+          path: script,
+          sha256: createHash('sha256').update(content).digest('hex'),
+        };
+      }),
+    );
+
+    const release = JSON.parse(
+      await readFile(path.join(dist, 'release-manifest.json'), 'utf8'),
+    );
+    expect(release.scripts).toEqual(expectedInventory);
+    expect(release.contributions).toEqual(
+      [
+        'before-create-compiler',
+        'after-create-compiler',
+        'before-build',
+        'after-build',
+      ].flatMap(phase =>
+        ['entry-inventory', 'script-integrity'].map(plugin => ({
+          phase,
+          plugin,
+        })),
+      ),
+    );
+  } finally {
+    await app.cleanup();
+  }
 });

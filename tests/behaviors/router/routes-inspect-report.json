@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/routes",
+    "testFile": "tests/integration/routes/tests/index.test.ts",
+    "testNamePattern": "reports the merged route tree and its source files by entry"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/three/routes/user.profile.name/layout.config.ts"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

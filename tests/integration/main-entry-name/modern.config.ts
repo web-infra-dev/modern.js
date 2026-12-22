@@ -2,13 +2,9 @@ import { applyBaseConfig } from '../../utils/applyBaseConfig';
 
 export default applyBaseConfig({
   source: {
-    mainEntryName: 'index',
+    mainEntryName: 'portal',
   },
   html: {
-    title({ entryName }) {
-      if (entryName === 'index') {
-        return 'TikTok';
-      }
-    },
+    title: ({ entryName }) => `${entryName} | Example site`,
   },
 });

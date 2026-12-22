@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/deploy",
+    "buildInRepo": true,
+    "testFile": "tests/integration/deploy/tests/index.test.ts",
+    "testNamePattern": "preserves static cache control in the deployed Node server"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "staticCacheControl: cacheControl",
+    "to": "staticCacheControl: false"
+  },
+  "matrix": [
+    {
+      "name": "custom-script-directory",
+      "configAppend": "output: { distPath: { js: 'assets/scripts' } }"
+    }
+  ]
+}
