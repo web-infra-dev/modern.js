@@ -241,7 +241,7 @@ describe.each([
     expect(new Set(stylePreloads).size).toBe(stylePreloads.length);
   });
 
-  test('preloads route JS at low priority and no route CSS', () => {
+  test('preloads route JS at low priority and no route CSS', async () => {
     const low = preloadTags(html).filter(tag =>
       /\bfetchpriority="low"/.test(tag),
     );
@@ -250,10 +250,28 @@ describe.each([
       return;
     }
     expect(low.length).toBeGreaterThan(0);
+    const manifest = JSON.parse(
+      await readFile(
+        path.join(fixture.appDir, 'dist/routes-manifest.json'),
+        'utf-8',
+      ),
+    );
+    const routeStages = manifest.resourceStages?.routes?.['stages/page'];
+    const expected = new Set<string>(
+      [...(routeStages?.own ?? []), ...(routeStages?.shared ?? [])]
+        .flatMap((group: any) => group.files ?? [])
+        .map((file: any) => file.h),
+    );
+    expect(expected.size).toBeGreaterThan(0);
+    const lowHrefs = low.map(hrefOf).filter((href): href is string => !!href);
     for (const tag of low) {
       expect(tag).toContain('as="script"');
       expect(hrefOf(tag)!.endsWith('.js')).toBe(true);
     }
+    const pathOf = (url: string) => new URL(url, 'http://127.0.0.1').pathname;
+    expect(new Set(lowHrefs.map(pathOf))).toEqual(
+      new Set([...expected].map(pathOf)),
+    );
   });
 
   test('orders same-stage prefetches by source declaration order', async () => {
@@ -281,8 +299,12 @@ describe.each([
       expect(aside.length).toBeGreaterThan(0);
       const indexOf = (file: string) =>
         requested.findIndex(url => url.endsWith(file));
-      expect(Math.max(...visible.map(indexOf))).toBeLessThan(
-        Math.min(...aside.map(indexOf)),
+      const visibleIndices = visible.map(indexOf);
+      const asideIndices = aside.map(indexOf);
+      expect(visibleIndices.every(index => index >= 0)).toBe(true);
+      expect(asideIndices.every(index => index >= 0)).toBe(true);
+      expect(Math.max(...visibleIndices)).toBeLessThan(
+        Math.min(...asideIndices),
       );
     } finally {
       await page.close();

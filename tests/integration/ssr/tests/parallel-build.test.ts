@@ -48,7 +48,8 @@ const digestDirectory = async (
       if (entry.isDirectory()) {
         await walk(file);
       } else {
-        digests[path.relative(root, file)] = await digestFile(file);
+        digests[path.relative(root, file).split(path.sep).join('/')] =
+          await digestFile(file);
       }
     }
   };
