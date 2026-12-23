@@ -184,8 +184,13 @@ export function resolveServiceAssetPrefix(
 
 const CSS_CONTENT_HASH_RE = /\.([0-9a-f]{8,})\.css(?:[?#].*)?$/i;
 
+function extractCssContentHash(asset: string): string | undefined {
+  return asset.match(CSS_CONTENT_HASH_RE)?.[1]?.toLowerCase();
+}
+
 function isWildcardRouteAsset(asset: string): boolean {
-  return /(?:^|\/)\$\//.test(asset);
+  const pathname = asset.replace(/[?#].*$/, '');
+  return /(?:^|[/_])\$(?:[/_]|\.)/.test(pathname);
 }
 
 export function resolveServiceExposeStylesheets(
@@ -213,20 +218,50 @@ export function resolveServiceExposeStylesheets(
   // route chunks, so Rspack / MF manifest records route CSS under `css.async`
   // while `css.sync` is empty. Collect both (sync first, then async) so the
   // initial NDJSON `meta` frame carries route stylesheets and avoids FOUC.
-  // Re-exported wildcard routes (`src/routes/$/page.tsx`) can emit duplicate
-  // CSS chunks with the same contenthash as `src/routes/page.tsx`; prefer
-  // non-wildcard paths and skip duplicate contenthashes.
+  // Re-exported wildcard routes (`src/routes/$/page.tsx` or `src/routes/$.tsx`)
+  // can emit duplicate CSS chunks with the same contenthash as non-wildcard
+  // routes; prefer non-wildcard paths and skip duplicate contenthashes only on
+  // wildcard route assets (skipping hash dedup for hashes shared across
+  // multiple non-wildcard files, such as `[fullhash]` builds).
   const orderedAsyncCss = [...asyncCss].sort(
     (a, b) => Number(isWildcardRouteAsset(a)) - Number(isWildcardRouteAsset(b)),
   );
   const seenAssets = new Set<string>();
-  const seenHashes = new Set<string>();
-  const dedupedAssets: string[] = [];
+  const uniqueAssets: string[] = [];
   for (const asset of [...syncCss, ...orderedAsyncCss]) {
     if (!asset || seenAssets.has(asset)) continue;
-    const hash = asset.match(CSS_CONTENT_HASH_RE)?.[1]?.toLowerCase();
-    if (hash && seenHashes.has(hash)) continue;
     seenAssets.add(asset);
+    uniqueAssets.push(asset);
+  }
+
+  const nonWildcardHashCounts = new Map<string, number>();
+  for (const asset of uniqueAssets) {
+    if (isWildcardRouteAsset(asset)) continue;
+    const hash = extractCssContentHash(asset);
+    if (hash) {
+      nonWildcardHashCounts.set(
+        hash,
+        (nonWildcardHashCounts.get(hash) ?? 0) + 1,
+      );
+    }
+  }
+  const sharedBuildHashes = new Set<string>();
+  for (const [hash, count] of nonWildcardHashCounts) {
+    if (count > 1) sharedBuildHashes.add(hash);
+  }
+
+  const seenHashes = new Set<string>();
+  const dedupedAssets: string[] = [];
+  for (const asset of uniqueAssets) {
+    const hash = extractCssContentHash(asset);
+    if (
+      isWildcardRouteAsset(asset) &&
+      hash &&
+      !sharedBuildHashes.has(hash) &&
+      seenHashes.has(hash)
+    ) {
+      continue;
+    }
     if (hash) seenHashes.add(hash);
     dedupedAssets.push(asset);
   }

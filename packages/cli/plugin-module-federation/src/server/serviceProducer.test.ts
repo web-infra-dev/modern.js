@@ -3511,7 +3511,7 @@ describe('resolveServiceExposeStylesheets', () => {
     ]);
   });
 
-  it('orders sync before async, deduplicates exact paths, prefers non-/$/ routes, and skips duplicate contenthashes', () => {
+  it('orders sync before async, deduplicates exact paths, and deduplicates contenthashes only for wildcard routes', () => {
     const { snapshot } = createSnapshot({
       exposePath: '.',
       exposeName: '.',
@@ -3534,8 +3534,59 @@ describe('resolveServiceExposeStylesheets', () => {
       'https://cdn.example.com/app/static/css/shared.css',
       'https://cdn.example.com/app/static/css/async/l.2222bbbb.css',
       'https://cdn.example.com/app/static/css/async/page.deadbeef.css',
+      'https://cdn.example.com/app/static/css/async/dup-sync.1111aaaa.css',
       'https://cdn.example.com/app/static/css/async/other.css',
       'https://cdn.example.com/app/static/css/async/$/unique.3333cccc.css',
+    ]);
+  });
+
+  it('orders and deduplicates single-file $.tsx and flattened wildcard chunks without misclassifying non-wildcard $ names', () => {
+    const { snapshot } = createSnapshot({
+      exposePath: '.',
+      exposeName: '.',
+      syncCss: [],
+      asyncCss: [
+        'static/css/async/$.deadbeef.css',
+        'static/css/async/sub/$.deadbeef.css',
+        'static/css/async/routes_$_page.deadbeef.css',
+        'static/css/async/routes_$.deadbeef.css',
+        'static/css/async/$.4444dddd.css',
+        'static/css/async/routes_$_extra.5555eeee.css',
+        'static/css/async/cash$flow.6666ffff.css',
+        'static/css/async/$store/page.6666ffff.css',
+        'static/css/async/page.deadbeef.css',
+      ],
+    });
+
+    expect(resolveServiceExposeStylesheets(snapshot, '.')).toEqual([
+      'https://cdn.example.com/app/static/css/async/cash$flow.6666ffff.css',
+      'https://cdn.example.com/app/static/css/async/$store/page.6666ffff.css',
+      'https://cdn.example.com/app/static/css/async/page.deadbeef.css',
+      'https://cdn.example.com/app/static/css/async/$.4444dddd.css',
+      'https://cdn.example.com/app/static/css/async/routes_$_extra.5555eeee.css',
+    ]);
+  });
+
+  it('preserves all distinct CSS paths when multiple non-wildcard files share a build-wide [fullhash]', () => {
+    const { snapshot } = createSnapshot({
+      exposePath: '.',
+      exposeName: '.',
+      syncCss: ['static/css/layout.abcdef12.css'],
+      asyncCss: [
+        'static/css/async/$/unique.abcdef12.css',
+        'static/css/async/$.abcdef12.css',
+        'static/css/async/page.abcdef12.css',
+        'static/css/async/detail.abcdef12.css',
+        'static/css/async/page.abcdef12.css',
+      ],
+    });
+
+    expect(resolveServiceExposeStylesheets(snapshot, '.')).toEqual([
+      'https://cdn.example.com/app/static/css/layout.abcdef12.css',
+      'https://cdn.example.com/app/static/css/async/page.abcdef12.css',
+      'https://cdn.example.com/app/static/css/async/detail.abcdef12.css',
+      'https://cdn.example.com/app/static/css/async/$/unique.abcdef12.css',
+      'https://cdn.example.com/app/static/css/async/$.abcdef12.css',
     ]);
   });
 
