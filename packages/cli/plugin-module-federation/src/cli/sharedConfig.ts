@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { yaml } from '@modern-js/utils';
+import { semver, yaml } from '@modern-js/utils';
 import {
   isRequiredVersion,
   type moduleFederationPlugin,
 } from '@module-federation/sdk';
+import { RSC_COMMON_LAYER, RSC_LAYER, SSR_LAYER } from '../constant';
 import type { AutoSharedOptions } from '../types';
 
 type AppPackageManifest = {
@@ -177,7 +178,10 @@ export function createPackageVersionResolver(
     if (isConcreteSemverRange(declared)) {
       resolved = declared!.trim();
     } else {
-      if (typeof declared === 'string' && declared.trim().startsWith('catalog:')) {
+      if (
+        typeof declared === 'string' &&
+        declared.trim().startsWith('catalog:')
+      ) {
         if (workspaceCatalogs === undefined) {
           workspaceCatalogs = readNearestPnpmWorkspaceCatalogs(appDirectory);
         }
@@ -352,8 +356,8 @@ export function applyAutoShared(
         ? item === 'react-dom/'
         : Boolean(
             item &&
-              typeof item === 'object' &&
-              Object.prototype.hasOwnProperty.call(item, 'react-dom/'),
+            typeof item === 'object' &&
+            Object.prototype.hasOwnProperty.call(item, 'react-dom/'),
           ),
     );
     const targetKeys =
@@ -413,30 +417,6 @@ export function applyAutoShared(
   return appDirectory
     ? resolveSharedRequiredVersions(record, appDirectory, existingResolver)
     : record;
-}
-
-function isExcludedRscSharedKey(
-  pkg: string,
-  isServerOrWorker = false,
-): boolean {
-  if (
-    pkg === 'react-server-dom-rspack' ||
-    pkg.startsWith('react-server-dom-rspack/') ||
-    pkg === 'react/jsx-runtime' ||
-    pkg === 'react/jsx-dev-runtime'
-  ) {
-    return true;
-  }
-  if (
-    isServerOrWorker &&
-    (pkg === 'react' ||
-      pkg.startsWith('react/') ||
-      pkg === 'react-dom' ||
-      pkg.startsWith('react-dom/'))
-  ) {
-    return true;
-  }
-  return false;
 }
 
 const PAIRED_REACT_POLICY_KEYS = [
@@ -502,72 +482,668 @@ function ensurePairedReactShared(
   return shared;
 }
 
+const FORBIDDEN_RSC_SHARED_LAYERS = new Set<string>([
+  RSC_LAYER,
+  RSC_COMMON_LAYER,
+]);
+
+export const SERVER_ONLY_SHARED_LAYERS = new Set<string>([
+  SSR_LAYER,
+  RSC_LAYER,
+  RSC_COMMON_LAYER,
+]);
+
+function isServerOnlySharedEntry(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const cfg = value as moduleFederationPlugin.SharedConfig;
+  const issuerLayer =
+    typeof cfg.issuerLayer === 'string' ? cfg.issuerLayer.trim() : '';
+  const layer = typeof cfg.layer === 'string' ? cfg.layer.trim() : '';
+  return (
+    (Boolean(issuerLayer) && SERVER_ONLY_SHARED_LAYERS.has(issuerLayer)) ||
+    (Boolean(layer) && SERVER_ONLY_SHARED_LAYERS.has(layer))
+  );
+}
+
+export function stripServerOnlySharedLayers(
+  shared: moduleFederationPlugin.Shared | undefined,
+): moduleFederationPlugin.Shared | undefined {
+  if (!shared) return shared;
+  if (Array.isArray(shared)) {
+    const result: Array<string | moduleFederationPlugin.SharedObject> = [];
+    for (const item of shared) {
+      if (typeof item === 'string') {
+        result.push(item);
+      } else if (item && typeof item === 'object') {
+        const nextObj: moduleFederationPlugin.SharedObject = {};
+        for (const [pkg, value] of Object.entries(item)) {
+          if (!isServerOnlySharedEntry(value)) {
+            nextObj[pkg] = value;
+          }
+        }
+        if (Object.keys(nextObj).length > 0) {
+          result.push(nextObj);
+        }
+      }
+    }
+    return result as moduleFederationPlugin.Shared;
+  }
+  if (typeof shared === 'object') {
+    const next: moduleFederationPlugin.SharedObject = {};
+    for (const [pkg, value] of Object.entries(shared)) {
+      if (!isServerOnlySharedEntry(value)) {
+        next[pkg] = value;
+      }
+    }
+    return next;
+  }
+  return shared;
+}
+
+export function supportsRspackSharedIssuerLayer(
+  rspackVersion?: string,
+): boolean {
+  if (!rspackVersion) return false;
+  const parsed = semver.parse(rspackVersion);
+  if (!parsed) return false;
+  if (parsed.major !== 2) return parsed.major > 2;
+  if (parsed.minor !== 4) return parsed.minor > 4;
+  if (parsed.patch > 0 || parsed.prerelease.length === 0) return true;
+  const [tag] = parsed.prerelease;
+  return typeof tag === 'string' && /^(?:beta|rc|canary)(?:$|[.-])/i.test(tag);
+}
+
+function forEachExposeEntry(
+  exposes: moduleFederationPlugin.Exposes | undefined,
+  visit: (key: string, value: unknown) => void,
+): void {
+  if (!exposes) return;
+  if (Array.isArray(exposes)) {
+    for (const item of exposes) {
+      if (typeof item === 'string') {
+        visit(item, item);
+      } else if (item && typeof item === 'object') {
+        for (const [key, value] of Object.entries(item)) {
+          visit(key, value);
+        }
+      }
+    }
+  } else if (typeof exposes === 'object') {
+    for (const [key, value] of Object.entries(exposes)) {
+      visit(key, value);
+    }
+  }
+}
+
+function getTraditionalSsrExposeInfo(
+  key: string,
+  value: unknown,
+  defaultIsService: boolean,
+): { isTraditional: boolean; customLayer?: string } {
+  if (key.endsWith('.data')) return { isTraditional: false };
+  const obj =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as { isService?: unknown; layer?: unknown })
+      : undefined;
+  const explicitIsService =
+    typeof obj?.isService === 'boolean' ? obj.isService : undefined;
+  const eligibleForRscService =
+    explicitIsService !== false &&
+    (explicitIsService === true || defaultIsService);
+  if (eligibleForRscService) return { isTraditional: false };
+
+  const layer = typeof obj?.layer === 'string' ? obj.layer.trim() : '';
+  if (layer && FORBIDDEN_RSC_SHARED_LAYERS.has(layer)) {
+    return { isTraditional: false };
+  }
+  return {
+    isTraditional: true,
+    customLayer: layer && layer !== SSR_LAYER ? layer : undefined,
+  };
+}
+
+export function hasTraditionalSsrExposes(
+  exposes: moduleFederationPlugin.Exposes | undefined,
+  options?: { defaultIsService?: boolean },
+): boolean {
+  const defaultIsService = Boolean(options?.defaultIsService);
+  let found = false;
+  forEachExposeEntry(exposes, (key, value) => {
+    if (
+      !found &&
+      getTraditionalSsrExposeInfo(key, value, defaultIsService).isTraditional
+    ) {
+      found = true;
+    }
+  });
+  return found;
+}
+
+export function collectCustomExposeLayers(
+  exposes: moduleFederationPlugin.Exposes | undefined,
+  options?: { defaultIsService?: boolean },
+): string[] {
+  const defaultIsService = Boolean(options?.defaultIsService);
+  const layers = new Set<string>();
+  forEachExposeEntry(exposes, (key, value) => {
+    const info = getTraditionalSsrExposeInfo(key, value, defaultIsService);
+    if (info.isTraditional && info.customLayer) {
+      layers.add(info.customLayer);
+    }
+  });
+  return Array.from(layers);
+}
+
+function getSharedReactTargetPkg(
+  pkg: string,
+  value: unknown,
+): 'react' | 'react-dom' | undefined {
+  const objValue =
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as moduleFederationPlugin.SharedConfig)
+      : undefined;
+  if (pkg === 'react' || pkg === 'react-dom') return pkg;
+  if (objValue?.request === 'react' || objValue?.request === 'react-dom') {
+    return objValue.request;
+  }
+  if (objValue?.import === 'react' || objValue?.import === 'react-dom') {
+    return objValue.import;
+  }
+  return undefined;
+}
+
+export function hasExplicitNonRscReactLayer(
+  shared: moduleFederationPlugin.Shared | undefined,
+): boolean {
+  if (!shared) return false;
+  const checkEntry = (pkg: string, value: unknown): boolean => {
+    if (!getSharedReactTargetPkg(pkg, value)) return false;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return false;
+    }
+    const cfg = value as moduleFederationPlugin.SharedConfig;
+    const issuerLayer =
+      typeof cfg.issuerLayer === 'string' ? cfg.issuerLayer.trim() : '';
+    const layer = typeof cfg.layer === 'string' ? cfg.layer.trim() : '';
+    if (
+      (issuerLayer && FORBIDDEN_RSC_SHARED_LAYERS.has(issuerLayer)) ||
+      (layer && FORBIDDEN_RSC_SHARED_LAYERS.has(layer))
+    ) {
+      return false;
+    }
+    return Boolean(issuerLayer || layer);
+  };
+  if (Array.isArray(shared)) {
+    for (const item of shared) {
+      if (item && typeof item === 'object') {
+        for (const [pkg, value] of Object.entries(item)) {
+          if (checkEntry(pkg, value)) return true;
+        }
+      }
+    }
+    return false;
+  }
+  for (const [pkg, value] of Object.entries(shared)) {
+    if (checkEntry(pkg, value)) return true;
+  }
+  return false;
+}
+
+export interface ResolvedPackageEntry {
+  entryPath: string;
+  version?: string;
+}
+
+export type PackageEntryResolver = (
+  pkgName: string,
+) => ResolvedPackageEntry | undefined;
+
+function isReactServerEntryPath(filePath: string): boolean {
+  return /(?:^|[./\\-])react-server(?:[./\\-]|$)/i.test(
+    path.basename(filePath),
+  );
+}
+
+function pickNonRscExportTarget(exp: unknown): string | undefined {
+  if (typeof exp === 'string') {
+    return isReactServerEntryPath(exp) ? undefined : exp;
+  }
+  if (!exp || typeof exp !== 'object' || Array.isArray(exp)) {
+    return undefined;
+  }
+  const record = exp as Record<string, unknown>;
+  for (const key of ['node', 'require', 'import', 'default']) {
+    if (key in record) {
+      const target = pickNonRscExportTarget(record[key]);
+      if (target) return target;
+    }
+  }
+  return undefined;
+}
+
+function extractConcreteVersion(spec: string | undefined): string | undefined {
+  if (!spec) return undefined;
+  const trimmed = spec.trim();
+  if (!trimmed) return undefined;
+  return semver.valid(trimmed) ?? semver.minVersion(trimmed)?.version;
+}
+
+export function createNonRscPackageEntryResolver(
+  appDirectory: string,
+  existingVersionResolver?: PackageVersionResolver,
+): PackageEntryResolver {
+  const memo = new Map<string, ResolvedPackageEntry | undefined>();
+  let appRequire: NodeRequire | undefined;
+  let resolvePkgVersion = existingVersionResolver;
+
+  return (pkgName: string): ResolvedPackageEntry | undefined => {
+    if (!appDirectory) return undefined;
+    if (memo.has(pkgName)) return memo.get(pkgName);
+
+    let resolved: ResolvedPackageEntry | undefined;
+    try {
+      appRequire ??= createRequire(path.join(appDirectory, 'package.json'));
+      const pkgJsonPath = resolveInstalledPackageJson(appRequire, pkgName);
+      let pkgVersion: string | undefined;
+      if (pkgJsonPath) {
+        const pkgDir = path.dirname(pkgJsonPath);
+        const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as {
+          version?: string;
+          main?: string;
+          exports?: unknown;
+        };
+        pkgVersion =
+          typeof pkgJson.version === 'string' && pkgJson.version.trim()
+            ? pkgJson.version.trim()
+            : undefined;
+        let exportTarget: string | undefined;
+        if (typeof pkgJson.exports === 'string') {
+          exportTarget = isReactServerEntryPath(pkgJson.exports)
+            ? undefined
+            : pkgJson.exports;
+        } else if (
+          pkgJson.exports &&
+          typeof pkgJson.exports === 'object' &&
+          !Array.isArray(pkgJson.exports)
+        ) {
+          const exportsObj = pkgJson.exports as Record<string, unknown>;
+          exportTarget =
+            '.' in exportsObj
+              ? pickNonRscExportTarget(exportsObj['.'])
+              : pickNonRscExportTarget(exportsObj);
+        }
+        const entryRel =
+          exportTarget ??
+          (typeof pkgJson.main === 'string' && pkgJson.main.trim()
+            ? pkgJson.main.trim()
+            : 'index.js');
+        const candidate = path.resolve(pkgDir, entryRel);
+        if (
+          fs.existsSync(candidate) &&
+          fs.statSync(candidate).isFile() &&
+          !isReactServerEntryPath(candidate)
+        ) {
+          resolved = { entryPath: candidate, version: pkgVersion };
+        }
+      }
+      if (!resolved) {
+        const direct = appRequire.resolve(pkgName);
+        if (
+          fs.existsSync(direct) &&
+          fs.statSync(direct).isFile() &&
+          !isReactServerEntryPath(direct)
+        ) {
+          let fallbackVersion = pkgVersion;
+          if (!fallbackVersion) {
+            resolvePkgVersion ??= createPackageVersionResolver(appDirectory);
+            fallbackVersion = extractConcreteVersion(
+              resolvePkgVersion(pkgName),
+            );
+          }
+          resolved = {
+            entryPath: direct,
+            ...(fallbackVersion ? { version: fallbackVersion } : {}),
+          };
+        }
+      }
+    } catch {
+      // Unresolvable from appDirectory (e.g. synthetic test fixture without node_modules).
+    }
+
+    memo.set(pkgName, resolved);
+    return resolved;
+  };
+}
+
+function isPhysicalImportPath(spec: unknown): spec is string {
+  return (
+    typeof spec === 'string' &&
+    (path.isAbsolute(spec) || spec.startsWith('./') || spec.startsWith('../'))
+  );
+}
+
 export function sanitizeRscSharedConfig(
   shared: moduleFederationPlugin.Shared | undefined,
   options: {
     appDirectory: string;
-    ensureReactPair?: boolean;
-    isServerOrWorker?: boolean;
+    reactSharing: 'client' | 'paired-client' | 'local' | 'ssr';
+    extraIssuerLayers?: string[];
     resolveVersion?: PackageVersionResolver;
+    resolveEntry?: PackageEntryResolver;
   },
 ): moduleFederationPlugin.Shared | undefined {
-  const isServerOrWorker = Boolean(options.isServerOrWorker);
+  const { reactSharing } = options;
   const resolvePkgVersion =
-    options.resolveVersion ?? createPackageVersionResolver(options.appDirectory);
-  const reactRange =
-    resolvePkgVersion('react') ?? resolvePkgVersion('react-dom');
-  const reactDomRange = resolvePkgVersion('react-dom') ?? reactRange;
+    options.resolveVersion ??
+    createPackageVersionResolver(options.appDirectory);
+  const resolvePkgEntry =
+    options.resolveEntry ??
+    createNonRscPackageEntryResolver(options.appDirectory, resolvePkgVersion);
+  const extraLayers = (options.extraIssuerLayers ?? []).filter(
+    (layer, index, list) =>
+      Boolean(layer) &&
+      layer !== SSR_LAYER &&
+      !FORBIDDEN_RSC_SHARED_LAYERS.has(layer) &&
+      list.indexOf(layer) === index,
+  );
 
-  if (Array.isArray(shared)) {
-    const filtered: Array<string | Record<string, any>> = [];
-    for (const item of shared) {
-      if (typeof item === 'string') {
-        if (!isExcludedRscSharedKey(item, isServerOrWorker)) filtered.push(item);
-      } else if (item && typeof item === 'object') {
-        const nextObj: Record<string, any> = {};
-        for (const [k, v] of Object.entries(item)) {
-          if (!isExcludedRscSharedKey(k, isServerOrWorker)) nextObj[k] = v;
+  type SanitizedSharedEntry = {
+    value: string | moduleFederationPlugin.SharedConfig;
+    explicitLayer?: boolean;
+  };
+
+  const sanitize = (
+    pkg: string,
+    value: string | moduleFederationPlugin.SharedConfig,
+  ): SanitizedSharedEntry[] | undefined => {
+    if (
+      pkg === 'react-server-dom-rspack' ||
+      pkg.startsWith('react-server-dom-rspack/') ||
+      pkg === 'react/jsx-runtime' ||
+      pkg === 'react/jsx-dev-runtime'
+    ) {
+      return undefined;
+    }
+    if (reactSharing === 'client' || reactSharing === 'paired-client') {
+      if (isServerOnlySharedEntry(value)) {
+        return undefined;
+      }
+      return [{ value }];
+    }
+    if (pkg.startsWith('react/') || pkg.startsWith('react-dom/')) {
+      return undefined;
+    }
+
+    const targetPkg = getSharedReactTargetPkg(pkg, value);
+    if (!targetPkg) {
+      const hasExplicitNonReactLayer = Boolean(
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        ((typeof value.issuerLayer === 'string' && value.issuerLayer.trim()) ||
+          (typeof value.layer === 'string' && value.layer.trim())),
+      );
+      return [{ value, explicitLayer: hasExplicitNonReactLayer }];
+    }
+
+    // Keep React local on the server when issuerLayer is unsupported, in Edge
+    // Worker builds, or when no in-process SSR container federation is active.
+    if (reactSharing === 'local') return undefined;
+
+    const normalized: moduleFederationPlugin.SharedConfig =
+      typeof value === 'string'
+        ? value === pkg
+          ? {}
+          : isRequiredVersion(value)
+            ? { requiredVersion: value }
+            : { import: value }
+        : { ...value };
+
+    const explicitIssuerLayer =
+      typeof normalized.issuerLayer === 'string'
+        ? normalized.issuerLayer.trim()
+        : undefined;
+    const explicitLayer =
+      typeof normalized.layer === 'string'
+        ? normalized.layer.trim()
+        : undefined;
+    if (
+      (explicitIssuerLayer &&
+        FORBIDDEN_RSC_SHARED_LAYERS.has(explicitIssuerLayer)) ||
+      (explicitLayer && FORBIDDEN_RSC_SHARED_LAYERS.has(explicitLayer))
+    ) {
+      return undefined;
+    }
+
+    // Pin bare React/ReactDOM imports to their non-`react-server` physical entry
+    // and exact version so Rspack's ProvideSharedPlugin puts them in
+    // `resolved_provide_map` instead of `match_provides` (which ignores
+    // `issuerLayer` and would otherwise register `react.react-server.js` into
+    // `shareScope.default` when the RSC layer imports `react`).
+    let baseEntry: moduleFederationPlugin.SharedConfig = normalized;
+    if (normalized.import !== false) {
+      const hasExplicitVersion =
+        typeof normalized.version === 'string' &&
+        normalized.version.trim().length > 0;
+      const hasExplicitPhysicalEntry =
+        isPhysicalImportPath(normalized.import) &&
+        !isReactServerEntryPath(normalized.import);
+
+      if (hasExplicitPhysicalEntry && hasExplicitVersion) {
+        baseEntry = normalized;
+      } else {
+        const resolved =
+          normalized.import === undefined || normalized.import === targetPkg
+            ? resolvePkgEntry(targetPkg)
+            : hasExplicitPhysicalEntry
+              ? {
+                  entryPath: normalized.import,
+                  version: resolvePkgEntry(targetPkg)?.version,
+                }
+              : undefined;
+        const resolvedVersion = hasExplicitVersion
+          ? (normalized.version as string).trim()
+          : resolved?.version;
+        if (!resolved?.entryPath || !resolvedVersion) {
+          return undefined;
         }
-        if (Object.keys(nextObj).length) filtered.push(nextObj);
+        baseEntry = {
+          ...normalized,
+          import: resolved.entryPath,
+          ...(normalized.version === undefined
+            ? { version: resolvedVersion }
+            : {}),
+          ...(normalized.shareKey === undefined ? { shareKey: pkg } : {}),
+          ...(normalized.packageName === undefined
+            ? { packageName: targetPkg }
+            : {}),
+        };
       }
     }
-    if (!options.ensureReactPair || isServerOrWorker) {
-      return resolveSharedRequiredVersions(
-        filtered as moduleFederationPlugin.Shared,
-        options.appDirectory,
-        resolvePkgVersion,
-      );
+
+    if (explicitIssuerLayer) {
+      return [
+        {
+          value: { ...baseEntry, issuerLayer: explicitIssuerLayer },
+          explicitLayer: true,
+        },
+      ];
     }
-    const merged: Record<string, any> = {};
-    for (const item of filtered) {
+    if (explicitLayer) {
+      return [
+        {
+          value: { ...baseEntry, issuerLayer: explicitLayer },
+          explicitLayer: true,
+        },
+      ];
+    }
+    const targetLayers =
+      extraLayers.length > 0 ? [SSR_LAYER, ...extraLayers] : [SSR_LAYER];
+    return targetLayers.map(issuerLayer => ({
+      value: { ...baseEntry, issuerLayer },
+      explicitLayer: false,
+    }));
+  };
+
+  const ssrDedupRegistry = new Map<
+    string,
+    {
+      container: moduleFederationPlugin.SharedObject;
+      pkg: string;
+      explicitLayer: boolean;
+    }
+  >();
+
+  const getSsrDedupKey = (
+    pkg: string,
+    entryValue: string | moduleFederationPlugin.SharedConfig,
+  ): string | undefined => {
+    if (
+      reactSharing !== 'ssr' ||
+      typeof entryValue !== 'object' ||
+      entryValue === null
+    ) {
+      return undefined;
+    }
+    const issuerLayer =
+      typeof entryValue.issuerLayer === 'string'
+        ? entryValue.issuerLayer.trim()
+        : '';
+    if (!issuerLayer) return undefined;
+    const shareKey =
+      typeof entryValue.shareKey === 'string' && entryValue.shareKey.trim()
+        ? entryValue.shareKey.trim()
+        : pkg;
+    return `${shareKey}\0${issuerLayer}`;
+  };
+
+  const recordEntry = (
+    target: moduleFederationPlugin.SharedObject,
+    pkg: string,
+    entryValue: string | moduleFederationPlugin.SharedConfig,
+    explicitLayer: boolean,
+  ): boolean => {
+    const dedupKey = getSsrDedupKey(pkg, entryValue);
+    if (!dedupKey) {
+      target[pkg] = entryValue;
+      return true;
+    }
+    const existing = ssrDedupRegistry.get(dedupKey);
+    if (existing) {
+      if (existing.explicitLayer && !explicitLayer) {
+        return false;
+      }
+      if (existing.pkg === pkg) {
+        existing.container[pkg] = entryValue;
+        existing.explicitLayer = explicitLayer;
+        return false;
+      }
+      delete existing.container[existing.pkg];
+    }
+    target[pkg] = entryValue;
+    ssrDedupRegistry.set(dedupKey, {
+      container: target,
+      pkg,
+      explicitLayer,
+    });
+    return true;
+  };
+
+  const filterObject = (entries: moduleFederationPlugin.SharedObject) => {
+    const primary: moduleFederationPlugin.SharedObject = {};
+    const overflow: moduleFederationPlugin.SharedObject[] = [];
+    for (const [pkg, value] of Object.entries(entries)) {
+      const sanitized = sanitize(pkg, value);
+      if (!sanitized || sanitized.length === 0) continue;
+      for (const entry of sanitized) {
+        if (!(pkg in primary)) {
+          recordEntry(primary, pkg, entry.value, Boolean(entry.explicitLayer));
+        } else {
+          const extra: moduleFederationPlugin.SharedObject = {};
+          if (
+            recordEntry(
+              extra,
+              pkg,
+              entry.value,
+              Boolean(entry.explicitLayer),
+            ) &&
+            Object.keys(extra).length > 0
+          ) {
+            overflow.push(extra);
+          }
+        }
+      }
+    }
+    return { primary, overflow };
+  };
+
+  let filtered: moduleFederationPlugin.Shared | undefined;
+  if (Array.isArray(shared)) {
+    const list: Array<string | moduleFederationPlugin.SharedObject> = [];
+    for (const item of shared) {
+      if (typeof item === 'string') {
+        const entries = sanitize(item, item);
+        if (entries) {
+          for (const entry of entries) {
+            if (typeof entry.value === 'string') {
+              list.push(entry.value);
+            } else {
+              const target: moduleFederationPlugin.SharedObject = {};
+              if (
+                recordEntry(
+                  target,
+                  item,
+                  entry.value,
+                  Boolean(entry.explicitLayer),
+                ) &&
+                Object.keys(target).length > 0
+              ) {
+                list.push(target);
+              }
+            }
+          }
+        }
+      } else if (item && typeof item === 'object') {
+        const { primary, overflow } = filterObject(item);
+        if (Object.keys(primary).length) list.push(primary);
+        for (const extra of overflow) {
+          if (Object.keys(extra).length) list.push(extra);
+        }
+      }
+    }
+    filtered = list.filter(
+      item => typeof item === 'string' || Object.keys(item).length > 0,
+    ) as moduleFederationPlugin.Shared;
+  } else if (shared) {
+    const { primary, overflow } = filterObject(shared);
+    const nonEmptyOverflow = overflow.filter(
+      item => Object.keys(item).length > 0,
+    );
+    if (nonEmptyOverflow.length > 0) {
+      const list: moduleFederationPlugin.SharedObject[] = [];
+      if (Object.keys(primary).length) list.push(primary);
+      list.push(...nonEmptyOverflow);
+      filtered = list;
+    } else {
+      filtered = primary;
+    }
+  }
+
+  if (reactSharing === 'paired-client') {
+    const merged: moduleFederationPlugin.SharedObject = {};
+    for (const item of Array.isArray(filtered) ? filtered : [filtered]) {
       if (typeof item === 'string') merged[item] = {};
-      else Object.assign(merged, item);
+      else if (item) Object.assign(merged, item);
     }
-    return resolveSharedRequiredVersions(
-      ensurePairedReactShared(merged, reactRange, reactDomRange),
-      options.appDirectory,
-      resolvePkgVersion,
-    );
+    const reactRange =
+      resolvePkgVersion('react') ?? resolvePkgVersion('react-dom');
+    const reactDomRange = resolvePkgVersion('react-dom') ?? reactRange;
+    filtered = ensurePairedReactShared(merged, reactRange, reactDomRange);
   }
-
-  const next: Record<string, any> = {};
-  if (shared && typeof shared === 'object') {
-    for (const [pkg, cfg] of Object.entries(shared)) {
-      if (!isExcludedRscSharedKey(pkg, isServerOrWorker)) next[pkg] = cfg;
-    }
-  }
-
-  if (!options.ensureReactPair || isServerOrWorker) {
-    if (!shared) return undefined;
-    return resolveSharedRequiredVersions(
-      next,
-      options.appDirectory,
-      resolvePkgVersion,
-    );
-  }
-
   return resolveSharedRequiredVersions(
-    ensurePairedReactShared(next, reactRange, reactDomRange),
+    filtered,
     options.appDirectory,
     resolvePkgVersion,
   );

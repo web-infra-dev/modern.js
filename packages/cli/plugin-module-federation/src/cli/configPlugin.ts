@@ -16,12 +16,18 @@ import {
   RscContainerRuntimePlugin,
   RscServerRuntimeInitPlugin,
   prepareRscServiceExposes,
-  sanitizeRscSharedConfig,
 } from './rscServiceExposes';
 import {
   applyAutoShared,
+  collectCustomExposeLayers,
+  createNonRscPackageEntryResolver,
   createPackageVersionResolver,
+  hasExplicitNonRscReactLayer,
+  hasTraditionalSsrExposes,
   resolveSharedRequiredVersions,
+  sanitizeRscSharedConfig,
+  stripServerOnlySharedLayers,
+  supportsRspackSharedIssuerLayer,
 } from './sharedConfig';
 import {
   moduleFederationPlugin,
@@ -34,7 +40,12 @@ import {
   autoDeleteSplitChunkCacheGroups,
   addDataFetchExposes,
 } from '@module-federation/rsbuild-plugin/utils';
-import { SERVER_BUNDLE_DIRECTORY, logger } from '@modern-js/utils';
+import { rspack } from '@rsbuild/core';
+import {
+  SERVER_BUNDLE_DIRECTORY,
+  isUseSSRBundle,
+  logger,
+} from '@modern-js/utils';
 import { isDev } from './utils';
 import { markRootExposes } from './rootExposes';
 import { SERVICE_INGRESS_PREFIX } from '../servicePath';
@@ -502,6 +513,10 @@ export const moduleFederationConfigPlugin = (
       buildRscAssetPrefix = new URL(pathPart, `${configuredServiceOrigin}/`)
         .href;
     }
+    const defaultIsService = Boolean(
+      userConfig.originPluginOptions.serviceProvider ||
+      modernjsConfig.deploy?.worker?.ssr,
+    );
     const preparedRscExposes = isRscEnabled
       ? prepareRscServiceExposes({
           exposes: mfConfig.exposes,
@@ -509,10 +524,7 @@ export const moduleFederationConfigPlugin = (
           internalDirectory,
           metaName,
           containerName: mfConfig.name,
-          defaultIsService: Boolean(
-            userConfig.originPluginOptions.serviceProvider ||
-            modernjsConfig.deploy?.worker?.ssr,
-          ),
+          defaultIsService,
           buildAssetPrefix: buildRscAssetPrefix,
         })
       : undefined;
@@ -533,6 +545,10 @@ export const moduleFederationConfigPlugin = (
     const resolveVersion = appDirectory
       ? createPackageVersionResolver(appDirectory)
       : undefined;
+    const resolveEntry = appDirectory
+      ? createNonRscPackageEntryResolver(appDirectory, resolveVersion)
+      : undefined;
+    csrConfig.shared = stripServerOnlySharedLayers(csrConfig.shared);
     const autoShared = userConfig.originPluginOptions.autoShared;
     if (autoShared) {
       for (const cfg of [csrConfig, ssrConfig, workerConfig]) {
@@ -558,14 +574,36 @@ export const moduleFederationConfigPlugin = (
       userConfig.originPluginOptions.discovery,
       appDirectory,
     );
-    const isRscConsumerHost = Boolean(
+    const hasConfiguredRemotes = Boolean(
+      remotes.length > 0 ||
       (mfConfig.remotes &&
         (Array.isArray(mfConfig.remotes)
-          ? mfConfig.remotes.length > 0
-          : Object.keys(mfConfig.remotes).length > 0)) ||
+          ? mfConfig.remotes.some(item =>
+              typeof item === 'string'
+                ? Boolean(item)
+                : Boolean(item && Object.keys(item).length > 0),
+            )
+          : Object.keys(mfConfig.remotes).length > 0)),
+    );
+    const isRscConsumerHost = Boolean(
+      hasConfiguredRemotes ||
       Object.keys(services).length > 0 ||
       discovery.enabled,
     );
+    const rawSsrShared = ssrConfig.shared;
+    const hasNodeSsrEnabled =
+      !isEdgeWorkerOnly &&
+      Boolean(userConfig.userConfig?.ssr ?? isUseSSRBundle(modernjsConfig));
+    const shouldEnableNodeSsrReactSharing = Boolean(
+      hasTraditionalSsrExposes(mfConfig.exposes, { defaultIsService }) ||
+      (hasNodeSsrEnabled && (hasConfiguredRemotes || discovery.enabled)) ||
+      hasExplicitNonRscReactLayer(rawSsrShared),
+    );
+    let extraSsrIssuerLayers: string[] = [];
+    const initialSupportsIssuerLayer = supportsRspackSharedIssuerLayer(
+      rspack?.rspackVersion,
+    );
+    let ssrSupportsIssuerLayer = initialSupportsIssuerLayer;
     if (preparedRscExposes || isRscEnabled) {
       if (preparedRscExposes) {
         csrConfig.exposes = preparedRscExposes.csrExposes;
@@ -573,18 +611,30 @@ export const moduleFederationConfigPlugin = (
         userConfig.rscServiceExposeKeys = preparedRscExposes.rscExposeKeys;
         userConfig.rscServerAnchorPath = preparedRscExposes.serverAnchorPath;
       }
+      extraSsrIssuerLayers = collectCustomExposeLayers(mfConfig.exposes, {
+        defaultIsService,
+      });
       csrConfig.shared = sanitizeRscSharedConfig(csrConfig.shared, {
         appDirectory,
-        ensureReactPair: Boolean(preparedRscExposes) || isRscConsumerHost,
+        reactSharing:
+          preparedRscExposes || isRscConsumerHost ? 'paired-client' : 'client',
         resolveVersion,
       });
-      for (const cfg of [ssrConfig, workerConfig]) {
-        cfg.shared = sanitizeRscSharedConfig(cfg.shared, {
-          appDirectory,
-          isServerOrWorker: true,
-          resolveVersion,
-        });
-      }
+      ssrConfig.shared = sanitizeRscSharedConfig(rawSsrShared, {
+        appDirectory,
+        reactSharing:
+          shouldEnableNodeSsrReactSharing && initialSupportsIssuerLayer
+            ? 'ssr'
+            : 'local',
+        extraIssuerLayers: extraSsrIssuerLayers,
+        resolveVersion,
+        resolveEntry,
+      });
+      workerConfig.shared = sanitizeRscSharedConfig(workerConfig.shared, {
+        appDirectory,
+        reactSharing: 'local',
+        resolveVersion,
+      });
     }
     if (
       !isEdgeWorkerOnly &&
@@ -835,7 +885,7 @@ export const moduleFederationConfigPlugin = (
         Boolean(modernjsConfig?.server?.rsc)),
     );
 
-    api.modifyBundlerChain(chain => {
+    api.modifyBundlerChain((chain, utils) => {
       const target = chain.get('target');
       if (skipByTarget(target)) {
         return;
@@ -843,6 +893,28 @@ export const moduleFederationConfigPlugin = (
       preparedRscExposes?.ensureFiles();
       const isWeb = isWebTarget(target);
       const isWorker = isWebWorkerTarget(target);
+      if (
+        (preparedRscExposes || isRscEnabled) &&
+        !isWeb &&
+        !isWorker &&
+        shouldEnableNodeSsrReactSharing &&
+        utils?.rspack?.rspackVersion !== undefined
+      ) {
+        const supportsIssuerLayer = supportsRspackSharedIssuerLayer(
+          utils.rspack.rspackVersion,
+        );
+        if (supportsIssuerLayer !== ssrSupportsIssuerLayer) {
+          ssrSupportsIssuerLayer = supportsIssuerLayer;
+          ssrConfig.shared = sanitizeRscSharedConfig(rawSsrShared, {
+            appDirectory,
+            reactSharing: supportsIssuerLayer ? 'ssr' : 'local',
+            extraIssuerLayers: extraSsrIssuerLayers,
+            resolveVersion,
+            resolveEntry,
+          });
+        }
+      }
+
       if (isWorker) {
         hasWorkerBuild = true;
         if (isRscEnabled && (remotes.length || discovery.enabled)) {

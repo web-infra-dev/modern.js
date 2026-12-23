@@ -17,8 +17,6 @@ import {
 import type { moduleFederationPlugin } from '@module-federation/sdk';
 import { resolveUniversalInternalPlugin } from './utils';
 
-export { sanitizeRscSharedConfig } from './sharedConfig';
-
 export const RSC_ASSET_PREFIX_SYMBOL = Symbol.for(
   'modern-js.mf.rsc.asset-prefix',
 );

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'path';
+import { SSR_LAYER } from '../constant';
 import { SSRDependencyPlugin } from './SSRDependencyPlugin';
 import fs from 'fs';
 import {
@@ -272,7 +273,7 @@ const mfSSRRsbuildPlugin = (
               [containerEntryName]: {
                 import: [pluginOptions.edgeServiceEntryPath],
                 filename: `${outName}.js`,
-                layer: 'server-side-rendering',
+                layer: SSR_LAYER,
               },
             };
           }
@@ -316,7 +317,7 @@ const mfSSRRsbuildPlugin = (
                   existingObj.filename ||
                   pluginOptions.ssrConfig.filename ||
                   'remoteEntry.js',
-                layer: existingObj.layer || 'server-side-rendering',
+                layer: existingObj.layer || SSR_LAYER,
                 library: existingObj.library ?? pluginOptions.ssrConfig.library,
               },
             };

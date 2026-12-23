@@ -174,7 +174,9 @@ export default function CatalogPage() {
 ## 共享依赖边界
 
 - **推荐开启 `moduleFederation.autoShared: true`**：自动在客户端共享 `react`、`react-dom` 与 `react-dom/client`，并从 `package.json` 补齐统一的 `requiredVersion`，避免生产者重复打包约 65 KB（gzip）的 `react-dom/client` 副本。
-- **自动排除的包**：框架会自动将 `react-server-dom-rspack` 从所有环境的 MF `shared` 中排除，并在 RSC 服务端/Worker 构建中自动排除 `react` 与 `react-dom` 的共享配置，避免破坏 React Server 运行时条件导出。
+- **纯 RSC Service App 生产者与 Edge Worker 构建在服务端保持 React 本地隔离（零额外共享体积）**：Service App 暴露走 HTTP/Flight 流式协议，Edge Worker 隔离环境内不存在第二个同进程 MF 容器共享 `shareScope`，因此两者在服务端均不注入 `react` / `react-dom` 共享。
+- **Node 同进程传统 SSR 容器联邦自动开启 SSR 层共享**：当使用支持 `shared.issuerLayer` 的 Rspack 2.4（`2.4.0-beta.0`、`2.4.0-canary-*` 或 `>=2.4.0`），且 Node 应用暴露了非 Service 传统 SSR 模块、或作为 Node SSR 宿主加载 `remotes`（或开启 `discovery`）、或在 `react` / `react-dom` 上显式声明了非 RSC `issuerLayer` / `layer` 时，自动在 `server-side-rendering` 层（及传统非 Service expose 的自定义非 RSC `layer`）共享 `react` 与 `react-dom`，在默认 `shareScope.default` 中与非 RSC SSR 容器互通，并保留 `import: false` 消费模式。
+- 服务端组件（`react-server-components`）、`rsc-common`、不支持 `shared.issuerLayer` 的旧版编译器以及 React 子路径在服务端仍保持本地隔离，不会污染 `shareScope.default`；所有构建均不共享 `react-server-dom-rspack`。
 
 ## 下一步
 
