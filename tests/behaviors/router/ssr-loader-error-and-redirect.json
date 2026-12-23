@@ -1,0 +1,24 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/base.test.ts",
+    "testNamePattern": "delivers loader errors to route boundaries and redirects before rendering"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "loaderFailureMode: 'errorBoundary'",
+    "to": "loaderFailureMode: 'clientRender'"
+  },
+  "safety": {
+    "allowErrors": [
+      "/^500 http:\\/\\/localhost:\\d+\\/error\\?__loader=[^&]+&__ssrDirect=true$/"
+    ]
+  },
+  "matrix": [
+    {
+      "name": "stream-ssr",
+      "configAppend": "server: { ssr: { mode: 'stream' } }"
+    }
+  ]
+}

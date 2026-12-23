@@ -73,69 +73,159 @@ const readFiles = async (dir: string, pattern: RegExp): Promise<string[]> => {
   return contents;
 };
 
-const WORKER_STARTED = 'Compiling the server environment in a worker process';
+type Observation = {
+  event: string;
+  pid: string;
+  command: string;
+};
+
+const parseObservations = (content: string): Observation[] =>
+  content
+    .split('\n')
+    .filter(Boolean)
+    .map(line => {
+      const [event, pid, command] = line.split('|');
+      return { event, pid, command };
+    });
 
 describe('performance.parallelBuild', () => {
   let appDir: string;
   let cleanup: (() => Promise<void>) | undefined;
+  let observationFile: string;
 
   beforeAll(async () => {
     const isolated = await createIsolatedTestApp(fixture);
     appDir = isolated.appDir;
     cleanup = isolated.cleanup;
+    observationFile = path.join(
+      appDir,
+      'node_modules/.parallel-build-test/observations.log',
+    );
   });
 
   afterAll(async () => {
     await cleanup?.();
   });
 
-  const run = (parallel: boolean, scenario = '') =>
-    modernBuild(appDir, ['-c', 'modern.parallel-build.config.ts'], {
-      env: {
-        TEST_PARALLEL_BUILD: String(parallel),
-        TEST_PARALLEL_BUILD_CASE: scenario,
+  const resetObservations = async () => {
+    await fs.remove(observationFile);
+  };
+
+  const readObservations = async (): Promise<Observation[]> => {
+    if (!fs.existsSync(observationFile)) {
+      return [];
+    }
+    return parseObservations(await fs.readFile(observationFile, 'utf-8'));
+  };
+
+  const run = async (parallel: boolean, scenario = '') => {
+    await resetObservations();
+    const result = await modernBuild(
+      appDir,
+      ['-c', 'modern.parallel-build.config.ts'],
+      {
+        env: {
+          TEST_PARALLEL_BUILD: String(parallel),
+          TEST_PARALLEL_BUILD_CASE: scenario,
+        },
       },
-    });
+    );
+    return {
+      result,
+      observations: await readObservations(),
+    };
+  };
 
   const build = async (parallel: boolean) => {
-    const result = await run(parallel);
+    const { result, observations } = await run(parallel);
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
     const digests = await digestDirectory(path.join(appDir, 'dist'));
     // The resolved config dump records the option itself.
     delete digests['modern.config.json'];
-    return { digests, output: `${result.stdout}\n${result.stderr}` };
+    return {
+      digests,
+      output: `${result.stdout}\n${result.stderr}`,
+      observations,
+    };
   };
 
-  test('emits the same files as the single-process build', async () => {
+  test('emits the same release files and compiles the server in a separate process only when enabled', async () => {
     const single = await build(false);
     const parallel = await build(true);
 
-    expect(single.output).not.toContain(WORKER_STARTED);
-    expect(parallel.output).toContain(WORKER_STARTED);
     expect(Object.keys(parallel.digests).length).toBeGreaterThan(0);
     expect(parallel.digests).toEqual(single.digests);
-    // The server directory is compiled once, by the main process only.
+    expect(
+      Object.keys(parallel.digests).filter(file => file.startsWith('server/')),
+    ).toEqual(['server/cache.js']);
+    expect(single.output.match(/Compiling server code/g)).toHaveLength(1);
     expect(parallel.output.match(/Compiling server code/g)).toHaveLength(1);
+
+    const events = (observations: Observation[], event: string) =>
+      observations.filter(observation => observation.event === event);
+    for (const [label, observations] of [
+      ['single', single.observations],
+      ['parallel', parallel.observations],
+    ] as const) {
+      expect(
+        events(observations, 'rspack:client'),
+        `${label} client compile`,
+      ).toHaveLength(1);
+      expect(
+        events(observations, 'rspack:server'),
+        `${label} server compile`,
+      ).toHaveLength(1);
+      expect(
+        events(observations, 'onBeforeBuild'),
+        `${label} main-process build hook`,
+      ).toHaveLength(1);
+      expect(
+        events(observations, 'onAfterBuild'),
+        `${label} main-process build hook`,
+      ).toHaveLength(1);
+    }
+
+    const singleClientPid = events(single.observations, 'rspack:client')[0].pid;
+    const singleServerPid = events(single.observations, 'rspack:server')[0].pid;
+    expect(singleServerPid).toBe(singleClientPid);
+
+    const parallelClientPid = events(parallel.observations, 'rspack:client')[0]
+      .pid;
+    const parallelServerPid = events(parallel.observations, 'rspack:server')[0]
+      .pid;
+    expect(parallelServerPid).not.toBe(parallelClientPid);
+    for (const hook of ['onBeforeBuild', 'onAfterBuild']) {
+      expect(events(parallel.observations, hook)[0].pid).toBe(
+        parallelClientPid,
+      );
+    }
   });
 
-  test('fails the build when the server environment fails in the worker', async () => {
-    const result = await run(true, 'server-error');
+  test('fails the build with the original reason when the server environment fails in the worker', async () => {
+    const { result, observations } = await run(true, 'server-error');
     const output = `${result.stdout}\n${result.stderr}`;
     expect(result.code).not.toBe(0);
     expect(output).toContain('server environment config error');
-    expect(output).toContain('The server environment failed to compile');
+    const pids = (event: string) =>
+      observations
+        .filter(observation => observation.event === event)
+        .map(observation => observation.pid);
+    expect(pids('rspack:client')).toHaveLength(1);
+    expect(pids('rspack:server')).toHaveLength(1);
+    expect(pids('rspack:server')[0]).not.toBe(pids('rspack:client')[0]);
   });
 
-  test('fails the build when the two processes evaluate the config differently', async () => {
-    const result = await run(true, 'unstable-config');
+  test('fails the build and identifies the conflicting field when the two processes evaluate config differently', async () => {
+    const { result } = await run(true, 'unstable-config');
     const output = `${result.stdout}\n${result.stderr}`;
     expect(result.code).not.toBe(0);
     expect(output).toContain('evaluated differently');
     expect(output).toContain('source.globalVars');
   });
 
-  test('evaluates the config for the same command in both processes', async () => {
+  test('evaluates deploy for the same command in both processes', async () => {
     const commands = async (parallel: boolean) => {
+      await resetObservations();
       const result = await runModernCommand(
         ['deploy', '-c', 'modern.parallel-build.config.ts'],
         {
@@ -159,6 +249,7 @@ describe('performance.parallelBuild', () => {
         );
       return {
         output,
+        observations: await readObservations(),
         client: await read('static/js'),
         server: await read('bundles'),
       };
@@ -167,8 +258,6 @@ describe('performance.parallelBuild', () => {
     const single = await commands(false);
     const parallel = await commands(true);
 
-    expect(single.output).not.toContain(WORKER_STARTED);
-    expect(parallel.output).toContain(WORKER_STARTED);
     expect(single.client.length).toBeGreaterThan(0);
     expect(single.server.length).toBeGreaterThan(0);
     for (const result of [single, parallel]) {
@@ -181,6 +270,20 @@ describe('performance.parallelBuild', () => {
     }
     expect(parallel.client).toHaveLength(single.client.length);
     expect(parallel.server).toHaveLength(single.server.length);
+    const pids = (observations: Observation[], event: string) =>
+      observations
+        .filter(observation => observation.event === event)
+        .map(observation => observation.pid);
+    expect(pids(single.observations, 'rspack:server')).toHaveLength(1);
+    expect(pids(single.observations, 'rspack:client')).toHaveLength(1);
+    expect(pids(single.observations, 'rspack:server')).toEqual(
+      pids(single.observations, 'rspack:client'),
+    );
+    expect(pids(parallel.observations, 'rspack:server')).toHaveLength(1);
+    expect(pids(parallel.observations, 'rspack:client')).toHaveLength(1);
+    expect(pids(parallel.observations, 'rspack:server')).not.toEqual(
+      pids(parallel.observations, 'rspack:client'),
+    );
   });
 
   test('compiles the server environment after onBeforeBuild has prepared the inputs', async () => {
@@ -196,6 +299,7 @@ describe('performance.parallelBuild', () => {
         generatedModule,
         'globalThis.__TEST_GENERATED__ = "STALE_VALUE";\n',
       );
+      await resetObservations();
       const result = await modernBuild(
         appDir,
         ['-c', 'modern.parallel-build.config.ts'],
@@ -218,41 +322,71 @@ describe('performance.parallelBuild', () => {
         ).flatMap(content => content.match(/(STALE|FRESH)_VALUE_?\w*/g) ?? []);
       return {
         output,
+        observations: await readObservations(),
         client: await read('static/js'),
         server: await read('bundles'),
       };
     };
 
     const single = await values(false, 'FRESH_VALUE_SINGLE');
-    expect(single.output).not.toContain(WORKER_STARTED);
     expect(single.client).toEqual(['FRESH_VALUE_SINGLE']);
     expect(single.server).toEqual(['FRESH_VALUE_SINGLE']);
 
     const parallel = await values(true, 'FRESH_VALUE_PARALLEL');
-    expect(parallel.output).toContain(WORKER_STARTED);
     expect(parallel.client).toEqual(['FRESH_VALUE_PARALLEL']);
     expect(parallel.server).toEqual(['FRESH_VALUE_PARALLEL']);
+    const pids = (observations: Observation[], event: string) =>
+      observations
+        .filter(observation => observation.event === event)
+        .map(observation => observation.pid);
+    expect(pids(single.observations, 'rspack:server')).toHaveLength(1);
+    expect(pids(single.observations, 'rspack:client')).toHaveLength(1);
+    expect(pids(single.observations, 'rspack:server')).toEqual(
+      pids(single.observations, 'rspack:client'),
+    );
+    expect(pids(parallel.observations, 'rspack:server')).toHaveLength(1);
+    expect(pids(parallel.observations, 'rspack:client')).toHaveLength(1);
+    expect(pids(parallel.observations, 'rspack:server')).not.toEqual(
+      pids(parallel.observations, 'rspack:client'),
+    );
   });
 
-  test('resolves builderPlugins in the worker like the main process', async () => {
+  test('runs nested asynchronous builderPlugins once per relevant process', async () => {
     const single = await run(false, 'nested-builder-plugins');
-    const singleOutput = `${single.stdout}\n${single.stderr}`;
-    expect(single.code, singleOutput).toBe(0);
-    expect(singleOutput).not.toContain(WORKER_STARTED);
+    const singleOutput = `${single.result.stdout}\n${single.result.stderr}`;
+    expect(single.result.code, singleOutput).toBe(0);
     expect(
       singleOutput.match(/test-nested-builder-plugin setup/g),
     ).toHaveLength(1);
+    expect(
+      single.observations.filter(
+        observation => observation.event === 'nested-builder-plugin-setup',
+      ),
+    ).toHaveLength(1);
 
     const parallel = await run(true, 'nested-builder-plugins');
-    const parallelOutput = `${parallel.stdout}\n${parallel.stderr}`;
-    expect(parallel.code, parallelOutput).toBe(0);
-    expect(parallelOutput).toContain(WORKER_STARTED);
-    // Once in the main process and once, with the log prefix, in the worker.
+    const parallelOutput = `${parallel.result.stdout}\n${parallel.result.stderr}`;
+    expect(parallel.result.code, parallelOutput).toBe(0);
+    // Once in the main process and once, with the documented worker prefix,
+    // in the server worker process.
     expect(
       parallelOutput.match(/test-nested-builder-plugin setup/g),
     ).toHaveLength(2);
     expect(parallelOutput).toMatch(
       /\[server\].*test-nested-builder-plugin setup/,
+    );
+    const nestedSetups = parallel.observations.filter(
+      observation => observation.event === 'nested-builder-plugin-setup',
+    );
+    expect(nestedSetups).toHaveLength(2);
+    expect(new Set(nestedSetups.map(observation => observation.pid)).size).toBe(
+      2,
+    );
+    const clientPid = parallel.observations.find(
+      observation => observation.event === 'rspack:client',
+    )!.pid;
+    expect(nestedSetups.map(observation => observation.pid)).toContain(
+      clientPid,
     );
   });
 });

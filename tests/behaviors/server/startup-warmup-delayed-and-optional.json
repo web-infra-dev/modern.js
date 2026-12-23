@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/startup-warmup.test.ts",
+    "testNamePattern": "does not listen before delayed loader warmup finishes|starts when optional loader bundles and manifests are absent"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "    ssr: {\n      mode: 'string',\n      loaderFailureMode: 'errorBoundary',\n      unsafeHeaders: ['Host'],\n    },",
+    "to": "    ssr: false,"
+  },
+  "matrix": [
+    {
+      "name": "custom-mount-id",
+      "configAppend": "html: { mountId: 'startup-shell' }"
+    }
+  ]
+}

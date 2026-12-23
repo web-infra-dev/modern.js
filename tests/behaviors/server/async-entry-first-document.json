@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base-async-entry",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/base-async-entry.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "enableAsyncEntry: true",
+    "to": "enableAsyncEntry: false"
+  },
+  "matrix": [
+    {
+      "name": "custom-mount-id",
+      "configAppend": "html: { mountId: 'article-root' }"
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { useLoaderData } from '@modern-js/runtime/router';
+import { useState } from 'react';
 
 export interface User {
   name: string;
@@ -7,6 +8,7 @@ export interface User {
 
 const Page = () => {
   const user = useLoaderData() as User;
+  const [showDetails, setShowDetails] = useState(false);
 
   return (
     <div>
@@ -14,6 +16,10 @@ const Page = () => {
       <div id="data">
         {user.name}-{user.age}
       </div>
+      <button type="button" onClick={() => setShowDetails(true)}>
+        Show details
+      </button>
+      {showDetails && <output>{`${user.name} is ${user.age}`}</output>}
     </div>
   );
 };
