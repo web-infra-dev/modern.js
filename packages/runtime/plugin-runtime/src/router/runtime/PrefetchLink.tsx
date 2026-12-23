@@ -278,45 +278,9 @@ type InputLinkProps<T> = T extends typeof RouterNavLink
     ? LinkProps
     : never;
 
-// useHref retains React Router's basename, relative path and navigator rules.
-function ServerAnchor({ to, children }: RouterLinkProps) {
-  const href = useHref(to);
-  return (
-    <a href={href} data-discover="true">
-      {children}
-    </a>
-  );
-}
-
 const createPrefetchLink = <T extends typeof RouterLink | typeof RouterNavLink>(
   Link: T,
 ) => {
-  if (process.env.MODERN_TARGET === 'node') {
-    return React.forwardRef<HTMLAnchorElement, InputLinkProps<T>>(
-      ({ to, prefetch: _prefetch, ...props }, ref) => {
-        // The browser adds a second child for prefetch. Preserve its empty
-        // slot during SSR so useId in descendants uses the same tree path.
-        const children = props.children;
-        const plain =
-          typeof children !== 'function' &&
-          Link === RouterLink &&
-          typeof to === 'string' &&
-          to.startsWith('/') &&
-          !to.startsWith('//') &&
-          Object.keys(props).every(key => key === 'children');
-        return (
-          <>
-            {plain ? (
-              <ServerAnchor to={to}>{children}</ServerAnchor>
-            ) : (
-              <Link ref={ref} to={to} {...(props as any)} />
-            )}
-            {null}
-          </>
-        );
-      },
-    );
-  }
   return React.forwardRef<HTMLAnchorElement, InputLinkProps<T>>(
     ({ to, prefetch = 'none', ...props }, forwardedRef) => {
       const isAbsolute = typeof to === 'string' && ABSOLUTE_URL_REGEX.test(to);
