@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/i18n/app-ssr",
+    "fixtureRoot": "tests/integration/i18n",
+    "configFile": "modern.ssg.config.ts",
+    "testFile": "tests/integration/i18n/app-ssr/tests/ssg.test.ts",
+    "testNamePattern": "builds localized static entry pages"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssgPlugin(),",
+    "to": ""
+  }
+}
