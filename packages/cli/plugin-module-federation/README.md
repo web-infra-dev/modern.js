@@ -110,12 +110,6 @@ binds the manager to its application resources, including Service ingress and
 producer caches. Application code does not need to connect the low-level
 `createSSRUpdateAdapter` manually.
 
-This work currently requires the locally built Rspack native binding and matching
-JavaScript package with SSR dependency graphs and producer cache metadata, together
-with the matching MF runtime and Modern builds. An unsupported Rspack build is
-rejected during configuration. The local validation setup does not imply that
-these capabilities are available in an existing published version.
-
 Server code imports the public APIs from `@modern-js/runtime/mf/update`:
 
 <!-- prettier-ignore -->
@@ -139,11 +133,12 @@ data without changing the active runtime. The registered manifest URL can stay
 the same. Pass raw `mf-manifest.json` documents via `manifest` and resolved
 provider snapshots via `moduleInfo` (never mixed). Both `shouldUpdateRemote` and
 `updateRemotes` also accept a complete `GlobalModuleInfo` map directly, diffing
-it against the active runtime so loaded changed providers run partial/full SSR
-updates while unloaded changed providers only refresh their global `moduleInfo`.
+it against the active runtime so loaded changed providers trigger a
+whole-application generational rebuild (`mode: 'application'`) while unloaded
+changed providers only refresh their snapshot in place (`mode: 'snapshot'`).
 `updateRemotes` checks again when the operation executes and returns a
-`Promise<RemoteUpdateResult>`, including `operationId`, `changed` and the available
-generation or reload scope. Both APIs accept `signal`, `revalidate` and
+`Promise<RemoteUpdateResult>`, including `operationId`, `changed`, `mode` and
+`generation`. Both APIs accept `signal`, `revalidate` and
 `application`. Use `application` to select the MF application name when several
 services share a process and there is no owning request context. The name must
 select one service in that case. Give independent applications distinct names. These APIs
@@ -218,8 +213,10 @@ During updates, new SSR requests wait by default. Set
 `ssr.application.requestPolicy` to `'csr'` for an HTML shell or use a synchronous
 function of `{ entryName }` to choose between `'wait'` and `'csr'` per entry.
 The resource owner drains response streams and registered producer work before
-invalidation. Complete static ownership allows selective entry reloads. Dynamic
-consumption or incomplete ownership requires an application rebuild.
+invalidation and rebuilds the application as a new generation
+(`mode: 'application'`), while `GlobalModuleInfo` updates affecting only
+unloaded remotes apply in-place snapshot updates (`mode: 'snapshot'`) without
+draining.
 A destructive failure can leave SSR unavailable until a later successful update.
 Neither cancellation nor an update failure guarantees restoration of already
 invalidated application state. Production deployments that retain old HTML also

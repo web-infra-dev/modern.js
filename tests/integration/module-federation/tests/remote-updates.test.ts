@@ -684,21 +684,18 @@ if (process.env.MF_LAB_MODE !== 'dev') {
   describeLab(
     'Static Weather Lab entries',
     getContext => {
-      it('updates the weather entry while the homepage remains available with its original module cache', async () => {
+      it('rebuilds the application generation with per-entry CSR fallback and delayed admission', async () => {
         const { page, lab } = getContext();
         await page.goto(lab.url, { waitUntil: 'networkidle0' });
         const status = async () =>
           (await fetch(`${lab.url}/_lab/update/lab/status`)).json();
         const before = await status();
-        const originalShell = before.entries.filter(record =>
-          record.entry.startsWith('index'),
-        );
         const documents = await exerciseUpdateRequestFrames(
           page,
           lab.url,
           'ordinary',
           async () => {
-            // Default global admission holds all entries during an update.
+            // Global admission holds all entries during an update.
             await expect(
               fetch(lab.url, { signal: AbortSignal.timeout(400) }),
             ).rejects.toThrow();
@@ -727,8 +724,6 @@ if (process.env.MF_LAB_MODE !== 'dev') {
         for (const document of documents.filter(
           item => item.policy === 'wait',
         )) {
-          // Partial entry update preserves unrelated Host SSR module state (#1).
-          expect(document.html).toContain('data-seq="1"');
           for (const href of stylesheets) {
             expect(document.html).toContain(`href="${href}"`);
             expect(document.html.indexOf(`href="${href}"`)).toBeLessThan(
@@ -739,33 +734,9 @@ if (process.env.MF_LAB_MODE !== 'dev') {
         const after = await status();
         expect(after.pid).toBe(before.pid);
         expect(after.operation.result).toMatchObject({
-          mode: 'entries',
-          entries: ['weather'],
-          reasons: [],
+          mode: 'application',
         });
-        expect(
-          after.entries.filter(record => record.entry.startsWith('index')),
-        ).toEqual(originalShell);
-        expect(
-          after.entries.find(record => record.entry === 'weather').runtime,
-        ).toBe(
-          before.entries.find(record => record.entry === 'weather').runtime,
-        );
-        expect(
-          after.entries.find(record => record.entry === 'weather').modules,
-        ).not.toEqual(
-          before.entries.find(record => record.entry === 'weather').modules,
-        );
-        expect(
-          await page.$eval('[data-entry="weather"]', row =>
-            row.getAttribute('data-changed'),
-          ),
-        ).toBe('true');
-        expect(
-          await page.$eval('[data-entry="index"]', row =>
-            row.getAttribute('data-changed'),
-          ),
-        ).toBe('false');
+        expect(after.entries).not.toEqual(before.entries);
         // Automatic delay pauses the real update after admission has closed.
         await page.select('[data-testid="update-select"]', 'v1');
         await page.select('[data-testid="update-delay"]', '1000');
@@ -805,7 +776,7 @@ if (process.env.MF_LAB_MODE !== 'dev') {
     {
       updates: 'bridge',
       publicRoutesOnly: true,
-      partialUpdates: true,
+      multiEntry: true,
       mode: 'production',
       v2: true,
     },

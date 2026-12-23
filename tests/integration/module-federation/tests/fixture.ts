@@ -30,7 +30,7 @@ export type LabOptions = {
   updates?: 'ordinary' | 'bridge' | 'service';
   serviceDeployment?: boolean;
   serviceNested?: boolean;
-  partialUpdates?: boolean;
+  multiEntry?: boolean;
   mode?: 'dev' | 'production';
   v2?: boolean;
   nested?: boolean;
@@ -240,7 +240,7 @@ export default function Document() {
         updates: options.updates,
         serviceDeployment: options.serviceDeployment,
         serviceNested: options.serviceNested,
-        ssrScope: options.partialUpdates ? 'entries' : undefined,
+        multiEntry: options.multiEntry,
         v2: options.v2,
         nested: options.nested,
         weatherDelay: options.weatherDelay,

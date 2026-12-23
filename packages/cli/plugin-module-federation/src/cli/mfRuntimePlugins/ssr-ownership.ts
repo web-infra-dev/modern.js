@@ -19,12 +19,12 @@ import {
 import {
   bindSSRRuntime,
   currentSSRUpdateOwner,
+  isInsideSSRRemoteLoad,
   requireSSRNodeLifecycle,
-  ownerOfSSRRuntime,
+  runWithSSRRemoteLoad,
   runtimeOwnerKey,
+  type SSRUpdateOwner,
 } from '../../server/ssrUpdateOwner';
-
-declare const MODERN_SSR_FEDERATION_REQUIRE: any;
 
 export const ownershipKey = Symbol.for('modern-js.mf.ssr.consumption');
 const wrappedMutationKey = Symbol.for('modern-js.mf.ssr.wrapped-mutation');
@@ -37,12 +37,10 @@ function wrapAsyncMutations(host: any, state: any) {
     const current = host[key];
     if (typeof current !== 'function' || current[wrappedMutationKey]) continue;
     const wrapped = function (this: any, ...args: any[]) {
-      if (!state.owner || state.context.getStore() !== state.owner) {
-        state.dynamic = true;
-        if (state.owner)
-          return Promise.reject(
-            new Error(`${label} outside the active SSR update owner`),
-          );
+      if (state.owner && state.context.getStore() !== state.owner) {
+        return Promise.reject(
+          new Error(`${label} outside the active SSR update owner`),
+        );
       }
       return current.apply(this, args);
     };
@@ -65,22 +63,31 @@ export default function ssrOwnership(): ModuleFederationRuntimePlugin {
     loadRemoteSnapshot: candidates.loadRemoteSnapshot,
     beforeRegisterRemote: candidates.beforeRegisterRemote,
     beforeInit(args) {
-      const compiledOwner = ownerOfSSRRuntime(
-        typeof MODERN_SSR_FEDERATION_REQUIRE === 'undefined'
-          ? undefined
-          : MODERN_SSR_FEDERATION_REQUIRE,
+      const currentOwner = currentSSRUpdateOwner();
+      const existingOwner = (args.origin as any)[runtimeOwnerKey] as
+        | SSRUpdateOwner
+        | undefined;
+      const instanceName = args.userOptions.name || args.origin.name;
+      // Only a host's own root MF instance initialized directly under its
+      // update owner context (never a remote container loaded inside loadRemote
+      // or a Service producer runtime) is bound as a root instance and inherits
+      // cross-generation registrations.
+      const isRoot = Boolean(
+        currentOwner &&
+          !isInsideSSRRemoteLoad() &&
+          (!existingOwner ||
+            (existingOwner === currentOwner &&
+              currentOwner.instances.has(args.origin))) &&
+          instanceName === currentOwner.name,
       );
       // A build-identified container can already serve another application.
       // Re-initialization must retain its physical owner rather than rebinding
       // it to whichever consumer happens to be loading it now.
-      const owner =
-        compiledOwner ||
-        (args.origin as any)[runtimeOwnerKey] ||
-        currentSSRUpdateOwner();
-      if (owner) bindSSRRuntime(owner, args.origin, Boolean(compiledOwner));
+      const owner = isRoot ? currentOwner : existingOwner || currentOwner;
+      if (owner) bindSSRRuntime(owner, args.origin, isRoot);
       const consumptionState = (args.origin as any)[ownershipKey];
       if (consumptionState) wrapAsyncMutations(args.origin, consumptionState);
-      const remotes = compiledOwner?.registrations;
+      const remotes = isRoot ? owner?.registrations : undefined;
       if (remotes)
         args.userOptions.remotes = remotes.map((remote: any) => ({
           ...remote,
@@ -214,9 +221,6 @@ export default function ssrOwnership(): ModuleFederationRuntimePlugin {
       sharedProviders = [];
       (origin as any)[ownershipKey]?.context.disable();
       const owner = (origin as any)[runtimeOwnerKey];
-      for (const [key, record] of owner?.entries || [])
-        if (record.runtime.federation?.instance === origin)
-          owner.entries.delete(key);
       owner?.instances.delete(origin);
       owner?.serviceInstances.delete(origin);
     },
@@ -225,32 +229,22 @@ export default function ssrOwnership(): ModuleFederationRuntimePlugin {
       if (host[ownershipKey]) return;
       const state = {
         context: new AsyncLocalStorage<object>(),
-        dynamic: false,
-        selective: false,
         owner: undefined as object | undefined,
       };
       Object.defineProperty(host, ownershipKey, { value: state });
-      const load = instance.loadRemote;
-      host.loadRemote = function (id: string, options?: { from?: string }) {
-        if (options?.from !== 'build') {
-          state.dynamic = true;
-          if (state.selective)
-            return Promise.reject(
-              new Error(
-                'Dynamic MF consumption violates an active static SSR update; use application rebuild mode',
-              ),
-            );
-        }
-        return load.call(this, id, options as any);
-      };
+      for (const method of ['loadRemote', 'loadShare', 'preloadRemote'] as const) {
+        const current = host[method];
+        if (typeof current !== 'function') continue;
+        host[method] = function (this: any, ...args: any[]) {
+          return runWithSSRRemoteLoad(() => current.apply(this, args));
+        };
+      }
       const register = instance.registerRemotes;
       host.registerRemotes = function (...args: Parameters<typeof register>) {
-        if (!state.owner || state.context.getStore() !== state.owner) {
-          state.dynamic = true;
-          if (state.owner)
-            throw new Error(
-              'Remote registration outside the active SSR update owner',
-            );
+        if (state.owner && state.context.getStore() !== state.owner) {
+          throw new Error(
+            'Remote registration outside the active SSR update owner',
+          );
         }
         return register.apply(this, args);
       };

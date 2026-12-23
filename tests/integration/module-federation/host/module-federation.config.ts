@@ -5,7 +5,7 @@ export default createModuleFederationConfig({
   name: 'lab_host',
   dts: false,
   runtimePlugins:
-    process.env.MF_LAB_SSR_SCOPE === 'entries'
+    process.env.MF_LAB_MULTI_ENTRY === '1'
       ? []
       : [
           require.resolve('./src/plugins/recovery.ts'),

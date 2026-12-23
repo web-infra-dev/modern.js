@@ -1,6 +1,5 @@
 import { createRequire } from 'node:module';
 import path from 'path';
-import { isDeepStrictEqual } from 'node:util';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileReader } from '@modern-js/runtime-utils/fileReader';
 import type { Monitors, ServerRoute } from '@modern-js/types';
@@ -38,13 +37,11 @@ import { createStaticMiddleware } from './static';
 
 export interface SSRResourceApplicationOptions extends Omit<
   SSRApplicationOptions,
-  'load'
+  'load' | 'resolveScope'
 > {
   onReady: (application: SSRApplication) => void;
   /** Establish a service-owned context around admitted request work. */
   run?: <T>(operation: () => T) => T;
-  /** Reacquire a compiled root in its existing runtime after selective invalidation. */
-  reloadEntry?: (entry: string) => Promise<any>;
   /** Validate unpublished resources directly, without re-entering HTTP admission. */
   validate?: (resources: SSRApplicationResources) => Promise<void>;
 }
@@ -178,10 +175,9 @@ export async function getServerManifest(
   options: {
     failOnError?: boolean;
     reloadable?: boolean;
-    reloadEntry?: (entry: string) => Promise<any>;
   } = {},
 ): Promise<ServerManifest> {
-  const { failOnError = false, reloadable = false, reloadEntry } = options;
+  const { failOnError = false, reloadable = false } = options;
   const loaderBundles: Record<string, any> = {};
   const renderBundles: Record<string, any> = {};
 
@@ -200,13 +196,11 @@ export async function getServerManifest(
         `${entryName}-server-loaders.js`,
       );
 
-      const renderEntry = reloadEntry
-        ? await reloadEntry(entryName)
-        : await loadBundle(renderBundlePath, monitors, {
-            required: failOnBundleError,
-            failOnError: failOnBundleError,
-            reloadable,
-          });
+      const renderEntry = await loadBundle(renderBundlePath, monitors, {
+        required: failOnBundleError,
+        failOnError: failOnBundleError,
+        reloadable,
+      });
       let renderBundle = renderEntry;
       if (typeof renderEntry?.loadSSR === 'function') {
         const loaded = await renderEntry.loadSSR();
@@ -219,13 +213,10 @@ export async function getServerManifest(
       ) {
         throw new Error(`Invalid SSR entry: ${entryName}`);
       }
-      const loaderBundle =
-        reloadEntry && (await fs.pathExists(loaderBundlePath))
-          ? await reloadEntry(`${entryName}-server-loaders`)
-          : await loadBundle(loaderBundlePath, monitors, {
-              failOnError: failOnBundleError,
-              reloadable,
-            });
+      const loaderBundle = await loadBundle(loaderBundlePath, monitors, {
+        failOnError: failOnBundleError,
+        reloadable,
+      });
       renderBundle && (renderBundles[entryName] = renderBundle);
       if (loaderBundle) {
         try {
@@ -381,10 +372,6 @@ export const injectResourcePlugin = (
       const applicationOptions: SSRResourceApplicationOptions | undefined =
         configuredApplication || context.ssrApplication;
       if (applicationOptions) {
-        if (applicationOptions.resolveScope && !applicationOptions.reloadEntry)
-          throw new Error(
-            'Scoped SSR requests require a compiled entry reloader',
-          );
         if (
           api.getServerConfig().server?.rsc ||
           routes.some(route => route.isRSC)
@@ -421,31 +408,6 @@ export const injectResourcePlugin = (
             : execute();
         });
         const initialize = async () => {
-          let published: SSRApplicationResources | undefined;
-          const sharedManifestFiles = {
-            loadableStats: LOADABLE_STATS_FILE,
-            routeManifest: ROUTE_MANIFEST_FILE,
-            nestedRoutesJson: NESTED_ROUTE_SPEC_FILE,
-          } as const;
-          const sharedManifestKeys = Object.keys(sharedManifestFiles) as Array<
-            keyof typeof sharedManifestFiles
-          >;
-          const sameSharedManifests = (candidate: ServerManifest) =>
-            sharedManifestKeys.every(key =>
-              isDeepStrictEqual(candidate[key], published?.serverManifest[key]),
-            );
-          const readSharedManifests = (): ServerManifest =>
-            Object.fromEntries(
-              Object.entries(sharedManifestFiles).map(([key, filename]) => {
-                try {
-                  return [key, fs.readJSONSync(path.join(pwd!, filename))];
-                } catch (error) {
-                  if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-                    throw error;
-                  return [key, {}];
-                }
-              }),
-            );
           const application = await createSSRApplication({
             ...applicationOptions,
             resolvePolicyEntry:
@@ -455,31 +417,13 @@ export const injectResourcePlugin = (
             renderCSR:
               applicationOptions.renderCSR ||
               createCSRRender(routes, context.metaName),
-            load: (rebuilding, entries) => {
+            load: rebuilding => {
               const load = async () => {
                 compilation.getStore()?.();
-                const selectedRoutes = entries
-                  ? routes.filter(route =>
-                      entries.includes(route.entryName || MAIN_ENTRY_NAME),
-                    )
-                  : routes;
-                if (
-                  entries?.some(
-                    entry =>
-                      !selectedRoutes.some(
-                        route => (route.entryName || MAIN_ENTRY_NAME) === entry,
-                      ),
-                  )
-                )
-                  throw new Error('Unknown SSR entry in update scope');
-                if (entries && !applicationOptions.reloadEntry)
-                  throw new Error(
-                    'Selective SSR updates require a compiled entry reloader',
-                  );
-                if (rebuilding && !entries) {
+                if (rebuilding) {
                   // These are the declared application roots. The invalidator owns
                   // transitive bundler/module state and must preserve shared modules.
-                  for (const route of selectedRoutes) {
+                  for (const route of routes) {
                     if (!route.bundle) continue;
                     const roots = [
                       path.resolve(pwd!, route.bundle),
@@ -498,12 +442,9 @@ export const injectResourcePlugin = (
                 }
                 // allSettled prevents a failed loader from abandoning concurrent preparation.
                 const loaded = await Promise.allSettled([
-                  getHtmlTemplates(pwd!, selectedRoutes, { fresh: true }),
-                  getServerManifest(pwd!, selectedRoutes, undefined, {
+                  getHtmlTemplates(pwd!, routes, { fresh: true }),
+                  getServerManifest(pwd!, routes, undefined, {
                     reloadable: true,
-                    reloadEntry: entries
-                      ? applicationOptions.reloadEntry
-                      : undefined,
                   }),
                   getRenderHandler(context.getRenderOptions),
                 ]);
@@ -519,36 +460,8 @@ export const injectResourcePlugin = (
                   if (result.status === 'rejected') throw result.reason;
                   return result.value;
                 };
-                const templates = {
-                  ...(entries ? published?.templates : {}),
-                  ...value(loaded[0]),
-                };
-                const loadedManifest = value(loaded[1]);
-                if (entries && !sameSharedManifests(loadedManifest)) {
-                  // A control-plane invalidator must not alter shared host metadata
-                  // after selective draining. It requires a whole-application retry.
-                  throw new Error(
-                    'Shared SSR manifests changed during a selective update',
-                  );
-                }
-                const loaderBundles = {
-                  ...published?.serverManifest.loaderBundles,
-                };
-                for (const entry of entries || []) delete loaderBundles[entry];
-                // Publish fresh maps; active unrelated requests keep their old snapshot.
-                const serverManifest = entries
-                  ? {
-                      ...loadedManifest,
-                      renderBundles: {
-                        ...published?.serverManifest.renderBundles,
-                        ...loadedManifest.renderBundles,
-                      },
-                      loaderBundles: {
-                        ...loaderBundles,
-                        ...loadedManifest.loaderBundles,
-                      },
-                    }
-                  : loadedManifest;
+                const templates = value(loaded[0]);
+                const serverManifest = value(loaded[1]);
                 const render = value(loaded[2]);
                 for (const route of routes) {
                   if (!route.entryName) continue;
@@ -576,7 +489,6 @@ export const injectResourcePlugin = (
                 const resources = { templates, serverManifest, render };
                 await applicationOptions.validate?.(resources);
                 compilation.getStore()?.();
-                published = resources;
                 return resources;
               };
               return applicationOptions.run
@@ -611,29 +523,6 @@ export const injectResourcePlugin = (
           };
           requestOwner = requestMiddleware;
           activeApplication = application;
-          const update = application.update;
-          application.update = (invalidate, requestedScope) =>
-            update(
-              invalidate,
-              requestedScope &&
-                (previousPhase => {
-                  const entries =
-                    typeof requestedScope === 'function'
-                      ? requestedScope(previousPhase)
-                      : requestedScope;
-                  // Preserve coordinator validation of invalid scopes. Shared host
-                  // metadata changes require draining every entry before invalidation.
-                  if (
-                    !Array.isArray(entries) ||
-                    !entries.length ||
-                    entries.some(entry => typeof entry !== 'string' || !entry)
-                  )
-                    return entries;
-                  return sameSharedManifests(readSharedManifests())
-                    ? entries
-                    : undefined;
-                }),
-            );
           // Service-lifetime subscriptions must not inherit this compilation's
           // supersession check when they prepare later remote generations.
           compilation.exit(() => applicationOptions.onReady(application));

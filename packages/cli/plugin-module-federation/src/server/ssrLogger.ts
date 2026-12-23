@@ -41,17 +41,10 @@ export interface MFSSRScopedLogger {
   updateReady(info: {
     mode?: 'dev' | 'prod' | 'global';
     remotes: string[];
-    planMode: 'snapshot' | 'entries' | 'application';
-    entries?: string[];
-    reasons?: string[];
+    planMode: 'snapshot' | 'application';
     generation?: number;
     timingsMs?: Record<string, number>;
     operationId: string;
-  }): void;
-  updateFallback(info: {
-    remotes: string[];
-    error: unknown;
-    operationId?: string;
   }): void;
   updateFailed(info: {
     mode?: 'dev' | 'prod' | 'global';
@@ -209,20 +202,13 @@ export function createMFSSRLogger(
     },
     updateReady(info) {
       const mode = info.mode ?? defaultMode;
-      const scope =
-        info.planMode === 'entries'
-          ? 'partial'
-          : info.planMode === 'snapshot'
-            ? 'snapshot'
-            : 'full';
+      const scope = info.planMode === 'snapshot' ? 'snapshot' : 'full';
       emit(
         'info',
         'Ready',
         {
           mode,
           scope,
-          entries: scope === 'partial' ? info.entries : undefined,
-          reason: scope === 'full' ? info.reasons : undefined,
           gen: info.generation,
           durationMs:
             info.timingsMs?.total !== undefined
@@ -234,20 +220,6 @@ export function createMFSSRLogger(
         info.remotes.length ? info.remotes.join(', ') : undefined,
         mode,
       );
-    },
-    updateFallback(info) {
-      const reason =
-        info.error instanceof AggregateError && info.error.errors?.length
-          ? `${info.error.message}: ${info.error.errors.map(e => (e instanceof Error ? e.message : String(e))).filter(Boolean).join('; ')}`
-          : info.error instanceof Error
-            ? info.error.message || info.error.name
-            : String(info.error);
-      emit('warn', 'Fallback', {
-        scope: 'partial->full',
-        remotes: info.remotes,
-        reason,
-        op: info.operationId,
-      });
     },
     updateFailed(info) {
       const mode = info.mode ?? defaultMode;

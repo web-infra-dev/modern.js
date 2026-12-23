@@ -7,9 +7,10 @@ new resources without replacing the HTTP server. Without this option the existin
 request path is retained.
 
 The built-in `@modern-js/plugin-module-federation` adapter composes this mechanism
-with MF runtime invalidation. Server-core owns admission and resource publication.
-The adapter owns the remote dependency graph, bundler caches, and MF instances.
-The primitives below are intended for server adapters and control planes.
+with MF runtime invalidation. Server-core owns admission and whole-application
+resource publication. The adapter owns MF instances, candidate snapshots, and
+provider disposal. The primitives below are intended for server adapters and
+control planes.
 
 A request lease ends only after its response stream and registered producer work
 settle. At that boundary the application detaches its injected templates, server
@@ -55,8 +56,8 @@ const server = await createProdServer({
 })
 
 // Call from the stable server control plane, outside an active SSR request.
-await application.update(async affectedEntries => {
-  await invalidateOwnedBundlerResources(affectedEntries)
+await application.update(async () => {
+  await invalidateOwnedBundlerResources()
 })
 ```
 
@@ -66,26 +67,27 @@ that require replacement while preserving resources owned by other applications.
 
 ## Publication and failure
 
-Each update serializes behind preceding operations. The owner closes admission
-for affected entries, drains existing work, awaits invalidation and optional
-`dispose(previousResources, entries)`, then reloads and validates the candidate.
-Render handlers, standalone loaders, templates, JSON manifests and the renderer
-are published together. `validate(resources)` may validate the unpublished
-candidate directly. It must await its own work and must not re-enter gated HTTP.
+Each update serializes behind preceding operations. The owner closes admission,
+drains existing work, awaits invalidation and optional `dispose(previousResources)`,
+then reloads and validates the candidate generation. Render handlers, standalone
+loaders, templates, JSON manifests and the renderer are published together.
+`validate(resources)` may validate the unpublished candidate directly. It must
+await its own work and must not re-enter gated HTTP.
 
 The reloadable entry roots must be CommonJS. Native ESM application roots are
-rejected. Modern only removes declared roots using canonical `require.resolve`
-keys. Transitive bundler invalidation belongs to the adapter. It does not broadly
-clear Node dependencies or undo business globals and listeners.
+rejected. Modern removes declared entry roots using canonical `require.resolve`
+keys before reloading the new generation. MF instance and provider disposal
+belongs to the adapter. It does not broadly clear Node dependencies or undo
+business globals and listeners.
 
 Each published generation has a new HTML cache namespace, including custom cache
 keys and containers. Old cached values expire under their existing TTL and cannot
-serve the new generation. Unaffected entries retain their namespaces.
+serve the new generation.
 
 Drain timeout occurs before mutation and restores the preceding serving state.
-Mutation or candidate validation failure leaves the affected scope unavailable.
-An explicit retry recovers it and expands to whole-application scope. There is no
-rollback promise or mutation timeout that could reopen admission while work is
+Mutation or candidate validation failure leaves the application unavailable.
+An explicit retry recovers it with a fresh whole-application generation. There is
+no rollback promise or mutation timeout that could reopen admission while work is
 still mutating. `dispose` must tolerate retries and release adapters created by
 failed candidate loads as well as the previous generation.
 
@@ -160,22 +162,14 @@ Other paths still enter normal admission. An optional trusted `bypass(request)`
 may return a response directly, but must not enter application-owned resources or
 fall through into application middleware.
 
-## Entry scope and deferred submission
+## Application publication and deferred submission
 
-`application.update(invalidate, entries)` accepts entry names or a synchronous
-plan evaluated inside the serialized update queue. With default admission, all
-new SSR requests wait. The plan is resolved after active work drains so it can
-account for dependencies discovered by that work. Selective updates reacquire
-render and loader exports through `reloadEntry(entryName)` and publish those
-entries atomically. Dynamic consumption and incomplete metadata require the
-application path.
-
-Low-level integrations can supply `resolveScope(request)` when they own a
-reliable request-to-entry mapping and need selective request admission. Unknown
-requests intersect every update. Shared manifest changes can expand the update
-scope. Rewrites across an admitted entry boundary return 503. Modern's
-Module Federation configuration uses global admission and supplies the matched
-`entryName` to an optional per-entry request policy.
+`injectResourcePlugin` uses global admission and whole-application generational
+reloads. During an update, all new SSR requests are governed by `requestPolicy`
+(which receives the matched `entryName` so individual entries can opt into CSR
+fallback while others wait). When the update finishes, all SSR entry bundles,
+standalone loaders, templates, manifests, and the renderer are published together
+as a new generation.
 
 `application.defer(operation)` synchronously returns `{ accepted: true, completed }`.
 It waits for the submitting request's response and registered producers, then runs

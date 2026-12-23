@@ -36,13 +36,10 @@ const deferred = () => {
 };
 
 test.each(['named', 'numeric', 'concatenated'] as const)(
-  'compiled %s imports invalidate entries and recover selective preparation failure',
+  'compiled %s imports rebuild application generations, drain work, and preserve dynamic registrations',
   async mode => {
     const ports = await updatePorts();
     const { rspack, container } = require(rspackEntry);
-    const { SSRDependencyPlugin } = require(
-      path.join(pluginRoot, 'dist/cjs/cli/SSRDependencyPlugin.js'),
-    );
     const { createSSRUpdateAdapter } = require(
       path.join(pluginRoot, 'dist/cjs/server/ssrUpdate.js'),
     );
@@ -59,7 +56,7 @@ test.each(['named', 'numeric', 'concatenated'] as const)(
     );
     await write(
       'parent.js',
-      "// loadRemote('comment') and eval() in comments must not disable selective invalidation\nimport value from 'remote/Value'; export default value;",
+      "import value from 'remote/Value'; export default value;",
     );
     for (const entry of ['a', 'b', 'c']) {
       await write(
@@ -148,7 +145,6 @@ test.each(['named', 'numeric', 'concatenated'] as const)(
             ),
           ],
         }),
-        new SSRDependencyPlugin({ name: 'static-host', remotes: ['remote'] }),
       ],
     });
     const compiler = rspack(configs);
@@ -168,11 +164,9 @@ test.each(['named', 'numeric', 'concatenated'] as const)(
     await fs.writeFile(path.join(out, 'index.html'), '<html>template</html>');
     const adapter = createSSRUpdateAdapter({
       name: 'static-host',
-      entries: ['a', 'b', 'c'],
     });
     let application: any;
     let fail = false;
-    let failPreparationOnce = false;
     const server = createServerBase({
       pwd: out,
       config: {
@@ -194,11 +188,6 @@ test.each(['named', 'numeric', 'concatenated'] as const)(
         isSSR: true,
       })),
     });
-    server.use('*', async (context: any, next: any) => {
-      if (new URL(context.req.url).pathname === '/b/rewrite')
-        context.set('matchPathname', '/a');
-      await next();
-    });
     server.addPlugins([
       ...createDefaultPlugins({
         cacheConfig: {
@@ -213,19 +202,10 @@ test.each(['named', 'numeric', 'concatenated'] as const)(
         onReady(value: any) {
           application = value;
         },
-        resolveScope(request: Request) {
-          const entry = new URL(request.url).pathname.split('/')[1];
-          return ['a', 'b', 'c'].includes(entry) ? [entry] : undefined;
-        },
-        reloadEntry: adapter.reload,
-        async dispose(_: unknown, entries?: readonly string[]) {
-          return adapter.dispose(entries);
+        async dispose() {
+          return adapter.dispose();
         },
         async validate() {
-          if (failPreparationOnce) {
-            failPreparationOnce = false;
-            throw new Error('selective preparation failed');
-          }
           if (fail) throw new Error('candidate failed');
         },
       }),
@@ -252,18 +232,11 @@ test.each(['named', 'numeric', 'concatenated'] as const)(
       );
       const before = { ...state.__staticRuns };
       const entryA = require(path.join(out, 'a.cjs'));
-      const stable = entryA.stable;
-      const unrelatedStable = require(path.join(out, 'b.cjs')).stable;
-      assert.deepEqual(adapter.plan('remote'), {
-        mode: 'entries',
-        entries: ['a', 'c'],
-        reasons: [],
-      });
+      const instance = entryA.req.federation.instance;
       const producer = deferred();
       releaseHeld = producer.resolve;
       state.__staticProducer = producer.promise;
       assert.equal(await get('/a/hold?hold'), 'v1');
-      const instance = require(path.join(out, 'a.cjs')).req.federation.instance;
       const replacement = {
         name: 'remote',
         entry: path.join(out, 'v2.cjs'),
@@ -280,8 +253,6 @@ test.each(['named', 'numeric', 'concatenated'] as const)(
       );
       await tick();
       assert.equal(application.status.phase, 'draining');
-      assert.equal(await get('/b'), 'unrelated');
-      assert.equal((await fetch(`${url}/b/rewrite`)).status, 503);
       const waiting = get('/c');
       producer.resolve();
       const { timingsMs, ...updated } = await update;
@@ -293,9 +264,7 @@ test.each(['named', 'numeric', 'concatenated'] as const)(
       );
       assert.deepEqual(updated, {
         changed: true,
-        mode: 'entries',
-        entries: ['a', 'c'],
-        reasons: [],
+        mode: 'application',
         generation: 1,
         revision: 1,
         appliedRevision: 1,
@@ -309,52 +278,37 @@ test.each(['named', 'numeric', 'concatenated'] as const)(
       assert.deepEqual(state.__staticRuns, afterUpdate);
       assert.equal(adapter.status(application).appliedRevision, 1);
       assert.equal(await waiting, 'v2');
-      assert.equal(require(path.join(out, 'a.cjs')), entryA);
-      const { requestHandler } = await entryA.loadSSR();
-      assert.equal(
-        await (await requestHandler(new Request(url), {})).text(),
-        'v2',
-      );
+      const reloadedEntryA = require(path.join(out, 'a.cjs'));
+      assert.notEqual(reloadedEntryA, entryA);
+      const rebuiltInstance = reloadedEntryA.req.federation.instance;
+      assert.notEqual(rebuiltInstance, instance);
+      assert.equal(getNodeInstanceLifecycle(instance).closed, true);
       assert.equal(await get('/a'), 'v2');
       assert.equal(await get('/a?__loader=a'), 'v2:loader');
-      assert.equal(
-        (await fetch(`${url}/b`)).headers.get('x-render-cache'),
-        'hit',
-      );
-      assert.equal(state.__staticRuns.b, before.b);
-      assert.equal(require(path.join(out, 'b.cjs')).stable, unrelatedStable);
-      const updatedStable = await adapter
-        .reload('a')
-        .then((exports: any) => exports.stable);
-      if (mode === 'concatenated') {
-        assert.equal(state.__staticRuns.stable, before.stable + 2);
-        assert.notEqual(updatedStable, stable);
-      } else {
-        assert.equal(state.__staticRuns.stable, before.stable);
-        assert.equal(updatedStable, stable);
-      }
+      assert.equal(await get('/b'), 'unrelated');
+      assert.ok(state.__staticRuns.b > before.b);
       assert.deepEqual(http.address(), address);
-      assert.equal(adapter.plan('dynamic').mode, 'application');
+
+      // Failed validation leaves the application unavailable until an explicit retry recovers it.
       fail = true;
       await assert.rejects(
-        application.update(async () => {}, ['a']),
+        adapter.updateRemotes(
+          application,
+          [
+            {
+              name: 'remote',
+              entry: path.join(out, 'v1.cjs'),
+              entryGlobalName: 'v1',
+            },
+          ],
+          { revision: 2 },
+        ),
         /candidate failed/,
       );
+      assert.equal(application.status.phase, 'unavailable');
       assert.equal((await fetch(`${url}/a`)).status, 503);
-      assert.equal(await get('/b'), 'unrelated');
       fail = false;
-      await application.update(
-        async (entries: unknown) => {
-          assert.equal(entries, undefined);
-        },
-        ['a'],
-      );
-      assert.equal(await get('/a'), 'v2');
-      const beforeFallback = state.__staticRuns.b;
-      const records: any[] = [...adapter.owner.entries.values()];
-      delete records.find(record => record.entry === 'a').runtime
-        .remotesLoadingData.cache.moduleIdToParentModuleIds;
-      const incomplete = await adapter.updateRemotes(
+      const recovered = await adapter.updateRemotes(
         application,
         [
           {
@@ -365,34 +319,15 @@ test.each(['named', 'numeric', 'concatenated'] as const)(
         ],
         { revision: 2 },
       );
-      assert.equal(incomplete.changed, true);
-      assert.equal(incomplete.mode, 'application');
-      assert.equal(incomplete.appliedRevision, 2);
-      assert.ok(incomplete.reasons.includes('missing-invalidation-graph'));
+      assert.equal(recovered.changed, true);
+      assert.equal(recovered.mode, 'application');
+      assert.equal(recovered.appliedRevision, 2);
+      assert.equal(application.status.phase, 'serving');
       assert.equal(await get('/a'), 'v1');
-      assert.ok(state.__staticRuns.b > beforeFallback);
-      const rebuiltInstance = require(path.join(out, 'a.cjs')).req.federation
-        .instance;
-      assert.notEqual(rebuiltInstance, instance);
-      assert.equal(getNodeInstanceLifecycle(instance).closed, true);
+      assert.equal(await get('/c'), 'v1');
+      assert.equal(await get('/b'), 'unrelated');
 
-      if (mode === 'named') {
-        const beforeRecovery = state.__staticRuns.b;
-        failPreparationOnce = true;
-        const recovered = await adapter.updateRemotes(application, [
-          replacement,
-        ]);
-        assert.equal(recovered.changed, true);
-        assert.equal(recovered.mode, 'application');
-        assert.deepEqual(recovered.reasons, ['failed-update-recovery']);
-        assert.equal(await get('/a'), 'v2');
-        assert.equal(await get('/c'), 'v2');
-        assert.equal(await get('/b'), 'unrelated');
-        assert.equal(application.status.phase, 'serving');
-        assert.ok(state.__staticRuns.b > beforeRecovery);
-        assert.deepEqual(http.address(), address);
-      }
-
+      // Dynamic remote registrations persist across whole-application rebuilds.
       const activeInstance = require(path.join(out, 'a.cjs')).req.federation
         .instance;
       activeInstance.registerRemotes([
@@ -430,10 +365,10 @@ test.each(['named', 'numeric', 'concatenated'] as const)(
       );
       assert.equal(dynamic.changed, true);
       assert.equal(dynamic.mode, 'application');
-      assert.ok(dynamic.reasons.includes('runtime-consumption-observed'));
       const currentInstance = require(path.join(out, 'a.cjs')).req.federation
         .instance;
       assert.notEqual(currentInstance, activeInstance);
+      assert.equal(getNodeInstanceLifecycle(activeInstance).closed, true);
       assert.equal(
         (await currentInstance.loadRemote('dynamic/Value')).default,
         'v2',
@@ -451,7 +386,7 @@ test.each(['named', 'numeric', 'concatenated'] as const)(
       state.__staticProducer = undefined;
       http.closeAllConnections();
       await new Promise(resolve => http.close(resolve));
-      await adapter.dispose(undefined, { preserveRemotes: false });
+      await adapter.dispose({ preserveRemotes: false });
       await fs.rm(root, { recursive: true, force: true });
       delete state.__staticRuns;
     }

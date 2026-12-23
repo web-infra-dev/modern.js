@@ -1,4 +1,3 @@
-import type { SSRUpdateScope } from '@modern-js/server-core/node';
 import type {
   GlobalModuleInfo,
   Manifest,
@@ -9,9 +8,7 @@ import {
   applyNodeGlobalModuleInfo,
   destroyNodeInstance,
   diffNodeGlobalModuleInfo,
-  getNodeInstanceLifecycle,
   lookupProviderInGlobalModuleInfo,
-  planRemoteCache,
   resolveTargetModuleInfo,
   updateNodeRemotes,
   type RegisteredRemoteDescriptor,
@@ -52,25 +49,8 @@ import {
   type MFSSRLogger,
 } from './ssrLogger';
 
-/** This protocol is owned by the Modern adapter, not the generic MF runtime. */
-export interface SSREntryRecord {
-  application: string;
-  applicationOwner?: string;
-  readonly buildId?: string;
-  entry: string;
-  owner: string;
-  rootIds: Array<string | number | null>;
-  remoteNames?: string[];
-  chunks?: Array<string | number>;
-  reasons: string[];
-  runtime: any;
-  load(): unknown;
-}
-
 export type SSRUpdatePlan = {
-  mode: 'snapshot' | 'entries' | 'application';
-  entries?: string[];
-  reasons: string[];
+  mode: 'snapshot' | 'application';
 };
 
 export interface SSRRemoteReplacement {
@@ -135,55 +115,12 @@ function stripReplacementMeta<
   return server;
 }
 
-function checkCompiledRemote(runtime: any, target: string): boolean {
-  if (typeof (nodeLifecycle as any).hasCompiledRemote === 'function') {
-    return (nodeLifecycle as any).hasCompiledRemote(runtime, target);
-  }
-  const federation = runtime?.federation;
-  const names = new Set<string>([target]);
-  for (const item of federation?.instance?.options?.remotes || []) {
-    if (item.name === target || item.alias === target) {
-      if (item.name) names.add(item.name);
-      if (item.alias) names.add(item.alias);
-    }
-  }
-  const remoteInfos =
-    federation?.bundlerRuntimeOptions?.remotes?.remoteInfos || {};
-  for (const [key, infos] of Object.entries(remoteInfos) as Array<
-    [string, any[]]
-  >) {
-    if (
-      key === target ||
-      infos?.some(info => info?.name === target || info?.alias === target)
-    ) {
-      names.add(key);
-      for (const info of infos || []) {
-        if (info?.name) names.add(info.name);
-        if (info?.alias) names.add(info.alias);
-      }
-    }
-  }
-  const idToRemoteMap =
-    federation?.bundlerRuntimeOptions?.remotes?.idToRemoteMap || {};
-  for (const infos of Object.values(idToRemoteMap) as any[][]) {
-    if (infos?.some(info => names.has(info?.name) || names.has(info?.alias)))
-      return true;
-  }
-  const mapping =
-    runtime?.remotesLoadingData?.moduleIdToRemoteDataMapping || {};
-  return Object.values(mapping).some((data: any) =>
-    names.has(data?.remoteName),
-  );
-}
-
 /**
- * The owner uses compiled entry metadata and observed MF consumption to choose
- * selective invalidation. Dynamic consumption or incomplete metadata widens
- * the update to the application.
+ * Coordinates whole-application generational SSR rebuilds and in-place snapshot
+ * updates for unloaded remotes.
  */
 export function createSSRUpdateAdapter(options: {
   name: string;
-  entries: string[];
   owner?: SSRUpdateOwner;
   /** Diagnostic mode tag used for structured SSR update logs. */
   mode?: 'dev' | 'prod';
@@ -195,7 +132,6 @@ export function createSSRUpdateAdapter(options: {
   maxPendingUpdates?: number;
   invalidate?: (remotes: SSRRemoteReplacement[]) => Promise<void>;
 }) {
-  options = { ...options, entries: [...options.entries] };
   const logMode = options.mode ?? 'prod';
   const ssrLog = createMFSSRLogger({
     app: options.name,
@@ -224,12 +160,7 @@ export function createSSRUpdateAdapter(options: {
           : undefined;
     return { name, fromVersion, toVersion, note };
   };
-  const owner =
-    options.owner || createSSRUpdateOwner(options.name, options.entries);
-  for (const entry of options.entries) {
-    owner.entryNames.add(entry);
-    owner.entryNames.add(`${entry}-server-loaders`);
-  }
+  const owner = options.owner || createSSRUpdateOwner(options.name);
   const clientTargets = new Map(
     options.hydration?.remotes.map(value => {
       const remote = clientRemote(value);
@@ -238,18 +169,10 @@ export function createSSRUpdateAdapter(options: {
   );
   let targetRevision = 0;
   let hydrationEnabled = Boolean(options.hydration);
-  const records = () => [...owner.entries.values()];
-  const instances = () => [
-    ...new Set(
-      [
-        ...records().map(record => record.runtime.federation?.instance),
-        ...owner.instances,
-      ].filter(Boolean),
-    ),
-  ];
+  const instances = () => [...owner.instances];
   const states = () => instances().map(instance => instance[consumptionKey]);
   const detachRuntimeAdapters = (hosts: any[]) => {
-    const runtimes = new Set(records().map(record => record.runtime));
+    const runtimes = new Set<any>();
     for (const host of hosts)
       for (const runtime of host[
         Symbol.for('module-federation.clear-cache.adapters')
@@ -259,9 +182,6 @@ export function createSSRUpdateAdapter(options: {
   };
   const registrations = new WeakMap<object, Map<string, any>>();
   const retiringProviders = new Set<any>();
-  const dependencyGraphs = new Map(
-    options.remotes?.map(remote => [remote.name, remote.dependencies || []]),
-  );
   const canonicalName = (name: string) => {
     for (const instance of instances()) {
       const remote =
@@ -302,451 +222,189 @@ export function createSSRUpdateAdapter(options: {
     if (advanceRevision) targetRevision++;
   };
 
-  const plan = (remote: string): SSRUpdatePlan => {
-    const all = records();
-    const reasons = new Set<string>();
-    if (!states().length || states().some(state => !state))
-      reasons.add('missing-consumption-tracker');
-    if (states().some(state => state?.dynamic))
-      reasons.add('runtime-consumption-observed');
-    if (
-      !options.entries.length ||
-      options.entries.some(entry => !all.some(record => record.owner === entry))
-    )
-      reasons.add('missing-entry-metadata');
-    if (all.some(record => !options.entries.includes(record.owner)))
-      reasons.add('unknown-entry-metadata');
-    for (const record of all)
-      for (const reason of record.reasons) reasons.add(reason);
-
-    const targets: SSREntryRecord[] = [];
-    const byRuntime = new Map<any, SSREntryRecord[]>();
-    for (const record of all) {
-      const group = byRuntime.get(record.runtime) || [];
-      group.push(record);
-      byRuntime.set(record.runtime, group);
-    }
-
-    for (const [runtime, group] of byRuntime) {
-      const explicitTargets = group.filter(
-        record =>
-          Array.isArray(record.remoteNames) &&
-          record.remoteNames.includes(remote),
-      );
-      const implicitCandidates = group.filter(
-        record => !Array.isArray(record.remoteNames),
-      );
-      const runtimeDeclaresRemote =
-        explicitTargets.length > 0 ||
-        (implicitCandidates.length > 0 && checkCompiledRemote(runtime, remote));
-      if (!runtimeDeclaresRemote) continue;
-
-      const cachePlan = planRemoteCache({
-        webpackRequire: runtime,
-        name: remote,
-      });
-      if (!cachePlan?.remoteModuleIds.length) {
-        reasons.add('missing-invalidation-graph');
-        continue;
-      }
-      const affected = new Set(cachePlan.consumerModuleIds);
-      for (const record of explicitTargets) {
-        targets.push(record);
-        if (
-          !record.rootIds.every(id => id !== null && affected.has(String(id)))
-        )
-          reasons.add('incomplete-parent-closure');
-      }
-      if (implicitCandidates.length) {
-        const matched = implicitCandidates.filter(record =>
-          record.rootIds.some(id => id !== null && affected.has(String(id))),
-        );
-        if (!matched.length) {
-          reasons.add('incomplete-parent-closure');
-        } else {
-          for (const record of matched) {
-            targets.push(record);
-            if (
-              !record.rootIds.every(
-                id => id !== null && affected.has(String(id)),
-              )
-            )
-              reasons.add('incomplete-parent-closure');
-          }
-        }
-      }
-    }
-    if (
-      !targets.length &&
-      !reasons.has('missing-invalidation-graph') &&
-      !reasons.has('incomplete-parent-closure')
-    )
-      reasons.add('remote-not-in-static-graph');
-    if (reasons.size) return { mode: 'application', reasons: [...reasons] };
-    const owners = new Set(targets.map(record => record.owner));
-    let changed = true;
-    while (changed) {
-      changed = false;
-      const runtimes = new Set(
-        all
-          .filter(record => owners.has(record.owner))
-          .map(record => record.runtime),
-      );
-      for (const record of all)
-        if (runtimes.has(record.runtime) && !owners.has(record.owner)) {
-          owners.add(record.owner);
-          changed = true;
-        }
-    }
-    if ([...owners].some(item => !options.entries.includes(item)))
-      return { mode: 'application', reasons: ['unknown-runtime-owner'] };
-    return { mode: 'entries', entries: [...owners].sort(), reasons: [] };
-  };
-
   type Replacement = Omit<SSRRemoteReplacement, 'name'>;
   type Change = { name: string; replacement: Replacement };
+
+  function validateChanges(hosts: any[], changes: Change[]) {
+    if (!hosts.length && !owner.registrations && !options.remotes)
+      throw new Error('Missing MF application instance');
+    for (const instance of hosts) {
+      const names = changes.map(({ name }) => {
+        const existing =
+          instance.options.remotes.find(
+            (remote: any) => remote.name === name || remote.alias === name,
+          ) || registrations.get(instance)?.get(name);
+        if (
+          !existing &&
+          instance.options.remotes.some(
+            (remote: any) => remote.alias && name.startsWith(remote.alias),
+          )
+        )
+          throw new Error(
+            `Remote name conflicts with a registered alias: ${name}`,
+          );
+        return existing?.name || name;
+      });
+      if (new Set(names).size !== names.length)
+        throw new Error('Multiple replacements target the same remote');
+    }
+  }
 
   async function performUpdate(
     application: {
       readonly status?: { phase: string };
       assertUpdateAllowed?(): void;
       defer?<T>(operation: () => Promise<T>): { completed: Promise<T> };
-      update(
-        invalidate: (entries?: readonly string[]) => Promise<void>,
-        scope?: SSRUpdateScope,
-      ): Promise<number>;
+      update(invalidate: () => Promise<void>): Promise<number>;
     },
     changes: Change[],
     onMutation: () => void,
     onStage: (stage: string) => void,
-    operationId?: string,
   ) {
-    let selected: SSRUpdatePlan = { mode: 'application', reasons: [] };
-    let recovering = false;
     const token = {};
     const ownedStates = new Set<any>();
     try {
-      const execute = () =>
-        application.update(
-          async entries => {
-            onStage('clear');
-            for (const state of states())
-              if (state) {
-                state.owner = token;
-                state.selective = Boolean(entries);
-                ownedStates.add(state);
-              }
-            setSSRUpdateCandidates(
-              owner.id,
-              changes.map(({ name, replacement }) => ({
-                ...replacement,
-                name: canonicalName(name),
-              })),
-            );
-            await options.invalidate?.(
-              changes.map(({ name, replacement }) => ({
-                name,
-                ...replacement,
-              })),
-            );
-            if (!entries && selected.mode === 'entries')
-              selected = {
-                mode: 'application',
-                reasons: ['application-scope-required'],
-              };
-            if (recovering)
-              selected = {
-                mode: 'application',
-                reasons: ['failed-update-recovery'],
-              };
-            for (const state of ownedStates) state.selective = Boolean(entries);
-            const hosts = instances();
-            if (!hosts.length) {
-              const previous =
-                owner.registrations ||
-                options.remotes?.map(remote => ({
-                  ...remote,
-                  ...getSSRUpdateRegistration(owner.id, remote.name),
-                }));
-              if (!previous) throw new Error('Missing MF application instance');
-              const targets = new Map(
-                previous.map(remote => [remote.name, remote]),
-              );
-              for (const { name, replacement } of changes) {
-                const existing = previous.find(
-                  remote => remote.name === name || remote.alias === name,
-                );
-                const resolvedName = existing?.name || name;
-                targets.set(resolvedName, {
-                  ...existing,
-                  ...stripReplacementMeta(replacement),
-                  name: resolvedName,
-                });
-              }
-              owner.registrations = [...targets.values()];
-              onMutation();
-              onStage('rebuild');
-              return;
+      const execute = () => {
+        onStage('analyze');
+        validateChanges(instances(), changes);
+        onStage('drain');
+        return application.update(async () => {
+          onStage('clear');
+          validateChanges(instances(), changes);
+          for (const state of states())
+            if (state) {
+              state.owner = token;
+              ownedStates.add(state);
             }
-            if (!entries) {
-              for (const instance of collectSSRRuntimeGraph(hosts, {
-                includeRetained: true,
-              }))
-                requireSSRNodeLifecycle(instance);
-              onMutation();
-              detachRuntimeAdapters(hosts);
-            }
-            const outcomes = await Promise.allSettled(
-              hosts.map(async instance => {
-                const next = changes.map(({ name, replacement }) => {
-                  const registered = instance.options.remotes.find(
-                    (remote: any) =>
-                      remote.name === name || remote.alias === name,
-                  );
-                  let remembered = registrations.get(instance);
-                  if (!remembered) {
-                    remembered = new Map();
-                    registrations.set(instance, remembered);
-                  }
-                  const previous = registered ||
-                    remembered.get(name) || { name };
-                  const target = {
-                    ...previous,
-                    ...stripReplacementMeta(replacement),
-                    name: previous.name,
-                    alias: previous.alias,
-                  };
-                  remembered.set(name, target);
-                  return target;
-                });
-                const state = instance[consumptionKey];
-                const replace = async () => {
-                  onMutation();
-                  const targets =
-                    recovering || !entries
-                      ? [
-                          ...new Map(
-                            [
-                              ...registrations.get(instance)!.values(),
-                              ...next,
-                            ].map(remote => [remote.name, remote]),
-                          ).values(),
-                        ]
-                      : next;
-                  const detachedProviders = new Set<any>();
-                  {
-                    const known = [
-                      ...((globalThis as any).__FEDERATION__?.__INSTANCES__ ||
-                        []),
-                      ...(instance.retainedProviders || []),
-                      ...retiringProviders,
-                    ];
-                    for (const target of targets) {
-                      const module = instance.moduleCache?.get(target.name);
-                      if (!module) continue;
-                      const provider =
-                        helpers.global.getRemoteFederationInstance(
-                          module.remoteInfo,
-                          known,
-                        );
-                      if (provider) {
-                        requireSSRNodeLifecycle(provider);
-                        if (!entries) retiringProviders.add(provider);
-                        else detachedProviders.add(provider);
-                      }
-                    }
-                  }
-                  await (typeof instance.updateRemotes === 'function'
-                    ? instance.updateRemotes(targets)
-                    : updateNodeRemotes(instance, targets));
-                  if (entries && detachedProviders.size) {
-                    const activeInstances = new Set(
-                      (globalThis as any).__FEDERATION__?.__INSTANCES__ || [],
-                    );
-                    const retainedByHost = new Set(
-                      instance.retainedProviders || [],
-                    );
-                    await Promise.all(
-                      [...detachedProviders]
-                        .filter(
-                          provider =>
-                            !activeInstances.has(provider) &&
-                            !retainedByHost.has(provider),
-                        )
-                        .map(provider => destroyNodeInstance(provider)),
-                    );
-                  }
-                };
-                if (state) await state.context.run(token, replace);
-                else await replace();
-              }),
+          setSSRUpdateCandidates(
+            owner.id,
+            changes.map(({ name, replacement }) => ({
+              ...replacement,
+              name: canonicalName(name),
+            })),
+          );
+          await options.invalidate?.(
+            changes.map(({ name, replacement }) => ({
+              name,
+              ...replacement,
+            })),
+          );
+          const hosts = instances();
+          if (!hosts.length) {
+            const previous =
+              owner.registrations ||
+              options.remotes?.map(remote => ({
+                ...remote,
+                ...getSSRUpdateRegistration(owner.id, remote.name),
+              }));
+            if (!previous) throw new Error('Missing MF application instance');
+            const targets = new Map(
+              previous.map(remote => [remote.name, remote]),
             );
-            const failures = outcomes.filter(
-              result => result.status === 'rejected',
-            );
-            if (failures.length)
-              throw new AggregateError(
-                failures.map(result => result.reason),
-                'SSR remote replacement failed',
+            for (const { name, replacement } of changes) {
+              const existing = previous.find(
+                remote => remote.name === name || remote.alias === name,
               );
+              const resolvedName = existing?.name || name;
+              targets.set(resolvedName, {
+                ...existing,
+                ...stripReplacementMeta(replacement),
+                name: resolvedName,
+              });
+            }
+            owner.registrations = [...targets.values()];
+            onMutation();
             onStage('rebuild');
-          },
-          previousPhase => {
-            onStage('analyze');
-            const hosts = instances();
-            if (!hosts.length && !owner.registrations && !options.remotes)
-              throw new Error('Missing MF application instance');
-            recovering =
-              (previousPhase ?? application.status?.phase) === 'unavailable';
-            for (const instance of hosts) {
-              const names = changes.map(({ name }) => {
-                const existing =
-                  instance.options.remotes.find(
-                    (remote: any) =>
-                      remote.name === name || remote.alias === name,
-                  ) || registrations.get(instance)?.get(name);
-                if (
-                  !existing &&
-                  instance.options.remotes.some(
-                    (remote: any) =>
-                      remote.alias && name.startsWith(remote.alias),
-                  )
-                )
-                  throw new Error(
-                    `Remote name conflicts with a registered alias: ${name}`,
+            return;
+          }
+          for (const instance of collectSSRRuntimeGraph(hosts, {
+            includeRetained: true,
+          }))
+            requireSSRNodeLifecycle(instance);
+          onMutation();
+          detachRuntimeAdapters(hosts);
+          const outcomes = await Promise.allSettled(
+            hosts.map(async instance => {
+              const next = changes.map(({ name, replacement }) => {
+                const registered = instance.options.remotes.find(
+                  (remote: any) =>
+                    remote.name === name || remote.alias === name,
+                );
+                let remembered = registrations.get(instance);
+                if (!remembered) {
+                  remembered = new Map();
+                  registrations.set(instance, remembered);
+                }
+                const previous = registered ||
+                  remembered.get(name) || { name };
+                const target = {
+                  ...previous,
+                  ...stripReplacementMeta(replacement),
+                  name: previous.name,
+                  alias: previous.alias,
+                };
+                remembered.set(name, target);
+                return target;
+              });
+              const state = instance[consumptionKey];
+              const replace = async () => {
+                onMutation();
+                const targets = [
+                  ...new Map(
+                    [
+                      ...registrations.get(instance)!.values(),
+                      ...next,
+                    ].map(remote => [remote.name, remote]),
+                  ).values(),
+                ];
+                const known = [
+                  ...((globalThis as any).__FEDERATION__?.__INSTANCES__ || []),
+                  ...(instance.retainedProviders || []),
+                  ...retiringProviders,
+                ];
+                for (const target of targets) {
+                  const module = instance.moduleCache?.get(target.name);
+                  if (!module) continue;
+                  const provider = helpers.global.getRemoteFederationInstance(
+                    module.remoteInfo,
+                    known,
                   );
-                return existing?.name || name;
-              });
-              if (new Set(names).size !== names.length)
-                throw new Error('Multiple replacements target the same remote');
-            }
-            const hasSharedSingletonMismatch = (
-              name: string,
-              replacement: Replacement,
-            ): boolean => {
-              if (!hosts.length) return false;
-              const snapshot =
-                replacement.manifest || replacement.moduleInfo
-                  ? resolveTargetModuleInfo({
-                      entry: replacement.entry,
-                      manifest: replacement.manifest,
-                      moduleInfo: replacement.moduleInfo,
-                    })
-                  : undefined;
-              if (
-                !snapshot ||
-                !('buildVersion' in snapshot) ||
-                typeof snapshot.buildVersion !== 'string' ||
-                !snapshot.buildVersion
-              )
-                return false;
-              const provider = helpers.global.getRemoteFederationInstance({
-                name: canonicalName(name),
-                buildVersion: snapshot.buildVersion,
-                version:
-                  typeof snapshot.version === 'string'
-                    ? snapshot.version
-                    : replacement.entry,
-              });
-              if (!provider || getNodeInstanceLifecycle(provider)?.closed)
-                return false;
-              for (const [scope, pkgs] of Object.entries(
-                provider.shareScopeMap || {},
-              ) as Array<[string, Record<string, Record<string, any>>]>) {
-                for (const [pkgName, versions] of Object.entries(pkgs || {})) {
-                  for (const [ver, record] of Object.entries(versions || {})) {
-                    if (!record?.loaded || typeof record.lib !== 'function')
-                      continue;
-                    for (const host of hosts) {
-                      const current =
-                        host.shareScopeMap?.[scope]?.[pkgName]?.[ver];
-                      if (current?.loaded && current.lib !== record.lib)
-                        return true;
-                    }
+                  if (provider) {
+                    requireSSRNodeLifecycle(provider);
+                    retiringProviders.add(provider);
                   }
                 }
-              }
-              return false;
-            };
-            const plans = changes.map(({ name, replacement }) => {
-              if (
-                replacement.dependencies?.length ||
-                dependencyGraphs.get(canonicalName(name))?.length
-              )
-                return {
-                  mode: 'application' as const,
-                  reasons: ['transitive-remote-dependencies'],
-                };
-              if (hasSharedSingletonMismatch(name, replacement))
-                return {
-                  mode: 'application' as const,
-                  reasons: ['shared-singleton-mismatch'],
-                };
-              return plan(name);
-            });
-            selected = plans.some(item => item.mode === 'application')
-              ? {
-                  mode: 'application',
-                  reasons: [...new Set(plans.flatMap(item => item.reasons))],
-                }
-              : {
-                  mode: 'entries',
-                  entries: [
-                    ...new Set(plans.flatMap(item => item.entries || [])),
-                  ].sort(),
-                  reasons: [],
-                };
-            if (selected.mode === 'entries') {
-              for (const state of states())
-                if (state) {
-                  state.owner = token;
-                  state.selective = true;
-                  ownedStates.add(state);
-                }
-            }
-            onStage('drain');
-            return selected.entries;
-          },
-        );
+                await (typeof instance.updateRemotes === 'function'
+                  ? instance.updateRemotes(targets)
+                  : updateNodeRemotes(instance, targets));
+              };
+              if (state) await state.context.run(token, replace);
+              else await replace();
+            }),
+          );
+          const failures = outcomes.filter(
+            result => result.status === 'rejected',
+          );
+          if (failures.length)
+            throw new AggregateError(
+              failures.map(result => result.reason),
+              'SSR remote replacement failed',
+            );
+          onStage('rebuild');
+        });
+      };
       const authorized = states()
         .filter(Boolean)
         .reduce<() => Promise<number>>(
           (next, state) => () => state.context.run(token, next),
           execute,
         );
-      let generation: number;
-      try {
-        generation = await authorized();
-      } catch (error) {
-        if (
-          selected.mode !== 'entries' ||
-          application.status?.phase !== 'unavailable'
-        )
-          throw error;
-        onStage('fallback');
-        ssrLog.updateFallback({
-          remotes: changes.map(({ name }) => canonicalName(name)),
-          error,
-          operationId,
-        });
-        try {
-          generation = await authorized();
-        } catch (recoveryError) {
-          throw new AggregateError(
-            [error, recoveryError],
-            'SSR update and application recovery failed',
-          );
-        }
-      }
-      for (const { name, replacement } of changes)
-        if (replacement.dependencies !== undefined)
-          dependencyGraphs.set(canonicalName(name), replacement.dependencies);
-      return { ...selected, generation };
+      const generation = await authorized();
+      return { mode: 'application' as const, generation };
     } finally {
       for (const state of ownedStates)
         if (state.owner === token) {
           state.owner = undefined;
-          state.selective = false;
         }
     }
   }
@@ -755,7 +413,7 @@ export function createSSRUpdateAdapter(options: {
 
   const controller = createRemoteUpdateController<
     Application,
-    Awaited<ReturnType<typeof performUpdate>> & { mode: SSRUpdatePlan['mode'] }
+    { mode: SSRUpdatePlan['mode']; generation: number }
   >({
     maxPendingUpdates: options.maxPendingUpdates,
     resolve(name) {
@@ -813,15 +471,12 @@ export function createSSRUpdateAdapter(options: {
           commitClientTargets(targets);
         },
         onStage,
-        meta.operationId,
       );
     },
     onApplied({ targets, result, operationId, timingsMs }) {
       ssrLog.updateReady({
         remotes: targets.map(target => target.name),
         planMode: result.mode,
-        entries: result.entries,
-        reasons: result.reasons,
         generation: result.generation,
         timingsMs,
         operationId,
@@ -1049,12 +704,10 @@ export function createSSRUpdateAdapter(options: {
               return {
                 changed: diff.changed,
                 result: diff.changed
-                  ? ({
-                      mode: 'snapshot',
-                      entries: [],
-                      reasons: [],
+                  ? {
+                      mode: 'snapshot' as const,
                       generation: (application.status as any)?.generation ?? 0,
-                    } as any)
+                    }
                   : undefined,
               };
             }
@@ -1094,7 +747,6 @@ export function createSSRUpdateAdapter(options: {
                 commitClientTargets(loadedTargets);
               },
               advanceStage,
-              operation.operationId,
             );
             controller.recordApplied(application, loadedTargets);
             return { result, changed: true };
@@ -1127,7 +779,6 @@ export function createSSRUpdateAdapter(options: {
     owner,
     run: <T>(operation: () => T): T => runWithSSRUpdateOwner(owner, operation),
     bindRuntime: (instance: any) => bindSSRRuntime(owner, instance),
-    plan,
     shouldUpdateRemote,
     shouldUpdateRemotes: controller.shouldUpdateRemotes,
     updateRemotes,
@@ -1155,27 +806,20 @@ export function createSSRUpdateAdapter(options: {
       );
     },
     status: (application: Application) => controller.status(application),
-    async reload(entry: string) {
-      const record = owner.entries.get(entry);
-      if (!record || record.reasons.length || record.rootIds.length !== 1)
-        throw new Error(`Missing reloadable SSR entry: ${entry}`);
-      return await record.load();
-    },
-    async dispose(
-      entries?: readonly string[],
-      { preserveRemotes = true } = {},
-    ) {
-      if (entries) return;
-      const owned = records();
+    async dispose({ preserveRemotes = true } = {}) {
       const hosts = instances();
       if (!preserveRemotes) {
         owner.registrations = undefined;
         clearSSRUpdateCandidates(owner.id);
       }
       if (preserveRemotes && hosts.length) {
-        owner.registrations = hosts[0].options.remotes.map((remote: any) => ({
-          ...remote,
-        }));
+        const mergedRemotes = new Map<string, any>();
+        for (const host of hosts) {
+          for (const remote of host.options.remotes || []) {
+            mergedRemotes.set(remote.name, { ...remote });
+          }
+        }
+        owner.registrations = [...mergedRemotes.values()];
         owner.providerIdentities = new Map(
           hosts.flatMap(host =>
             host.options.remotes.flatMap((remote: any) => {
@@ -1289,7 +933,6 @@ export function createSSRUpdateAdapter(options: {
           providersRetained: retainedProviders,
         }));
       }
-      for (const record of owned) owner.entries.delete(record.entry);
       for (const host of hosts) owner.instances.delete(host);
       retiringProviders.clear();
       if (!preserveRemotes) releaseSSRUpdateOwner(owner);

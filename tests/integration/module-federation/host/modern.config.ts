@@ -4,7 +4,7 @@ import { port, origin } from '../ports';
 import { updateRequestPolicy } from '../update-lab';
 
 const name = 'host';
-const partial = process.env.MF_LAB_SSR_SCOPE === 'entries';
+const multiEntry = process.env.MF_LAB_MULTI_ENTRY === '1';
 
 export default defineConfig({
   html: {
@@ -23,7 +23,7 @@ export default defineConfig({
   },
   dev: { assetPrefix: `${origin(name, 4300)}/`, lazyCompilation: false },
   source: {
-    ...(partial
+    ...(multiEntry
       ? {
           disableDefaultEntries: true,
           entries: {
@@ -36,7 +36,7 @@ export default defineConfig({
       'process.env.MF_LAB_SOURCE_ROOT':
         process.env.MF_LAB_SOURCE_ROOT || path.resolve(__dirname, '..'),
       'process.env.MF_LAB_UPDATES': process.env.MF_LAB_UPDATES || '',
-      'process.env.MF_LAB_SSR_SCOPE': process.env.MF_LAB_SSR_SCOPE || '',
+      'process.env.MF_LAB_MULTI_ENTRY': process.env.MF_LAB_MULTI_ENTRY || '',
       'process.env.MF_LAB_SERVICE': process.env.MF_LAB_SERVICE || '',
       'process.env.MF_LAB_SERVICE_NESTED':
         process.env.MF_LAB_SERVICE_NESTED ||

@@ -1,12 +1,9 @@
 # Cache Updates
 
-In standard SSR deployments, the host Node process caches loaded remote modules in memory and typically requires a restart to pick up newly released producer builds. Enabling `moduleFederation.ssr.cacheUpdates` lets you check for and apply updated remote modules **without restarting the Node server**, while automatically draining in-flight SSR requests (for both component SSR and application SSR).
+In standard SSR deployments, the host Node process caches loaded remote modules in memory and typically requires a restart to pick up newly released producer builds. Enabling `moduleFederation.ssr.cacheUpdates` lets you check for and apply updated remote modules **without restarting the Node server**, while automatically coordinating in-flight SSR requests and generational switching (for both component SSR and application SSR):
 
-:::warning Experimental Build Requirement
-
-This feature requires a compatible Rspack build emitting SSR invalidation dependency metadata and a matching MF Runtime version. Modern.js reports a clear configuration error if the current toolchain does not support it.
-
-:::
+- **In-place snapshot update (`mode: 'snapshot'`)**: When a global snapshot update only changes remotes that have not yet been loaded by the active instance, Modern.js updates candidate snapshots and release metadata in place without draining in-flight requests.
+- **Application generational rebuild (`mode: 'application'`)**: When a loaded remote changes (or when recovering from an unavailable state), Modern.js drains in-flight SSR requests, streams, and tracked async work, disposes the retiring host MF instances and any provider instances not shared by other applications, and reloads the SSR entry bundles to publish a fresh generation with an isolated HTML cache namespace.
 
 ## Enable Configuration
 

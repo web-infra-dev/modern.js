@@ -104,7 +104,6 @@ test('SSR updates retain old browser releases and drain streams, loaders and def
   };
   const adapter = createSSRUpdateAdapter({
     name: 'r6_host',
-    entries: ['index'],
     hydration: { remotes: [initial] },
   });
   let application: any;
@@ -137,12 +136,8 @@ test('SSR updates retain old browser releases and drain streams, loaders and def
         onReady(a: any) {
           application = a;
         },
-        resolveScope() {
-          return ['index'];
-        },
-        reloadEntry: adapter.reload,
-        async dispose(_: unknown, entries?: readonly string[]) {
-          await adapter.dispose(entries);
+        async dispose() {
+          await adapter.dispose();
         },
         async validate(resources: any) {
           if (failValidation) throw new Error('injected validation failure');
@@ -479,7 +474,7 @@ test('SSR updates retain old browser releases and drain streams, loaders and def
     validationBarrier?.release.resolve();
     await browserUpdate?.catch(() => {});
     await hostServer?.close();
-    await adapter.dispose(undefined, { preserveRemotes: false });
+    await adapter.dispose({ preserveRemotes: false });
     const { destroyNodeInstance } = packageRequire(
       '@module-federation/node/lifecycle',
     );
@@ -614,7 +609,6 @@ test.each([false, true])(
       const startup = nodeRequire(bundlePath);
       const initialEntry = await startup;
       assert.equal(typeof initialEntry.loadSSR, 'function');
-      const initialHandler = (await initialEntry.loadSSR()).requestHandler;
       assert.equal(
         await shouldUpdateRemote(
           { name: 'remote', entry },
@@ -663,12 +657,9 @@ test.each([false, true])(
       assert.match(await delayedPage, /v1:delayed-remote/);
       const updated = await publication;
       assert.equal(updated.changed, true);
-      assert.equal(updated.mode, 'entries', updated.reasons?.join(', '));
-      assert.equal(nodeRequire(bundlePath), startup);
-      assert.notEqual(
-        (await initialEntry.loadSSR()).requestHandler,
-        initialHandler,
-      );
+      assert.equal(updated.mode, 'application');
+      assert.notEqual(nodeRequire(bundlePath), startup);
+      assert.notEqual(runtime(), initialRuntime);
       assert.equal(pinnedDuringUpdate, true);
       assert.equal(published, 'v1');
       await readPage('v2');
@@ -723,11 +714,12 @@ test.each([false, true])(
       await readPage('v2');
       for (let i = 0; i < 2; i++) {
         published = i % 2 === 0 ? 'v1' : 'v2';
+        const previousBundle = nodeRequire(bundlePath);
         const result = await updateRemotes([target(published)], {
           revalidate: true,
         });
-        assert.equal(result.mode, 'entries', result.reasons?.join(', '));
-        assert.equal(nodeRequire(bundlePath), startup);
+        assert.equal(result.mode, 'application');
+        assert.notEqual(nodeRequire(bundlePath), previousBundle);
         await readPage(published);
       }
       assert.equal(process.pid, pid);

@@ -31,6 +31,7 @@ afterEach(async () => {
   );
 });
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
 async function fixture(
   deferred = false,
   options: {
@@ -39,12 +40,11 @@ async function fixture(
     validate?: () => void | Promise<void>;
     onInitialError?: (error: unknown) => void;
     assetHeaders?: boolean;
-    globalAdmission?: boolean;
     requestPolicy?: SSRRequestPolicy;
   } = {},
 ) {
   const pwd = await mkdtemp(
-    path.join(tmpdir(), 'modern-selective-publication-'),
+    path.join(tmpdir(), 'modern-application-publication-'),
   );
   directories.push(pwd);
   await mkdir(path.join(pwd, 'bundles'));
@@ -102,11 +102,6 @@ async function fixture(
   });
   let application!: SSRApplication;
   let resources!: SSRApplicationResources;
-  const reload = rstest.fn(async (entry: string) =>
-    entry.endsWith('-server-loaders')
-      ? { handleRequest: async () => new Response(`${entry}:new`) }
-      : { requestHandler: async () => new Response(`${entry}:new`) },
-  );
   server.addPlugins([
     ...createDefaultPlugins(),
     {
@@ -123,11 +118,7 @@ async function fixture(
       maxPendingRequests: 2,
       requestTimeoutMs: 1000,
       drainTimeoutMs: 1000,
-      resolveScope: options.globalAdmission
-        ? undefined
-        : request => [new URL(request.url).pathname.split('/')[1]],
       requestPolicy: options.requestPolicy,
-      reloadEntry: reload,
       onReady(owner) {
         application = owner;
       },
@@ -146,7 +137,6 @@ async function fixture(
     get application() {
       return application;
     },
-    reload,
     writeManifests,
     holdB(work: Promise<void>) {
       heldWork = work;
@@ -158,21 +148,30 @@ async function fixture(
 }
 
 it.each([undefined, 'csr', 'per-entry'] as const)(
-  'uses %s request policy during a selective cache update',
+  'uses %s request policy during a whole-application cache update',
   async policy => {
     const resolvePolicy = rstest.fn(({ entryName }: { entryName?: string }) =>
       entryName === 'b' ? ('csr' as const) : ('wait' as const),
     );
     const current = await fixture(false, {
-      globalAdmission: true,
       requestPolicy: policy === 'per-entry' ? resolvePolicy : policy,
     });
     let release!: () => void;
     const gate = new Promise<void>(resolve => {
       release = resolve;
     });
-    const invalidate = rstest.fn(async () => gate);
-    const update = current.application.update(invalidate, ['a']);
+    const invalidate = rstest.fn(async () => {
+      await gate;
+      await writeFile(
+        path.join(current.pwd, 'a.cjs'),
+        `exports.requestHandler = async () => new Response('a:new')`,
+      );
+      await writeFile(
+        path.join(current.pwd, 'b.cjs'),
+        `exports.requestHandler = async () => new Response('b:new')`,
+      );
+    });
+    const update = current.application.update(invalidate);
     try {
       await tick();
       expect(current.application.status.phase).toBe('updating');
@@ -197,12 +196,8 @@ it.each([undefined, 'csr', 'per-entry'] as const)(
       await update;
       if (policy !== 'csr')
         expect(await (await requests[0]).text()).toBe('a:new');
-      if (!policy) expect(await (await requests[1]).text()).toBe('b:old');
-      expect(invalidate).toHaveBeenCalledWith(['a']);
-      expect(current.reload.mock.calls.map(([entry]) => entry)).toEqual([
-        'a',
-        'a-server-loaders',
-      ]);
+      if (!policy) expect(await (await requests[1]).text()).toBe('b:new');
+      expect(invalidate).toHaveBeenCalledWith(undefined);
     } finally {
       release();
       await update.catch(() => {});
@@ -265,18 +260,17 @@ it('establishes a recoverable owner after failed warmup and opens requests after
   await current.server.close();
 });
 
-it('removes a deleted optional loader only from the selected entry', async () => {
+it('removes a deleted optional loader when reloading the application', async () => {
   const current = await fixture();
-  const other = current.resources.serverManifest.loaderBundles!.b;
   await rm(path.join(current.pwd, 'bundles/a-server-loaders.js'));
-  const invalidate = rstest.fn(async (_entries?: readonly string[]) => {});
-  await current.application.update(invalidate, ['a']);
-  expect(invalidate).toHaveBeenCalledWith(['a']);
+  const invalidate = rstest.fn(async () => {});
+  await current.application.update(invalidate);
+  expect(invalidate).toHaveBeenCalledWith(undefined);
   expect(current.resources.serverManifest.loaderBundles).not.toHaveProperty(
     'a',
   );
-  expect(current.resources.serverManifest.loaderBundles!.b).toBe(other);
-  expect(current.reload.mock.calls.map(([entry]) => entry)).toEqual(['a']);
+  expect(current.resources.serverManifest.loaderBundles).toHaveProperty('b');
+  await current.server.close();
 });
 
 it('establishes the resource owner context for both first load and subsequent resource validation', async () => {
@@ -347,7 +341,7 @@ it('rejects a compilation superseded during candidate validation before publishi
   await current.server.close();
 });
 
-it('expands a queued selective update before draining when shared host manifests changed', async () => {
+it('drains active work and reloads manifests and templates atomically on application update', async () => {
   const current = await fixture();
   let finish!: () => void;
   const producer = new Promise<void>(resolve => {
@@ -359,15 +353,14 @@ it('expands a queued selective update before draining when shared host manifests
   );
   await current.writeManifests('new');
   await writeFile(path.join(current.pwd, 'a.html'), '<html>a:new</html>');
-  const invalidate = rstest.fn(async (_entries?: readonly string[]) => {});
-  const update = current.application.update(invalidate, () => ['a']);
+  const invalidate = rstest.fn(async () => {});
+  const update = current.application.update(invalidate);
   await tick();
   expect(invalidate).not.toHaveBeenCalled();
   expect(current.application.status.closedScope).toBeUndefined();
   finish();
   await update;
   expect(invalidate).toHaveBeenCalledWith(undefined);
-  expect(current.reload).not.toHaveBeenCalled();
   for (const name of [
     'loadableStats',
     'routeManifest',
@@ -378,22 +371,7 @@ it('expands a queued selective update before draining when shared host manifests
   expect(Object.values(current.resources.templates)).toContain(
     '<html>a:new</html>',
   );
-});
-
-it('rejects shared metadata mutation after a selective drain instead of publishing mixed resources', async () => {
-  const current = await fixture();
-  await expect(
-    current.application.update(async () => {
-      await current.writeManifests('new');
-    }, ['a']),
-  ).rejects.toThrow('Shared SSR manifests changed');
-  expect(current.application.status.phase).toBe('unavailable');
-  const invalidate = rstest.fn(async (_entries?: readonly string[]) => {});
-  await current.application.update(invalidate, ['a']);
-  expect(invalidate).toHaveBeenCalledWith(undefined);
-  expect(current.resources.serverManifest.routeManifest).toEqual({
-    revision: 'new',
-  });
+  await current.server.close();
 });
 
 it('defers development resource loading until successful compilation and then refreshes through the owner', async () => {
@@ -432,7 +410,7 @@ it('can retry resource initialization after an invalid first candidate', async (
   await current.server.close();
 });
 
-it('forwards previousPhase into requestedScope callbacks across unavailable recovery', async () => {
+it('recovers cleanly after a failed update leaves the application unavailable', async () => {
   let failValidation = false;
   const current = await fixture(false, {
     validate: () => {
@@ -440,20 +418,12 @@ it('forwards previousPhase into requestedScope callbacks across unavailable reco
     },
   });
   failValidation = true;
-  await expect(
-    current.application.update(async () => {}, ['a']),
-  ).rejects.toThrow('broken candidate');
+  await expect(current.application.update(async () => {})).rejects.toThrow(
+    'broken candidate',
+  );
   expect(current.application.status.phase).toBe('unavailable');
   failValidation = false;
-  const observedPhases: string[] = [];
-  await current.application.update(
-    async () => {},
-    previousPhase => {
-      observedPhases.push(previousPhase);
-      return previousPhase === 'unavailable' ? undefined : ['a'];
-    },
-  );
-  expect(observedPhases).toEqual(['unavailable']);
+  await current.application.update(async () => {});
   expect(current.application.status.phase).toBe('serving');
   await current.server.close();
 });

@@ -29,9 +29,7 @@ export interface RemoteUpdateResult {
   operationId: string;
   changed: boolean;
   generation?: number;
-  mode?: 'snapshot' | 'entries' | 'application';
-  entries?: string[];
-  reasons?: string[];
+  mode?: 'snapshot' | 'application';
 }
 function manager(application?: string): any {
   const protocol = (globalThis as any)[

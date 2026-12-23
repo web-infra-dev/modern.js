@@ -5,7 +5,6 @@ import type {
   SSRCoordinatorEvent,
   SSRResourceApplicationOptions,
   SSRRequestCoordinatorOptions,
-  SSRApplicationOptions,
 } from '@modern-js/server-core/node';
 import type { GlobalModuleInfo } from '@module-federation/sdk';
 import {
@@ -55,13 +54,10 @@ export interface SSRUpdateParticipant {
   prepare?(): void | Promise<void>;
   dispose?(): void | Promise<void>;
 }
-export interface SSRUpdateServerPluginOptions extends Omit<
-  Parameters<typeof createSSRUpdateAdapter>[0],
-  'entries'
-> {
-  entries?: string[];
-  application?: Partial<SSRRequestCoordinatorOptions> &
-    Pick<SSRApplicationOptions, 'resolveScope'>;
+export type SSRUpdateServerPluginOptions = Parameters<
+  typeof createSSRUpdateAdapter
+>[0] & {
+  application?: Partial<SSRRequestCoordinatorOptions>;
   beforeRequest?: (request: Request) => Promise<void | Response>;
   transformTemplates?: (
     templates: Record<string, string>,
@@ -71,7 +67,7 @@ export interface SSRUpdateServerPluginOptions extends Omit<
     manager: SSRUpdateManager,
     context: any,
   ) => void | (() => void | Promise<void>);
-}
+};
 
 /** One service-lifetime manager, independent of evaluated application bundles. */
 export function createSSRUpdateServerPlugin(
@@ -104,13 +100,6 @@ export function createSSRUpdateServerPlugin(
           owner,
           mode: logMode,
           maxPendingUpdates: options.application?.maxPendingUpdates,
-          entries: options.entries || [
-            ...new Set<string>(
-              context.routes
-                .filter((route: any) => route.isSSR)
-                .map((route: any) => route.entryName || 'main'),
-            ),
-          ],
           invalidate: async remotes => {
             await options.invalidate?.(remotes);
             for (const participant of participants)
@@ -156,8 +145,7 @@ export function createSSRUpdateServerPlugin(
             : undefined,
           onAvailabilityChange: options.onAvailabilityChange,
           beforeRequest: options.beforeRequest,
-          reloadEntry: entry => adapter.reload(entry),
-          dispose: (_resources, entries) => adapter.dispose(entries),
+          dispose: () => adapter.dispose(),
           validate: async resources => {
             adapter.prepareResources(resources);
             if (context.dev && options.transformTemplates)
@@ -236,7 +224,7 @@ export function createSSRUpdateServerPlugin(
                     }
                   }
                   try {
-                    await adapter.dispose(undefined, {
+                    await adapter.dispose({
                       preserveRemotes: false,
                     });
                   } catch (error) {

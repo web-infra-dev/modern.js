@@ -32,6 +32,7 @@ import { createSSRUpdateSnapshotPlugin } from './ssrUpdateCandidates';
 import {
   currentSSRUpdateOwner,
   getSSRUpdateOwner,
+  runWithSSRRemoteLoad,
   runWithSSRUpdateOwner,
 } from './ssrUpdateOwner';
 import { debugMFSSR, isMFSSRDebugEnabled } from './ssrLogger';
@@ -183,52 +184,54 @@ function deployment(
               }),
             ]
           : [];
-      runtime = createInstance({
-        name: `modern_service_${name}_${owner}`,
-        remotes: [{ name, entry: manifestUrl }],
-        // The producer's local build snapshot takes precedence over snapshots
-        // retained by other runtimes, including after a development rebuild.
-        plugins: [
-          nodeRuntimePlugin(),
-          ssrOwnership(),
-          ...localBundlesPlugin,
-          ...(typeof manifest === 'string'
-            ? []
-            : [
-                {
-                  name: 'modern-service-local-snapshot',
-                  loadSnapshot(args) {
-                    if (args.moduleInfo.name !== name) return args;
-                    const snapshot = generateSnapshotFromManifest(data, {
-                      version: manifestUrl,
-                    });
-                    // Modern resource prefixes are independent of server.baseUrl.
-                    // Resolve each relative prefix from the producer origin, not
-                    // from another asset prefix or the manifest's directory.
-                    // Absolute CDN prefixes and SDK-resolved `auto` stay intact.
-                    const assetOrigin = `${new URL(data.metaData.serviceBaseUrl!).origin}/`;
-                    if ('publicPath' in snapshot) {
-                      snapshot.publicPath = resolveServiceAssetPrefix(
-                        snapshot.publicPath,
-                        assetOrigin,
-                      );
-                      if (typeof snapshot.ssrPublicPath === 'string')
-                        snapshot.ssrPublicPath = resolveServiceAssetPrefix(
-                          snapshot.ssrPublicPath,
+      runtime = runWithSSRRemoteLoad(() =>
+        createInstance({
+          name: `modern_service_${name}_${owner}`,
+          remotes: [{ name, entry: manifestUrl }],
+          // The producer's local build snapshot takes precedence over snapshots
+          // retained by other runtimes, including after a development rebuild.
+          plugins: [
+            nodeRuntimePlugin(),
+            ssrOwnership(),
+            ...localBundlesPlugin,
+            ...(typeof manifest === 'string'
+              ? []
+              : [
+                  {
+                    name: 'modern-service-local-snapshot',
+                    loadSnapshot(args) {
+                      if (args.moduleInfo.name !== name) return args;
+                      const snapshot = generateSnapshotFromManifest(data, {
+                        version: manifestUrl,
+                      });
+                      // Modern resource prefixes are independent of server.baseUrl.
+                      // Resolve each relative prefix from the producer origin, not
+                      // from another asset prefix or the manifest's directory.
+                      // Absolute CDN prefixes and SDK-resolved `auto` stay intact.
+                      const assetOrigin = `${new URL(data.metaData.serviceBaseUrl!).origin}/`;
+                      if ('publicPath' in snapshot) {
+                        snapshot.publicPath = resolveServiceAssetPrefix(
+                          snapshot.publicPath,
                           assetOrigin,
                         );
-                    }
-                    return {
-                      ...args,
-                      remoteSnapshot: snapshot,
-                    };
-                  },
-                } satisfies ModuleFederationRuntimePlugin,
-              ]),
-        ],
-        shared: {},
-        shareStrategy: 'loaded-first',
-      });
+                        if (typeof snapshot.ssrPublicPath === 'string')
+                          snapshot.ssrPublicPath = resolveServiceAssetPrefix(
+                            snapshot.ssrPublicPath,
+                            assetOrigin,
+                          );
+                      }
+                      return {
+                        ...args,
+                        remoteSnapshot: snapshot,
+                      };
+                    },
+                  } satisfies ModuleFederationRuntimePlugin,
+                ]),
+          ],
+          shared: {},
+          shareStrategy: 'loaded-first',
+        }),
+      );
       currentSSRUpdateOwner()?.serviceInstances.add(runtime);
       match = (
         await runtime.remoteHandler.getRemoteModuleAndOptions({ id: module })
@@ -294,9 +297,11 @@ function deployment(
       info: Parameters<NonNullable<BridgeProviderInstance['renderStream']>>[0],
     ) {
       await prepare();
-      const remote = await runtime!.loadRemote<{
-        default: () => BridgeProviderInstance;
-      }>(module);
+      const remote = await runWithSSRRemoteLoad(() =>
+        runtime!.loadRemote<{
+          default: () => BridgeProviderInstance;
+        }>(module),
+      );
       info.signal.throwIfAborted();
       const provider = remote?.default();
       if (!provider?.renderStream)

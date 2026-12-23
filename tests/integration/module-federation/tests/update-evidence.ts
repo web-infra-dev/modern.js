@@ -90,9 +90,7 @@ export async function exerciseUpdateRequestFrames(
       const badge = document.querySelector('[data-testid="update-mode"]');
       return (
         badge?.getAttribute('data-state') === 'applied' &&
-        ['Partial update', 'Application update'].includes(
-          badge.textContent?.trim() || '',
-        )
+        badge.textContent?.trim() === 'Application update'
       );
     });
     return documents;

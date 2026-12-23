@@ -14,7 +14,7 @@ type MemorySample = {
   heapUsed: number;
   rss: number;
 };
-type Entry = { entry: string; runtime: number; modules: (number | null)[] };
+type Entry = { entry: string; runtime: number };
 type Observation = {
   pid: number;
   operation?: {
@@ -224,7 +224,7 @@ export function ProducerUpdateControls({
     url.searchParams.set('__labPolicy', policy);
     url.searchParams.set('labFrame', '1');
     url.searchParams.set('__labRequest', String(++nextId.current));
-    if (scenario === 'ordinary' && process.env.MF_LAB_SSR_SCOPE === 'entries')
+    if (scenario === 'ordinary' && process.env.MF_LAB_MULTI_ENTRY === '1')
       url.searchParams.set('static', '1');
     setFrames(prev => [...prev, { id: nextId.current, url: url.href, policy }]);
   }
@@ -317,8 +317,8 @@ export function ProducerUpdateControls({
                 data-state={badgeState}
               >
                 {op.result
-                  ? op.result.mode === 'entries'
-                    ? 'Partial update'
+                  ? op.result.mode === 'snapshot'
+                    ? 'Snapshot update'
                     : 'Application update'
                   : op.completed
                     ? 'Update failed'
@@ -344,10 +344,7 @@ export function ProducerUpdateControls({
                       const before = op.before.find(
                         item => item.entry === after.entry,
                       );
-                      const changed =
-                        before?.runtime !== after.runtime ||
-                        JSON.stringify(before?.modules) !==
-                          JSON.stringify(after.modules);
+                      const changed = before?.runtime !== after.runtime;
                       return (
                         <tr
                           key={after.entry}

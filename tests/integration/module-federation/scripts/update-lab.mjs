@@ -22,18 +22,12 @@ export function updateLabPlugin() {
           const owner = globalThis[
             Symbol.for('modern-js.mf.ssr.owners')
           ]?.owners.get(api.getServerContext().ssrUpdateOwnerId);
-          return [...(owner?.entries.values() || [])].map(record => {
-            if (!identities.has(record.runtime))
-              identities.set(record.runtime, ++identity);
+          return [...(owner?.instances || [])].map((instance, index) => {
+            if (!identities.has(instance))
+              identities.set(instance, ++identity);
             return {
-              entry: record.entry,
-              runtime: identities.get(record.runtime),
-              modules: record.rootIds.map(id => {
-                const module = record.runtime.c[id];
-                if (!module) return null;
-                if (!identities.has(module)) identities.set(module, ++identity);
-                return identities.get(module);
-              }),
+              entry: instance.options?.id || `${instance.name}:${index}`,
+              runtime: identities.get(instance),
             };
           });
         };
@@ -91,7 +85,7 @@ export function updateLabPlugin() {
           if (action === 'status' && request.method === 'GET') {
             return json({
               pid: process.pid,
-              configuredScope: process.env.MF_LAB_SSR_SCOPE || 'application',
+              configuredScope: 'application',
               serviceDependencies: Boolean(process.env.MF_LAB_SERVICE_NESTED),
               operation: current && {
                 version: current.version,

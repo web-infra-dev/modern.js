@@ -3,14 +3,14 @@ import { ProducerUpdateControls } from '../components/ProducerUpdateControls';
 
 export default function IndexPage() {
   const [run, setRun] = useState(0);
-  const partial = process.env.MF_LAB_SSR_SCOPE === 'entries';
+  const multiEntry = process.env.MF_LAB_MULTI_ENTRY === '1';
   const query = new URLSearchParams({
     render: 'ssr',
     data: 'local',
     target: 'provider/Weather',
     labFrame: '1',
   });
-  if (partial) query.set('static', '1');
+  if (multiEntry) query.set('static', '1');
   return (
     <main>
       <h1>Module Federation SSR Fixture</h1>
