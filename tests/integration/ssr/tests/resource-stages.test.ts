@@ -256,11 +256,9 @@ describe.each([
         'utf-8',
       ),
     );
-    const routeStages = manifest.resourceStages?.routes?.['stages/page'];
+    const routeAssets = manifest.routeAssets?.['stages/page']?.assets ?? [];
     const expected = new Set<string>(
-      [...(routeStages?.own ?? []), ...(routeStages?.shared ?? [])]
-        .flatMap((group: any) => group.files ?? [])
-        .map((file: any) => file.h),
+      routeAssets.filter((asset: string) => asset.endsWith('.js')),
     );
     expect(expected.size).toBeGreaterThan(0);
     const lowHrefs = low.map(hrefOf).filter((href): href is string => !!href);
