@@ -487,6 +487,61 @@ const FORBIDDEN_RSC_SHARED_LAYERS = new Set<string>([
   RSC_COMMON_LAYER,
 ]);
 
+export const SERVER_ONLY_SHARED_LAYERS = new Set<string>([
+  SSR_LAYER,
+  RSC_LAYER,
+  RSC_COMMON_LAYER,
+]);
+
+function isServerOnlySharedEntry(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const cfg = value as moduleFederationPlugin.SharedConfig;
+  const issuerLayer =
+    typeof cfg.issuerLayer === 'string' ? cfg.issuerLayer.trim() : '';
+  const layer = typeof cfg.layer === 'string' ? cfg.layer.trim() : '';
+  return (
+    (Boolean(issuerLayer) && SERVER_ONLY_SHARED_LAYERS.has(issuerLayer)) ||
+    (Boolean(layer) && SERVER_ONLY_SHARED_LAYERS.has(layer))
+  );
+}
+
+export function stripServerOnlySharedLayers(
+  shared: moduleFederationPlugin.Shared | undefined,
+): moduleFederationPlugin.Shared | undefined {
+  if (!shared) return shared;
+  if (Array.isArray(shared)) {
+    const result: Array<string | moduleFederationPlugin.SharedObject> = [];
+    for (const item of shared) {
+      if (typeof item === 'string') {
+        result.push(item);
+      } else if (item && typeof item === 'object') {
+        const nextObj: moduleFederationPlugin.SharedObject = {};
+        for (const [pkg, value] of Object.entries(item)) {
+          if (!isServerOnlySharedEntry(value)) {
+            nextObj[pkg] = value;
+          }
+        }
+        if (Object.keys(nextObj).length > 0) {
+          result.push(nextObj);
+        }
+      }
+    }
+    return result as moduleFederationPlugin.Shared;
+  }
+  if (typeof shared === 'object') {
+    const next: moduleFederationPlugin.SharedObject = {};
+    for (const [pkg, value] of Object.entries(shared)) {
+      if (!isServerOnlySharedEntry(value)) {
+        next[pkg] = value;
+      }
+    }
+    return next;
+  }
+  return shared;
+}
+
 export function supportsRspackSharedIssuerLayer(
   rspackVersion?: string,
 ): boolean {
@@ -794,10 +849,15 @@ export function sanitizeRscSharedConfig(
       list.indexOf(layer) === index,
   );
 
+  type SanitizedSharedEntry = {
+    value: string | moduleFederationPlugin.SharedConfig;
+    explicitLayer?: boolean;
+  };
+
   const sanitize = (
     pkg: string,
     value: string | moduleFederationPlugin.SharedConfig,
-  ): Array<string | moduleFederationPlugin.SharedConfig> | undefined => {
+  ): SanitizedSharedEntry[] | undefined => {
     if (
       pkg === 'react-server-dom-rspack' ||
       pkg.startsWith('react-server-dom-rspack/') ||
@@ -807,14 +867,26 @@ export function sanitizeRscSharedConfig(
       return undefined;
     }
     if (reactSharing === 'client' || reactSharing === 'paired-client') {
-      return [value];
+      if (isServerOnlySharedEntry(value)) {
+        return undefined;
+      }
+      return [{ value }];
     }
     if (pkg.startsWith('react/') || pkg.startsWith('react-dom/')) {
       return undefined;
     }
 
     const targetPkg = getSharedReactTargetPkg(pkg, value);
-    if (!targetPkg) return [value];
+    if (!targetPkg) {
+      const hasExplicitNonReactLayer = Boolean(
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        ((typeof value.issuerLayer === 'string' && value.issuerLayer.trim()) ||
+          (typeof value.layer === 'string' && value.layer.trim())),
+      );
+      return [{ value, explicitLayer: hasExplicitNonReactLayer }];
+    }
 
     // Keep React local on the server when issuerLayer is unsupported, in Edge
     // Worker builds, or when no in-process SSR container federation is active.
@@ -892,14 +964,91 @@ export function sanitizeRscSharedConfig(
     }
 
     if (explicitIssuerLayer) {
-      return [{ ...baseEntry, issuerLayer: explicitIssuerLayer }];
+      return [
+        {
+          value: { ...baseEntry, issuerLayer: explicitIssuerLayer },
+          explicitLayer: true,
+        },
+      ];
     }
     if (explicitLayer) {
-      return [{ ...baseEntry, issuerLayer: explicitLayer }];
+      return [
+        {
+          value: { ...baseEntry, issuerLayer: explicitLayer },
+          explicitLayer: true,
+        },
+      ];
     }
     const targetLayers =
       extraLayers.length > 0 ? [SSR_LAYER, ...extraLayers] : [SSR_LAYER];
-    return targetLayers.map(issuerLayer => ({ ...baseEntry, issuerLayer }));
+    return targetLayers.map(issuerLayer => ({
+      value: { ...baseEntry, issuerLayer },
+      explicitLayer: false,
+    }));
+  };
+
+  const ssrDedupRegistry = new Map<
+    string,
+    {
+      container: moduleFederationPlugin.SharedObject;
+      pkg: string;
+      explicitLayer: boolean;
+    }
+  >();
+
+  const getSsrDedupKey = (
+    pkg: string,
+    entryValue: string | moduleFederationPlugin.SharedConfig,
+  ): string | undefined => {
+    if (
+      reactSharing !== 'ssr' ||
+      typeof entryValue !== 'object' ||
+      entryValue === null
+    ) {
+      return undefined;
+    }
+    const issuerLayer =
+      typeof entryValue.issuerLayer === 'string'
+        ? entryValue.issuerLayer.trim()
+        : '';
+    if (!issuerLayer) return undefined;
+    const shareKey =
+      typeof entryValue.shareKey === 'string' && entryValue.shareKey.trim()
+        ? entryValue.shareKey.trim()
+        : pkg;
+    return `${shareKey}\0${issuerLayer}`;
+  };
+
+  const recordEntry = (
+    target: moduleFederationPlugin.SharedObject,
+    pkg: string,
+    entryValue: string | moduleFederationPlugin.SharedConfig,
+    explicitLayer: boolean,
+  ): boolean => {
+    const dedupKey = getSsrDedupKey(pkg, entryValue);
+    if (!dedupKey) {
+      target[pkg] = entryValue;
+      return true;
+    }
+    const existing = ssrDedupRegistry.get(dedupKey);
+    if (existing) {
+      if (existing.explicitLayer && !explicitLayer) {
+        return false;
+      }
+      if (existing.pkg === pkg) {
+        existing.container[pkg] = entryValue;
+        existing.explicitLayer = explicitLayer;
+        return false;
+      }
+      delete existing.container[existing.pkg];
+    }
+    target[pkg] = entryValue;
+    ssrDedupRegistry.set(dedupKey, {
+      container: target,
+      pkg,
+      explicitLayer,
+    });
+    return true;
   };
 
   const filterObject = (entries: moduleFederationPlugin.SharedObject) => {
@@ -908,9 +1057,23 @@ export function sanitizeRscSharedConfig(
     for (const [pkg, value] of Object.entries(entries)) {
       const sanitized = sanitize(pkg, value);
       if (!sanitized || sanitized.length === 0) continue;
-      primary[pkg] = sanitized[0];
-      for (let i = 1; i < sanitized.length; i++) {
-        overflow.push({ [pkg]: sanitized[i] });
+      for (const entry of sanitized) {
+        if (!(pkg in primary)) {
+          recordEntry(primary, pkg, entry.value, Boolean(entry.explicitLayer));
+        } else {
+          const extra: moduleFederationPlugin.SharedObject = {};
+          if (
+            recordEntry(
+              extra,
+              pkg,
+              entry.value,
+              Boolean(entry.explicitLayer),
+            ) &&
+            Object.keys(extra).length > 0
+          ) {
+            overflow.push(extra);
+          }
+        }
       }
     }
     return { primary, overflow };
@@ -918,31 +1081,50 @@ export function sanitizeRscSharedConfig(
 
   let filtered: moduleFederationPlugin.Shared | undefined;
   if (Array.isArray(shared)) {
-    filtered = [];
+    const list: Array<string | moduleFederationPlugin.SharedObject> = [];
     for (const item of shared) {
       if (typeof item === 'string') {
         const entries = sanitize(item, item);
         if (entries) {
           for (const entry of entries) {
-            filtered.push(
-              typeof entry === 'string' ? entry : { [item]: entry },
-            );
+            if (typeof entry.value === 'string') {
+              list.push(entry.value);
+            } else {
+              const target: moduleFederationPlugin.SharedObject = {};
+              if (
+                recordEntry(
+                  target,
+                  item,
+                  entry.value,
+                  Boolean(entry.explicitLayer),
+                ) &&
+                Object.keys(target).length > 0
+              ) {
+                list.push(target);
+              }
+            }
           }
         }
       } else if (item && typeof item === 'object') {
         const { primary, overflow } = filterObject(item);
-        if (Object.keys(primary).length) filtered.push(primary);
+        if (Object.keys(primary).length) list.push(primary);
         for (const extra of overflow) {
-          filtered.push(extra);
+          if (Object.keys(extra).length) list.push(extra);
         }
       }
     }
+    filtered = list.filter(
+      item => typeof item === 'string' || Object.keys(item).length > 0,
+    ) as moduleFederationPlugin.Shared;
   } else if (shared) {
     const { primary, overflow } = filterObject(shared);
-    if (overflow.length > 0) {
+    const nonEmptyOverflow = overflow.filter(
+      item => Object.keys(item).length > 0,
+    );
+    if (nonEmptyOverflow.length > 0) {
       const list: moduleFederationPlugin.SharedObject[] = [];
       if (Object.keys(primary).length) list.push(primary);
-      list.push(...overflow);
+      list.push(...nonEmptyOverflow);
       filtered = list;
     } else {
       filtered = primary;

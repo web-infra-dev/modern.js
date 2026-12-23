@@ -6,6 +6,7 @@ import { logger } from '@modern-js/utils';
 import { BridgeSSRPlugin } from './BridgeSSRPlugin';
 import { resolveActivation } from './activation';
 import {
+  SERVER_ONLY_SHARED_LAYERS,
   applyAutoShared,
   collectCustomExposeLayers,
   createNonRscPackageEntryResolver,
@@ -13,6 +14,7 @@ import {
   hasTraditionalSsrExposes,
   resolveSharedRequiredVersions,
   sanitizeRscSharedConfig,
+  stripServerOnlySharedLayers,
   supportsRspackSharedIssuerLayer,
 } from './sharedConfig';
 
@@ -549,6 +551,273 @@ describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => 
       expect(r17Shared['react-dom/client']).toBeUndefined();
       expect(r17Shared.react).toBeDefined();
       expect(r17Shared['react-dom']).toBeDefined();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('strips server-only issuerLayer/layer entries from client shared configs and deduplicates SSR shared entries by (shareKey, issuerLayer)', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-server-layer-'));
+    try {
+      const reactDir = path.join(tmpDir, 'node_modules', 'react');
+      const reactDomDir = path.join(tmpDir, 'node_modules', 'react-dom');
+      fs.mkdirSync(reactDir, { recursive: true });
+      fs.mkdirSync(reactDomDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, 'package.json'),
+        JSON.stringify({
+          name: 'server-layer-dedup-unit',
+          dependencies: { react: '^19.3.1', 'react-dom': '^19.3.1' },
+        }),
+      );
+      fs.writeFileSync(
+        path.join(reactDir, 'package.json'),
+        JSON.stringify({
+          name: 'react',
+          version: '19.3.1',
+          exports: {
+            '.': {
+              'react-server': './react.react-server.js',
+              default: './index.js',
+            },
+          },
+        }),
+      );
+      fs.writeFileSync(path.join(reactDir, 'index.js'), 'module.exports = {};');
+      fs.writeFileSync(
+        path.join(reactDomDir, 'package.json'),
+        JSON.stringify({
+          name: 'react-dom',
+          version: '19.3.1',
+          exports: {
+            '.': {
+              'react-server': './react-dom.react-server.js',
+              default: './index.js',
+            },
+            './client': './client.js',
+          },
+        }),
+      );
+      fs.writeFileSync(
+        path.join(reactDomDir, 'index.js'),
+        'module.exports = {};',
+      );
+      fs.writeFileSync(
+        path.join(reactDomDir, 'client.js'),
+        'module.exports = {};',
+      );
+
+      expect(Array.from(SERVER_ONLY_SHARED_LAYERS)).toEqual([
+        'server-side-rendering',
+        'react-server-components',
+        'rsc-common',
+      ]);
+
+      // 1. Object form with explicit server-side-rendering issuerLayer + autoShared:
+      //    stripping server-only layers before applyAutoShared lets client receive clean unlayered react/react-dom/react-dom/client.
+      const strippedObj = stripServerOnlySharedLayers({
+        react: { singleton: true, issuerLayer: 'server-side-rendering' },
+        'react-dom': { singleton: true, layer: 'server-side-rendering' },
+        'rsc-only-dep': {
+          singleton: true,
+          issuerLayer: 'react-server-components',
+        },
+        'common-only-dep': { singleton: true, layer: 'rsc-common' },
+        'custom-layer-dep': { singleton: true, issuerLayer: 'catalog' },
+      });
+      expect(strippedObj).toEqual({
+        'custom-layer-dep': { singleton: true, issuerLayer: 'catalog' },
+      });
+
+      const autoClientAfterStrip = applyAutoShared(
+        strippedObj,
+        true,
+        tmpDir,
+      ) as Record<string, any>;
+      expect(autoClientAfterStrip.react).toEqual({
+        singleton: true,
+        requiredVersion: '^19.3.1',
+      });
+      expect(autoClientAfterStrip['react-dom']).toEqual({
+        singleton: true,
+        requiredVersion: '^19.3.1',
+      });
+      expect(autoClientAfterStrip['react-dom/client']).toEqual({
+        singleton: true,
+        requiredVersion: '^19.3.1',
+      });
+      expect(autoClientAfterStrip.react.issuerLayer).toBeUndefined();
+      expect(autoClientAfterStrip['react-dom'].issuerLayer).toBeUndefined();
+      expect(
+        autoClientAfterStrip['react-dom/client'].issuerLayer,
+      ).toBeUndefined();
+
+      // 2. Without autoShared, client sanitization cleanly strips server-only layers so no dead ProvideShared is emitted.
+      const clientOnlyStripped = sanitizeRscSharedConfig(
+        {
+          react: { singleton: true, issuerLayer: 'server-side-rendering' },
+          'react-dom': { singleton: true, layer: 'server-side-rendering' },
+          lodash: { singleton: true, requiredVersion: '^4.17.21' },
+        },
+        { appDirectory: tmpDir, reactSharing: 'client' },
+      ) as Record<string, any>;
+      expect(clientOnlyStripped.react).toBeUndefined();
+      expect(clientOnlyStripped['react-dom']).toBeUndefined();
+      expect(clientOnlyStripped.lodash).toEqual({
+        singleton: true,
+        requiredVersion: '^4.17.21',
+      });
+
+      // 3. Array dual-write: both 'client' and 'paired-client' drop server-only entries so unlayered client react
+      //    is preserved and never overwritten by Object.assign in 'paired-client'.
+      const dualWriteArray = [
+        { react: { singleton: true } },
+        {
+          react: {
+            singleton: true,
+            strictVersion: true,
+            issuerLayer: 'server-side-rendering',
+          },
+        },
+        { 'react-dom/client': { singleton: true } },
+      ];
+      const sanitizedClientArray = sanitizeRscSharedConfig(dualWriteArray, {
+        appDirectory: tmpDir,
+        reactSharing: 'client',
+      }) as Array<Record<string, any>>;
+      expect(sanitizedClientArray).toEqual([
+        { react: { singleton: true, requiredVersion: '^19.3.1' } },
+        { 'react-dom/client': { singleton: true, requiredVersion: '^19.3.1' } },
+      ]);
+
+      const sanitizedPairedClient = sanitizeRscSharedConfig(dualWriteArray, {
+        appDirectory: tmpDir,
+        reactSharing: 'paired-client',
+      }) as Record<string, any>;
+      expect(sanitizedPairedClient).toEqual({
+        react: { singleton: true, requiredVersion: '^19.3.1' },
+        'react-dom': { singleton: true, requiredVersion: '^19.3.1' },
+        'react-dom/client': { singleton: true, requiredVersion: '^19.3.1' },
+      });
+      expect(sanitizedPairedClient.react.issuerLayer).toBeUndefined();
+      expect(sanitizedPairedClient['react-dom'].issuerLayer).toBeUndefined();
+      expect(
+        sanitizedPairedClient['react-dom/client'].issuerLayer,
+      ).toBeUndefined();
+
+      // 4. 'paired-client' with ONLY server-layer react/react-dom strips them and injects clean unlayered paired React.
+      const pairedFromServerOnly = sanitizeRscSharedConfig(
+        {
+          react: { singleton: true, issuerLayer: 'server-side-rendering' },
+          'react-dom': {
+            singleton: true,
+            issuerLayer: 'server-side-rendering',
+          },
+        },
+        { appDirectory: tmpDir, reactSharing: 'paired-client' },
+      ) as Record<string, any>;
+      expect(pairedFromServerOnly).toEqual({
+        react: { singleton: false, requiredVersion: '^19.3.1' },
+        'react-dom': { singleton: false, requiredVersion: '^19.3.1' },
+      });
+
+      // 5. 'ssr' branch deduplicates by (shareKey, issuerLayer) and prefers explicit layer config regardless of order.
+      const realReactIndex = fs.realpathSync(path.join(reactDir, 'index.js'));
+      const dedupedImplicitFirst = sanitizeRscSharedConfig(
+        [
+          { react: { singleton: true } },
+          {
+            react: {
+              singleton: true,
+              strictVersion: true,
+              issuerLayer: 'server-side-rendering',
+            },
+          },
+        ],
+        { appDirectory: tmpDir, reactSharing: 'ssr' },
+      ) as Array<Record<string, any>>;
+      expect(dedupedImplicitFirst).toHaveLength(1);
+      expect(dedupedImplicitFirst[0].react).toEqual({
+        singleton: true,
+        strictVersion: true,
+        issuerLayer: 'server-side-rendering',
+        import: realReactIndex,
+        version: '19.3.1',
+        shareKey: 'react',
+        packageName: 'react',
+        requiredVersion: '^19.3.1',
+      });
+
+      const dedupedExplicitFirst = sanitizeRscSharedConfig(
+        [
+          {
+            react: {
+              singleton: true,
+              import: false,
+              issuerLayer: 'server-side-rendering',
+            },
+          },
+          { react: { singleton: true } },
+        ],
+        { appDirectory: tmpDir, reactSharing: 'ssr' },
+      ) as Array<Record<string, any>>;
+      expect(dedupedExplicitFirst).toHaveLength(1);
+      expect(dedupedExplicitFirst[0].react).toEqual({
+        singleton: true,
+        import: false,
+        issuerLayer: 'server-side-rendering',
+      });
+
+      // Deduplication also works across extraIssuerLayers and distinct pkg keys sharing the same shareKey.
+      const dedupedExtraLayer = sanitizeRscSharedConfig(
+        [
+          { react: { singleton: true } },
+          {
+            react: {
+              singleton: true,
+              strictVersion: true,
+              issuerLayer: 'catalog',
+            },
+          },
+        ],
+        {
+          appDirectory: tmpDir,
+          reactSharing: 'ssr',
+          extraIssuerLayers: ['catalog'],
+        },
+      ) as Array<Record<string, any>>;
+      expect(dedupedExtraLayer).toHaveLength(2);
+      expect(dedupedExtraLayer[0].react).toMatchObject({
+        singleton: true,
+        issuerLayer: 'server-side-rendering',
+      });
+      expect(dedupedExtraLayer[1].react).toMatchObject({
+        singleton: true,
+        strictVersion: true,
+        issuerLayer: 'catalog',
+      });
+
+      const dedupedAliasShareKey = sanitizeRscSharedConfig(
+        [
+          { react: { singleton: true } },
+          {
+            'react-ssr': {
+              import: 'react',
+              shareKey: 'react',
+              singleton: true,
+              strictVersion: true,
+              issuerLayer: 'server-side-rendering',
+            },
+          },
+        ],
+        { appDirectory: tmpDir, reactSharing: 'ssr' },
+      ) as Array<Record<string, any>>;
+      expect(dedupedAliasShareKey).toHaveLength(1);
+      expect(dedupedAliasShareKey[0]['react-ssr']).toMatchObject({
+        shareKey: 'react',
+        strictVersion: true,
+        issuerLayer: 'server-side-rendering',
+      });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

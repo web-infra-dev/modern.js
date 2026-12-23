@@ -943,6 +943,91 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
         ),
       ).toEqual([]);
 
+      // CSR + RSC Host (server: { rsc: true } with server.ssr omitted/undefined) + remotes + autoShared
+      // keeps server React local because Node HTML SSR is not enabled.
+      const csrOnlyRscHost = await compileContainer({
+        name: 'csr_only_rsc_host',
+        rscEnabled: true,
+        autoShared: true,
+        modernConfig: { server: { rsc: true } },
+        remotes: {
+          plain_ssr_remote:
+            'plain_ssr_remote@http://localhost:3001/mf-manifest.json',
+        },
+        entry: { index: { import: './host.js', layer: ssr } },
+      });
+      expect(csrOnlyRscHost.state.ssrConfig.shared?.react).toBeUndefined();
+      expect(
+        csrOnlyRscHost.state.ssrConfig.shared?.['react-dom'],
+      ).toBeUndefined();
+      expect(
+        csrOnlyRscHost.provides.filter(
+          (id: string) => id.includes('react@') || id.includes('react-dom@'),
+        ),
+      ).toEqual([]);
+      expect(csrOnlyRscHost.state.csrConfig.shared.react).toMatchObject({
+        singleton: true,
+      });
+      expect(
+        csrOnlyRscHost.state.csrConfig.shared.react.issuerLayer,
+      ).toBeUndefined();
+      expect(csrOnlyRscHost.state.csrConfig.shared['react-dom']).toMatchObject({
+        singleton: true,
+      });
+      expect(
+        csrOnlyRscHost.state.csrConfig.shared['react-dom'].issuerLayer,
+      ).toBeUndefined();
+      expect(
+        csrOnlyRscHost.state.csrConfig.shared['react-dom/client'],
+      ).toMatchObject({ singleton: true });
+      expect(
+        csrOnlyRscHost.state.csrConfig.shared['react-dom/client'].issuerLayer,
+      ).toBeUndefined();
+
+      // ssrByEntries and output.ssg are recognized as Node SSR bundles via isUseSSRBundle.
+      for (const ssrVariant of [
+        { server: { rsc: true, ssrByEntries: { main: true } } },
+        { server: { rsc: true }, output: { ssg: true } },
+      ]) {
+        const variantState: any = {
+          distOutputDir: path.join(dir, 'ssr_variant_host'),
+          assetResources: {},
+          assetFileNames: {},
+          originPluginOptions: {
+            autoShared: true,
+            config: {
+              name: 'ssr_variant_host',
+              remotes: {
+                plain_ssr_remote:
+                  'plain_ssr_remote@http://localhost:3001/mf-manifest.json',
+              },
+            },
+          },
+          userConfig: {},
+        };
+        await moduleFederationConfigPlugin(variantState).setup!({
+          getConfig: () => ssrVariant,
+          getAppContext: () => ({
+            appDirectory: dir,
+            internalDirectory: path.join(dir, '.modern-js'),
+            distDirectory: path.join(dir, 'ssr_variant_host'),
+            metaName: 'modern-js',
+          }),
+          config: rs.fn(),
+          modifyBundlerChain: rs.fn(),
+          addWatchFiles: rs.fn(),
+          isPluginExists: () => false,
+          onAfterBuild: rs.fn(),
+          onDevCompileDone: rs.fn(),
+          _internalServerPlugins: rs.fn(),
+          _internalRuntimePlugins: rs.fn(),
+        } as any);
+        expect(variantState.ssrConfig.shared?.react?.issuerLayer).toBe(ssr);
+        expect(variantState.ssrConfig.shared?.['react-dom']?.issuerLayer).toBe(
+          ssr,
+        );
+      }
+
       // 1. RSC remote that ONLY exposes `react-server-components` layer stays local:
       //    neither react-server nor redundant SSR react enters ProvideShared / shareScope.default.
       const rscOnlyStats = await compileContainer({
@@ -1008,7 +1093,7 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
         },
         entry: { index: { import: './host.js', layer: ssr } },
       });
-      await compileContainer({
+      const explicitHostStats = await compileContainer({
         name: 'rsc_explicit_host_identity',
         rscEnabled: true,
         autoShared: true,
@@ -1018,6 +1103,175 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
         },
         entry: { index: { import: './host.js', layer: ssr } },
       });
+      expect(explicitHostStats.state.csrConfig.shared.react).toMatchObject({
+        singleton: true,
+      });
+      expect(
+        explicitHostStats.state.csrConfig.shared.react.issuerLayer,
+      ).toBeUndefined();
+      expect(
+        explicitHostStats.state.csrConfig.shared.react.layer,
+      ).toBeUndefined();
+      expect(
+        explicitHostStats.state.csrConfig.shared['react-dom'],
+      ).toMatchObject({
+        singleton: true,
+      });
+      expect(
+        explicitHostStats.state.csrConfig.shared['react-dom'].issuerLayer,
+      ).toBeUndefined();
+      expect(
+        explicitHostStats.state.csrConfig.shared['react-dom'].layer,
+      ).toBeUndefined();
+      expect(
+        explicitHostStats.state.csrConfig.shared['react-dom/client'],
+      ).toMatchObject({
+        singleton: true,
+      });
+      expect(
+        explicitHostStats.state.csrConfig.shared['react-dom/client']
+          .issuerLayer,
+      ).toBeUndefined();
+      expect(explicitHostStats.state.ssrConfig.shared.react.issuerLayer).toBe(
+        ssr,
+      );
+      expect(
+        explicitHostStats.state.ssrConfig.shared['react-dom'].issuerLayer,
+      ).toBe(ssr);
+
+      // Dual-write array shared (unlayered client + explicit SSR issuerLayer) keeps client clean
+      // and deduplicates SSR entries by (shareKey, issuerLayer).
+      const dualWriteState: any = {
+        distOutputDir: path.join(dir, 'dual_write_host'),
+        assetResources: {},
+        assetFileNames: {},
+        originPluginOptions: {
+          autoShared: true,
+          config: {
+            name: 'dual_write_host',
+            remotes: {
+              plain_ssr_remote:
+                'plain_ssr_remote@http://localhost:3001/mf-manifest.json',
+            },
+            shared: [
+              { react: { singleton: true } },
+              {
+                react: {
+                  singleton: true,
+                  strictVersion: true,
+                  issuerLayer: ssr,
+                },
+              },
+              { 'react-dom': { singleton: true } },
+              {
+                'react-dom': {
+                  singleton: true,
+                  strictVersion: true,
+                  issuerLayer: ssr,
+                },
+              },
+            ],
+          },
+        },
+        userConfig: {},
+      };
+      await moduleFederationConfigPlugin(dualWriteState).setup!({
+        getConfig: () => ({ server: { rsc: true, ssr: true } }),
+        getAppContext: () => ({
+          appDirectory: dir,
+          internalDirectory: path.join(dir, '.modern-js'),
+          distDirectory: path.join(dir, 'dual_write_host'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        addWatchFiles: rs.fn(),
+        isPluginExists: () => false,
+        onAfterBuild: rs.fn(),
+        onDevCompileDone: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+        _internalRuntimePlugins: rs.fn(),
+      } as any);
+      expect(dualWriteState.csrConfig.shared.react).toMatchObject({
+        singleton: true,
+      });
+      expect(dualWriteState.csrConfig.shared.react.issuerLayer).toBeUndefined();
+      expect(dualWriteState.csrConfig.shared['react-dom']).toMatchObject({
+        singleton: true,
+      });
+      expect(
+        dualWriteState.csrConfig.shared['react-dom'].issuerLayer,
+      ).toBeUndefined();
+      expect(dualWriteState.csrConfig.shared['react-dom/client']).toMatchObject(
+        { singleton: true },
+      );
+      expect(
+        dualWriteState.csrConfig.shared['react-dom/client'].issuerLayer,
+      ).toBeUndefined();
+      expect(Array.isArray(dualWriteState.ssrConfig.shared)).toBe(true);
+      const ssrReactEntries = dualWriteState.ssrConfig.shared.filter(
+        (item: any) => item && typeof item === 'object' && 'react' in item,
+      );
+      const ssrReactDomEntries = dualWriteState.ssrConfig.shared.filter(
+        (item: any) => item && typeof item === 'object' && 'react-dom' in item,
+      );
+      expect(ssrReactEntries).toHaveLength(1);
+      expect(ssrReactEntries[0].react).toMatchObject({
+        singleton: true,
+        strictVersion: true,
+        issuerLayer: ssr,
+      });
+      expect(ssrReactDomEntries).toHaveLength(1);
+      expect(ssrReactDomEntries[0]['react-dom']).toMatchObject({
+        singleton: true,
+        strictVersion: true,
+        issuerLayer: ssr,
+      });
+
+      // Without autoShared, server-only issuerLayer entries are stripped cleanly from csrConfig
+      // instead of emitting dead browser ProvideShared modules.
+      const manualServerLayerState: any = {
+        distOutputDir: path.join(dir, 'manual_server_layer'),
+        assetResources: {},
+        assetFileNames: {},
+        originPluginOptions: {
+          config: {
+            name: 'manual_server_layer',
+            shared: {
+              react: { singleton: true, issuerLayer: ssr },
+              'react-dom': { singleton: true, issuerLayer: ssr },
+            },
+          },
+        },
+        userConfig: {},
+      };
+      await moduleFederationConfigPlugin(manualServerLayerState).setup!({
+        getConfig: () => ({ server: { rsc: true, ssr: true } }),
+        getAppContext: () => ({
+          appDirectory: dir,
+          internalDirectory: path.join(dir, '.modern-js'),
+          distDirectory: path.join(dir, 'manual_server_layer'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        addWatchFiles: rs.fn(),
+        isPluginExists: () => false,
+        onAfterBuild: rs.fn(),
+        onDevCompileDone: rs.fn(),
+        _internalServerPlugins: rs.fn(),
+        _internalRuntimePlugins: rs.fn(),
+      } as any);
+      expect(manualServerLayerState.csrConfig.shared?.react).toBeUndefined();
+      expect(
+        manualServerLayerState.csrConfig.shared?.['react-dom'],
+      ).toBeUndefined();
+      expect(manualServerLayerState.ssrConfig.shared.react.issuerLayer).toBe(
+        ssr,
+      );
+      expect(
+        manualServerLayerState.ssrConfig.shared['react-dom'].issuerLayer,
+      ).toBe(ssr);
       await compileContainer({
         name: 'plain_ssr_remote_reversed',
         rscEnabled: false,

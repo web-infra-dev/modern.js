@@ -26,6 +26,7 @@ import {
   hasTraditionalSsrExposes,
   resolveSharedRequiredVersions,
   sanitizeRscSharedConfig,
+  stripServerOnlySharedLayers,
   supportsRspackSharedIssuerLayer,
 } from './sharedConfig';
 import {
@@ -40,7 +41,11 @@ import {
   addDataFetchExposes,
 } from '@module-federation/rsbuild-plugin/utils';
 import { rspack } from '@rsbuild/core';
-import { SERVER_BUNDLE_DIRECTORY, logger } from '@modern-js/utils';
+import {
+  SERVER_BUNDLE_DIRECTORY,
+  isUseSSRBundle,
+  logger,
+} from '@modern-js/utils';
 import { isDev } from './utils';
 import { markRootExposes } from './rootExposes';
 import { SERVICE_INGRESS_PREFIX } from '../servicePath';
@@ -543,6 +548,7 @@ export const moduleFederationConfigPlugin = (
     const resolveEntry = appDirectory
       ? createNonRscPackageEntryResolver(appDirectory, resolveVersion)
       : undefined;
+    csrConfig.shared = stripServerOnlySharedLayers(csrConfig.shared);
     const autoShared = userConfig.originPluginOptions.autoShared;
     if (autoShared) {
       for (const cfg of [csrConfig, ssrConfig, workerConfig]) {
@@ -587,8 +593,7 @@ export const moduleFederationConfigPlugin = (
     const rawSsrShared = ssrConfig.shared;
     const hasNodeSsrEnabled =
       !isEdgeWorkerOnly &&
-      (modernjsConfig?.server?.ssr !== false ||
-        Boolean(userConfig.userConfig?.ssr));
+      Boolean(userConfig.userConfig?.ssr ?? isUseSSRBundle(modernjsConfig));
     const shouldEnableNodeSsrReactSharing = Boolean(
       hasTraditionalSsrExposes(mfConfig.exposes, { defaultIsService }) ||
       (hasNodeSsrEnabled && (hasConfiguredRemotes || discovery.enabled)) ||
