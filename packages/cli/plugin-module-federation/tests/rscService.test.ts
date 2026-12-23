@@ -72,6 +72,36 @@ describe('RSC Service App dual-sided compilation & WinterTC runtime', () => {
     try {
       const srcDir = path.join(tmpDir, 'src');
       fs.mkdirSync(srcDir, { recursive: true });
+      const reactDir = path.join(tmpDir, 'node_modules', 'react');
+      fs.mkdirSync(reactDir, { recursive: true });
+      fs.mkdirSync(
+        path.join(tmpDir, 'node_modules', '@module-federation', 'bridge-react'),
+        { recursive: true },
+      );
+      fs.mkdirSync(path.join(tmpDir, 'node_modules', '@modern-js', 'runtime'), {
+        recursive: true,
+      });
+      fs.writeFileSync(
+        path.join(tmpDir, 'package.json'),
+        JSON.stringify({
+          name: 'product-list-rsc-unit',
+          dependencies: { react: '^19.3.1' },
+        }),
+      );
+      fs.writeFileSync(
+        path.join(reactDir, 'package.json'),
+        JSON.stringify({
+          name: 'react',
+          version: '19.3.1',
+          exports: {
+            '.': {
+              'react-server': './react.react-server.js',
+              default: './index.js',
+            },
+          },
+        }),
+      );
+      fs.writeFileSync(path.join(reactDir, 'index.js'), 'module.exports = {};');
       fs.writeFileSync(
         path.join(srcDir, 'ProductList.tsx'),
         `import React from 'react';
@@ -229,35 +259,29 @@ export default React.memo(Inner);\n`,
       expect(entrySource).toMatch(/import ".*\/src\/init\.ts\?target=rsc";/);
       expect(entrySource).toMatch(/ProductList\.tsx\?rsc"/);
 
-      // 3. Shared boundaries: sanitized immediately during setup() (before modifyBundlerChain)
+      // 3. Shared boundaries: sanitized immediately during setup() (before modifyBundlerChain).
+      // ./Tools has `isService: false`, so Node SSR enables SSR-layer React sharing,
+      // while ./SubpathImport has `isService: true` so its `layer: 'catalog'` is NOT collected
+      // into extraSsrIssuerLayers; Worker builds always keep React local.
       expect(state.csrConfig.shared['react-server-dom-rspack']).toBeUndefined();
       expect(state.csrConfig.shared.react.import).toBe('react');
       expect(state.csrConfig.shared['react-dom'].import).toBeUndefined();
       expect(state.csrConfig.shared['react-dom'].packageName).toBeUndefined();
       expect(state.csrConfig.shared['react-dom'].singleton).toBe(true);
-      // ssrConfig.exposes includes custom `layer: 'catalog'` (#9406), so SSR shared expands
-      // to cover both `server-side-rendering` and `catalog` immediately during setup().
-      expect(Array.isArray(state.ssrConfig.shared)).toBe(true);
-      expect(
-        state.ssrConfig.shared.some(
-          (entry: Record<string, unknown>) =>
-            'react-server-dom-rspack' in entry || 'react-dom/client' in entry,
-        ),
-      ).toBe(false);
-      expect(
-        state.ssrConfig.shared.map(
-          (entry: Record<string, { issuerLayer?: string }>) =>
-            entry.react?.issuerLayer,
-        ),
-      ).toEqual(['server-side-rendering', 'catalog']);
+      expect(Array.isArray(state.ssrConfig.shared)).toBe(false);
+      expect(state.ssrConfig.shared['react-server-dom-rspack']).toBeUndefined();
+      expect(state.ssrConfig.shared['react-dom/client']).toBeUndefined();
+      expect(state.ssrConfig.shared.react).toMatchObject({
+        issuerLayer: 'server-side-rendering',
+        singleton: true,
+        import: fs.realpathSync(path.join(reactDir, 'index.js')),
+        version: '19.3.1',
+      });
       expect(
         state.workerConfig.shared['react-server-dom-rspack'],
       ).toBeUndefined();
       expect(state.workerConfig.shared['react-dom/client']).toBeUndefined();
-      expect(state.workerConfig.shared.react).toMatchObject({
-        issuerLayer: 'server-side-rendering',
-        singleton: true,
-      });
+      expect(state.workerConfig.shared.react).toBeUndefined();
       // Passing an older Rspack version in modifyBundlerChain downgrades SSR React to local
       chainCallbacks[0](makeMockChain('node').chain, {
         rspack: { rspackVersion: '2.3.4-canary-24cae013-20261120083057' },
@@ -274,11 +298,7 @@ export default React.memo(Inner);\n`,
       chainCallbacks[0](makeMockChain('web-worker').chain, {
         rspack: { rspackVersion: '2.4.0-beta.0' },
       });
-      expect(state.workerConfig.shared.react).toMatchObject({
-        issuerLayer: 'server-side-rendering',
-        singleton: true,
-        eager: true,
-      });
+      expect(state.workerConfig.shared.react).toBeUndefined();
       expect(state.workerConfig.shared['react-dom/client']).toBeUndefined();
       expect(state.csrConfig.shared.react.issuerLayer).toBeUndefined();
       expect(fs.readFileSync(state.edgeServiceEntryPath, 'utf8')).toContain(
@@ -606,6 +626,7 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
               './Manual': {
                 import: './src/ManualProvider.ts',
                 isService: true,
+                layer: 'catalog',
               },
               './ReExport': {
                 import: './src/ReExportedProvider.ts',
@@ -625,6 +646,10 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
               },
               './SubpathManual': { import: '#ManualSubpath', isService: true },
               './AliasManual': { import: '@/ManualProvider', isService: true },
+            },
+            shared: {
+              react: { singleton: true },
+              'react-dom': { singleton: true },
             },
           },
           serviceProvider: { origin: 'https://ast.example.com' },
@@ -655,7 +680,14 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
       ]);
       expect(state.csrConfig.exposes['./Manual']).toEqual({
         import: './src/ManualProvider.ts',
+        layer: 'catalog',
       });
+      // All exposes are Service Apps (auto-wrapped or manual Bridge providers),
+      // so Node SSR and Edge Worker keep react/react-dom local.
+      expect(state.ssrConfig.shared?.react).toBeUndefined();
+      expect(state.ssrConfig.shared?.['react-dom']).toBeUndefined();
+      expect(state.workerConfig.shared?.react).toBeUndefined();
+      expect(state.workerConfig.shared?.['react-dom']).toBeUndefined();
       expect(state.csrConfig.exposes['./ReExport']).toEqual({
         import: './src/ReExportedProvider.ts',
       });
@@ -742,9 +774,14 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
         shared?: any;
         entry?: any;
         exposes?: any;
+        remotes?: any;
+        services?: any;
+        serviceProvider?: any;
+        modernConfig?: any;
       }) => {
         const outDir = path.join(dir, opts.name);
         let mfConfig: any;
+        let pluginState: any;
         if (opts.rscEnabled) {
           const state: Parameters<typeof moduleFederationConfigPlugin>[0] = {
             distOutputDir: outDir,
@@ -752,9 +789,14 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
             assetFileNames: {},
             originPluginOptions: {
               autoShared: opts.autoShared,
+              ...(opts.serviceProvider
+                ? { serviceProvider: opts.serviceProvider }
+                : {}),
+              ...(opts.services ? { services: opts.services } : {}),
               config: {
                 name: opts.name,
                 exposes: opts.exposes,
+                remotes: opts.remotes,
                 shared: opts.shared,
               },
             },
@@ -762,7 +804,8 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
           };
           const modifyBundlerChain = rs.fn();
           await moduleFederationConfigPlugin(state).setup!({
-            getConfig: () => ({ server: { rsc: true, ssr: true } }),
+            getConfig: () =>
+              opts.modernConfig ?? { server: { rsc: true, ssr: true } },
             getAppContext: () => ({
               appDirectory: dir,
               internalDirectory: path.join(dir, '.modern-js'),
@@ -782,6 +825,7 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
             configure(makeMockChain('node').chain, { rspack });
           }
           mfConfig = state.ssrConfig;
+          pluginState = state;
         } else {
           mfConfig = {
             name: opts.name,
@@ -835,13 +879,72 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
         const modules =
           stats.toJson({ all: false, modules: true }).modules || [];
         return {
+          state: pluginState,
           provides: modules
             .filter((m: any) => m.moduleType === 'provide-module')
             .map((m: any) => m.identifier as string),
         };
       };
 
-      // 1. RSC remote that ONLY imports React/ReactDOM in the RSC layer (plus SSR/custom/rsc-common exposes)
+      // 0. Pure RSC Service App producer (server: { ssr: false, rsc: true } + serviceProvider)
+      //    keeps react & react-dom local on both Node (ssrConfig) and Edge Worker (workerConfig),
+      //    emitting 0 react/react-dom provide-modules even when a Service expose sets a custom layer.
+      fs.writeFileSync(
+        path.join(dir, 'ProductList.js'),
+        `const React = require('react');
+        module.exports = function ProductList() { return React.createElement('div', null, 'ok'); };`,
+      );
+      const pureServiceProducer = await compileContainer({
+        name: 'pure_rsc_service_producer',
+        rscEnabled: true,
+        autoShared: true,
+        modernConfig: {
+          server: { ssr: false, rsc: true },
+          deploy: { worker: { ssr: true } },
+        },
+        serviceProvider: { origin: 'https://product.workers.dev' },
+        exposes: {
+          './ProductList': { import: './ProductList.js', layer: 'catalog' },
+        },
+      });
+      expect(pureServiceProducer.state.ssrConfig.shared?.react).toBeUndefined();
+      expect(
+        pureServiceProducer.state.ssrConfig.shared?.['react-dom'],
+      ).toBeUndefined();
+      expect(
+        pureServiceProducer.state.workerConfig.shared?.react,
+      ).toBeUndefined();
+      expect(
+        pureServiceProducer.state.workerConfig.shared?.['react-dom'],
+      ).toBeUndefined();
+      expect(
+        pureServiceProducer.provides.filter(
+          (id: string) => id.includes('react@') || id.includes('react-dom@'),
+        ),
+      ).toEqual([]);
+
+      // Pure HTTP services-only RSC Host (no mfConfig.remotes, no discovery) also stays local
+      const servicesOnlyHost = await compileContainer({
+        name: 'services_only_rsc_host',
+        rscEnabled: true,
+        autoShared: true,
+        services: {
+          'product/ProductList': { direct: true },
+        },
+        entry: { index: { import: './host.js', layer: ssr } },
+      });
+      expect(servicesOnlyHost.state.ssrConfig.shared?.react).toBeUndefined();
+      expect(
+        servicesOnlyHost.state.ssrConfig.shared?.['react-dom'],
+      ).toBeUndefined();
+      expect(
+        servicesOnlyHost.provides.filter(
+          (id: string) => id.includes('react@') || id.includes('react-dom@'),
+        ),
+      ).toEqual([]);
+
+      // 1. RSC remote that ONLY exposes `react-server-components` layer stays local:
+      //    neither react-server nor redundant SSR react enters ProvideShared / shareScope.default.
       const rscOnlyStats = await compileContainer({
         name: 'rsc_only_remote',
         rscEnabled: true,
@@ -850,12 +953,21 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
           './rsc': { import: './rsc-only.js', layer: rsc },
         },
       });
-      // Zero react-server modules may ever enter ProvideShared / shareScope.default
+      expect(rscOnlyStats.state.ssrConfig.shared?.react).toBeUndefined();
       expect(
-        rscOnlyStats.provides.some((id: string) => id.includes('react-server')),
-      ).toBe(false);
+        rscOnlyStats.state.ssrConfig.shared?.['react-dom'],
+      ).toBeUndefined();
+      expect(
+        rscOnlyStats.provides.filter(
+          (id: string) =>
+            id.includes('react-server') ||
+            id.includes('react@') ||
+            id.includes('react-dom@'),
+        ),
+      ).toEqual([]);
 
-      // 2. RSC remote with consumer-only `import: false` on react-dom, custom expose layer, and rsc-common probe
+      // 2. Hybrid RSC remote with traditional non-Service SSR exposes (default SSR + custom `catalog`),
+      //    consumer-only `import: false` on react-dom, and RSC / rsc-common probes
       const rscRemoteStats = await compileContainer({
         name: 'rsc_remote_identity',
         rscEnabled: true,
@@ -882,11 +994,28 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
         rscRemoteStats.provides.some((id: string) => id.includes('react-dom@')),
       ).toBe(false);
 
-      // 3. RSC host (autoShared) and a plain non-RSC SSR container sharing the default shareScope
+      // 3. RSC hosts:
+      //    (a) Node SSR Host with static `remotes` + `autoShared`
+      //    (b) Dynamic-load Node SSR Host with no static `remotes`, opted in via explicit `issuerLayer`
+      //    plus plain non-RSC SSR remotes sharing the default shareScope
       await compileContainer({
         name: 'rsc_host_identity',
         rscEnabled: true,
         autoShared: true,
+        remotes: {
+          plain_ssr_remote:
+            'plain_ssr_remote@http://localhost:3001/mf-manifest.json',
+        },
+        entry: { index: { import: './host.js', layer: ssr } },
+      });
+      await compileContainer({
+        name: 'rsc_explicit_host_identity',
+        rscEnabled: true,
+        autoShared: true,
+        shared: {
+          react: { singleton: true, issuerLayer: ssr },
+          'react-dom': { singleton: true, issuerLayer: ssr },
+        },
         entry: { index: { import: './host.js', layer: ssr } },
       });
       await compileContainer({
@@ -915,10 +1044,12 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
       const load = createRequire(path.join(dir, 'package.json'));
 
       // Reversed load order: initialize the RSC-only remote FIRST into a fresh shareScope.
-      // It must NOT poison shareScope.default.react with react.react-server.js.
+      // It stays local and injects neither react-server nor redundant SSR react into shareScope.
       const reversedScope: Record<string, any> = {};
       const rscOnlyContainer = await load('./rsc_only_remote/container.js');
       await rscOnlyContainer.init(reversedScope);
+      expect(reversedScope.react).toBeUndefined();
+      expect(reversedScope['react-dom']).toBeUndefined();
       const rscOnlyExposed = (await rscOnlyContainer.get('./rsc'))();
       expect(rscOnlyExposed.hasUseState).toBe(false);
 
@@ -934,7 +1065,7 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
         ),
       ).toBe('<i>17</i>');
 
-      // Normal host-first sharing across RSC host, RSC remote (with import:false react-dom + custom layer), and plain non-RSC SSR remote
+      // Normal host-first sharing across RSC host (with remotes), RSC remote (with import:false react-dom + custom layer), and plain non-RSC SSR remote
       const host = await load('./rsc_host_identity/index.js');
       const { refs, scope } = await host();
       const remote = await load('./rsc_remote_identity/container.js');
@@ -962,6 +1093,18 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
       const plainRefs = (await plainRemote.get('./refs'))();
       expect(plainRefs.React).toBe(refs.React);
       expect(plainRefs.ReactDOM).toBe(refs.ReactDOM);
+
+      // Explicit issuerLayer opt-in host (no static remotes) also shares React/ReactDOM singletons
+      const explicitHost = await load('./rsc_explicit_host_identity/index.js');
+      const { refs: explicitRefs, scope: explicitScope } = await explicitHost();
+      delete load.cache[load.resolve('./plain_ssr_remote/container.js')];
+      const plainRemoteForExplicit = await load(
+        './plain_ssr_remote/container.js',
+      );
+      await plainRemoteForExplicit.init(explicitScope);
+      const explicitPlainRefs = (await plainRemoteForExplicit.get('./refs'))();
+      expect(explicitPlainRefs.React).toBe(explicitRefs.React);
+      expect(explicitPlainRefs.ReactDOM).toBe(explicitRefs.ReactDOM);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

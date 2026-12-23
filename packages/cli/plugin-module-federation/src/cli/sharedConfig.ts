@@ -500,42 +500,140 @@ export function supportsRspackSharedIssuerLayer(
   return typeof tag === 'string' && /^(?:beta|rc|canary)(?:$|[.-])/i.test(tag);
 }
 
-export function collectCustomExposeLayers(
+function forEachExposeEntry(
   exposes: moduleFederationPlugin.Exposes | undefined,
-): string[] {
-  if (!exposes) return [];
-  const layers = new Set<string>();
-  const recordLayer = (value: unknown) => {
-    if (
-      value &&
-      typeof value === 'object' &&
-      !Array.isArray(value) &&
-      typeof (value as { layer?: unknown }).layer === 'string'
-    ) {
-      const layer = (value as { layer: string }).layer.trim();
-      if (
-        layer &&
-        layer !== SSR_LAYER &&
-        !FORBIDDEN_RSC_SHARED_LAYERS.has(layer)
-      ) {
-        layers.add(layer);
-      }
-    }
-  };
+  visit: (key: string, value: unknown) => void,
+): void {
+  if (!exposes) return;
   if (Array.isArray(exposes)) {
     for (const item of exposes) {
-      if (item && typeof item === 'object') {
-        for (const value of Object.values(item)) {
-          recordLayer(value);
+      if (typeof item === 'string') {
+        visit(item, item);
+      } else if (item && typeof item === 'object') {
+        for (const [key, value] of Object.entries(item)) {
+          visit(key, value);
         }
       }
     }
   } else if (typeof exposes === 'object') {
-    for (const value of Object.values(exposes)) {
-      recordLayer(value);
+    for (const [key, value] of Object.entries(exposes)) {
+      visit(key, value);
     }
   }
+}
+
+function getTraditionalSsrExposeInfo(
+  key: string,
+  value: unknown,
+  defaultIsService: boolean,
+): { isTraditional: boolean; customLayer?: string } {
+  if (key.endsWith('.data')) return { isTraditional: false };
+  const obj =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as { isService?: unknown; layer?: unknown })
+      : undefined;
+  const explicitIsService =
+    typeof obj?.isService === 'boolean' ? obj.isService : undefined;
+  const eligibleForRscService =
+    explicitIsService !== false &&
+    (explicitIsService === true || defaultIsService);
+  if (eligibleForRscService) return { isTraditional: false };
+
+  const layer = typeof obj?.layer === 'string' ? obj.layer.trim() : '';
+  if (layer && FORBIDDEN_RSC_SHARED_LAYERS.has(layer)) {
+    return { isTraditional: false };
+  }
+  return {
+    isTraditional: true,
+    customLayer: layer && layer !== SSR_LAYER ? layer : undefined,
+  };
+}
+
+export function hasTraditionalSsrExposes(
+  exposes: moduleFederationPlugin.Exposes | undefined,
+  options?: { defaultIsService?: boolean },
+): boolean {
+  const defaultIsService = Boolean(options?.defaultIsService);
+  let found = false;
+  forEachExposeEntry(exposes, (key, value) => {
+    if (
+      !found &&
+      getTraditionalSsrExposeInfo(key, value, defaultIsService).isTraditional
+    ) {
+      found = true;
+    }
+  });
+  return found;
+}
+
+export function collectCustomExposeLayers(
+  exposes: moduleFederationPlugin.Exposes | undefined,
+  options?: { defaultIsService?: boolean },
+): string[] {
+  const defaultIsService = Boolean(options?.defaultIsService);
+  const layers = new Set<string>();
+  forEachExposeEntry(exposes, (key, value) => {
+    const info = getTraditionalSsrExposeInfo(key, value, defaultIsService);
+    if (info.isTraditional && info.customLayer) {
+      layers.add(info.customLayer);
+    }
+  });
   return Array.from(layers);
+}
+
+function getSharedReactTargetPkg(
+  pkg: string,
+  value: unknown,
+): 'react' | 'react-dom' | undefined {
+  const objValue =
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as moduleFederationPlugin.SharedConfig)
+      : undefined;
+  if (pkg === 'react' || pkg === 'react-dom') return pkg;
+  if (objValue?.request === 'react' || objValue?.request === 'react-dom') {
+    return objValue.request;
+  }
+  if (objValue?.import === 'react' || objValue?.import === 'react-dom') {
+    return objValue.import;
+  }
+  return undefined;
+}
+
+export function hasExplicitNonRscReactLayer(
+  shared: moduleFederationPlugin.Shared | undefined,
+): boolean {
+  if (!shared) return false;
+  const checkEntry = (pkg: string, value: unknown): boolean => {
+    if (!getSharedReactTargetPkg(pkg, value)) return false;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return false;
+    }
+    const cfg = value as moduleFederationPlugin.SharedConfig;
+    const issuerLayer =
+      typeof cfg.issuerLayer === 'string' ? cfg.issuerLayer.trim() : '';
+    const layer = typeof cfg.layer === 'string' ? cfg.layer.trim() : '';
+    if (
+      (issuerLayer && FORBIDDEN_RSC_SHARED_LAYERS.has(issuerLayer)) ||
+      (layer && FORBIDDEN_RSC_SHARED_LAYERS.has(layer))
+    ) {
+      return false;
+    }
+    return Boolean(issuerLayer || layer);
+  };
+  if (Array.isArray(shared)) {
+    for (const item of shared) {
+      if (item && typeof item === 'object') {
+        for (const [pkg, value] of Object.entries(item)) {
+          if (checkEntry(pkg, value)) return true;
+        }
+      }
+    }
+    return false;
+  }
+  for (const [pkg, value] of Object.entries(shared)) {
+    if (checkEntry(pkg, value)) return true;
+  }
+  return false;
 }
 
 export interface ResolvedPackageEntry {
@@ -547,13 +645,21 @@ export type PackageEntryResolver = (
   pkgName: string,
 ) => ResolvedPackageEntry | undefined;
 
+function isReactServerEntryPath(filePath: string): boolean {
+  return /(?:^|[./\\-])react-server(?:[./\\-]|$)/i.test(
+    path.basename(filePath),
+  );
+}
+
 function pickNonRscExportTarget(exp: unknown): string | undefined {
-  if (typeof exp === 'string') return exp;
+  if (typeof exp === 'string') {
+    return isReactServerEntryPath(exp) ? undefined : exp;
+  }
   if (!exp || typeof exp !== 'object' || Array.isArray(exp)) {
     return undefined;
   }
   const record = exp as Record<string, unknown>;
-  for (const key of ['default', 'node', 'require', 'import']) {
+  for (const key of ['node', 'require', 'import', 'default']) {
     if (key in record) {
       const target = pickNonRscExportTarget(record[key]);
       if (target) return target;
@@ -562,17 +668,20 @@ function pickNonRscExportTarget(exp: unknown): string | undefined {
   return undefined;
 }
 
-function isReactServerEntryPath(filePath: string): boolean {
-  return /(?:^|[./\\-])react-server(?:[./\\-]|$)/i.test(
-    path.basename(filePath),
-  );
+function extractConcreteVersion(spec: string | undefined): string | undefined {
+  if (!spec) return undefined;
+  const trimmed = spec.trim();
+  if (!trimmed) return undefined;
+  return semver.valid(trimmed) ?? semver.minVersion(trimmed)?.version;
 }
 
 export function createNonRscPackageEntryResolver(
   appDirectory: string,
+  existingVersionResolver?: PackageVersionResolver,
 ): PackageEntryResolver {
   const memo = new Map<string, ResolvedPackageEntry | undefined>();
   let appRequire: NodeRequire | undefined;
+  let resolvePkgVersion = existingVersionResolver;
 
   return (pkgName: string): ResolvedPackageEntry | undefined => {
     if (!appDirectory) return undefined;
@@ -582,6 +691,7 @@ export function createNonRscPackageEntryResolver(
     try {
       appRequire ??= createRequire(path.join(appDirectory, 'package.json'));
       const pkgJsonPath = resolveInstalledPackageJson(appRequire, pkgName);
+      let pkgVersion: string | undefined;
       if (pkgJsonPath) {
         const pkgDir = path.dirname(pkgJsonPath);
         const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as {
@@ -589,13 +699,15 @@ export function createNonRscPackageEntryResolver(
           main?: string;
           exports?: unknown;
         };
-        const version =
+        pkgVersion =
           typeof pkgJson.version === 'string' && pkgJson.version.trim()
             ? pkgJson.version.trim()
             : undefined;
         let exportTarget: string | undefined;
         if (typeof pkgJson.exports === 'string') {
-          exportTarget = pkgJson.exports;
+          exportTarget = isReactServerEntryPath(pkgJson.exports)
+            ? undefined
+            : pkgJson.exports;
         } else if (
           pkgJson.exports &&
           typeof pkgJson.exports === 'object' &&
@@ -618,7 +730,7 @@ export function createNonRscPackageEntryResolver(
           fs.statSync(candidate).isFile() &&
           !isReactServerEntryPath(candidate)
         ) {
-          resolved = { entryPath: candidate, version };
+          resolved = { entryPath: candidate, version: pkgVersion };
         }
       }
       if (!resolved) {
@@ -628,7 +740,17 @@ export function createNonRscPackageEntryResolver(
           fs.statSync(direct).isFile() &&
           !isReactServerEntryPath(direct)
         ) {
-          resolved = { entryPath: direct };
+          let fallbackVersion = pkgVersion;
+          if (!fallbackVersion) {
+            resolvePkgVersion ??= createPackageVersionResolver(appDirectory);
+            fallbackVersion = extractConcreteVersion(
+              resolvePkgVersion(pkgName),
+            );
+          }
+          resolved = {
+            entryPath: direct,
+            ...(fallbackVersion ? { version: fallbackVersion } : {}),
+          };
         }
       }
     } catch {
@@ -640,11 +762,18 @@ export function createNonRscPackageEntryResolver(
   };
 }
 
+function isPhysicalImportPath(spec: unknown): spec is string {
+  return (
+    typeof spec === 'string' &&
+    (path.isAbsolute(spec) || spec.startsWith('./') || spec.startsWith('../'))
+  );
+}
+
 export function sanitizeRscSharedConfig(
   shared: moduleFederationPlugin.Shared | undefined,
   options: {
     appDirectory: string;
-    reactSharing: 'client' | 'paired-client' | 'local' | 'ssr' | 'worker-ssr';
+    reactSharing: 'client' | 'paired-client' | 'local' | 'ssr';
     extraIssuerLayers?: string[];
     resolveVersion?: PackageVersionResolver;
     resolveEntry?: PackageEntryResolver;
@@ -656,7 +785,7 @@ export function sanitizeRscSharedConfig(
     createPackageVersionResolver(options.appDirectory);
   const resolvePkgEntry =
     options.resolveEntry ??
-    createNonRscPackageEntryResolver(options.appDirectory);
+    createNonRscPackageEntryResolver(options.appDirectory, resolvePkgVersion);
   const extraLayers = (options.extraIssuerLayers ?? []).filter(
     (layer, index, list) =>
       Boolean(layer) &&
@@ -684,21 +813,11 @@ export function sanitizeRscSharedConfig(
       return undefined;
     }
 
-    const objValue =
-      typeof value === 'object' && value !== null && !Array.isArray(value)
-        ? value
-        : undefined;
-    const targetPkg =
-      pkg === 'react' || pkg === 'react-dom'
-        ? pkg
-        : objValue?.request === 'react' || objValue?.request === 'react-dom'
-          ? objValue.request
-          : objValue?.import === 'react' || objValue?.import === 'react-dom'
-            ? objValue.import
-            : undefined;
+    const targetPkg = getSharedReactTargetPkg(pkg, value);
     if (!targetPkg) return [value];
 
-    // Older compilers without issuerLayer support keep React local on the server.
+    // Keep React local on the server when issuerLayer is unsupported, in Edge
+    // Worker builds, or when no in-process SSR container federation is active.
     if (reactSharing === 'local') return undefined;
 
     const normalized: moduleFederationPlugin.SharedConfig =
@@ -710,16 +829,18 @@ export function sanitizeRscSharedConfig(
             : { import: value }
         : { ...value };
 
-    // Standalone Edge Workers have no host shareScope provider; consumer-only
-    // `import: false` would throw RUNTIME-006 at runtime. Node SSR preserves it.
-    if (normalized.import === false && reactSharing === 'worker-ssr') {
-      return undefined;
-    }
+    const explicitIssuerLayer =
+      typeof normalized.issuerLayer === 'string'
+        ? normalized.issuerLayer.trim()
+        : undefined;
+    const explicitLayer =
+      typeof normalized.layer === 'string'
+        ? normalized.layer.trim()
+        : undefined;
     if (
-      (normalized.issuerLayer !== undefined &&
-        FORBIDDEN_RSC_SHARED_LAYERS.has(normalized.issuerLayer)) ||
-      (normalized.layer !== undefined &&
-        FORBIDDEN_RSC_SHARED_LAYERS.has(normalized.layer))
+      (explicitIssuerLayer &&
+        FORBIDDEN_RSC_SHARED_LAYERS.has(explicitIssuerLayer)) ||
+      (explicitLayer && FORBIDDEN_RSC_SHARED_LAYERS.has(explicitLayer))
     ) {
       return undefined;
     }
@@ -730,17 +851,37 @@ export function sanitizeRscSharedConfig(
     // `issuerLayer` and would otherwise register `react.react-server.js` into
     // `shareScope.default` when the RSC layer imports `react`).
     let baseEntry: moduleFederationPlugin.SharedConfig = normalized;
-    if (
-      normalized.import !== false &&
-      (normalized.import === undefined || normalized.import === targetPkg)
-    ) {
-      const resolved = resolvePkgEntry(targetPkg);
-      if (resolved) {
+    if (normalized.import !== false) {
+      const hasExplicitVersion =
+        typeof normalized.version === 'string' &&
+        normalized.version.trim().length > 0;
+      const hasExplicitPhysicalEntry =
+        isPhysicalImportPath(normalized.import) &&
+        !isReactServerEntryPath(normalized.import);
+
+      if (hasExplicitPhysicalEntry && hasExplicitVersion) {
+        baseEntry = normalized;
+      } else {
+        const resolved =
+          normalized.import === undefined || normalized.import === targetPkg
+            ? resolvePkgEntry(targetPkg)
+            : hasExplicitPhysicalEntry
+              ? {
+                  entryPath: normalized.import,
+                  version: resolvePkgEntry(targetPkg)?.version,
+                }
+              : undefined;
+        const resolvedVersion = hasExplicitVersion
+          ? (normalized.version as string).trim()
+          : resolved?.version;
+        if (!resolved?.entryPath || !resolvedVersion) {
+          return undefined;
+        }
         baseEntry = {
           ...normalized,
           import: resolved.entryPath,
-          ...(normalized.version === undefined && resolved.version
-            ? { version: resolved.version }
+          ...(normalized.version === undefined
+            ? { version: resolvedVersion }
             : {}),
           ...(normalized.shareKey === undefined ? { shareKey: pkg } : {}),
           ...(normalized.packageName === undefined
@@ -750,11 +891,11 @@ export function sanitizeRscSharedConfig(
       }
     }
 
-    if (normalized.issuerLayer !== undefined) {
-      return [{ ...baseEntry, issuerLayer: normalized.issuerLayer }];
+    if (explicitIssuerLayer) {
+      return [{ ...baseEntry, issuerLayer: explicitIssuerLayer }];
     }
-    if (normalized.layer !== undefined) {
-      return [{ ...baseEntry, issuerLayer: normalized.layer }];
+    if (explicitLayer) {
+      return [{ ...baseEntry, issuerLayer: explicitLayer }];
     }
     const targetLayers =
       extraLayers.length > 0 ? [SSR_LAYER, ...extraLayers] : [SSR_LAYER];

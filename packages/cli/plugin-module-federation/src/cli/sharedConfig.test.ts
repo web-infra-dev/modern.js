@@ -8,6 +8,9 @@ import { resolveActivation } from './activation';
 import {
   applyAutoShared,
   collectCustomExposeLayers,
+  createNonRscPackageEntryResolver,
+  hasExplicitNonRscReactLayer,
+  hasTraditionalSsrExposes,
   resolveSharedRequiredVersions,
   sanitizeRscSharedConfig,
   supportsRspackSharedIssuerLayer,
@@ -126,7 +129,7 @@ describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => 
     expect(supportsRspackSharedIssuerLayer('3.0.0-alpha.0')).toBe(true);
   });
 
-  it('isolates RSC React providers, preserves Node SSR import:false while stripping Worker import:false, and handles custom expose & rsc-common layers', () => {
+  it('isolates RSC React providers, preserves Node SSR import:false, filters Service exposes from custom layers, and keeps local mode isolated', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-rsc-shared-'));
     try {
       const reactDir = path.join(tmpDir, 'node_modules', 'react');
@@ -194,9 +197,6 @@ describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => 
       ) as Array<Record<string, any>>;
 
       const realReactIndex = fs.realpathSync(path.join(reactDir, 'index.js'));
-      const realReactDomIndex = fs.realpathSync(
-        path.join(reactDomDir, 'index.js'),
-      );
 
       expect(nodeShared).toHaveLength(3);
       expect(nodeShared[0].react).toEqual({
@@ -223,29 +223,44 @@ describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => 
         requiredVersion: '^19.3.1',
       });
 
-      // 2. Standalone Worker drops `import: false` to prevent RUNTIME-006 while
-      //    still pinning normal React to non-react-server index.js.
-      const workerShared = sanitizeRscSharedConfig(
+      // 2. Local mode (used by Edge Workers and non-federated RSC server builds)
+      //    keeps all react/react-dom entries local while preserving non-React shared deps.
+      const localShared = sanitizeRscSharedConfig(
         {
-          react: { singleton: true, import: false },
-          'react-dom': { singleton: true },
+          react: { singleton: true, issuerLayer: 'server-side-rendering' },
+          'react-dom': { singleton: true, import: false },
+          lodash: { singleton: true, requiredVersion: '^4.17.21' },
         },
-        { appDirectory: tmpDir, reactSharing: 'worker-ssr' },
+        { appDirectory: tmpDir, reactSharing: 'local' },
       ) as Record<string, any>;
-      expect(workerShared.react).toBeUndefined();
-      expect(workerShared['react-dom']).toEqual({
+      expect(localShared.react).toBeUndefined();
+      expect(localShared['react-dom']).toBeUndefined();
+      expect(localShared.lodash).toEqual({
         singleton: true,
-        issuerLayer: 'server-side-rendering',
-        import: realReactDomIndex,
-        version: '19.3.1',
-        shareKey: 'react-dom',
-        packageName: 'react-dom',
-        requiredVersion: '^19.3.1',
+        requiredVersion: '^4.17.21',
       });
 
-      // 3. collectCustomExposeLayers extracts custom non-RSC layers and ignores built-in RSC layers.
-      const customLayers = collectCustomExposeLayers({
-        './ProductList': { import: './src/ProductList.tsx', layer: 'catalog' },
+      // 3. collectCustomExposeLayers & hasTraditionalSsrExposes ignore Service App exposes,
+      //    .data exposes, and RSC layers while keeping traditional non-Service exposes.
+      const mixedExposes = {
+        './ProductList': {
+          import: './src/ProductList.tsx',
+          layer: 'catalog',
+          isService: false,
+        },
+        './ServiceCard': {
+          import: './src/ServiceCard.tsx',
+          layer: 'service-layer',
+          isService: true,
+        },
+        './DefaultService': {
+          import: './src/DefaultService.tsx',
+          layer: 'default-service-layer',
+        },
+        './Loader.data': {
+          import: './src/Loader.data.ts',
+          layer: 'data-layer',
+        },
         './ServerOnly': {
           import: './src/ServerOnly.tsx',
           layer: 'react-server-components',
@@ -255,10 +270,52 @@ describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => 
           import: './src/Ssr.tsx',
           layer: 'server-side-rendering',
         },
-        './Control': './src/Control.tsx',
-      });
-      expect(customLayers).toEqual(['catalog']);
+      };
+      expect(collectCustomExposeLayers(mixedExposes)).toEqual([
+        'catalog',
+        'default-service-layer',
+      ]);
+      expect(
+        collectCustomExposeLayers(mixedExposes, { defaultIsService: true }),
+      ).toEqual(['catalog']);
+      expect(
+        hasTraditionalSsrExposes(
+          {
+            './ServiceCard': { import: './src/ServiceCard.tsx', layer: 'svc' },
+            './Loader.data': './src/Loader.data.ts',
+            './ServerOnly': {
+              import: './src/ServerOnly.tsx',
+              layer: 'react-server-components',
+            },
+            './AsyncStore': { import: './src/store.ts', layer: 'rsc-common' },
+          },
+          { defaultIsService: true },
+        ),
+      ).toBe(false);
+      expect(
+        hasTraditionalSsrExposes(mixedExposes, { defaultIsService: true }),
+      ).toBe(true);
 
+      expect(
+        hasExplicitNonRscReactLayer({
+          react: { singleton: true, issuerLayer: 'react-server-components' },
+          'react-dom': { singleton: true, layer: 'rsc-common' },
+        }),
+      ).toBe(false);
+      expect(
+        hasExplicitNonRscReactLayer({
+          react: { singleton: true, issuerLayer: 'server-side-rendering' },
+        }),
+      ).toBe(true);
+      expect(
+        hasExplicitNonRscReactLayer([
+          { 'react-dom': { singleton: true, layer: 'catalog' } },
+        ]),
+      ).toBe(true);
+
+      const customLayers = collectCustomExposeLayers(mixedExposes, {
+        defaultIsService: true,
+      });
       const expandedShared = sanitizeRscSharedConfig(
         { react: { singleton: true } },
         {
@@ -272,6 +329,165 @@ describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => 
         'server-side-rendering',
         'catalog',
       ]);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('prefers node/require/import over default in package exports and safely falls back to local when physical entry or version cannot be pinned', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-rsc-exports-'));
+    try {
+      const reactDir = path.join(tmpDir, 'node_modules', 'react');
+      const reactDomDir = path.join(tmpDir, 'node_modules', 'react-dom');
+      fs.mkdirSync(reactDir, { recursive: true });
+      fs.mkdirSync(reactDomDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, 'package.json'),
+        JSON.stringify({
+          name: 'exports-priority-unit',
+          dependencies: { react: '^19.3.1', 'react-dom': '^19.3.1' },
+        }),
+      );
+      fs.writeFileSync(
+        path.join(reactDir, 'package.json'),
+        JSON.stringify({
+          name: 'react',
+          version: '19.3.1',
+          exports: {
+            '.': {
+              'react-server': './rsc.js',
+              node: './node.js',
+              default: './browser.js',
+            },
+          },
+        }),
+      );
+      fs.writeFileSync(path.join(reactDir, 'rsc.js'), 'module.exports = {};');
+      fs.writeFileSync(path.join(reactDir, 'node.js'), 'module.exports = {};');
+      fs.writeFileSync(
+        path.join(reactDir, 'browser.js'),
+        'module.exports = {};',
+      );
+      // react-dom has no version in its installed package.json -> should fall back to local
+      fs.writeFileSync(
+        path.join(reactDomDir, 'package.json'),
+        JSON.stringify({
+          name: 'react-dom',
+          exports: {
+            '.': {
+              'react-server': './react-dom.react-server.js',
+              node: './react-server.node.js',
+              default: './index.js',
+            },
+          },
+        }),
+      );
+      fs.writeFileSync(
+        path.join(reactDomDir, 'react-server.node.js'),
+        'module.exports = {};',
+      );
+      fs.writeFileSync(
+        path.join(reactDomDir, 'index.js'),
+        'module.exports = {};',
+      );
+
+      const resolveEntry = createNonRscPackageEntryResolver(tmpDir);
+      const resolvedReact = resolveEntry('react');
+      expect(resolvedReact).toEqual({
+        entryPath: fs.realpathSync(path.join(reactDir, 'node.js')),
+        version: '19.3.1',
+      });
+      // Skips react-server-named node branch and falls through to default index.js
+      const resolvedReactDom = resolveEntry('react-dom');
+      expect(resolvedReactDom).toEqual({
+        entryPath: fs.realpathSync(path.join(reactDomDir, 'index.js')),
+        version: undefined,
+      });
+
+      // Missing version on react-dom (with import !== false) safely falls back to local (undefined),
+      // while react with pinned physical node.js + version is shared.
+      const sanitized = sanitizeRscSharedConfig(
+        {
+          react: { singleton: true },
+          'react-dom': { singleton: true },
+        },
+        { appDirectory: tmpDir, reactSharing: 'ssr' },
+      ) as Record<string, any>;
+      expect(sanitized.react).toMatchObject({
+        import: fs.realpathSync(path.join(reactDir, 'node.js')),
+        version: '19.3.1',
+        issuerLayer: 'server-side-rendering',
+      });
+      expect(sanitized['react-dom']).toBeUndefined();
+
+      // When resolveEntry fails completely or omits version, bare providers fall back to local,
+      // while consumer-only `import: false` and explicit physical entry + version remain valid.
+      const fallbackUnresolved = sanitizeRscSharedConfig(
+        {
+          react: { singleton: true },
+          'react-dom': { singleton: true, import: false },
+        },
+        {
+          appDirectory: tmpDir,
+          reactSharing: 'ssr',
+          resolveEntry: () => undefined,
+        },
+      ) as Record<string, any>;
+      expect(fallbackUnresolved.react).toBeUndefined();
+      expect(fallbackUnresolved['react-dom']).toEqual({
+        singleton: true,
+        import: false,
+        issuerLayer: 'server-side-rendering',
+      });
+
+      const fallbackMissingVersion = sanitizeRscSharedConfig(
+        {
+          react: { singleton: true },
+        },
+        {
+          appDirectory: tmpDir,
+          reactSharing: 'ssr',
+          resolveEntry: () => ({
+            entryPath: fs.realpathSync(path.join(reactDir, 'node.js')),
+          }),
+        },
+      ) as Record<string, any>;
+      expect(fallbackMissingVersion.react).toBeUndefined();
+
+      const explicitPhysical = sanitizeRscSharedConfig(
+        {
+          react: {
+            singleton: true,
+            import: path.join(reactDir, 'node.js'),
+            version: '19.3.1',
+          },
+        },
+        {
+          appDirectory: tmpDir,
+          reactSharing: 'ssr',
+          resolveEntry: () => undefined,
+        },
+      ) as Record<string, any>;
+      expect(explicitPhysical.react).toMatchObject({
+        import: path.join(reactDir, 'node.js'),
+        version: '19.3.1',
+        issuerLayer: 'server-side-rendering',
+      });
+
+      // Fallback via appRequire.resolve(pkgName) backfills version from resolvePkgVersion
+      const fallbackPkgDir = path.join(tmpDir, 'node_modules', 'fallback-pkg');
+      fs.mkdirSync(fallbackPkgDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(fallbackPkgDir, 'index.js'),
+        'module.exports = {};',
+      );
+      const fallbackResolver = createNonRscPackageEntryResolver(tmpDir, pkg =>
+        pkg === 'fallback-pkg' ? '^2.5.0' : undefined,
+      );
+      expect(fallbackResolver('fallback-pkg')).toEqual({
+        entryPath: fs.realpathSync(path.join(fallbackPkgDir, 'index.js')),
+        version: '2.5.0',
+      });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
