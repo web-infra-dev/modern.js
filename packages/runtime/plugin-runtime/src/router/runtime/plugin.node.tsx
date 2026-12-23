@@ -23,6 +23,7 @@ import {
   getGlobalRoutes,
 } from '../../core/context';
 import { setServerPayload } from '../../core/context/serverPayload/index.server';
+import { handleRSCRedirect } from '../../core/server/routeResponse';
 import DeferredDataScripts from './DeferredDataScripts.node';
 import {
   type RouterExtendsHooks,
@@ -32,7 +33,6 @@ import {
 import {
   RSCStaticRouter,
   createServerPayload,
-  handleRSCRedirect,
   prepareRSCRoutes,
 } from './rsc-router';
 import {

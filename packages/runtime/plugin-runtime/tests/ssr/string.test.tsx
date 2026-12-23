@@ -1,3 +1,4 @@
+import { createStaticHandler } from '@modern-js/runtime-utils/router';
 import type React from 'react';
 import { Helmet } from 'react-helmet';
 import {
@@ -219,6 +220,40 @@ describe('renderString html building', () => {
         },
       },
     } as any);
+  });
+
+  it('tags loader errors but preserves application data in hydration scripts', async () => {
+    const handler = createStaticHandler([
+      {
+        id: 'page',
+        path: '/',
+        loader() {
+          throw new Response('missing', { status: 404 });
+        },
+      },
+    ]);
+    const request = new Request('http://localhost/');
+    const context = await handler.query(request);
+    if (context instanceof Response) {
+      throw new Error('Expected a router context');
+    }
+
+    const options = createRenderOptions(defaultTemplate);
+    const custom = { status: 404, statusText: 'Not Found', data: 'custom' };
+    options.runtimeContext.routerContext = {
+      ...context,
+      errors: { ...context.errors, custom },
+    };
+
+    const html = await renderString(request, <Content />, options);
+    const payload = html.match(/window\._ROUTER_DATA = (.*?)<\/script>/);
+    const { errors } = JSON.parse(payload![1]);
+    expect(errors.page).toMatchObject({
+      __type: 'RouteErrorResponse',
+      status: 404,
+      data: 'missing',
+    });
+    expect(errors.custom).toEqual(custom);
   });
 
   const cases = Object.keys(templates).flatMap(template =>
