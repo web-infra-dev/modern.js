@@ -2,6 +2,7 @@
   "code-split",
   "inline-assets",
   "resource-stages",
+  "progressive-rendering",
   "optimize-bundle",
   "react-compiler"
 ]

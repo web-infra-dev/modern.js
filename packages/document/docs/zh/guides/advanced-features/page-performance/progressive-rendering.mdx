@@ -1,0 +1,119 @@
+# 分阶段渲染
+
+商品页可以先显示尺码按钮，用户第一次点它时再加载交互代码。评论标题随页面显示，评论列表滚进视口才创建。两块内容互不等待。
+
+:::warning 实验性功能
+延后水合适用于 React 流式 SSR。服务端仍然要能渲染组件。依赖浏览器的模块应通过动态导入放在 `NoSSR` 内。输入框等需要立刻交互的元素建议正常水合。
+:::
+
+## 配置
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  plugins: [appTools()],
+  server: { ssr: { mode: 'stream' } },
+  performance: {
+    eventReplay: true,
+    resourceStages: true,
+  },
+});
+```
+
+两个开关默认关闭，互相独立。`eventReplay` 给 SSR 入口插入带配置 nonce 的监听脚本，也可以用 `{ entries: ['product'] }` 指定入口。脚本被 CSP 拦截时，接管之前的点击无法记录。`resourceStages` 开启[分阶段预取](/guides/advanced-features/page-performance/resource-stages)。只控制组件时机无需打开这两个开关。
+
+## 确定组件何时可用
+
+```tsx title="Product.tsx"
+import { lazy, Suspense } from 'react';
+import { Stage } from '@modern-js/runtime/progressive';
+import { NoSSR } from '@modern-js/runtime/ssr';
+import { stagedImport } from '@modern-js/runtime/resources';
+
+const SizeGuide = lazy(() => import('./SizeGuide'));
+const Reviews = lazy(stagedImport.idle(() => import('./Reviews')));
+
+export function Product() {
+  return (
+    <>
+      <Stage hydrateOn="interaction" renderOn="idle">
+        <SizeGuide />
+      </Stage>
+      <section style={{ minHeight: 180 }}>
+        <h2>Reviews</h2>
+        <NoSSR renderOn="viewport">
+          <Suspense fallback="Loading…">
+            <Reviews />
+          </Suspense>
+        </NoSSR>
+      </section>
+    </>
+  );
+}
+```
+
+```tsx title="SizeGuide.tsx"
+import { useState } from 'react';
+
+export default function SizeGuide() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        data-modern-replay="click"
+        onClick={() => setOpen(true)}
+      >
+        Size guide
+      </button>
+      {open && <p>Size M · 96 cm</p>}
+    </>
+  );
+}
+```
+
+| 用户进入方式         | 尺码按钮                                         | 评论列表                                                         |
+| -------------------- | ------------------------------------------------ | ---------------------------------------------------------------- |
+| 直接打开商品页       | 服务端输出按钮。浏览器检测到操作后加载代码并水合 | 服务端只输出标题和用于观察位置的标记。滚到列表所在位置时创建列表 |
+| 站内跳转，新建商品页 | 没有可接管的 HTML，按 `renderOn` 等空闲后创建    | 同样等到滚入视口                                                 |
+
+- `Stage` 添加一个 `div`，可传入 `id` 和 `className`。有服务端 HTML 时只使用 `hydrateOn`，没有时只使用 `renderOn`。省略对应属性时立即执行。
+- 两者都接受 `"idle"`、`"viewport"` 和布尔值。`hydrateOn` 还支持 `"interaction"`。等待空闲或可见的服务端内容遇到操作可以提前水合。布尔条件为真后一直生效，变回假不会卸载，切换对象时可换 `key`。
+- `NoSSR` 只在浏览器创建子树。省略 `renderOn` 时保留原有挂载行为。预留高度可避免布局移动。组件开始加载后由 React 的 `Suspense` 处理暂停。
+- `stagedImport.idle` 可以提前下载评论代码。如果用户先滚到列表，按需加载立即开始。静态导入的依赖仍会随原模块执行。
+
+## 处理首次操作
+
+只有在 `Stage` 中明确标记的普通按钮才支持补点。接管前同一个按钮的点击合并为一次。页面变化、节点替换、禁用或移除标记都会使补点失效。补点通过 `button.click()` 执行，无法获得浏览器要求的真实用户激活。把标记放在该边界直接水合的按钮上，避免和独立的嵌套 Suspense、提交操作混用。
+
+提交操作使用 `useEarlyAction`。下面的搜索框立即接管，搜索逻辑可以晚点就绪。
+
+```jsx
+import { useEarlyAction } from '@modern-js/runtime/progressive';
+
+export function Search({ scope, ready, search }) {
+  const action = useEarlyAction({
+    scope,
+    when: ready,
+    enter: 'enter',
+    onAction: ({ value, signal }) => search(value, signal),
+  });
+
+  return (
+    <div {...action.scopeProps}>
+      <input type="search" aria-label="Search" {...action.fieldProps} />
+      <button {...action.buttonProps}>Search</button>
+      <span {...action.pendingProps}>
+        Waiting… <button {...action.cancelProps}>Cancel</button>
+      </span>
+    </div>
+  );
+}
+```
+
+`scope` 标识当前页面、账号和业务对象，首屏两端应一致。只保存一次待执行的操作。编辑、按 Esc、离开页面、换对象或 `when: 'denied'` 都会取消等待。`when: false` 继续等待。可用 `prepare(signal)` 提前加载依赖，结果传给 `onAction` 的 `resource`。触发前会再次核对文本。应用仍须校验权限，对写请求做服务端幂等处理。组件替换节点或强制同步更新导致 React 放弃水合时，框架不能恢复原有选区和撤销历史。
+
+## 检查结果
+
+开启分阶段预取后，在 `dist/resource-stages.json` 的 `components` 查看直接导入的 JSX 声明和源码位置，动态条件记为 `runtime`。预取文件在 `declarations` 中。浏览器性能面板的 `modern:stage:hydrate` 和 `modern:stage:render` 标记延迟任务开始时间，详情记录触发原因。

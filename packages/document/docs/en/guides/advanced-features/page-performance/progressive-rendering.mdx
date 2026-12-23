@@ -1,0 +1,119 @@
+# Progressive rendering
+
+A product page can show a size guide button in the first HTML and load its behavior on interaction. Keep the reviews heading visible and create the list when it reaches the viewport. Neither component needs to wait for the other.
+
+:::warning Experimental
+Delayed hydration targets React streaming SSR. Components must still render on the server. Dynamically import browser-only modules inside `NoSSR`. Hydrate editable fields immediately.
+:::
+
+## Configuration
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  plugins: [appTools()],
+  server: { ssr: { mode: 'stream' } },
+  performance: {
+    eventReplay: true,
+    resourceStages: true,
+  },
+});
+```
+
+Both switches are optional and off by default. `eventReplay` adds a head script to SSR entries using the configured nonce. Use `{ entries: ['product'] }` to select entries. A CSP that blocks the script prevents early capture. `resourceStages` enables [staged prefetching](/guides/advanced-features/page-performance/resource-stages). Component timing alone requires neither switch.
+
+## Choose when each component becomes available
+
+```tsx title="Product.tsx"
+import { lazy, Suspense } from 'react';
+import { Stage } from '@modern-js/runtime/progressive';
+import { NoSSR } from '@modern-js/runtime/ssr';
+import { stagedImport } from '@modern-js/runtime/resources';
+
+const SizeGuide = lazy(() => import('./SizeGuide'));
+const Reviews = lazy(stagedImport.idle(() => import('./Reviews')));
+
+export function Product() {
+  return (
+    <>
+      <Stage hydrateOn="interaction" renderOn="idle">
+        <SizeGuide />
+      </Stage>
+      <section style={{ minHeight: 180 }}>
+        <h2>Reviews</h2>
+        <NoSSR renderOn="viewport">
+          <Suspense fallback="Loading…">
+            <Reviews />
+          </Suspense>
+        </NoSSR>
+      </section>
+    </>
+  );
+}
+```
+
+```tsx title="SizeGuide.tsx"
+import { useState } from 'react';
+
+export default function SizeGuide() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        data-modern-replay="click"
+        onClick={() => setOpen(true)}
+      >
+        Size guide
+      </button>
+      {open && <p>Size M · 96 cm</p>}
+    </>
+  );
+}
+```
+
+| Entry path        | Size guide                                                                  | Reviews                                                                                         |
+| ----------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Direct visit      | The server renders the button. Interaction starts loading and hydrating it. | The heading and an observation marker are in the HTML. Scrolling to the marker mounts the list. |
+| Client navigation | The browser creates the button when idle.                                   | The list mounts when it reaches the viewport.                                                   |
+
+- `Stage` renders a `div` that accepts an `id` or `className`. It uses only `hydrateOn` when hydrating and only `renderOn` on a fresh client mount. The default is immediate.
+- Both accept `"idle"`, `"viewport"`, or a boolean. `hydrateOn` also accepts `"interaction"`. Interaction can advance hydration scheduled for idle or viewport. A boolean activates once per instance. Switching back to false will keep the subtree mounted. Use a new `key` to reset it.
+- `NoSSR` mounts its children in the browser. Omit `renderOn` to retain the default mount behavior. Reserve space to avoid layout shifts. Suspense handles suspension once loading starts.
+- `stagedImport.idle` can prefetch the list. An earlier scroll loads it on demand immediately. Static imports still run with the importing module.
+
+## Handle the first action
+
+Only marked plain buttons inside a `Stage` support click replay. Clicks on a pending button coalesce. Replay checks the URL, element identity, opt-in attribute and disabled state. It calls `button.click()` after commit, which cannot grant user activation. Mark a button hydrated directly by its owning boundary. Avoid intervening Suspense boundaries and submit actions.
+
+Use `useEarlyAction` for an explicit command. This search field hydrates immediately and can wait for the search service.
+
+```jsx
+import { useEarlyAction } from '@modern-js/runtime/progressive';
+
+export function Search({ scope, ready, search }) {
+  const action = useEarlyAction({
+    scope,
+    when: ready,
+    enter: 'enter',
+    onAction: ({ value, signal }) => search(value, signal),
+  });
+
+  return (
+    <div {...action.scopeProps}>
+      <input type="search" aria-label="Search" {...action.fieldProps} />
+      <button {...action.buttonProps}>Search</button>
+      <span {...action.pendingProps}>
+        Waiting… <button {...action.cancelProps}>Cancel</button>
+      </span>
+    </div>
+  );
+}
+```
+
+Set `scope` to a stable key for the page, account and object. Match the initial key on the server and client. One intent can wait for `when`. Editing, Escape, leaving the page, changing scope or setting `when: 'denied'` cancels it. `when: false` continues waiting. Optional `prepare(signal)` loads dependencies and supplies `resource` to `onAction`. The text is checked again before dispatch. The app must still check permissions and make writes idempotent on the server. If React abandons hydration during a synchronous update or the app replaces the node, selection and undo history can be lost.
+
+## Inspect timing
+
+With resource staging enabled, `dist/resource-stages.json` lists directly imported JSX declarations and source locations in `components`. Dynamic values appear as `runtime`. See `declarations` for prefetched files. The browser performance marks `modern:stage:hydrate` and `modern:stage:render` record the start and reason for delayed work.
