@@ -1,0 +1,23 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base-json",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/base-json.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "useJsonScript: true",
+    "to": "useJsonScript: false"
+  },
+  "safety": {
+    "allowErrors": [
+      "/^500 http:\\/\\/localhost:\\d+\\/error\\?__loader=[^&]+&__ssrDirect=true$/"
+    ]
+  },
+  "matrix": [
+    {
+      "name": "streaming-ssr",
+      "configAppend": "server: { ssr: { mode: 'stream' } }"
+    }
+  ]
+}
