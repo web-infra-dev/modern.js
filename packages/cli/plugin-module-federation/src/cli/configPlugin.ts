@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import {
   isEdgeWorkerOnlyConfig,
+  isNativeEsmPackage,
   isWebTarget,
   isWebWorkerTarget,
   skipByTarget,
@@ -636,25 +637,49 @@ export const moduleFederationConfigPlugin = (
         resolveVersion,
       });
     }
-    if (
+    const enableSSR = Boolean(
+      userConfig.userConfig?.ssr ??
+      userConfig.originPluginOptions.ssr ??
+      (Boolean(modernjsConfig?.server?.ssr) ||
+        Boolean(modernjsConfig?.deploy?.worker?.ssr) ||
+        Boolean(modernjsConfig?.server?.rsc)),
+    );
+    const enableNodeSsrCacheUpdates = Boolean(
       !isEdgeWorkerOnly &&
-      typeof userConfig.originPluginOptions.ssr === 'object' &&
-      userConfig.originPluginOptions.ssr.cacheUpdates
-    ) {
-      if (csrConfig.manifest === false || ssrConfig.manifest === false) {
-        throw new Error(
-          '[Modern.js Module Federation] moduleFederation.ssr.cacheUpdates requires manifest generation and cannot be combined with manifest: false.',
-        );
-      }
-      ssrConfig.runtimePlugins ||= [];
-      injectRuntimePlugins(
-        resolveInternalPlugin('./mfRuntimePlugins/ssr-ownership'),
-        ssrConfig.runtimePlugins,
-      );
+      enableSSR &&
+      csrConfig.manifest !== false &&
+      ssrConfig.manifest !== false &&
+      !userConfig.secondarySharedTreeShaking &&
+      !isNativeEsmPackage(appDirectory),
+    );
+    userConfig.enableNodeSsrCacheUpdates = enableNodeSsrCacheUpdates;
+    const rawAppCtx = api.getAppContext() as Record<string, unknown>;
+    if (rawAppCtx && typeof rawAppCtx === 'object') {
+      rawAppCtx.mfReloadableSSR = enableNodeSsrCacheUpdates;
+    }
+
+    if (enableSSR && !userConfig.secondarySharedTreeShaking) {
       csrConfig.runtimePlugins ||= [];
       injectRuntimePlugins(
         resolveInternalPlugin('./mfRuntimePlugins/ssr-release'),
         csrConfig.runtimePlugins,
+      );
+      if (!enableNodeSsrCacheUpdates) {
+        for (const serverCfg of [ssrConfig, workerConfig]) {
+          serverCfg.runtimePlugins ||= [];
+          injectRuntimePlugins(
+            resolveInternalPlugin('./mfRuntimePlugins/ssr-consumed'),
+            serverCfg.runtimePlugins,
+          );
+        }
+      }
+    }
+
+    if (enableNodeSsrCacheUpdates) {
+      ssrConfig.runtimePlugins ||= [];
+      injectRuntimePlugins(
+        resolveInternalPlugin('./mfRuntimePlugins/ssr-ownership'),
+        ssrConfig.runtimePlugins,
       );
       if (isDev()) {
         userConfig.devManifestPublication = createDevManifestPublication();
@@ -764,12 +789,11 @@ export const moduleFederationConfigPlugin = (
         return { entrypoint, plugins };
       });
     }
-    if (
-      !isEdgeWorkerOnly &&
-      typeof userConfig.originPluginOptions.ssr === 'object' &&
-      userConfig.originPluginOptions.ssr.cacheUpdates
-    ) {
-      const application = userConfig.originPluginOptions.ssr.application;
+    if (enableNodeSsrCacheUpdates) {
+      const application =
+        typeof userConfig.originPluginOptions.ssr === 'object'
+          ? userConfig.originPluginOptions.ssr.application
+          : undefined;
       userConfig.devManifestPublication?.setSSRReady(false);
       api._internalServerPlugins(({ plugins }) => {
         plugins.push({
@@ -878,12 +902,6 @@ export const moduleFederationConfigPlugin = (
     userConfig.ssrConfig = ssrConfig;
     userConfig.csrConfig = csrConfig;
     userConfig.workerConfig = workerConfig;
-    const enableSSR = Boolean(
-      userConfig.userConfig?.ssr ??
-      (Boolean(modernjsConfig?.server?.ssr) ||
-        Boolean(modernjsConfig?.deploy?.worker?.ssr) ||
-        Boolean(modernjsConfig?.server?.rsc)),
-    );
 
     api.modifyBundlerChain((chain, utils) => {
       const target = chain.get('target');

@@ -54,7 +54,6 @@ export default defineConfig({
     ...(process.env.MF_LAB_UPDATES
       ? {
           ssr: {
-            cacheUpdates: true,
             application: {
               requestPolicy: updateRequestPolicy,
             },

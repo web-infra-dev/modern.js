@@ -187,8 +187,7 @@ export function mergeGlobalModuleInfo(
     if (
       prevEntry &&
       typeof prevEntry === 'object' &&
-      isNextConsumerOnly &&
-      isPrevConsumerOnly
+      (isNextConsumerOnly || isPrevConsumerOnly)
     ) {
       const prevRemotes =
         prevEntry.remotesInfo && typeof prevEntry.remotesInfo === 'object'

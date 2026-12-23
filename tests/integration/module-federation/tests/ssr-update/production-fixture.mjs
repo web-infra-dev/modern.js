@@ -122,7 +122,7 @@ export async function buildProductionReleases({
   };
   await fs.writeFile(
     path.join(dir, 'modern.config.ts'),
-    `import {appTools,defineConfig} from '@modern-js/app-tools'; export default defineConfig({output:{disableTsChecker:true,assetPrefix:'${assetURL}/v1/'},source:{alias:{react:${JSON.stringify(react)}, 'react-dom':${JSON.stringify(reactDOM)}}},server:{ssr:{mode:'stream'}},plugins:[appTools()],moduleFederation:{ssr:{cacheUpdates:true},config:${JSON.stringify(config)}}});`,
+    `import {appTools,defineConfig} from '@modern-js/app-tools'; export default defineConfig({output:{disableTsChecker:true,assetPrefix:'${assetURL}/v1/'},source:{alias:{react:${JSON.stringify(react)}, 'react-dom':${JSON.stringify(reactDOM)}}},server:{ssr:{mode:'stream'}},plugins:[appTools()],moduleFederation:{config:${JSON.stringify(config)}}});`,
   );
   await fs.writeFile(
     path.join(dir, 'src/routes/page.tsx'),
@@ -212,7 +212,7 @@ export async function buildProductionHost({
   };
   await fs.writeFile(
     path.join(dir, 'modern.config.ts'),
-    `import {appTools,defineConfig} from '@modern-js/app-tools'; export default defineConfig({output:{disableTsChecker:true},source:{alias:{react:${JSON.stringify(react)}, 'react-dom':${JSON.stringify(reactDOM)}}},server:{ssr:{mode:'stream'}},plugins:[appTools()],moduleFederation:{ssr:{cacheUpdates:true},config:${JSON.stringify(config)}}});`,
+    `import {appTools,defineConfig} from '@modern-js/app-tools'; export default defineConfig({output:{disableTsChecker:true},source:{alias:{react:${JSON.stringify(react)}, 'react-dom':${JSON.stringify(reactDOM)}}},server:{ssr:{mode:'stream'}},plugins:[appTools()],moduleFederation:{config:${JSON.stringify(config)}}});`,
   );
   await fs.writeFile(
     path.join(dir, 'src/routes/page.tsx'),

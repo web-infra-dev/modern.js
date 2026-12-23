@@ -133,6 +133,15 @@ export const mfDiscoveryPlugin = (
         }),
       });
       ownsStore = true;
+      if (rawRequest && typeof rawRequest === 'object') {
+        const boundStore = store;
+        (rawRequest as unknown as Record<symbol, () => string[]>)[
+          Symbol.for('modern-js.mf.ssr.discovery-keys')
+        ] = () => {
+          const info = boundStore.dehydrate()?.moduleInfo;
+          return info && typeof info === 'object' ? Object.keys(info) : [];
+        };
+      }
       setActiveDiscoveryStore(store);
       return store;
     };

@@ -262,7 +262,7 @@ describe('patchMFConfig & configuration fidelity', () => {
 });
 
 describe('moduleFederationConfigPlugin setup & output paths', () => {
-  it('aliases custom metaName without @<metaName>/runtime installed, toggles lazyCompilation, and rejects cacheUpdates + manifest:false', async () => {
+  it('aliases custom metaName without @<metaName>/runtime installed, toggles lazyCompilation, and enables Node SSR cache updates by default when compatible', async () => {
     const warnSpy = rs.spyOn(logger, 'warn').mockImplementation(() => {});
     const custom = await runConfigPluginSetup({
       originPluginOptions: { config: { name: 'host' } },
@@ -302,14 +302,23 @@ describe('moduleFederationConfigPlugin setup & output paths', () => {
     });
     expect(warnSpy).not.toHaveBeenCalled();
 
-    await expect(
-      runConfigPluginSetup({
-        originPluginOptions: {
-          config: { name: 'bad_cache_host', manifest: false },
-          ssr: { cacheUpdates: true },
-        },
-      }),
-    ).rejects.toThrow(/cannot be combined with manifest: false/);
+    const defaultSsrHost = await runConfigPluginSetup({
+      originPluginOptions: {
+        config: { name: 'default_ssr_host' },
+      },
+      modernConfig: { server: { ssr: true } },
+    });
+    expect(defaultSsrHost.state.enableNodeSsrCacheUpdates).toBe(true);
+    expect(defaultSsrHost.serverPlugins).toHaveLength(1);
+
+    const manifestFalseHost = await runConfigPluginSetup({
+      originPluginOptions: {
+        config: { name: 'manifest_false_host', manifest: false },
+      },
+      modernConfig: { server: { ssr: true } },
+    });
+    expect(manifestFalseHost.state.enableNodeSsrCacheUpdates).toBe(false);
+    expect(manifestFalseHost.serverPlugins).toHaveLength(0);
   });
 
   it.each([
@@ -479,7 +488,6 @@ describe('Edge / webworker Service mode & Bridge metadata options', () => {
               cache: { maxAgeMs: 5000 },
               cors: ['https://static-csr.example.com'],
             },
-            ssr: { cacheUpdates: true },
           },
           userConfig: { ssr: true },
           distOutputDir: distDir,
@@ -869,7 +877,7 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
         },
       });
 
-      expect(serverPlugins).toHaveLength(1);
+      expect(serverPlugins).toHaveLength(2);
       const registered: any[] = [];
       serverPlugins[0]({ plugins: registered });
       expect(registered).toHaveLength(1);

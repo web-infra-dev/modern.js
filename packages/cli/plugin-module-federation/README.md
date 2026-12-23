@@ -104,9 +104,11 @@ or add a runtime version guard. Existing CSR support remains unchanged.
 
 ## SSR cache updates
 
-Set `moduleFederation: { ssr: { cacheUpdates: true } }` in `modern.config.ts` to
-enable server ownership tracking and the service-lifetime update manager. Modern
-binds the manager to its application resources, including Service ingress and
+When Node SSR is enabled (and `manifest` is not disabled), Modern automatically
+enables server ownership tracking, per-request consumed SSR snapshot hydration,
+and the service-lifetime update manager (pure CSR hosts consuming Service Apps
+with server-side `runtimePlugins` can also opt in via `moduleFederation: { ssr: true }`).
+Modern binds the manager to its application resources, including Service ingress and
 producer caches. Application code does not need to connect the low-level
 `createSSRUpdateAdapter` manually.
 

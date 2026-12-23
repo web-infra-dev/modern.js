@@ -367,10 +367,31 @@ export default function earlyDiscoveryAfterInit({ instance }) {
     if (!result || !Array.isArray(result.routes)) return;
     if (result.moduleInfo && typeof result.moduleInfo === 'object') {
       globalThis.__FEDERATION__ = globalThis.__FEDERATION__ || {};
-      globalThis.__FEDERATION__.moduleInfo = {
-        ...(globalThis.__FEDERATION__.moduleInfo || {}),
-        ...result.moduleInfo,
-      };
+      const prevMap = globalThis.__FEDERATION__.moduleInfo || {};
+      const nextMap = { ...prevMap };
+      for (const [k, nextVal] of Object.entries(result.moduleInfo)) {
+        const prevVal = nextMap[k];
+        if (
+          prevVal &&
+          typeof prevVal === 'object' &&
+          nextVal &&
+          typeof nextVal === 'object' &&
+          (prevVal.remotesInfo || nextVal.remotesInfo) &&
+          (!prevVal.remoteEntry || !nextVal.remoteEntry)
+        ) {
+          nextMap[k] = {
+            ...prevVal,
+            ...nextVal,
+            remotesInfo: {
+              ...(prevVal.remotesInfo || {}),
+              ...(nextVal.remotesInfo || {}),
+            },
+          };
+        } else {
+          nextMap[k] = nextVal;
+        }
+      }
+      globalThis.__FEDERATION__.moduleInfo = nextMap;
     }
 
     const matchResult = __matchRoute(result.routes, pathname, basename);

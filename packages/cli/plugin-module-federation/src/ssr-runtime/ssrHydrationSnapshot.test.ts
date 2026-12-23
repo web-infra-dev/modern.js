@@ -1,0 +1,382 @@
+import { afterEach, describe, expect, it } from '@rstest/core';
+import ssrRelease, {
+  syncConsumedSsrSnapshots,
+} from '../cli/mfRuntimePlugins/ssr-release';
+import {
+  CONSUMED_SSR_TRACKER_SYMBOL,
+  CURRENT_SSR_REQUEST_SYMBOL,
+  DISCOVERY_HYDRATED_KEYS_SYMBOL,
+  buildNextConsumedSnapshotScript,
+  clearCompiledConsumedHost,
+  ensureRequestConsumedState,
+  recordConsumedSSRRemote,
+  stashPendingRemoteSnapshot,
+} from './ssrConsumedTracker';
+import {
+  DISCOVERY_DATA_SCRIPT_ID,
+  SSR_SNAPSHOT_SCRIPT_ATTR,
+  extractExistingDiscoveryKeys,
+  mergeConsumedSsrSnapshot,
+  selectConsumedGlobalSnapshot,
+} from './ssrHydrationSnapshot';
+
+const originalFederation = (globalThis as any).__FEDERATION__;
+const originalDocument = (globalThis as any).document;
+const originalWindow = (globalThis as any).window;
+
+afterEach(() => {
+  if (originalFederation === undefined) {
+    delete (globalThis as any).__FEDERATION__;
+  } else {
+    (globalThis as any).__FEDERATION__ = originalFederation;
+  }
+  if (originalDocument === undefined) {
+    delete (globalThis as any).document;
+  } else {
+    (globalThis as any).document = originalDocument;
+  }
+  if (originalWindow === undefined) {
+    delete (globalThis as any).window;
+  } else {
+    (globalThis as any).window = originalWindow;
+  }
+  delete (globalThis as any)[CURRENT_SSR_REQUEST_SYMBOL];
+  delete (globalThis as any)[CONSUMED_SSR_TRACKER_SYMBOL];
+});
+
+describe('ssrHydrationSnapshot & ssrConsumedTracker', () => {
+  it('selects only consumed SSR remotes + transitive dependencies + slimmed host remotesInfo and sanitizes server fields', () => {
+    const globalModuleInfo = {
+      extendInfos: { sid: 'sid-100', region: 'ap-southeast-1' },
+      'app:host:1.0.0': {
+        version: '1.0.0',
+        remotesInfo: {
+          'app:@ark/model-square': { matchedVersion: '4280' },
+          'app:@ark/unused-billing': { matchedVersion: '9001' },
+        },
+      },
+      'app:@ark/model-square:4280': {
+        name: '@ark/model-square',
+        version: '4280',
+        buildVersion: 'v4280',
+        remoteEntry: 'https://cdn.example.com/model-square/remoteEntry.js',
+        publicPath: 'https://cdn.example.com/model-square/',
+        ssrRemoteEntry: 'https://internal.ssr/model-square/ssr.js',
+        ssrPublicPath: 'https://internal.ssr/model-square/',
+        remotesInfo: {
+          'bnpm:@ark/shared-card': { matchedVersion: '2.1.0' },
+        },
+      },
+      '@ark/model-square:deploy_channel': 'prod',
+      'bnpm:@ark/shared-card:2.1.0': {
+        name: '@ark/shared-card',
+        version: '2.1.0',
+        remoteEntry: 'https://cdn.example.com/shared-card/remoteEntry.js',
+        ssrRemoteEntry: 'https://internal.ssr/shared-card/ssr.js',
+      },
+      'app:@ark/unused-billing:9001': {
+        name: '@ark/unused-billing',
+        version: '9001',
+        remoteEntry: 'https://cdn.example.com/billing/remoteEntry.js',
+      },
+      '@ark/secret-remote:1.0.0': {
+        name: '@ark/secret-remote',
+        version: '1.0.0',
+        remoteEntry: 'https://user:secret@cdn.example.com/secret.js',
+      },
+    };
+
+    const consumedRemotes = new Map([
+      ['@ark/model-square', { name: '@ark/model-square', version: '4280' }],
+      ['@ark/secret-remote', { name: '@ark/secret-remote', version: '1.0.0' }],
+    ]);
+
+    const slice = selectConsumedGlobalSnapshot({
+      consumedRemotes,
+      globalModuleInfo,
+      hostNames: ['host'],
+    });
+
+    expect(Object.keys(slice).sort()).toEqual([
+      '@ark/model-square:4280',
+      '@ark/shared-card:2.1.0',
+      'host:1.0.0',
+    ]);
+    expect(slice['@ark/model-square:4280']).not.toHaveProperty(
+      'ssrRemoteEntry',
+    );
+    expect(slice['@ark/model-square:4280']).not.toHaveProperty('ssrPublicPath');
+    expect(slice['@ark/shared-card:2.1.0']).not.toHaveProperty(
+      'ssrRemoteEntry',
+    );
+    expect(slice['host:1.0.0']).toEqual({
+      version: '1.0.0',
+      remotesInfo: {
+        '@ark/model-square': { matchedVersion: '4280' },
+      },
+    });
+  });
+
+  it('merges SSR-consumed snapshot with highest priority while preserving client incremental backfill', () => {
+    const ssrSnapshot = {
+      'host:1.0.0': {
+        version: '1.0.0',
+        remotesInfo: {
+          '@ark/model-square': { matchedVersion: '4280' },
+        },
+      },
+      '@ark/model-square': {
+        name: '@ark/model-square',
+        version: '4280',
+        remoteEntry: 'https://cdn.example.com/model-square/4280.js',
+      },
+    };
+
+    const newerClientSnapshot = {
+      extendInfos: { sid: 'sid-newer' },
+      'app:host:1.0.0': {
+        version: '1.0.0',
+        remotesInfo: {
+          'app:@ark/model-square': { matchedVersion: '4281' },
+          'app:@ark/billing': { matchedVersion: '9002' },
+        },
+      },
+      'app:@ark/model-square': {
+        name: '@ark/model-square',
+        version: '4281',
+        remoteEntry: 'https://cdn.example.com/model-square/4281.js',
+      },
+      'app:@ark/billing': {
+        name: '@ark/billing',
+        version: '9002',
+        remoteEntry: 'https://cdn.example.com/billing/9002.js',
+      },
+    };
+
+    const merged = mergeConsumedSsrSnapshot(ssrSnapshot, newerClientSnapshot);
+
+    // SSR-consumed remote keeps SSR's version 4280 for hydration safety.
+    expect(merged['@ark/model-square'].version).toBe('4280');
+    // Unconsumed client remote is preserved as incremental backfill for CSR navigation.
+    expect(merged['@ark/billing'].version).toBe('9002');
+    // Consumer remotesInfo preserves non-SSR entries while pinning SSR-rendered entries.
+    expect(merged['host:1.0.0'].remotesInfo).toEqual({
+      '@ark/model-square': { matchedVersion: '4280' },
+      '@ark/billing': { matchedVersion: '9002' },
+    });
+  });
+
+  it('tracks per-request dynamic & static build remotes, deduplicates discovery keys, and emits streaming deltas', () => {
+    let activeReq: Record<string | symbol, any> | undefined;
+    (globalThis as any)[CURRENT_SSR_REQUEST_SYMBOL] = () => activeReq;
+
+    const hostOrigin = {
+      name: 'host',
+      options: {
+        name: 'host',
+        remotes: [{ name: '@ark/static-nav', alias: 'nav' }],
+      },
+    };
+    (globalThis as any).__FEDERATION__ = {
+      __INSTANCES__: [hostOrigin],
+      moduleInfo: {
+        '@ark/static-nav': {
+          name: '@ark/static-nav',
+          version: '1.0.0',
+          remoteEntry: 'https://cdn.example.com/nav/1.0.0.js',
+        },
+        '@ark/discovered-app': {
+          name: '@ark/discovered-app',
+          version: '2.0.0',
+          remoteEntry: 'https://cdn.example.com/discovered/2.0.0.js',
+        },
+        '@ark/suspense-widget': {
+          name: '@ark/suspense-widget',
+          version: '3.0.0',
+          remoteEntry: 'https://cdn.example.com/widget/3.0.0.js',
+        },
+      },
+    };
+
+    // Request 1: loads compile-time static remote + discovered remote in shell, then suspense remote later.
+    const req1: Record<string | symbol, any> = {
+      [DISCOVERY_HYDRATED_KEYS_SYMBOL]: () => ['app:@ark/discovered-app'],
+    };
+    activeReq = req1;
+    ensureRequestConsumedState(req1);
+
+    stashPendingRemoteSnapshot(hostOrigin, 'nav', {
+      version: '1.0.0',
+      remoteEntry: 'https://cdn.example.com/nav/1.0.0.js',
+    });
+    recordConsumedSSRRemote({
+      origin: hostOrigin,
+      remote: { name: 'nav' },
+      options: { from: 'build' },
+    });
+    recordConsumedSSRRemote({
+      origin: hostOrigin,
+      remote: { name: '@ark/discovered-app' },
+      options: { from: 'runtime' },
+    });
+
+    const shellScript = buildNextConsumedSnapshotScript({
+      request: req1,
+      nonce: 'n-1',
+    });
+    expect(shellScript).toContain(SSR_SNAPSHOT_SCRIPT_ATTR);
+    expect(shellScript).toContain('nonce="n-1"');
+    expect(shellScript).toContain('@ark/static-nav');
+    // Deduplicated because already serialized in __MODERN_DISCOVERY_DATA__!
+    expect(shellScript).not.toContain('@ark/discovered-app');
+    expect(shellScript).not.toContain('@ark/suspense-widget');
+
+    // No new remotes yet -> empty delta
+    expect(buildNextConsumedSnapshotScript({ request: req1 })).toBe('');
+
+    // Late <Suspense> boundary loads @ark/suspense-widget
+    recordConsumedSSRRemote({
+      origin: hostOrigin,
+      remote: { name: '@ark/suspense-widget' },
+      options: { from: 'runtime' },
+    });
+    const streamDelta = buildNextConsumedSnapshotScript({ request: req1 });
+    expect(streamDelta).toContain('@ark/suspense-widget');
+    expect(streamDelta).not.toContain('@ark/static-nav');
+
+    // Request 2 on same generation automatically retains static `from: 'build'` remote
+    // (because Rspack caches the static import module without re-running loadRemote),
+    // while NOT leaking Request 1's runtime @ark/suspense-widget!
+    const req2 = {};
+    activeReq = req2;
+    ensureRequestConsumedState(req2);
+    const req2Script = buildNextConsumedSnapshotScript({ request: req2 });
+    expect(req2Script).toContain('@ark/static-nav');
+    expect(req2Script).not.toContain('@ark/suspense-widget');
+
+    // Disposing the host clears compiled static remote tracking.
+    clearCompiledConsumedHost(hostOrigin);
+    const req3 = {};
+    activeReq = req3;
+    ensureRequestConsumedState(req3);
+    expect(buildNextConsumedSnapshotScript({ request: req3 })).toBe('');
+
+    // Also verify HTML-based discovery key extraction
+    const htmlKeys = extractExistingDiscoveryKeys(
+      `<head><script id="${DISCOVERY_DATA_SCRIPT_ID}" type="application/json">{"moduleInfo":{"app:@ark/discovered-app":{"version":"2.0.0"}}}</script></head>`,
+    );
+    expect([...htmlKeys]).toEqual(['@ark/discovered-app']);
+  });
+
+  it('hydrates both __MODERN_DISCOVERY_DATA__ and incremental data-modern-mf-ssr-snapshot scripts in ssr-release with SSR priority', () => {
+    const scripts: Array<{
+      textContent: string;
+      attrs: Map<string, string>;
+      hasAttribute(name: string): boolean;
+      setAttribute(name: string, val: string): void;
+    }> = [];
+    const makeScript = (payload: unknown) => {
+      const attrs = new Map<string, string>([[SSR_SNAPSHOT_SCRIPT_ATTR, '']]);
+      return {
+        textContent: JSON.stringify(payload),
+        attrs,
+        hasAttribute: (n: string) => attrs.has(n),
+        setAttribute: (n: string, v: string) => {
+          attrs.set(n, v);
+        },
+      };
+    };
+
+    scripts.push(
+      makeScript({
+        moduleInfo: {
+          '@ark/shell-remote': {
+            name: '@ark/shell-remote',
+            version: '1.0.0',
+            remoteEntry: 'https://cdn.example.com/shell/1.0.0.js',
+          },
+        },
+      }),
+    );
+
+    const discoveryEl = {
+      textContent: JSON.stringify({
+        sid: 'sid-1',
+        moduleInfo: {
+          '@ark/discovery-remote': {
+            name: '@ark/discovery-remote',
+            version: '2.0.0',
+            remoteEntry: 'https://cdn.example.com/disc/2.0.0.js',
+          },
+        },
+      }),
+    };
+
+    (globalThis as any).window = {};
+    (globalThis as any).document = {
+      getElementById: (id: string) =>
+        id === DISCOVERY_DATA_SCRIPT_ID ? discoveryEl : null,
+      querySelectorAll: (sel: string) => {
+        if (sel === `script[${SSR_SNAPSHOT_SCRIPT_ATTR}]`) return scripts;
+        return [];
+      },
+    };
+
+    // Simulate client having newer conflicting snapshot + extra CSR-only module
+    (globalThis as any).__FEDERATION__ = {
+      moduleInfo: {
+        '@ark/shell-remote': {
+          name: '@ark/shell-remote',
+          version: '9.9.9',
+          remoteEntry: 'https://cdn.example.com/shell/9.9.9.js',
+        },
+        '@ark/discovery-remote': {
+          name: '@ark/discovery-remote',
+          version: '9.9.9',
+          remoteEntry: 'https://cdn.example.com/disc/9.9.9.js',
+        },
+        '@ark/csr-only': {
+          name: '@ark/csr-only',
+          version: '5.0.0',
+          remoteEntry: 'https://cdn.example.com/csr/5.0.0.js',
+        },
+      },
+    };
+
+    const plugin = ssrRelease();
+    plugin.beforeInit?.({
+      userOptions: { name: 'host', remotes: [] },
+    } as any);
+
+    expect(
+      (globalThis as any).__FEDERATION__.moduleInfo['@ark/shell-remote']
+        .version,
+    ).toBe('1.0.0');
+    expect(
+      (globalThis as any).__FEDERATION__.moduleInfo['@ark/discovery-remote']
+        .version,
+    ).toBe('2.0.0');
+    expect(
+      (globalThis as any).__FEDERATION__.moduleInfo['@ark/csr-only'].version,
+    ).toBe('5.0.0');
+
+    // Simulate streaming <Suspense> appending a new snapshot script tag before beforeLoadRemote
+    scripts.push(
+      makeScript({
+        moduleInfo: {
+          '@ark/stream-suspense': {
+            name: '@ark/stream-suspense',
+            version: '3.0.0',
+            remoteEntry: 'https://cdn.example.com/suspense/3.0.0.js',
+          },
+        },
+      }),
+    );
+
+    syncConsumedSsrSnapshots();
+    expect(
+      (globalThis as any).__FEDERATION__.moduleInfo['@ark/stream-suspense']
+        .version,
+    ).toBe('3.0.0');
+  });
+});

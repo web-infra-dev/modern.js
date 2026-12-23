@@ -20,7 +20,10 @@ import {
   SERVER_ENTRY_POINT_FILE_NAME,
 } from './constants';
 import { resolveSSRMode } from './ssr/mode';
-import { isModuleFederationActive } from './federation/active';
+import {
+  isModuleFederationActive,
+  isModuleFederationReloadableSSR,
+} from './federation/active';
 import * as template from './template';
 import * as serverTemplate from './template.server';
 
@@ -70,8 +73,10 @@ export const generateCode = async (
   const { mountId } = config.html;
   const { enableAsyncEntry, enableAsyncPreEntry, preEntry } = config.source;
   const mf = config.moduleFederation;
-  const reloadableSSR =
-    typeof mf === 'object' && typeof mf.ssr === 'object' && mf.ssr.cacheUpdates;
+  const reloadableSSR = isModuleFederationReloadableSSR(
+    mf,
+    appContext as { appDirectory: string; mfReloadableSSR?: boolean },
+  );
   const shouldInjectAsyncPreEntry = !!enableAsyncEntry && !!enableAsyncPreEntry;
   const {
     appDirectory,
