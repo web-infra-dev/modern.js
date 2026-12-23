@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "routes the readable page entry without changing the MCP resource URI"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "'mcp-ui-local': { route: '/people/mcp-apps/app-123/todos' },",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "flat-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}
