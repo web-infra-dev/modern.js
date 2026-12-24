@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming-lazy",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/streaming-lazy.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssr: true,",
+    "to": "ssr: true, ssrByRouteIds: ['user/[id]/page'],"
+  },
+  "matrix": [
+    {
+      "name": "custom-mount-id",
+      "configAppend": "html: { mountId: 'route-shell' }"
+    }
+  ]
+}

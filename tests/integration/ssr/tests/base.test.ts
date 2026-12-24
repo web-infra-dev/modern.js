@@ -1,80 +1,30 @@
+import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import dns from 'node:dns';
 import { get } from 'node:http';
 import path, { join } from 'path';
-import { fs } from '@modern-js/utils';
-import axios from 'axios';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../utils/modernTestUtils';
-import { expectPageToMatchTextContent } from '../../../utils/rstestPuppeteer';
 
-dns.setDefaultResultOrder('ipv4first');
 const fixtureDir = path.resolve(__dirname, '../fixtures');
 
-async function basicUsage(page: Page, appPort: number) {
-  await page.goto(`http://localhost:${appPort}/user/1`, {
-    waitUntil: ['networkidle0'],
-  });
-  await expectPageToMatchTextContent(page, 'user1-18');
-
-  const content = await page.content();
-  await (expect(content) as any).toMatch('"headers":{"host":');
-}
-
-async function errorThrown(page: Page, appPort: number) {
-  await page.goto(`http://localhost:${appPort}/error`, {
-    waitUntil: ['networkidle0'],
-    timeout: 50000,
-  });
-
-  await expectPageToMatchTextContent(page, /error occurs/);
-}
-
-async function errorThrownInClientNavigation(page: Page, appPort: number) {
-  await page.goto(`http://localhost:${appPort}`, {
-    waitUntil: ['networkidle0'],
-  });
-
-  await page.click('#error-btn');
-  await page.waitForSelector('.error');
-  const element = await page.$('.error');
-  const elementContent = await page.evaluate(el => el?.textContent, element);
-  expect(elementContent).toBe('error occurs');
-}
-
-async function redirectInLoader(page: Page, appPort: number) {
-  const res = await page.goto(`http://localhost:${appPort}/redirect`, {
-    waitUntil: ['networkidle0'],
-  });
-
-  const body = await res!.text();
-  expect(body).toMatch(/Root layout/);
-  expect(body).not.toMatch(/Redirect page/);
-}
-
-async function checkIsPassChunkLoadingGlobal() {
-  const modernJsDir = join(fixtureDir, 'base', 'node_modules', '.modern-js');
-  const entryFilePath = join(modernJsDir, 'index', 'index.jsx');
-  const content = await fs.readFile(entryFilePath, 'utf-8');
-  expect(content).toMatch(/chunkLoadingGlobal/);
-}
-
 describe('Traditional SSR', () => {
-  let app: any;
+  let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>>;
+  let app: ChildProcess | undefined;
   let appPort: number;
   let page: Page;
   let browser: Browser;
   let serverOutput = '';
 
   beforeAll(async () => {
-    const appDir = join(fixtureDir, 'base');
+    fixture = await createIsolatedTestApp(join(fixtureDir, 'base'));
     appPort = await getPort();
-    app = await launchApp(appDir, appPort, {
+    app = await launchApp(fixture.appDir, appPort, {
       onStdout: (message: string) => {
         serverOutput += message;
       },
@@ -91,10 +41,39 @@ describe('Traditional SSR', () => {
     if (app) {
       await killApp(app);
     }
+    await fixture?.cleanup();
   });
 
-  test(`basic usage`, async () => {
-    await basicUsage(page, appPort);
+  test('exposes only selected request headers to the browser context', async () => {
+    const visit = await browser.newPage();
+    const privateValue = randomUUID();
+    const loaderValue = randomUUID();
+    try {
+      await visit.setExtraHTTPHeaders({
+        'x-private-probe': privateValue,
+        'x-loader-test': loaderValue,
+      });
+      const response = await visit.goto(
+        `http://localhost:${appPort}/abort?no-cache=1`,
+      );
+      expect(response?.status()).toBe(200);
+      expect(await response!.text()).not.toContain(privateValue);
+      expect(await visit.$eval('#loader-result', el => el.textContent)).toBe(
+        `loader-result:GET:${loaderValue}:false`,
+      );
+      await expect
+        .poll(
+          async () => {
+            await visit.click('button');
+            const text = await visit.$eval('output', el => el.textContent);
+            return text && JSON.parse(text);
+          },
+          { timeout: 15000 },
+        )
+        .toEqual({ host: `localhost:${appPort}` });
+    } finally {
+      await visit.close();
+    }
   });
 
   test.each(['GET', 'POST'])(
@@ -105,9 +84,14 @@ describe('Traditional SSR', () => {
         { method, headers: { 'x-loader-test': 'preserved' } },
       );
       expect(response.status).toBe(200);
-      expect(await response.text()).toContain(
-        'loader-result:GET:preserved:false',
+      const result = await page.evaluate(
+        html =>
+          new DOMParser()
+            .parseFromString(html, 'text/html')
+            .querySelector('#loader-result')?.textContent,
+        await response.text(),
       );
+      expect(result).toBe('loader-result:GET:preserved:false');
     },
   );
 
@@ -140,69 +124,116 @@ describe('Traditional SSR', () => {
     }
   });
 
-  // We will not add chunkLoadingGlobal to entry(index.jsx)
-  test.skip(`should pass chunkLoadingGlobal`, async () => {
-    await checkIsPassChunkLoadingGlobal();
+  test('renders dynamic loader data on direct visits and in-document navigation', async () => {
+    const direct = await browser.newPage();
+    try {
+      const response = await direct.goto(
+        `http://localhost:${appPort}/user/23`,
+        { waitUntil: 'networkidle0' },
+      );
+      expect(response?.status()).toBe(200);
+      expect(
+        await direct.evaluate(
+          html =>
+            new DOMParser()
+              .parseFromString(html, 'text/html')
+              .querySelector('#data')?.textContent,
+          await response!.text(),
+        ),
+      ).toBe('user23-18');
+      expect(await direct.$eval('#data', el => el.textContent)).toBe(
+        'user23-18',
+      );
+    } finally {
+      await direct.close();
+    }
+    const navigation = await browser.newPage();
+    try {
+      await navigation.goto(`http://localhost:${appPort}/`, {
+        waitUntil: 'networkidle0',
+      });
+      const start = await navigation.evaluateHandle(() => document);
+      await navigation.click('#user-btn');
+      await navigation.waitForSelector('#data', { visible: true });
+      expect(new URL(navigation.url()).pathname).toBe('/user/1');
+      expect(await navigation.$eval('#data', el => el.textContent)).toBe(
+        'user1-18',
+      );
+      expect(await start.evaluate(doc => doc === document)).toBe(true);
+    } finally {
+      await navigation.close();
+    }
   });
 
-  test.skip(`client navigation works`, async () => {
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-    await page.click('#user-btn');
-    await expectPageToMatchTextContent(page, 'user1-18');
+  test('delivers loader errors to route boundaries and redirects before rendering', async () => {
+    const origin = `http://localhost:${appPort}`;
+    const failed = await fetch(`${origin}/error?no-cache=1`);
+    expect(failed.status).toBe(500);
+    expect(
+      await page.evaluate(
+        html => {
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          return doc.querySelector('.error')?.textContent;
+        },
+        await failed.text(),
+      ),
+    ).toBe('error occurs');
+    const navigation = await browser.newPage();
+    try {
+      await navigation.goto(origin, { waitUntil: 'networkidle0' });
+      const original = await navigation.evaluateHandle(() => document);
+      await navigation.click('#error-btn');
+      await navigation.waitForSelector('.error', { visible: true });
+      expect(await navigation.$eval('.error', el => el.textContent)).toBe(
+        'error occurs',
+      );
+      expect(new URL(navigation.url()).pathname).toBe('/error');
+      expect(await original.evaluate(doc => doc === document)).toBe(true);
+    } finally {
+      await navigation.close();
+    }
+    const redirect = await fetch(`${origin}/redirect`, { redirect: 'manual' });
+    expect(redirect.status).toBe(302);
+    expect(new URL(redirect.headers.get('location')!, origin).href).toBe(
+      origin + '/',
+    );
+    const destination = await browser.newPage();
+    try {
+      await destination.setJavaScriptEnabled(false);
+      const response = await destination.goto(origin + '/redirect');
+      expect(response?.status()).toBe(200);
+      expect(destination.url()).toBe(origin + '/');
+      const text = await destination.$eval('body', body => body.innerText);
+      expect(text).toContain('Root layout');
+      expect(text).not.toContain('Redirect page');
+    } finally {
+      await destination.close();
+    }
   });
 
-  test('error thrown in loader', async () => {
-    await errorThrown(page, appPort);
-  });
-
-  test('error thrown in client navigation', async () => {
-    await errorThrownInClientNavigation(page, appPort);
-  });
-
-  test('redirect in loader', async () => {
-    await redirectInLoader(page, appPort);
-  });
-
-  test('ssr cache on 5000ms', async () => {
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-    const content = await page.content();
-    const result = content.match(/count:(\d+)/)![0];
-
-    // twice visit, because the cache, the count still same.
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-    const content1 = await page.content();
-    expect(content1).toMatch(result);
-
-    await page.goto(`http://localhost:${appPort}/?no-cache=1`);
-    const content2 = await page.content();
-    expect(content2).not.toMatch(result);
-  });
-
-  test('x-render-cache http header', async () => {
-    const response = await axios.get(`http://localhost:${appPort}`);
-
-    const { headers } = response;
-    expect(Boolean(headers['x-render-cache'])).toBeTruthy();
-  });
-
-  test('no ssr cache', async () => {
-    await page.goto(`http://localhost:${appPort}/no-ssr-cache`, {
-      waitUntil: ['networkidle0'],
-    });
-    const content = await page.content();
-    const result = content.match(/count:(\d+)/)![0];
-
-    // twice visit, because the no-ssr-cache, the count is different.
-    await page.goto(`http://localhost:${appPort}/no-ssr-cache`, {
-      waitUntil: ['networkidle0'],
-    });
-    const content1 = await page.content();
-    expect(content1).not.toMatch(result);
+  test('reuses fresh documents without caching bypassed or opted-out renders', async () => {
+    const visit = async (route: string) => {
+      const response = await fetch(`http://localhost:${appPort}${route}`);
+      expect(response.status).toBe(200);
+      const count = await page.evaluate(
+        html =>
+          new DOMParser()
+            .parseFromString(html, 'text/html')
+            .querySelector('footer')?.textContent,
+        await response.text(),
+      );
+      expect(count).toMatch(/^count:\d+$/);
+      return { count, status: response.headers.get('x-render-cache') };
+    };
+    const route = `/user/cache-${randomUUID()}`;
+    const cold = await visit(route);
+    expect(cold.status).toBe('miss');
+    const hit = await visit(route);
+    expect(hit).toEqual({ count: cold.count, status: 'hit' });
+    expect((await visit(route + '?no-cache=1')).count).not.toBe(cold.count);
+    expect(await visit(route)).toEqual(hit);
+    const first = await visit('/no-ssr-cache');
+    const second = await visit('/no-ssr-cache');
+    expect(second.count).not.toBe(first.count);
   });
 });

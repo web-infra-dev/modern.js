@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/partial",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/partial.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssrByRouteIds: ['one_b/page']",
+    "to": "ssrByRouteIds: ['one_page']"
+  },
+  "matrix": [
+    {
+      "name": "custom-mount-id",
+      "configAppend": "html: { mountId: 'selected-route' }"
+    }
+  ]
+}

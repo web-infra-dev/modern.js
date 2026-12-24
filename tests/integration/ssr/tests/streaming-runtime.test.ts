@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { ServerResponse } from 'node:http';
 import path from 'node:path';
@@ -16,6 +16,13 @@ import {
 } from '../../../utils/modernTestUtils';
 
 const fixtureDir = path.resolve(__dirname, '../fixtures/streaming');
+
+const parseScripts = (source: string) =>
+  [...source.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)].map(match => ({
+    html: match[0],
+    index: match.index!,
+    src: /\ssrc="([^"]+)"/.exec(match[1])?.[1],
+  }));
 
 describe.each([
   ['development', true, false],
@@ -50,29 +57,32 @@ export default () => (
 );`,
         );
       }
-      if (!separateRuntime) {
-        await writeFile(
-          path.join(fixture.appDir, 'modern.config.ts'),
-          `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
-export default applyBaseConfig({
-  server: { ssr: true },
-  performance: { prefetch: true },
-  tools: {
-    rspack(config, { isServer }) {
-      if (!isServer) config.optimization.runtimeChunk = false;
-    },
-  },
-});`,
-        );
-      }
+      await writeFile(
+        path.join(fixture.appDir, 'modern.config.ts'),
+        await readFile(
+          path.join(fixture.appDir, 'modern.runtime.config.ts'),
+          'utf-8',
+        ),
+      );
+      const runtimeEnv = {
+        TEST_SEPARATE_RUNTIME: String(separateRuntime),
+      };
       const port = await getPort();
       origin = `http://127.0.0.1:${port}`;
       if (mode === 'production') {
-        const result = await modernBuild(fixture.appDir);
+        const result = await modernBuild(fixture.appDir, [], {
+          env: runtimeEnv,
+        });
         expect(result.code, result.stderr || result.stdout).toBe(0);
-        app = await modernServe(fixture.appDir, port);
+        app = await modernServe(fixture.appDir, port, {
+          env: {
+            PORT: port,
+            NODE_ENV: 'production',
+            ...runtimeEnv,
+          },
+        });
       } else {
-        app = await launchApp(fixture.appDir, port);
+        app = await launchApp(fixture.appDir, port, {}, runtimeEnv);
       }
       const response = await fetch(`${origin}/hydration`, {
         headers: { 'user-agent': 'Mozilla/5.0' },
@@ -89,85 +99,143 @@ export default applyBaseConfig({
       }
     });
 
-    test('places runtime after router data and keeps other initial scripts in head', () => {
-      const scripts = [...html.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/g)];
-      // This is also used by the builder inline-chunk e2e tests to identify runtime.
-      const runtimeScripts = scripts.filter(script =>
-        !separateRuntime
-          ? /\ssrc="[^"]*\/index(?:\.[^"]+)?\.js"/.test(script[0])
-          : mode === 'production'
-            ? script[0].includes('Loading chunk')
-            : /\ssrc="[^"]*\/builder-runtime\.js"/.test(script[0]),
+    test('places the app-starting script after the initial route and SSR data while other head scripts stay async', () => {
+      const scripts = parseScripts(html);
+      const headEnd = html.indexOf('</head>');
+      const bodyStart = html.indexOf('<body>');
+      const bodyEnd = html.indexOf('</body>');
+      const headScripts = scripts.filter(script => script.index < headEnd);
+      const bodyScripts = scripts.filter(
+        script => script.index > bodyStart && script.index < bodyEnd,
       );
-      expect(runtimeScripts).toHaveLength(1);
-      const runtime = runtimeScripts[0];
-      const initialData = scripts.find(script =>
-        script[0].includes('data-script-src="modern-inline"'),
-      );
-      expect(initialData).toBeDefined();
-      expect(runtime.index).toBeGreaterThan(html.indexOf('<body>'));
-      expect(runtime.index).toBeGreaterThan(
-        initialData!.index! + initialData![0].length,
-      );
-      const ssrData = scripts.find(script =>
-        script[0].includes('window._SSR_DATA ='),
-      );
-      expect(ssrData).toBeDefined();
-      expect(runtime.index).toBeGreaterThanOrEqual(
-        ssrData!.index! + ssrData![0].length,
-      );
-      expect(runtime.index! + runtime[0].length).toBeLessThanOrEqual(
-        html.indexOf('</body>'),
-      );
-      if (mode === 'production' && separateRuntime) {
-        expect(runtime[0].slice(0, runtime[0].indexOf('>'))).not.toContain(
-          'src=',
-        );
-      }
+      expect(bodyScripts.length).toBeGreaterThan(0);
+
+      // Data scripts carry route data or the serialized SSR context; the
+      // startup script is executable code and must not be one of them.
+      const isDataScript = (script: (typeof bodyScripts)[number]) =>
+        script.html.includes('Hydrated layout') ||
+        script.html.includes('window._SSR_DATA =') ||
+        script.html.includes('data-fn-name=');
+      const bodyExternal = bodyScripts.filter(script => script.src);
+      let runtime: (typeof bodyScripts)[number];
       if (!separateRuntime) {
-        expect(html).not.toContain('/builder-runtime');
-        expect(runtime[0]).toContain('async');
-        const src = runtime[0].match(/\ssrc="([^"]+)"/)![1];
-        const preloads = [...html.matchAll(/<link\b[^>]*>/g)].filter(
-          link =>
-            link[0].includes('rel="preload"') &&
-            link[0].includes('as="script"') &&
-            link[0].includes(`href="${src}"`),
-        );
-        expect(preloads).toHaveLength(1);
-        expect(preloads[0].index).toBeLessThan(html.indexOf('</head>'));
+        expect(bodyExternal).toHaveLength(1);
+        runtime = bodyExternal[0];
+        expect(runtime).toBe(bodyScripts[bodyScripts.length - 1]);
+        expect(runtime.src).toMatch(/\/index(?:\.[^/]+)?\.js$/);
+      } else if (mode === 'production') {
+        // A separate production runtime is delivered inline with the response.
+        runtime = bodyScripts[bodyScripts.length - 1];
+        expect(runtime.src).toBeUndefined();
+      } else {
+        expect(bodyExternal).toHaveLength(1);
+        runtime = bodyExternal[0];
+        expect(runtime).toBe(bodyScripts[bodyScripts.length - 1]);
+        expect(runtime.src).not.toMatch(/\/index(?:\.[^/]+)?\.js$/);
+        expect(
+          headScripts.some(
+            script => script.src && /\/index(?:\.[^/]+)?\.js$/.test(script.src),
+          ),
+        ).toBe(true);
       }
-      const initialScripts = scripts.filter(
-        script => /<script\b[^>]*\ssrc="/.test(script[0]) && script !== runtime,
-      );
+      const dataScripts = bodyScripts.filter(script => script !== runtime);
+      expect(dataScripts.length).toBeGreaterThan(0);
+      expect(dataScripts.filter(script => script.src)).toEqual([]);
+      expect(isDataScript(runtime)).toBe(false);
+      expect(dataScripts.every(isDataScript)).toBe(true);
+      expect(
+        dataScripts.some(script => script.html.includes('Hydrated layout')),
+      ).toBe(true);
+
+      // The initial route markup is already in the response before the script
+      // that starts the application.
+      const markupBeforeRuntime = html
+        .slice(0, runtime.index)
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
+      expect(markupBeforeRuntime).toContain('Hydrated layout');
+      expect(runtime.index).toBeGreaterThan(bodyStart);
+      expect(runtime.index + runtime.html.length).toBeLessThanOrEqual(bodyEnd);
+      expect(headScripts).not.toContain(runtime);
+
+      const initialScripts = headScripts.filter(script => script.src);
       expect(initialScripts.length).toBeGreaterThan(0);
       for (const script of initialScripts) {
-        expect(script.index).toBeLessThan(html.indexOf('</head>'));
-        expect(script[0]).toContain('async');
+        expect(script.index).toBeLessThan(headEnd);
+        expect(script.html).toMatch(/<script\b[^>]*\basync\b/);
+      }
+
+      if (!separateRuntime) {
+        // With one merged entry, the entry itself is the script after the
+        // data, stays async, and is the only script preloaded for it.
+        expect(runtime.src).toBeDefined();
+        expect(runtime.html).toMatch(/<script\b[^>]*\basync\b/);
+        const preloads = [...html.matchAll(/<link\b[^>]*>/g)].filter(
+          match =>
+            /\brel="preload"/.test(match[0]) &&
+            /\bas="script"/.test(match[0]) &&
+            match[0].includes(`href="${runtime.src}"`),
+        );
+        expect(preloads).toHaveLength(1);
+        expect(preloads[0].index!).toBeLessThan(headEnd);
+        expect(headScripts.some(script => script.src === runtime.src)).toBe(
+          false,
+        );
+        expect(bodyScripts.filter(script => script.src)).toHaveLength(1);
+      } else if (mode === 'production') {
+        // A separate production runtime is delivered inline with the response.
+        expect(runtime.src).toBeUndefined();
+      } else {
+        // Development keeps the separate runtime as an external body script.
+        expect(runtime.src).toBeDefined();
+        expect(headScripts.some(script => script.src === runtime.src)).toBe(
+          false,
+        );
       }
     });
 
     if (mode === 'production') {
-      test('waits for split router data before hydrating with cached entry scripts', async () => {
-        const entrySrc = html.match(/\ssrc="([^"]*\/index\.[^"]+\.js)"/)?.[1];
-        expect(entrySrc).toBeDefined();
-        const initialScriptSrcs = [
-          ...html
-            .slice(0, html.indexOf('</head>'))
-            .matchAll(/<script\b[^>]*\ssrc="([^"]+)"/g),
-        ].map(script => script[1]);
+      test('waits for split initial data before hydrating with cached entry scripts and then navigates in the same document', async () => {
+        const scripts = parseScripts(html);
+        const headEnd = html.indexOf('</head>');
+        const bodyStart = html.indexOf('<body>');
+        const bodyEnd = html.indexOf('</body>');
+        const entryScript = scripts.find(
+          script =>
+            script.src &&
+            /\/index(?:\.[^/]+)?\.js$/.test(
+              new URL(script.src, origin).pathname,
+            ),
+        );
+        expect(entryScript).toBeDefined();
+        const entrySrc = new URL(entryScript!.src!, origin).pathname;
+        const initialScriptSrcs = scripts
+          .filter(script => script.index < headEnd && script.src)
+          .map(script => script.src!);
         expect(initialScriptSrcs.length).toBeGreaterThan(0);
-        if (separateRuntime) expect(initialScriptSrcs).toContain(entrySrc);
-        const initialDataOffset = html.indexOf(
-          'data-script-src="modern-inline"',
+        if (separateRuntime) {
+          expect(initialScriptSrcs).toContain(entryScript!.src);
+        } else {
+          expect(initialScriptSrcs).not.toContain(entryScript!.src);
+        }
+
+        const runtime = scripts
+          .filter(script => script.index > bodyStart && script.index < bodyEnd)
+          .at(-1)!;
+        const dataScript = scripts.find(
+          script =>
+            script.index < runtime.index &&
+            script.html.includes('Hydrated layout'),
         );
-        const loaderDataOffset = html.indexOf(
-          '"loaderData":',
-          initialDataOffset,
+        expect(dataScript).toBeDefined();
+        const titleOffset = dataScript!.html.indexOf('Hydrated layout');
+        const splitOffset = dataScript!.index + titleOffset + 4;
+        expect(splitOffset).toBeGreaterThan(
+          dataScript!.index + dataScript!.html.indexOf('>'),
         );
-        expect(initialDataOffset).toBeGreaterThan(-1);
-        expect(loaderDataOffset).toBeGreaterThan(initialDataOffset);
-        const splitOffset = loaderDataOffset + '"loaderData":'.length;
+        expect(splitOffset).toBeLessThan(
+          dataScript!.index + dataScript!.html.length,
+        );
+
         let pendingResponse: ServerResponse | undefined;
         let notifySplit: () => void = () => {};
         const splitStarted = new Promise<void>(resolve => {
@@ -227,19 +295,20 @@ export default applyBaseConfig({
             waitUntil: 'networkidle0',
           });
           const errors: string[] = [];
-          const loaderRequests: string[] = [];
-          let entryFromCache = false;
+          const unexpectedDataRequests: string[] = [];
           page.on('pageerror', error => errors.push(error.message));
           page.on('request', request => {
-            if (new URL(request.url()).searchParams.has('__loader')) {
-              loaderRequests.push(request.url());
+            const url = new URL(request.url());
+            if (
+              url.pathname === '/hydration' &&
+              request.url() !== `${proxyOrigin}/hydration?split`
+            ) {
+              unexpectedDataRequests.push(request.url());
             }
           });
-          page.on('response', response => {
-            if (new URL(response.url()).pathname === entrySrc) {
-              entryFromCache = response.fromCache();
-            }
-          });
+          const entryResponse = page.waitForResponse(
+            response => new URL(response.url()).pathname === entrySrc,
+          );
           await page.evaluateOnNewDocument(
             sources => {
               const state = window as Window & {
@@ -262,7 +331,7 @@ export default applyBaseConfig({
                 true,
               );
             },
-            [...new Set([...initialScriptSrcs, entrySrc!])],
+            [...new Set([...initialScriptSrcs, entrySrc])],
           );
           navigation = page.goto(`${proxyOrigin}/hydration?split`, {
             waitUntil: 'networkidle0',
@@ -279,12 +348,8 @@ export default applyBaseConfig({
             {},
             initialScriptSrcs,
           );
-          expect(entryFromCache).toBe(true);
-          // All initial JS files have executed. Leave the parser paused so
-          // premature hydration can run if runtime was incorrectly emitted in head.
-          await page.evaluate(
-            () => new Promise(resolve => setTimeout(resolve, 250)),
-          );
+          const entryResponseResult = await entryResponse;
+          expect(entryResponseResult.fromCache()).toBe(true);
           if (!separateRuntime) {
             expect(
               await page.evaluate(
@@ -292,20 +357,17 @@ export default applyBaseConfig({
                   (
                     window as Window & { __loadedInitialScripts?: string[] }
                   ).__loadedInitialScripts?.includes(src),
-                entrySrc!,
+                entrySrc,
               ),
             ).toBe(false);
           }
+          expect(unexpectedDataRequests).toEqual([]);
           pendingResponse!.end(html.slice(splitOffset));
           await navigation;
-          const title = await page.evaluate(() => {
-            const state = window as Window & {
-              _ROUTER_DATA?: { loaderData: Record<string, { title: string }> };
-            };
-            return state._ROUTER_DATA?.loaderData['hydration/layout']?.title;
-          });
-          expect(title).toBe('Hydrated layout');
-          expect(loaderRequests).toEqual([]);
+          await page.waitForFunction(() =>
+            document.body.textContent?.includes('Hydrated layout'),
+          );
+          expect(unexpectedDataRequests).toEqual([]);
           // SSR markup alone does not prove hydration. A same-document route
           // change confirms the entry actually started and attached handlers.
           await page.evaluate(() => {

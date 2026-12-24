@@ -1,0 +1,20 @@
+{
+  "runtime": "browser",
+  "modern": {
+    "appDir": "tests/integration/i18n/custom-i18n-wrapper",
+    "fixtureRoot": "tests/integration/i18n",
+    "testFile": "tests/integration/i18n/custom-i18n-wrapper/tests/index.test.ts",
+    "testNamePattern": "detects query language in CSR with and without locale redirect"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "localePathRedirect: true,",
+    "to": "localePathRedirect: false,"
+  },
+  "matrix": [
+    {
+      "name": "flat-html-output",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

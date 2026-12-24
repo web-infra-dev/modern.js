@@ -18,11 +18,11 @@ export const shouldRevalidate: ShouldRevalidateFunction = ({
 
 const Page = () => {
   const { id } = useParams();
-  const data = useLoaderData() as { id: string };
+  const data = useLoaderData() as { record: string } | undefined;
   return (
     <>
       <h2>User {id}</h2>
-      <p className="item-page">Loaded user: {data.id}</p>
+      <p className="item-page">Loaded user: {data?.record ?? 'unavailable'}</p>
     </>
   );
 };

@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/i18n/app-ssr",
+    "fixtureRoot": "tests/integration/i18n",
+    "testFile": "tests/integration/i18n/app-ssr/tests/index.test.ts",
+    "testNamePattern": "detects the SSR language from query, cookie and header"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "i18nextDetector: requestDetection,",
+    "to": "i18nextDetector: false,"
+  },
+  "matrix": [
+    {
+      "name": "flat-html-output",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

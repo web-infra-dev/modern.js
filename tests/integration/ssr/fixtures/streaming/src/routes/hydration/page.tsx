@@ -1,3 +1,13 @@
+import { useState } from 'react';
+
 export default function Page() {
-  return <div id="hydration-page">Hydrated page</div>;
+  const [confirmed, setConfirmed] = useState(false);
+  return (
+    <div id="hydration-page">
+      Hydrated page
+      <button type="button" onClick={() => setConfirmed(true)}>
+        {confirmed ? 'Confirmed' : 'Confirm page'}
+      </button>
+    </div>
+  );
 }

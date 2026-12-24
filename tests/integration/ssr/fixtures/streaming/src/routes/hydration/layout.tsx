@@ -5,7 +5,7 @@ export default function Layout() {
   const data = useLoaderData<typeof loader>();
   return (
     <section id="hydration-layout">
-      {data.title}
+      {data?.title}
       <Outlet />
     </section>
   );

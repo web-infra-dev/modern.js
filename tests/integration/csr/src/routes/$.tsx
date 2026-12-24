@@ -1,3 +1,3 @@
 export default () => {
-  return <div>catch all</div>;
+  return <h2>No matching page</h2>;
 };

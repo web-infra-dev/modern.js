@@ -1,0 +1,18 @@
+{
+  "runtime": "browser",
+  "modern": {
+    "appDir": "tests/integration/csr",
+    "testFile": "tests/integration/csr/tests/index.test.ts",
+    "testNamePattern": "shows each directly visited user and both levels of loader data"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/routes/user/[id]/page.data.ts"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

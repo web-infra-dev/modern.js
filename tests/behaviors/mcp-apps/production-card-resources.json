@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "deploys and opens local and federated tool cards"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "mcp-views.json",
+    "from": ",\n    \"localAlt\": \"./src/components/LocalTodos.tsx\"",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "flat-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

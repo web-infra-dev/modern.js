@@ -20,6 +20,16 @@ const generatedModule = path.join(
   'node_modules/.parallel-build-test/generated.js',
 );
 
+const observationFile = path.join(
+  __dirname,
+  'node_modules/.parallel-build-test/observations.log',
+);
+
+const observe = (event: string, command: string) => {
+  fs.mkdirSync(path.dirname(observationFile), { recursive: true });
+  fs.appendFileSync(observationFile, `${event}|${process.pid}|${command}\n`);
+};
+
 // Produces a compile input in `onBeforeBuild`, after a delay longer than the
 // start-up of the worker process.
 const generateModulePlugin = () => ({
@@ -39,21 +49,34 @@ const generateModulePlugin = () => ({
 });
 
 // Allowed by the type of `builderPlugins`: a promise inside a nested array.
-const nestedBuilderPlugin = {
+const nestedBuilderPlugin = (command: string) => ({
   name: 'test-nested-builder-plugin',
   setup() {
+    observe('nested-builder-plugin-setup', command);
     console.log('test-nested-builder-plugin setup');
   },
-};
+});
 
 export default ({ command }: { command: string }) => ({
   ...base,
   plugins: [
     ...(base.plugins ?? []),
+    {
+      name: 'test-observe-build',
+      setup(api: {
+        onBeforeBuild: (fn: () => void) => void;
+        onAfterBuild: (fn: () => void) => void;
+      }) {
+        api.onBeforeBuild(() => observe('onBeforeBuild', command));
+        api.onAfterBuild(() => observe('onAfterBuild', command));
+      },
+    },
     ...(scenario === 'generated-module' ? [generateModulePlugin()] : []),
   ],
   ...(scenario === 'nested-builder-plugins'
-    ? { builderPlugins: [[Promise.resolve(nestedBuilderPlugin)]] }
+    ? {
+        builderPlugins: [[Promise.resolve(nestedBuilderPlugin(command))]],
+      }
     : {}),
   performance: {
     ...base.performance,
@@ -81,6 +104,7 @@ export default ({ command }: { command: string }) => ({
         rspack: { BannerPlugin: new (options: object) => unknown };
       },
     ) => {
+      observe(`rspack:${isServer ? 'server' : 'client'}`, command);
       if (scenario === 'server-error' && isServer) {
         throw new Error('server environment config error');
       }

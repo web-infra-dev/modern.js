@@ -1,6 +1,7 @@
-import path, { join } from 'path';
-import { isVersionAtLeast18 } from '@modern-js/utils';
+import type { ChildProcess } from 'node:child_process';
+import path from 'node:path';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
@@ -8,98 +9,42 @@ import {
   modernServe,
 } from '../../../utils/modernTestUtils';
 
-rstest.setConfig({ testTimeout: 1000 * 60, hookTimeout: 1000 * 60 });
+const source = path.resolve(__dirname, '../fixtures/rsc-closing-tags');
 
-const fixtureDir = path.resolve(__dirname, '../fixtures');
-
-function expectFlightScriptsBeforeClosingTags(html: string) {
-  const lastFlightScriptIndex = html.lastIndexOf(
-    '<script>(self.__FLIGHT_DATA||=[]).push(',
-  );
-  const lastBodyClosingTagIndex = html.lastIndexOf('</body>');
-  const lastHtmlClosingTagIndex = html.lastIndexOf('</html>');
-
-  expect(lastFlightScriptIndex).toBeGreaterThan(-1);
-  expect(lastBodyClosingTagIndex).toBeGreaterThan(-1);
-  expect(lastHtmlClosingTagIndex).toBeGreaterThan(-1);
-  expect(lastFlightScriptIndex).toBeLessThan(lastBodyClosingTagIndex);
-  expect(lastFlightScriptIndex).toBeLessThan(lastHtmlClosingTagIndex);
-}
-
-describe('RSC serve HTML closing tags', () => {
-  let app: any;
-  let appPort: number;
-
-  beforeAll(async () => {
-    if (!isVersionAtLeast18()) {
-      return;
+// Read the wire response. A DOM parser would silently repair misplaced end tags.
+test.each(['dev', 'serve'])(
+  '%s finishes the RSC document after delivering its page data',
+  async mode => {
+    const fixture = await createIsolatedTestApp(source);
+    let app: ChildProcess | undefined;
+    try {
+      const port = await getPort();
+      if (mode === 'serve') {
+        const build = await modernBuild(fixture.appDir);
+        expect(build.code, build.stderr || build.stdout).toBe(0);
+        app = await modernServe(fixture.appDir, port);
+      } else app = await launchApp(fixture.appDir, port);
+      const response = await fetch(`http://127.0.0.1:${port}`);
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      expect(html.match(/<\/body\s*>/gi)).toHaveLength(1);
+      expect(html.match(/<\/html\s*>/gi)).toHaveLength(1);
+      const body = html.match(
+        /<body\b[^>]*>([\s\S]*)<\/body\s*>\s*<\/html\s*>\s*$/i,
+      );
+      expect(body).not.toBeNull();
+      const dataScripts = [
+        ...body![1].matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi),
+      ];
+      // Identify the payload through the app's page content, not an internal queue name.
+      expect(
+        dataScripts.some(([, text]) =>
+          text.includes('Follow the guides to use all features of Modern.js.'),
+        ),
+      ).toBe(true);
+    } finally {
+      if (app) await killApp(app);
+      await fixture.cleanup();
     }
-
-    const appDir = join(fixtureDir, 'rsc-closing-tags');
-    appPort = await getPort();
-    const buildRes = await modernBuild(appDir);
-    expect(buildRes.code === 0).toBe(true);
-    app = await modernServe(appDir, appPort, {
-      cwd: appDir,
-    });
-  });
-
-  afterAll(async () => {
-    if (app) {
-      await killApp(app);
-    }
-  });
-
-  test('modern serve should end the response with body and html closing tags', async () => {
-    if (!isVersionAtLeast18()) {
-      expect(true).toBe(true);
-      return;
-    }
-
-    const res = await fetch(`http://127.0.0.1:${appPort}`);
-    const html = await res.text();
-
-    expect(res.status).toBe(200);
-    expect((html.match(/<\/body>/g) || []).length).toBe(1);
-    expect((html.match(/<\/html>/g) || []).length).toBe(1);
-    expect(html.trimEnd().endsWith('</html>')).toBe(true);
-    expectFlightScriptsBeforeClosingTags(html);
-  });
-});
-
-describe('RSC dev HTML closing tags', () => {
-  let app: any;
-  let appPort: number;
-
-  beforeAll(async () => {
-    if (!isVersionAtLeast18()) {
-      return;
-    }
-
-    const appDir = join(fixtureDir, 'rsc-closing-tags');
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
-  });
-
-  afterAll(async () => {
-    if (app) {
-      await killApp(app);
-    }
-  });
-
-  test('modern dev should not duplicate body and html closing tags', async () => {
-    if (!isVersionAtLeast18()) {
-      expect(true).toBe(true);
-      return;
-    }
-
-    const res = await fetch(`http://127.0.0.1:${appPort}`);
-    const html = await res.text();
-
-    expect(res.status).toBe(200);
-    expect((html.match(/<\/body>/g) || []).length).toBe(1);
-    expect((html.match(/<\/html>/g) || []).length).toBe(1);
-    expect(html.trimEnd().endsWith('</html>')).toBe(true);
-    expectFlightScriptsBeforeClosingTags(html);
-  });
-});
+  },
+);

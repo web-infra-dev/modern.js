@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "configFile": "modern.parallel-build.config.ts",
+    "testFile": "tests/integration/ssr/tests/parallel-build.test.ts",
+    "testNamePattern": "fails the build with the original reason|fails the build and identifies the conflicting field"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "const scenario = process.env.TEST_PARALLEL_BUILD_CASE;",
+    "to": "const scenario: string | undefined = undefined;"
+  }
+}
