@@ -20,3 +20,32 @@ export default defineConfig({
   },
 });
 ```
+
+### Run with Bun
+
+Bun 1.5.0 or later can run the development, build, and production server commands without changing the existing Node.js scripts:
+
+```bash
+bun --bun run dev
+bun --bun run build
+bun --bun run serve
+```
+
+Validation covers Linux x64, Bun 1.5.0, and standalone string-SSR, streaming-SSR, and BFF/API production flows. Other platforms and rendering or deployment combinations are best-effort.
+
+To opt into Bun's experimental AOT for a production SSR server, build the application, then start `modern serve` through its local file entry:
+
+```bash
+bun --bun run build
+bun --aot --aot-allow-code-from-disk ./node_modules/@modern-js/app-tools/bin/modern.js serve
+```
+
+For an isolated standalone deployment, use the existing Node.js output instead:
+
+```bash
+bun --bun run build
+MODERNJS_DEPLOY=node bun --bun x modern deploy --skip-build
+bun --aot --aot-allow-code-from-disk .output/index.js
+```
+
+For direct `bun --aot` startup of either CLI `serve` or the standalone entry, `--aot-allow-code-from-disk` is recommended to avoid TS100064 diagnostics for code loaded from disk on demand. For a program produced by `bun build --compile --aot` and run with `--aot-program-file`, this flag is required. CI covers AOT startup smoke for CLI serve and the standalone entry across string SSR, streaming SSR, and BFF/API, but does not assert full AOT code generation or compiled-code execution. Development and build commands are outside the CI-supported AOT scope. AOT can increase startup time, so benchmark the target application before enabling it. The default Node.js and Bun startup paths do not enable AOT.
