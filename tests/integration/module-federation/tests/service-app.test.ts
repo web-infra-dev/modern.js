@@ -334,7 +334,7 @@ describeLab(
     });
 
     it.each(['early', 'late'])(
-      'recovers a real Service HTTP %s failure once through a CSR document',
+      'recovers a real Service HTTP %s failure once through in-place CSR fallback',
       async fault => {
         const { lab, page } = getContext();
         let requests = 0;
@@ -366,10 +366,15 @@ describeLab(
           ).not.toBeNull();
           expect(new URL(page.url()).searchParams.has('csr')).toBe(false);
           lab.releaseBridge('service-transport-fault');
+          // Wait for in-place CSR fallback to tear down the failed SSR root
+          // and mount a fresh CSR instance with reset state.
+          await page.waitForFunction(
+            () =>
+              document
+                .querySelector<HTMLButtonElement>('[data-testid="save-day"]')
+                ?.getAttribute('aria-pressed') === 'false',
+          );
         }
-        await page.waitForFunction(
-          () => new URL(location.href).searchParams.get('csr') === '1',
-        );
         await page.waitForSelector('[data-testid="save-day"]', {
           visible: true,
         });
@@ -384,6 +389,7 @@ describeLab(
           },
           { polling: 100 },
         );
+        expect(new URL(page.url()).searchParams.has('csr')).toBe(false);
         expect(requests).toBe(1);
         expect(await page.$('#mf-bridge-fatal-error')).toBeNull();
       },
