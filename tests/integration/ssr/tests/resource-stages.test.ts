@@ -188,7 +188,7 @@ describe.each([
     };
     for (const [request, [stage, line]] of Object.entries(expected)) {
       const item = declaration(request);
-      expect(item.file).toMatch(/stages\/page/);
+      expect(item.file.replace(/\\/g, '/')).toMatch(/stages\/page/);
       expect(item.line).toBe(line);
       expect(item.chunks.length).toBeGreaterThan(0);
       expect(item.stage).toBe(stage);
