@@ -1,26 +1,11 @@
-import type {
-  ClientManifest,
-  SSRManifest,
-  SSRModuleMap,
-} from '@modern-js/types/server';
 import { SSR_HYDRATION_ID_PREFIX } from '@modern-js/utils/universal/constants';
 import type { ReactNode } from 'react';
 import type { ReactDOMServerReadableStream } from 'react-dom/server';
 import { renderToReadableStream } from 'react-dom/server.edge';
 import { ServerElementsProvider } from '../../client/index';
+import { CSSLinks } from '../CSSLinks';
 
-function CSSLinks({ cssFiles }: { cssFiles: string[] }) {
-  if (cssFiles.length === 0) {
-    return null;
-  }
-  return (
-    <>
-      {cssFiles.map(css => (
-        <link key={css} href={css} rel="stylesheet" />
-      ))}
-    </>
-  );
-}
+declare const RSPACK_RSC_MANIFEST: typeof __rspack_rsc_manifest__;
 
 type Options = {
   request: Request;
@@ -46,10 +31,9 @@ export const renderSSRStream = async (
   options: Options & { rscRoot: React.ReactElement },
 ): Promise<ReturnType<typeof renderToReadableStream>> => {
   const { rscRoot, routes } = options;
-  const clientManifest = __rspack_rsc_manifest__?.clientManifest;
-  const serverConsumerModuleMap =
-    __rspack_rsc_manifest__?.serverConsumerModuleMap;
-  const entryCssFiles = __rspack_rsc_manifest__?.entryCssFiles;
+  const clientManifest = RSPACK_RSC_MANIFEST?.clientManifest;
+  const serverConsumerModuleMap = RSPACK_RSC_MANIFEST?.serverConsumerModuleMap;
+  const entryCssFiles = RSPACK_RSC_MANIFEST?.entryCssFiles;
 
   const hasRoutes = Boolean(routes && routes.length > 0);
 

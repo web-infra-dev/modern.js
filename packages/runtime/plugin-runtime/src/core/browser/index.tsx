@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { getGlobalInternalRuntimeContext } from '../context';
 import { type TRuntimeContext, getInitialContext } from '../context/runtime';
 import { wrapRuntimeContextProvider } from '../react/wrapper';
+import type { MemoryRouterConfig } from '../../router/runtime/types';
+import { startResourceStages, withInteractiveMark } from '../resources/start';
 import type { SSRContainer } from '../types';
 import { hydrateRoot, hydrateWithReact } from './hydrate';
 
@@ -67,7 +69,10 @@ function isClientArgs(id: unknown): id is HTMLElement | string {
 export type RenderFunc = typeof render;
 
 export async function render(
-  App: React.ReactElement<{ basename: string }>,
+  App: React.ReactElement<{
+    basename?: string;
+    memoryRoute?: MemoryRouterConfig;
+  }>,
   id?: HTMLElement | string,
 ) {
   const context: TRuntimeContext = getInitialContext();
@@ -80,12 +85,18 @@ export async function render(
   };
 
   if (isClientArgs(id)) {
+    // Replaced at build time: without `performance.resourceStages` nothing of
+    // resource stages is bundled.
+    if (process.env.MODERN_RESOURCE_STAGES) {
+      startResourceStages();
+    }
     // TODO: This field may suitable to be called `requestData`, because both SSR and CSR can get the context
     const ssrData = getSSRData();
 
     Object.assign(context, {
       // garfish plugin params
       _internalRouterBaseName: App.props.basename,
+      _internalMemoryRoute: App.props.memoryRoute,
       ssrContext: ssrData.context,
       initialData: ssrData.data?.initialData,
     });
@@ -97,7 +108,10 @@ export async function render(
         : document.getElementById(id || 'root')!;
 
     async function ModernRender(App: React.ReactElement) {
-      return renderWithReact(App, rootElement);
+      return renderWithReact(
+        process.env.MODERN_RESOURCE_STAGES ? withInteractiveMark(App) : App,
+        rootElement,
+      );
     }
 
     // we should hydrateRoot only when SSR or SSG is enabled

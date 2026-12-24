@@ -3,6 +3,7 @@ import path from 'path';
 import { fs as fse } from '@modern-js/utils';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
@@ -18,31 +19,9 @@ const sourceAppDir = path.resolve(__dirname, '../');
 dns.setDefaultResultOrder('ipv4first');
 
 async function createIsolatedAppDir() {
-  const appDir = await fse.mkdtemp(
-    path.join(path.dirname(sourceAppDir), '.pure-esm-index-'),
-  );
-
-  await fse.copy(sourceAppDir, appDir, {
-    filter: src => {
-      const relative = path.relative(sourceAppDir, src);
-      if (!relative) {
-        return true;
-      }
-      const [firstSegment] = relative.split(path.sep);
-      return ![
-        'node_modules',
-        'dist',
-        'dist-deploy',
-        '.output',
-        'tests',
-      ].includes(firstSegment);
-    },
+  const { appDir } = await createIsolatedTestApp(sourceAppDir, {
+    prefix: '.pure-esm-index-',
   });
-  await fse.ensureSymlink(
-    path.join(sourceAppDir, 'node_modules'),
-    path.join(appDir, 'node_modules'),
-    'dir',
-  );
 
   return appDir;
 }
@@ -138,6 +117,14 @@ describe('pure-esm-project in dev', () => {
 
   beforeAll(async () => {
     appDir = await createIsolatedAppDir();
+    await fse.copyFile(
+      path.join(__dirname, 'fixtures/module-resolution.ts'),
+      path.join(appDir, 'api/lambda/module-resolution.ts'),
+    );
+    await fse.copyFile(
+      path.join(__dirname, 'fixtures/ts-syntax.ts'),
+      path.join(appDir, 'api/lambda/ts-syntax.ts'),
+    );
     port = await getPort();
     app = await launchApp(appDir, port);
     browser = await puppeteer.launch(launchOptions as any);
@@ -162,6 +149,21 @@ describe('pure-esm-project in dev', () => {
 
   test('api service should serve normally', async () => {
     await expectApiInfo(host, port);
+  });
+
+  test('resolves extensionless imports and aliased JS specifiers from data URLs', async () => {
+    const response = await fetch(`${host}:${port}/api/module-resolution`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      relative: 'modern.js',
+      aliasFromData: 'modern.js',
+    });
+  });
+
+  test('compiles enums, parameter properties and `.js` specifiers to TS files', async () => {
+    const response = await fetch(`${host}:${port}/api/ts-syntax`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ result: '1-svc-modern.js' });
   });
 
   afterAll(async () => {

@@ -1,5 +1,214 @@
 # @modern-js/runtime-utils
 
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [3f36fb1]
+  - @modern-js/utils@3.18.0
+  - @modern-js/types@3.18.0
+
+## 3.17.0
+
+### Patch Changes
+
+- d4aa1e0: perf(plugin-data-loader): avoid importing lodash in the data loader runtime, so the server compilation no longer builds all of `lodash-es`. The runtime now uses the `isPlainObject` check exported from `@modern-js/runtime-utils/browser`
+
+  perf(plugin-data-loader): data loader 运行时不再引用 lodash，server 编译不再构建整个 `lodash-es`。运行时改用 `@modern-js/runtime-utils/browser` 导出的 `isPlainObject` 判断
+
+- 2b3359b: refactor: the server uses `parseQuery` and `getPathname` from `@modern-js/runtime-utils/universal/request` instead of its own copies, and that export now has a CommonJS entry for Node.js. Also remove the unreferenced `getHost` and `parseCookie` copies from the server
+
+  refactor: server 改用 `@modern-js/runtime-utils/universal/request` 的 `parseQuery` 和 `getPathname`，不再保留自己的副本，该导出同时为 Node.js 补充了 CommonJS 入口。同时删除 server 中没有任何引用的 `getHost` 和 `parseCookie` 副本
+
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/utils@3.17.0
+  - @modern-js/types@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- @modern-js/types@3.16.1
+- @modern-js/utils@3.16.1
+
+## 3.16.0
+
+### Patch Changes
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+  - @modern-js/utils@3.16.0
+  - @modern-js/types@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- @modern-js/types@3.15.0
+- @modern-js/utils@3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- Updated dependencies [6b8fe32]
+  - @modern-js/utils@3.14.0
+  - @modern-js/types@3.14.0
+
+## 3.13.0
+
+### Patch Changes
+
+- Updated dependencies [2d22b2c]
+  - @modern-js/utils@3.13.0
+  - @modern-js/types@3.13.0
+
+## 3.12.0
+
+### Patch Changes
+
+- Updated dependencies [b35f295]
+- Updated dependencies [67fc367]
+- Updated dependencies [d378801]
+  - @modern-js/utils@3.12.0
+  - @modern-js/types@3.12.0
+
+## 3.11.3
+
+### Patch Changes
+
+- @modern-js/types@3.11.3
+- @modern-js/utils@3.11.3
+
+## 3.11.2
+
+### Patch Changes
+
+- @modern-js/types@3.11.2
+- @modern-js/utils@3.11.2
+
+## 3.11.1
+
+### Patch Changes
+
+- Updated dependencies [b11c3cd]
+  - @modern-js/types@3.11.1
+  - @modern-js/utils@3.11.1
+
+## 3.11.0
+
+### Patch Changes
+
+- 6a50ea0: fix: keep "=" characters inside cookie values when parsing the SSR request cookie header
+
+  fix: 解析 SSR 请求的 Cookie 请求头时保留 Cookie 值中的 "=" 字符
+
+  - @modern-js/types@3.11.0
+  - @modern-js/utils@3.11.0
+
+## 3.10.4
+
+### Patch Changes
+
+- @modern-js/types@3.10.4
+- @modern-js/utils@3.10.4
+
+## 3.10.3
+
+### Patch Changes
+
+- @modern-js/types@3.10.3
+- @modern-js/utils@3.10.3
+
+## 3.10.2
+
+### Patch Changes
+
+- 76c675d: perf: reuse the static handler of data loader requests and match the entry without sorting the server routes on every request
+
+  perf: 数据加载请求复用 static handler，并且匹配入口时不再在每次请求时排序服务端路由
+
+- b1c1018: perf: calculate the size of Buffer and string values in the memory cache without `JSON.stringify`, binary files are now counted by their real size, so the default 256 MB cache can hold up to 256 MB of them instead of about 71 MB
+
+  perf: 内存缓存计算 Buffer 和字符串大小时不再使用 `JSON.stringify` 序列化，二进制文件按真实大小计算，默认 256 MB 缓存可以存放约 256 MB 的文件，而不是原来的约 71 MB
+
+  - @modern-js/types@3.10.2
+  - @modern-js/utils@3.10.2
+
+## 3.10.1
+
+### Patch Changes
+
+- @modern-js/types@3.10.1
+- @modern-js/utils@3.10.1
+
+## 3.10.0
+
+### Patch Changes
+
+- 9a766ec: fix(runtime): keep the original error when a route module fails to load
+  fix(runtime): 路由模块加载失败时保留原始错误
+
+  Preserve module initialization errors across preloads and repeated imports in SSR server bundles, without changing browser bundle error handling.
+  SSR server bundle 在 preload 和重复 import 后仍保留模块初始化的原始 error，不改变 browser bundle 的错误处理。
+
+- Updated dependencies [14c23d0]
+  - @modern-js/types@3.10.0
+  - @modern-js/utils@3.10.0
+
+## 3.9.3
+
+### Patch Changes
+
+- a9c110f: fix: emit completion scripts for deferred fields serialized as pending during streaming SSR
+
+  fix: 流式 SSR 中，初始序列化为等待状态的 deferred 字段完成后发送通知
+
+  - @modern-js/types@3.9.3
+  - @modern-js/utils@3.9.3
+
+## 3.9.2
+
+### Patch Changes
+
+- @modern-js/types@3.9.2
+- @modern-js/utils@3.9.2
+
+## 3.9.1
+
+### Patch Changes
+
+- 2e6d853: fix: use conventional route loading components as hydration fallbacks while initial route data is loading
+
+  fix: 初始路由数据加载期间使用约定式路由的 loading 组件作为 hydration fallback
+
+  - @modern-js/types@3.9.1
+  - @modern-js/utils@3.9.1
+
+## 3.9.0
+
+### Patch Changes
+
+- @modern-js/types@3.9.0
+- @modern-js/utils@3.9.0
+
+## 3.8.3
+
+### Patch Changes
+
+- @modern-js/types@3.8.3
+- @modern-js/utils@3.8.3
+
 ## 3.8.2
 
 ### Patch Changes

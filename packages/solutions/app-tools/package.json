@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.8.2",
+  "version": "3.18.0",
   "types": "./src/index.ts",
   "main": "./dist/cjs/index.js",
   "exports": {
@@ -87,41 +87,16 @@
     "modern-app": "./bin/modern.js",
     "modern-bundle-docs": "./bin/modern-bundle-docs.js"
   },
-  "nx": {
-    "targets": {
-      "build": {
-        "dependsOn": [
-          "^build",
-          {
-            "projects": [
-              "@modern-js/main-doc"
-            ],
-            "target": "build"
-          }
-        ],
-        "inputs": [
-          "build",
-          "^build",
-          "{workspaceRoot}/packages/document/doc_build/**/*.md",
-          "{workspaceRoot}/packages/document/doc_build/llms.txt"
-        ],
-        "outputs": [
-          "{projectRoot}/dist",
-          "{projectRoot}/docs"
-        ]
-      }
-    }
-  },
   "scripts": {
     "prepublishOnly": "only-allow-pnpm",
-    "dev": "rslib build --watch",
-    "build": "rslib build && node ./bin/modern-bundle-docs.js",
+    "dev": "rs lib --watch",
+    "build": "rs lib && node ./bin/modern-bundle-docs.js",
     "test": "rstest"
   },
   "dependencies": {
-    "@babel/parser": "^7.29.7",
-    "@babel/traverse": "^7.29.7",
-    "@babel/types": "^7.29.7",
+    "@babel/parser": "^7.29.15",
+    "@babel/traverse": "^7.29.15",
+    "@babel/types": "^7.29.15",
     "@modern-js/builder": "workspace:*",
     "@modern-js/i18n-utils": "workspace:*",
     "@modern-js/plugin": "workspace:*",
@@ -132,9 +107,10 @@
     "@modern-js/server-utils": "workspace:*",
     "@modern-js/types": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@rsbuild/core": "2.2.0-rc.0",
-    "@swc/core": "1.15.41",
-    "@swc/helpers": "^0.5.17",
+    "@rsbuild/core": "2.3.9",
+    "@rspack/core": "~2.3.7",
+    "@swc/core": "1.16.22",
+    "@swc/helpers": "^0.5.24",
     "es-module-lexer": "^1.7.0",
     "flatted": "^3.4.4",
     "import-meta-resolve": "^4.2.0",
@@ -145,25 +121,10 @@
   },
   "devDependencies": {
     "@modern-js/rslib": "workspace:*",
-    "@rslib/core": "0.23.2",
     "@scripts/rstest-config": "workspace:*",
     "@types/babel__traverse": "7.28.0",
     "@types/node": "^20",
-    "ts-node": "^10.9.2",
-    "tsconfig-paths": "^4.2.0",
     "typescript": "^5"
-  },
-  "peerDependencies": {
-    "ts-node": "^10.9.2",
-    "tsconfig-paths": "^4.2.0"
-  },
-  "peerDependenciesMeta": {
-    "ts-node": {
-      "optional": true
-    },
-    "tsconfig-paths": {
-      "optional": true
-    }
   },
   "sideEffects": false,
   "publishConfig": {

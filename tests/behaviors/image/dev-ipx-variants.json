@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/image-component",
+    "testFile": "tests/integration/image-component/tests/index.test.ts",
+    "testNamePattern": "loads and displays the resized IPX candidates in development"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/image-loader.ts",
+    "from": "return ipxImageLoader(args);",
+    "to": "return args.src;"
+  },
+  "matrix": [
+    {
+      "name": "in-memory-assets",
+      "configAppend": "dev: { writeToDisk: false }"
+    }
+  ]
+}

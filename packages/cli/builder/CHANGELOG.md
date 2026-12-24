@@ -1,5 +1,224 @@
 # @modern-js/builder
 
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [3f36fb1]
+  - @modern-js/utils@3.18.0
+
+## 3.17.0
+
+### Patch Changes
+
+- 82fb29d: fix(builder): generate entry HTML with the configured Document when `tools.htmlPlugin` is `true`
+
+  fix(builder): 修复显式设置 `tools.htmlPlugin: true` 时构建失败的问题，使入口 HTML 仍按配置的 Document 生成
+
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/utils@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- @modern-js/utils@3.16.1
+
+## 3.16.0
+
+### Patch Changes
+
+- 2d231e6: feat: point type errors caused by the 3.14 tsconfig base change at the upgrade guide
+
+  feat: 类型检查报错中由 3.14 tsconfig base 变更导致的错误会提示查看升级指南
+
+- a5c80e8: chore(deps): upgrade @rsbuild/core to 2.3.9, which includes Rspack 2.3.7
+
+  chore(deps): 将 @rsbuild/core 升级至 2.3.9，包含 Rspack 2.3.7
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+  - @modern-js/utils@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- @modern-js/utils@3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- 3fb216e: Upgrade @rsbuild/core to 2.3.4.
+
+  将 @rsbuild/core 升级至 2.3.4。
+
+- Updated dependencies [6b8fe32]
+  - @modern-js/utils@3.14.0
+
+## 3.13.0
+
+### Patch Changes
+
+- e950060: Upgrade @rsbuild/core to 2.3.3.
+
+  将 @rsbuild/core 升级至 2.3.3。
+
+- Updated dependencies [2d22b2c]
+  - @modern-js/utils@3.13.0
+
+## 3.12.0
+
+### Patch Changes
+
+- Updated dependencies [b35f295]
+- Updated dependencies [67fc367]
+- Updated dependencies [d378801]
+  - @modern-js/utils@3.12.0
+
+## 3.11.3
+
+### Patch Changes
+
+- 4d498bb: Upgrade @rsbuild/core to 2.3.2, which includes Rspack 2.3.2.
+
+  将 @rsbuild/core 升级至 2.3.2，其中包含 Rspack 2.3.2。
+
+  - @modern-js/utils@3.11.3
+
+## 3.11.2
+
+### Patch Changes
+
+- @modern-js/utils@3.11.2
+
+## 3.11.1
+
+### Patch Changes
+
+- fc6ee73: Upgrade @rsbuild/core to 2.3.1.
+
+  将 @rsbuild/core 升级至 2.3.1。
+
+  - @modern-js/utils@3.11.1
+
+## 3.11.0
+
+### Patch Changes
+
+- @modern-js/utils@3.11.0
+
+## 3.10.4
+
+### Patch Changes
+
+- @modern-js/utils@3.10.4
+
+## 3.10.3
+
+### Patch Changes
+
+- @modern-js/utils@3.10.3
+
+## 3.10.2
+
+### Patch Changes
+
+- 0c7dad2: perf: skip importing `html-minifier-terser` when HTML minification is disabled, such as in development
+
+  perf: 在 HTML 压缩未启用时（例如开发模式）跳过加载 `html-minifier-terser`
+
+  - @modern-js/utils@3.10.2
+
+## 3.10.1
+
+### Patch Changes
+
+- @modern-js/utils@3.10.1
+
+## 3.10.0
+
+### Patch Changes
+
+- da0fe78: chore: upgrade Rsbuild to v2.2.13
+
+  chore: 升级 Rsbuild 至 v2.2.13
+
+- 7d9f0bb: chore(deps): upgrade Rsbuild to v2.2.12.
+
+  chore(deps): 升级 Rsbuild 到 v2.2.12。
+
+  - @modern-js/utils@3.10.0
+
+## 3.9.3
+
+### Patch Changes
+
+- 9f475f6: chore: upgrade Rsbuild to v2.2.9
+
+  chore: 升级 Rsbuild 至 v2.2.9
+
+- a851cf4: feat(builder): `tools.less` / `tools.sass` accept the full Rsbuild plugin options and add `tools.svgr`, so plugin-level options such as `parallel` can be configured; the legacy forms keep working and are marked deprecated.
+
+  feat(builder): `tools.less` / `tools.sass` 支持传入 Rsbuild 插件完整选项并新增 `tools.svgr`，可配置 `parallel` 等插件级选项；旧写法继续生效并标记废弃。
+
+  - @modern-js/utils@3.9.3
+
+## 3.9.2
+
+### Patch Changes
+
+- b4dec57: chore: upgrade Rsbuild to v2.2.6
+
+  chore: 升级 Rsbuild 至 v2.2.6
+
+- e2bbad2: chore: upgrade Rsbuild to v2.2.7
+
+  chore: 升级 Rsbuild 至 v2.2.7
+
+  - @modern-js/utils@3.9.2
+
+## 3.9.1
+
+### Patch Changes
+
+- 4af5bf0: Upgrade Rsbuild to 2.2.4 and support its stricter bundler chain types, preserving service worker library options and handling non-string public paths in asset prefix templates.
+
+  升级 Rsbuild 至 2.2.4，兼容更严格的 bundler chain 类型，保留 service worker 的 library 配置，并在 assetPrefix 模板中处理非字符串 publicPath。
+
+  - @modern-js/utils@3.9.1
+
+## 3.9.0
+
+### Patch Changes
+
+- @modern-js/utils@3.9.0
+
+## 3.8.3
+
+### Patch Changes
+
+- 3748f08: chore: upgrade Rsbuild to v2.2.0-rc.0 and the SWC plugin to the latest version
+
+  chore: 升级 Rsbuild 至 v2.2.0-rc.0，并将 SWC 插件升级至最新版本
+
+- 546e96e: chore: upgrade Rsbuild dependencies to the latest versions
+
+  chore: 升级 Rsbuild 相关依赖至最新版本
+
+  - @modern-js/utils@3.8.3
+
 ## 3.8.2
 
 ### Patch Changes

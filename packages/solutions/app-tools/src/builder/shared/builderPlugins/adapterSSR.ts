@@ -4,20 +4,29 @@ import {
   SERVICE_WORKER_ENVIRONMENT_NAME,
   isHtmlDisabled,
 } from '@modern-js/builder';
-import { fs, isUseRsc, isUseSSRBundle, logger } from '@modern-js/utils';
+import {
+  fs,
+  getEntryOptions,
+  getServerCombinedModuleFile,
+  isStreamSSRConfig,
+  isUseRsc,
+  isUseSSRBundle,
+  logger,
+} from '@modern-js/utils';
+import { getResourceStagesBundleId } from '@modern-js/utils/universal';
 import {
   type RsbuildPlugin,
   type RspackChain,
   mergeRsbuildConfig,
 } from '@rsbuild/core';
-import { getServerCombinedModuleFile } from '../../../plugins/analyze/utils';
-import type {
-  AppNormalizedConfig,
-  SSGMultiEntryOptions,
-  ServerUserConfig,
-} from '../../../types';
+import type { AppNormalizedConfig } from '../../../types';
 import type { AppToolsContext } from '../../../types/plugin';
-import { HtmlAsyncChunkPlugin, RouterPlugin } from '../bundlerPlugins';
+import { isMainEntry } from '../../../utils/routes';
+import {
+  HtmlAsyncChunkPlugin,
+  ResourceStagesPlugin,
+  RouterPlugin,
+} from '../bundlerPlugins';
 import {
   aggregateEagerRouteComponentFiles,
   planSSRLazyCompilation,
@@ -35,7 +44,10 @@ export const builderPluginAdapterSSR = (
     api.modifyRsbuildConfig(config => {
       const merged = mergeRsbuildConfig(config, {
         html: {
-          inject: isStreamingSSR(normalizedConfig) ? 'head' : undefined,
+          inject: ({ entryName, value }) =>
+            isStreamingSSR(normalizedConfig, entryName, appContext)
+              ? 'head'
+              : value,
         },
         server: {
           // the http-compression can't handler stream http.
@@ -87,6 +99,18 @@ export const builderPluginAdapterSSR = (
         const isServiceWorker =
           environment.name === SERVICE_WORKER_ENVIRONMENT_NAME;
 
+        // Nothing is added to the build without `performance.resourceStages`.
+        if (
+          normalizedConfig.performance?.resourceStages &&
+          !isHtmlDisabled(builderConfig, target)
+        ) {
+          applyResourceStagesPlugin(
+            chain,
+            options,
+            HtmlBundlerPlugin as unknown as typeof Rspack.HtmlRspackPlugin,
+          );
+        }
+
         if (target === 'node' || isServiceWorker) {
           applyFilterEntriesBySSRConfig({
             isProd,
@@ -104,6 +128,7 @@ export const builderPluginAdapterSSR = (
           applyAsyncChunkHtmlPlugin({
             chain,
             modernConfig: options.normalizedConfig,
+            appContext,
             HtmlBundlerPlugin,
           });
         }
@@ -112,30 +137,34 @@ export const builderPluginAdapterSSR = (
   },
 });
 
-const isStreamingSSR = (userConfig: AppNormalizedConfig): boolean => {
-  const isStreaming = (ssr: ServerUserConfig['ssr']) => {
-    if (!ssr) {
-      return false;
-    }
-    if (typeof ssr === 'boolean') {
-      // When ssr is boolean true, default mode is 'stream'
-      return ssr;
-    }
-    // When ssr is object, default mode is 'stream' unless explicitly set to 'string'
-    return ssr.mode !== 'string';
-  };
-
+export const isStreamingSSR = (
+  userConfig: AppNormalizedConfig,
+  entryName?: string,
+  appContext?: Pick<AppToolsContext, 'packageName'>,
+): boolean => {
   const { server } = userConfig;
 
-  if (isStreaming(server.ssr)) {
+  if (entryName !== undefined) {
+    return isStreamSSRConfig(
+      getEntryOptions(
+        entryName,
+        isMainEntry(entryName, userConfig.source?.mainEntryName),
+        server.ssr,
+        server.ssrByEntries,
+        appContext?.packageName,
+      ),
+    );
+  }
+
+  if (isStreamSSRConfig(server.ssr)) {
     return true;
   }
 
-  // Since we cannot apply different plugins for different entries,
-  // we regard the whole app as streaming ssr only if one entry meets the requirement.
+  // Application-wide setup still needs the plugin when any entry streams.
+  // The HTML hooks decide whether to process each individual entry.
   if (server?.ssrByEntries && typeof server.ssrByEntries === 'object') {
     for (const name of Object.keys(server.ssrByEntries)) {
-      if (isStreaming(server.ssrByEntries[name])) {
+      if (isStreamSSRConfig(server.ssrByEntries[name])) {
         return true;
       }
     }
@@ -212,16 +241,23 @@ function warnUnresolvedRouteComponents(
 function applyAsyncChunkHtmlPlugin({
   chain,
   modernConfig,
+  appContext,
   HtmlBundlerPlugin,
 }: {
   chain: RspackChain;
   modernConfig: AppNormalizedConfig;
+  appContext: AppToolsContext;
   HtmlBundlerPlugin: any;
 }) {
   if (isStreamingSSR(modernConfig) || isUseRsc(modernConfig)) {
     chain
       .plugin('html-async-chunk')
-      .use(HtmlAsyncChunkPlugin, [HtmlBundlerPlugin]);
+      .use(HtmlAsyncChunkPlugin, [
+        HtmlBundlerPlugin,
+        (entryName: string) =>
+          isUseRsc(modernConfig) ||
+          isStreamingSSR(modernConfig, entryName, appContext),
+      ]);
   }
 }
 
@@ -258,6 +294,80 @@ function applyRouterPlugin(
       },
     ]);
   }
+}
+
+function applyResourceStagesPlugin(
+  chain: RspackChain,
+  options: Readonly<BuilderOptions>,
+  HtmlBundlerPlugin: typeof Rspack.HtmlRspackPlugin,
+) {
+  const { appContext, normalizedConfig } = options;
+  const { server, source } = normalizedConfig;
+  // Read again from the compilation by the plugin; `tools.rspack` and the
+  // Subresource Integrity plugin can still change it.
+  const crossOriginLoading = chain.output.get('crossOriginLoading');
+  // Adds the declaration key to element stage declarations, so the runtime
+  // prefetches their mapped files instead of calling the loader. Same files
+  // as the plugin scans: application code, and packages listed in `include`.
+  const userConfig = normalizedConfig.performance?.resourceStages;
+  const config = typeof userConfig === 'object' ? userConfig : {};
+  const include = config.include ?? [];
+  const depExt = process.env.MODERN_LIB_FORMAT === 'esm' ? 'mjs' : 'js';
+  chain.module
+    .rule('resource-stages-element-key')
+    .test(/\.[cm]?[jt]sx?$/)
+    .exclude.add(
+      (resource: string) =>
+        /[\\/]node_modules[\\/]/.test(resource) &&
+        !include.some(pattern =>
+          typeof pattern === 'string'
+            ? resource.includes(pattern)
+            : pattern.test(resource),
+        ),
+    )
+    .end()
+    .enforce('pre')
+    .use('resource-stages-element-key')
+    .loader(
+      path.join(
+        __dirname,
+        `../loaders/resourceStagesElementKeyLoader.${depExt}`,
+      ),
+    )
+    .options({ appDirectory: appContext.appDirectory });
+  chain.plugin('resource-stages-plugin').use(ResourceStagesPlugin, [
+    {
+      HtmlBundlerPlugin,
+      config,
+      appDirectory: appContext.appDirectory,
+      distDirectory: appContext.distDirectory,
+      srcDirectory: appContext.srcDirectory,
+      internalDirectory: appContext.internalDirectory,
+      isServerRendered: (entryName: string) =>
+        Boolean(
+          getEntryOptions(
+            entryName,
+            isMainEntry(entryName, source?.mainEntryName),
+            server?.ssr,
+            server?.ssrByEntries,
+            appContext.packageName,
+          ),
+        ),
+      isStreaming: (entryName: string) =>
+        isStreamingSSR(normalizedConfig, entryName, appContext),
+      bundleId: getResourceStagesBundleId(
+        appContext.packageName || appContext.appDirectory,
+      ),
+      staticJsDir: normalizedConfig.output?.distPath?.js,
+      disableFilenameHash: normalizedConfig.output?.filenameHash === false,
+      nonce: normalizedConfig.security?.nonce,
+      crossOriginLoading:
+        crossOriginLoading === 'anonymous' ||
+        crossOriginLoading === 'use-credentials'
+          ? crossOriginLoading
+          : undefined,
+    },
+  ]);
 }
 
 function applyFilterEntriesBySSRConfig({
@@ -349,7 +459,7 @@ async function applySSRLoaderEntry(
           await fs.access(serverLoadersFile, fs.constants.F_OK);
           // if here is not occur error, it's means the file exists.
           chain.entry(`${entryName}-server-loaders`).add(serverLoadersFile);
-        } catch (err) {
+        } catch {
           // ignore the error
         }
       }

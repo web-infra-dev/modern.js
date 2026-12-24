@@ -1,5 +1,296 @@
 # @modern-js/server
 
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- 3b7571b: fix(server): keep dev server reloads working when consecutive edits are observed during file truncation
+
+  fix(server): 修复连续编辑时文件监听器两次读到空文件导致开发服务器漏掉热重载的问题
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [bbf4a8a]
+- Updated dependencies [c41cdee]
+- Updated dependencies [3f36fb1]
+- Updated dependencies [fc0cd34]
+  - @modern-js/runtime-utils@3.18.0
+  - @modern-js/server-core@3.18.0
+  - @modern-js/server-utils@3.18.0
+  - @modern-js/utils@3.18.0
+  - @modern-js/types@3.18.0
+
+## 3.17.0
+
+### Patch Changes
+
+- f3dd614: perf(server): compile the ignore globs of the dev server's dependency tree once, instead of for every cached module on each server-side file change
+
+  perf(server): 开发服务器的依赖树只编译一次 ignore glob，不再在每次 server 端文件变更时对每个已缓存模块重新编译
+
+- ef05ce6: fix(server): reload server dependencies and HTTP mocks during development when the app is under a hidden directory
+
+  fix(server): 修复应用位于隐藏目录下时，开发服务无法热更新服务端依赖和 HTTP mock 的问题
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/server-core@3.17.0
+  - @modern-js/server-utils@3.17.0
+  - @modern-js/types@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- Updated dependencies [da347ba]
+  - @modern-js/server-core@3.16.1
+  - @modern-js/server-utils@3.16.1
+  - @modern-js/runtime-utils@3.16.1
+  - @modern-js/types@3.16.1
+  - @modern-js/utils@3.16.1
+
+## 3.16.0
+
+### Patch Changes
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+  - @modern-js/server-utils@3.16.0
+  - @modern-js/utils@3.16.0
+  - @modern-js/server-core@3.16.0
+  - @modern-js/runtime-utils@3.16.0
+  - @modern-js/types@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- Updated dependencies [6b9a177]
+  - @modern-js/server-core@3.15.0
+  - @modern-js/server-utils@3.15.0
+  - @modern-js/runtime-utils@3.15.0
+  - @modern-js/types@3.15.0
+  - @modern-js/utils@3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- 6b8fe32: feat: move the tsconfig baseline to bundler mode, and compile server code with the project's own tsc command
+
+  feat: tsconfig 基线切换到 bundler 模式，服务端代码改用项目自己的 tsc 命令行编译
+
+- Updated dependencies [6b8fe32]
+- Updated dependencies [6b8fe32]
+  - @modern-js/server-utils@3.14.0
+  - @modern-js/utils@3.14.0
+  - @modern-js/types@3.14.0
+  - @modern-js/server-core@3.14.0
+  - @modern-js/runtime-utils@3.14.0
+
+## 3.13.0
+
+### Patch Changes
+
+- Updated dependencies [2d22b2c]
+  - @modern-js/utils@3.13.0
+  - @modern-js/server-core@3.13.0
+  - @modern-js/server-utils@3.13.0
+  - @modern-js/runtime-utils@3.13.0
+  - @modern-js/types@3.13.0
+
+## 3.12.0
+
+### Patch Changes
+
+- Updated dependencies [b35f295]
+- Updated dependencies [67fc367]
+- Updated dependencies [d378801]
+- Updated dependencies [8bb2f02]
+  - @modern-js/utils@3.12.0
+  - @modern-js/types@3.12.0
+  - @modern-js/server-core@3.12.0
+  - @modern-js/server-utils@3.12.0
+  - @modern-js/runtime-utils@3.12.0
+
+## 3.11.3
+
+### Patch Changes
+
+- @modern-js/server-core@3.11.3
+- @modern-js/server-utils@3.11.3
+- @modern-js/runtime-utils@3.11.3
+- @modern-js/types@3.11.3
+- @modern-js/utils@3.11.3
+
+## 3.11.2
+
+### Patch Changes
+
+- @modern-js/server-core@3.11.2
+- @modern-js/server-utils@3.11.2
+- @modern-js/runtime-utils@3.11.2
+- @modern-js/types@3.11.2
+- @modern-js/utils@3.11.2
+
+## 3.11.1
+
+### Patch Changes
+
+- b7eaa44: fix(server): use the named minimatch export in the development watcher so native ESM imports work with minimatch 11.
+
+  fix(server)：开发服务器 watcher 改用 minimatch 的具名导出，修复升级 minimatch 11 后原生 ESM 加载失败的问题。
+
+- Updated dependencies [b11c3cd]
+  - @modern-js/server-core@3.11.1
+  - @modern-js/types@3.11.1
+  - @modern-js/server-utils@3.11.1
+  - @modern-js/runtime-utils@3.11.1
+  - @modern-js/utils@3.11.1
+
+## 3.11.0
+
+### Patch Changes
+
+- Updated dependencies [6a50ea0]
+  - @modern-js/runtime-utils@3.11.0
+  - @modern-js/server-core@3.11.0
+  - @modern-js/server-utils@3.11.0
+  - @modern-js/types@3.11.0
+  - @modern-js/utils@3.11.0
+
+## 3.10.4
+
+### Patch Changes
+
+- @modern-js/server-core@3.10.4
+- @modern-js/server-utils@3.10.4
+- @modern-js/runtime-utils@3.10.4
+- @modern-js/types@3.10.4
+- @modern-js/utils@3.10.4
+
+## 3.10.3
+
+### Patch Changes
+
+- Updated dependencies [52b4a4e]
+  - @modern-js/server-core@3.10.3
+  - @modern-js/server-utils@3.10.3
+  - @modern-js/runtime-utils@3.10.3
+  - @modern-js/types@3.10.3
+  - @modern-js/utils@3.10.3
+
+## 3.10.2
+
+### Patch Changes
+
+- Updated dependencies [76c675d]
+- Updated dependencies [2f314e5]
+- Updated dependencies [b1c1018]
+- Updated dependencies [23587d0]
+- Updated dependencies [3b42ce4]
+- Updated dependencies [6a891f0]
+  - @modern-js/runtime-utils@3.10.2
+  - @modern-js/server-core@3.10.2
+  - @modern-js/server-utils@3.10.2
+  - @modern-js/types@3.10.2
+  - @modern-js/utils@3.10.2
+
+## 3.10.1
+
+### Patch Changes
+
+- e046a11: Pass the server-core fileReader singleton from the runtime server into development helpers so HTML templates, static resources, compiler filesystem initialization and rebuild invalidation use the same reader even when the two packages resolve different runtime-utils copies.
+- Updated dependencies [e046a11]
+  - @modern-js/server-core@3.10.1
+  - @modern-js/server-utils@3.10.1
+  - @modern-js/runtime-utils@3.10.1
+  - @modern-js/types@3.10.1
+  - @modern-js/utils@3.10.1
+
+## 3.10.0
+
+### Patch Changes
+
+- Updated dependencies [b5f56d5]
+- Updated dependencies [14c23d0]
+- Updated dependencies [9a766ec]
+- Updated dependencies [9a766ec]
+- Updated dependencies [1d7a38e]
+  - @modern-js/server-core@3.10.0
+  - @modern-js/types@3.10.0
+  - @modern-js/runtime-utils@3.10.0
+  - @modern-js/server-utils@3.10.0
+  - @modern-js/utils@3.10.0
+
+## 3.9.3
+
+### Patch Changes
+
+- Updated dependencies [1dcb43c]
+- Updated dependencies [283dc5a]
+- Updated dependencies [a9c110f]
+  - @modern-js/server-core@3.9.3
+  - @modern-js/runtime-utils@3.9.3
+  - @modern-js/server-utils@3.9.3
+  - @modern-js/types@3.9.3
+  - @modern-js/utils@3.9.3
+
+## 3.9.2
+
+### Patch Changes
+
+- @modern-js/server-core@3.9.2
+- @modern-js/server-utils@3.9.2
+- @modern-js/runtime-utils@3.9.2
+- @modern-js/types@3.9.2
+- @modern-js/utils@3.9.2
+
+## 3.9.1
+
+### Patch Changes
+
+- Updated dependencies [bc59ee1]
+- Updated dependencies [2e6d853]
+  - @modern-js/server-utils@3.9.1
+  - @modern-js/runtime-utils@3.9.1
+  - @modern-js/server-core@3.9.1
+  - @modern-js/types@3.9.1
+  - @modern-js/utils@3.9.1
+
+## 3.9.0
+
+### Patch Changes
+
+- Updated dependencies [2f4d9c4]
+  - @modern-js/server-core@3.9.0
+  - @modern-js/server-utils@3.9.0
+  - @modern-js/runtime-utils@3.9.0
+  - @modern-js/types@3.9.0
+  - @modern-js/utils@3.9.0
+
+## 3.8.3
+
+### Patch Changes
+
+- @modern-js/server-core@3.8.3
+- @modern-js/server-utils@3.8.3
+- @modern-js/runtime-utils@3.8.3
+- @modern-js/types@3.8.3
+- @modern-js/utils@3.8.3
+
 ## 3.8.2
 
 ### Patch Changes

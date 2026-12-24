@@ -13,6 +13,12 @@ import type {
 } from '../../../types';
 import { sortRoutes } from '../../../utils';
 import { getPublicDirPatterns } from '../../../utils/publicDir';
+import {
+  type ResolvedStaticCacheControl,
+  createHashedAssetMatcher,
+  resolveStaticCacheControl,
+  setStaticFileHeaders,
+} from './staticCache';
 
 export const serverStaticPlugin = (): ServerPlugin => ({
   name: '@modern-js/plugin-server-static',
@@ -44,25 +50,47 @@ export const serverStaticPlugin = (): ServerPlugin => ({
   },
 });
 
-export type PublicMiddlwareOptions = {
+export type PublicMiddlewareOptions = {
   pwd: string;
   routes: ServerRoute[];
+  cacheControl?: ResolvedStaticCacheControl;
 };
 
 export function createPublicMiddleware({
   pwd,
   routes,
-}: PublicMiddlwareOptions): Middleware {
+  cacheControl,
+}: PublicMiddlewareOptions): Middleware {
+  // Filter and sort a copy once, the routes array is shared with other plugins.
+  const publicRoutes = routes
+    .filter(route => !route.isSSR && route.entryPath?.startsWith('public'))
+    .sort(sortRoutes);
+
   return async (c, next) => {
-    const route = matchPublicRoute(c.req, routes);
+    const route = matchPublicRoute(c.req, publicRoutes);
 
     if (route) {
       const { entryPath } = route;
       const filename = path.join(pwd, entryPath);
+      // In development, `fileReader` may read from the compiler's in-memory
+      // filesystem, so the file isn't stat-ed on disk.
       const data = await fileReader.readFile(filename, 'buffer');
       const mimeType = getMimeType(filename);
 
       if (data !== null) {
+        if (mimeType) {
+          c.header('Content-Type', mimeType);
+        }
+        // Applied first, so that the route's own `Cache-Control` and `ETag`
+        // are kept and its `ETag` is used for revalidation.
+        Object.entries(route.responseHeaders || {}).forEach(([k, v]) => {
+          c.header(k, v as string);
+        });
+        const notModified = setStaticFileHeaders(
+          c,
+          data,
+          cacheControl?.unhashed,
+        );
         // Hono's `Data` type does not accept Node.js `Buffer<ArrayBufferLike>` directly.
         // Convert Buffer to `Uint8Array<ArrayBuffer>` without copying.
         const body = new Uint8Array(
@@ -70,14 +98,10 @@ export function createPublicMiddleware({
           data.byteOffset,
           data.byteLength,
         );
-        if (mimeType) {
-          c.header('Content-Type', mimeType);
+
+        if (notModified) {
+          return c.body(null, 304);
         }
-
-        Object.entries(route.responseHeaders || {}).forEach(([k, v]) => {
-          c.header(k, v as string);
-        });
-
         return c.body(body, 200);
       }
     }
@@ -86,17 +110,8 @@ export function createPublicMiddleware({
   };
 }
 
-function matchPublicRoute(req: HonoRequest, routes: ServerRoute[]) {
-  for (const route of routes.sort(sortRoutes)) {
-    if (
-      !route.isSSR &&
-      route.entryPath.startsWith('public') &&
-      req.path.startsWith(route.urlPath)
-    ) {
-      return route;
-    }
-  }
-  return undefined;
+function matchPublicRoute(req: HonoRequest, publicRoutes: ServerRoute[]) {
+  return publicRoutes.find(route => req.path.startsWith(route.urlPath));
 }
 
 // Check whether `target` is located inside `root` (or is `root` itself),
@@ -124,7 +139,7 @@ const extractPathname = (url: string): string => {
       return new URL(`http:${url}`).pathname || '/';
     }
     return url;
-  } catch (e) {
+  } catch {
     return url;
   }
 };
@@ -150,12 +165,14 @@ export function createStaticMiddleware(
   options: ServerStaticOptions,
 ): Middleware {
   const { pwd, routes } = options;
+  const cacheControl = resolveStaticCacheControl(
+    options.server.staticCacheControl,
+  );
   const prefix = options.output.assetPrefix || '/';
   const pathPrefix = extractPathname(prefix);
 
-  const {
-    distPath: { css: cssPath, js: jsPath, media: mediaPath } = {},
-  } = options.output;
+  const { distPath: { css: cssPath, js: jsPath, media: mediaPath } = {} } =
+    options.output;
   const { favicon } = options.html;
   const { publicDir } = options.server;
   const favicons = prepareFavicons(favicon);
@@ -165,6 +182,12 @@ export function createStaticMiddleware(
   // Convert publicDir paths to regex patterns for matching
   // e.g., './locales' or 'locales' -> 'locales/'
   const publicDirPatterns = getPublicDirPatterns(publicDir);
+  // `config/public` and `config/upload` are copied to `public/` and `upload/`.
+  const isHashedAsset = createHashedAssetMatcher(staticFiles as string[], [
+    'public/',
+    'upload/',
+    ...publicDirPatterns,
+  ]);
 
   // TODO: If possible, we should not use `...staticFiles` here, file should only be read in static and upload dir.
   const staticReg = [
@@ -179,6 +202,12 @@ export function createStaticMiddleware(
   const staticPathRegExp = new RegExp(
     `^${regPrefix}(${[...staticReg, ...iconReg].join('|')})`,
   );
+
+  const publicMiddleware = createPublicMiddleware({
+    pwd,
+    routes: routes || [],
+    cacheControl,
+  });
 
   /**
    * The function is modified based on
@@ -200,17 +229,19 @@ export function createStaticMiddleware(
 
     // FIXME: shoudn't hit, when cssPath, jsPath, mediaPath as '.'
     if (hit) {
-      const filepath = path.join(
-        pwd,
-        pathname.replace(pathPrefix, () => ''),
-      );
+      const relativePath = pathname
+        .replace(pathPrefix, () => '')
+        .replace(/^\/+/, '');
+      const filepath = path.join(pwd, relativePath);
       // Prevent path traversal: `pathname` is user-controlled and may contain
       // `../` sequences (Hono decodes `%2e%2e` in `c.req.path`), which
       // `path.join` resolves. Reject any resolved path that escapes `pwd`.
       if (!isPathInside(filepath, pwd)) {
         return next();
       }
-      if (!(await fs.pathExists(filepath))) {
+      // `stat` follows symlinks, a single call checks that the file exists and is not a directory.
+      const stat = await fs.stat(filepath).catch(() => null);
+      if (!stat?.isFile()) {
         // FIXME: we shoud return a response with status is 404, if we can't found static asset
         // return c.html(createErrorHtml(404), 404);
 
@@ -218,20 +249,29 @@ export function createStaticMiddleware(
         // So we call next().
         return next();
       }
+      // serve static middleware always read file from real filesystem.
+      const chunk = await fileReader.readFileFromSystem(filepath, 'buffer');
+      if (chunk === null) {
+        return next();
+      }
+      const notModified = setStaticFileHeaders(
+        c,
+        chunk,
+        cacheControl &&
+          (isHashedAsset(relativePath)
+            ? cacheControl.hashed
+            : cacheControl.unhashed),
+      );
+      if (notModified) {
+        return c.body(null, 304);
+      }
       const mimeType = getMimeType(filepath);
       if (mimeType) {
         c.header('Content-Type', mimeType);
       }
-      const stat = await fs.lstat(filepath);
-      const { size } = stat;
-      // serve static middleware always read file from real filesystem.
-      const chunk = await fileReader.readFileFromSystem(filepath, 'buffer');
-
       // TODO: handle http range
-      c.header('Content-Length', String(size));
-      if (chunk === null) {
-        return next();
-      }
+      // Use the size of the (possibly cached) content, so it always matches the body.
+      c.header('Content-Length', String(chunk.byteLength));
       // See comment above: convert Buffer<ArrayBufferLike> to Uint8Array<ArrayBuffer>.
       const body = new Uint8Array(
         chunk.buffer as ArrayBuffer,
@@ -240,7 +280,7 @@ export function createStaticMiddleware(
       );
       return c.body(body, 200);
     } else {
-      return createPublicMiddleware({ pwd, routes: routes || [] })(c, next);
+      return publicMiddleware(c, next);
     }
   };
 }

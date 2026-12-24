@@ -1,9 +1,11 @@
 {
   "extends": "@modern-js/tsconfig/base",
   "compilerOptions": {
-    "declaration": false,
-    "jsx": "preserve",
-    "baseUrl": "./",
+    "types": ["@modern-js/app-tools/types"],
+    "noEmit": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmitOnError": true,
     "paths": {
       "@/*": ["./src/*"],
       "@shared/*": ["./shared/*"]

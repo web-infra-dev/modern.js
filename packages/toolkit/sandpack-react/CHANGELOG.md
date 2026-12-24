@@ -1,5 +1,66 @@
 # @modern-js/sandpack-react
 
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+## 3.17.0
+
+## 3.16.1
+
+## 3.16.0
+
+## 3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- 6b8fe32: feat: move the tsconfig baseline to bundler mode, and compile server code with the project's own tsc command
+
+  feat: tsconfig 基线切换到 bundler 模式，服务端代码改用项目自己的 tsc 命令行编译
+
+## 3.13.0
+
+## 3.12.0
+
+## 3.11.3
+
+## 3.11.2
+
+## 3.11.1
+
+## 3.11.0
+
+## 3.10.4
+
+## 3.10.3
+
+## 3.10.2
+
+## 3.10.1
+
+## 3.10.0
+
+### Patch Changes
+
+- 00017a1: Generate only AGENTS.md for AI coding guidance. Stop creating or updating CLAUDE.md in project templates and the --agents-md-only command.
+- 778f778: Use Rstack CLI for linting and formatting in new projects.
+
+## 3.9.3
+
+## 3.9.2
+
+## 3.9.1
+
+## 3.9.0
+
+## 3.8.3
+
 ## 3.8.2
 
 ## 3.8.1

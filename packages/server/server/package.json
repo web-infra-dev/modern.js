@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.8.2",
+  "version": "3.18.0",
   "types": "./src/index.ts",
   "main": "./dist/cjs/index.js",
   "exports": {
@@ -38,9 +38,9 @@
   },
   "scripts": {
     "prepublishOnly": "only-allow-pnpm",
-    "build": "rslib build",
-    "dev": "rslib build --watch",
-    "test": "rstest"
+    "build": "rs lib",
+    "dev": "rs lib --watch",
+    "test": "rstest --passWithNoTests"
   },
   "dependencies": {
     "@modern-js/runtime-utils": "workspace:*",
@@ -48,42 +48,31 @@
     "@modern-js/server-utils": "workspace:*",
     "@modern-js/types": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@swc/helpers": "^0.5.17",
-    "axios": "^1.15.2",
+    "@swc/helpers": "^0.5.24",
+    "axios": "^1.20.0",
     "connect-history-api-fallback": "^2.0.0",
     "http-compression": "1.0.6",
-    "minimatch": "^3.1.2",
+    "minimatch": "^11.0.0",
     "path-to-regexp": "^6.3.0",
-    "ws": "^8.21.3"
+    "ws": "^8.22.0"
   },
   "devDependencies": {
     "@modern-js/builder": "workspace:*",
     "@modern-js/rslib": "workspace:*",
-    "@rslib/core": "0.23.2",
     "@scripts/rstest-config": "workspace:*",
     "@types/connect-history-api-fallback": "^1.5.4",
     "@types/minimatch": "^3.0.5",
     "@types/node": "^20",
-    "@types/ws": "^8.18.1",
-    "node-mocks-http": "^1.17.2",
-    "ts-node": "^10.9.2",
-    "tsconfig-paths": "4.2.0",
+    "@types/ws": "^8.18.2",
+    "node-mocks-http": "^1.18.1",
     "typescript": "^5",
     "websocket": "^1.0.35"
   },
   "peerDependencies": {
-    "devcert": "^1.2.3",
-    "ts-node": "^10.9.2",
-    "tsconfig-paths": ">= 3.0.0 || >= 4.0.0"
+    "devcert": "^1.2.3"
   },
   "peerDependenciesMeta": {
     "devcert": {
-      "optional": true
-    },
-    "ts-node": {
-      "optional": true
-    },
-    "tsconfig-paths": {
       "optional": true
     }
   },

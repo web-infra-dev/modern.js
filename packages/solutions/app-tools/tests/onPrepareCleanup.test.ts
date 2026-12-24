@@ -15,11 +15,9 @@ type PrepareHarness = {
  */
 const setupPrepare = ({
   contextCommand,
-  cleanDistPath = true,
 }: {
-  contextCommand: string;
-  cleanDistPath?: boolean;
-}): PrepareHarness => {
+  contextCommand?: string;
+} = {}): PrepareHarness => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'app-tools-prepare-'));
   const distDirectory = path.join(root, 'dist');
   fs.mkdirSync(distDirectory, { recursive: true });
@@ -36,7 +34,7 @@ const setupPrepare = ({
   const api: any = {
     getAppContext: () => appContext,
     getConfig: () => ({}),
-    getNormalizedConfig: () => ({ output: { cleanDistPath } }),
+    getNormalizedConfig: () => ({ output: { cleanDistPath: true } }),
     updateAppContext: () => {},
     addCommand: () => {},
     onPrepare: (cb: () => Promise<void>) => {
@@ -73,29 +71,9 @@ describe('app-tools onPrepare dist cleanup', () => {
     }
   });
 
-  it.each(['dev', 'start', 'build'])(
-    'empties dist for programmatic appContext.command=%s',
-    async command => {
-      // argv is a non-build command (e.g. a test runner), so cleanup must come
-      // from the programmatic appContext.command fallback.
-      process.env.MODERN_ARGV = 'node rstest test';
-      const harness = setupPrepare({ contextCommand: command });
-      try {
-        await harness.runPrepare();
-        expect(fs.existsSync(harness.distDirectory)).toBe(true);
-        expect(fs.readdirSync(harness.distDirectory)).toEqual([]);
-      } finally {
-        harness.cleanup();
-      }
-    },
-  );
-
-  it('does not clean dist when cleanDistPath is disabled', async () => {
+  it('does not clean dist for unrelated commands', async () => {
     process.env.MODERN_ARGV = 'node rstest test';
-    const harness = setupPrepare({
-      contextCommand: 'build',
-      cleanDistPath: false,
-    });
+    const harness = setupPrepare();
     try {
       await harness.runPrepare();
       expect(fs.readdirSync(harness.distDirectory)).toEqual(['stale.js']);
@@ -104,24 +82,11 @@ describe('app-tools onPrepare dist cleanup', () => {
     }
   });
 
-  it('does not clean dist for unrelated programmatic commands', async () => {
+  it('does not clean dist from appContext.command alone', async () => {
     process.env.MODERN_ARGV = 'node rstest test';
-    const harness = setupPrepare({ contextCommand: 'inspect' });
+    const harness = setupPrepare({ contextCommand: 'build' });
     try {
       await harness.runPrepare();
-      expect(fs.readdirSync(harness.distDirectory)).toEqual(['stale.js']);
-    } finally {
-      harness.cleanup();
-    }
-  });
-
-  it('does not clean dist for a programmatic deploy (skipBuild unknown here)', async () => {
-    process.env.MODERN_ARGV = 'node rstest test';
-    const harness = setupPrepare({ contextCommand: 'deploy' });
-    try {
-      await harness.runPrepare();
-      // deploy is excluded from the programmatic fallback so that
-      // deploy({ skipBuild: true }) can preserve the existing dist.
       expect(fs.readdirSync(harness.distDirectory)).toEqual(['stale.js']);
     } finally {
       harness.cleanup();
@@ -130,8 +95,7 @@ describe('app-tools onPrepare dist cleanup', () => {
 
   it('empties dist for the CLI build command via argv', async () => {
     process.env.MODERN_ARGV = 'node modern build';
-    // contextCommand is irrelevant here; argv drives the CLI path.
-    const harness = setupPrepare({ contextCommand: '' });
+    const harness = setupPrepare();
     try {
       await harness.runPrepare();
       expect(fs.readdirSync(harness.distDirectory)).toEqual([]);
@@ -140,9 +104,23 @@ describe('app-tools onPrepare dist cleanup', () => {
     }
   });
 
+  it.each(['build --help', 'dev -h'])(
+    'keeps dist when %s only prints help',
+    async argv => {
+      process.env.MODERN_ARGV = `node modern ${argv}`;
+      const harness = setupPrepare();
+      try {
+        await harness.runPrepare();
+        expect(fs.readdirSync(harness.distDirectory)).toEqual(['stale.js']);
+      } finally {
+        harness.cleanup();
+      }
+    },
+  );
+
   it('skips cleanup for CLI deploy --skip-build', async () => {
     process.env.MODERN_ARGV = 'node modern deploy --skip-build';
-    const harness = setupPrepare({ contextCommand: '' });
+    const harness = setupPrepare();
     try {
       await harness.runPrepare();
       expect(fs.readdirSync(harness.distDirectory)).toEqual(['stale.js']);

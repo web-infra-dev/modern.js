@@ -5,7 +5,7 @@ import {
   SERVER_DIR,
   SHARED_DIR,
   getMeta,
-  resolveServerTsconfig,
+  resolveServerTsconfigInfo,
 } from '@modern-js/utils';
 import type { AppTools, CliPlugin } from '../types';
 
@@ -30,8 +30,13 @@ export default (): CliPlugin<AppTools> => ({
 
   setup(api) {
     api.onAfterBuild(async () => {
-      const { appDirectory, distDirectory, metaName, moduleType } =
-        api.getAppContext();
+      const {
+        appDirectory,
+        distDirectory,
+        metaName,
+        moduleType,
+        tsconfigUpgradeHint,
+      } = api.getAppContext();
       if (
         !checkHasCache(appDirectory) &&
         !checkHasConfig(appDirectory, metaName)
@@ -43,9 +48,10 @@ export default (): CliPlugin<AppTools> => ({
       const distDir = path.resolve(distDirectory);
       const serverDir = path.resolve(appDirectory, SERVER_DIR);
       const sharedDir = path.resolve(appDirectory, SHARED_DIR);
-      const tsconfigPath = resolveServerTsconfig(
+      const tsconfigInfo = resolveServerTsconfigInfo(
         appDirectory,
         modernConfig?.server?.tsconfigPath,
+        { moduleType, metaName },
       );
 
       const sourceDirs = [];
@@ -71,8 +77,10 @@ export default (): CliPlugin<AppTools> => ({
           {
             sourceDirs,
             distDir,
-            tsconfigPath,
+            tsconfigPath: tsconfigInfo.path,
+            compilerOverrides: tsconfigInfo.compilerOverrides,
             moduleType,
+            tsconfigUpgradeHint,
           },
         );
       }

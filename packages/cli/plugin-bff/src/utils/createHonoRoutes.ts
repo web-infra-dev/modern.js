@@ -6,7 +6,7 @@ import {
   ValidationError,
   isWithMetaHandler,
 } from '@modern-js/bff-core';
-import type { Context, Next } from '@modern-js/server-core';
+import type { Context } from '@modern-js/server-core';
 import { parse } from 'qs';
 import typeIs from 'type-is';
 
@@ -14,15 +14,15 @@ type Handler = APIHandlerInfo['handler'];
 
 const createHonoRoutes = (handlerInfos: APIHandlerInfo[] = []) => {
   return handlerInfos.map(({ routePath, handler, httpMethod }) => {
-    const routeMiddlwares = Reflect.getMetadata('middleware', handler) || [];
+    const routeMiddlewares = Reflect.getMetadata('middleware', handler) || [];
     const honoHandler = createHonoHandler(handler);
 
     return {
       method: httpMethod.toLowerCase() as any,
       path: routePath,
       handler:
-        routeMiddlwares.length > 0
-          ? [...routeMiddlwares, honoHandler]
+        routeMiddlewares.length > 0
+          ? [...routeMiddlewares, honoHandler]
           : honoHandler,
     };
   });
@@ -54,7 +54,18 @@ const handleResponseMeta = (c: Context, handler: Handler) => {
   return null;
 };
 
+const getParamNames = (routePath: string) => {
+  const paramNames = routePath.match(/:\w+/g)?.map(s => s.slice(1)) || [];
+  // Use object keys to keep the order and de-duplication of the params object.
+  return Object.keys(Object.fromEntries(paramNames.map(name => [name, true])));
+};
+
 export const createHonoHandler = (handler: Handler) => {
+  // The route path of a handler does not change between requests, so the
+  // param names only need to be parsed again when it changes.
+  let cachedRoutePath: string | undefined;
+  let paramNames: string[] = [];
+
   return async (c: Context) => {
     const input = await getHonoInput(c);
 
@@ -85,11 +96,12 @@ export const createHonoHandler = (handler: Handler) => {
       }
     } else {
       const routePath = c.req.routePath;
-      const paramNames = routePath.match(/:\w+/g)?.map(s => s.slice(1)) || [];
-      const params = Object.fromEntries(
-        paramNames.map(name => [name, input.params[name]]),
-      );
-      const args = Object.values(params).concat(input);
+      if (routePath !== cachedRoutePath) {
+        cachedRoutePath = routePath;
+        paramNames = getParamNames(routePath);
+      }
+      const args: any[] = paramNames.map(name => input.params[name]);
+      args.push(input);
 
       const body = await handler(...args);
       if (c.finalized) {
@@ -116,17 +128,27 @@ const getHonoInput = async (c: Context) => {
 
   try {
     const contentType = c.req.header('content-type') || '';
+    const type = typeIs.is(contentType, [
+      'application/json',
+      'multipart/form-data',
+      'application/x-www-form-urlencoded',
+    ]);
+    const { method } = c.req;
 
-    if (typeIs.is(contentType, ['application/json'])) {
-      draft.data = await c.req.json();
-    } else if (typeIs.is(contentType, ['multipart/form-data'])) {
+    if (type === 'multipart/form-data') {
       draft.formData = await c.req.parseBody();
-    } else if (typeIs.is(contentType, ['application/x-www-form-urlencoded'])) {
+    } else if (type === 'application/x-www-form-urlencoded') {
       draft.formUrlencoded = await c.req.parseBody();
+    } else if (method === 'GET' || method === 'HEAD') {
+      // GET and HEAD requests cannot have a body, so `c.req.json()` would
+      // always throw here. Use the fallback value without parsing.
+      draft.body = null;
+    } else if (type === 'application/json') {
+      draft.data = await c.req.json();
     } else {
       draft.body = await c.req.json();
     }
-  } catch (error) {
+  } catch {
     draft.body = null;
   }
   return draft;

@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.8.2",
+  "version": "3.18.0",
   "_comment": "Provide ESM and CJS exports, ESM is used by runtime package, for treeshaking",
   "exports": {
     "./router": {
@@ -61,6 +61,11 @@
     "./universal/request": {
       "types": "./dist/types/universal/request.d.ts",
       "modern:source": "./src/universal/request.ts",
+      "node": {
+        "module": "./dist/esm/universal/request.mjs",
+        "import": "./dist/esm-node/universal/request.mjs",
+        "require": "./dist/cjs/universal/request.js"
+      },
       "default": "./dist/esm/universal/request.mjs"
     },
     "./parsed": {
@@ -109,8 +114,7 @@
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",
-    "access": "public",
-    "types": "./dist/types/index.d.ts"
+    "access": "public"
   },
   "typesVersions": {
     "*": {
@@ -157,17 +161,17 @@
   },
   "scripts": {
     "prepublishOnly": "only-allow-pnpm",
-    "dev": "rslib build --watch",
-    "build": "rslib build",
+    "dev": "rs lib --watch",
+    "build": "rs lib",
     "test": "rstest --passWithNoTests"
   },
   "dependencies": {
     "@modern-js/types": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@swc/helpers": "^0.5.17",
+    "@swc/helpers": "^0.5.24",
     "lru-cache": "^10.4.3",
-    "react-router": "7.15.1",
-    "serialize-javascript": "^6.0.2"
+    "react-router": "7.18.4",
+    "serialize-javascript": "^7.1.2"
   },
   "peerDependencies": {
     "react": ">=18.3.1",
@@ -183,14 +187,13 @@
   },
   "devDependencies": {
     "@modern-js/rslib": "workspace:*",
-    "@rslib/core": "0.23.2",
     "@scripts/rstest-config": "workspace:*",
-    "@types/ioredis-mock": "^8.2.7",
+    "@types/ioredis-mock": "^8.2.8",
     "@types/node": "^20",
     "@types/serialize-javascript": "^5.0.4",
     "ioredis-mock": "^8.13.1",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^5"
   },
   "sideEffects": false

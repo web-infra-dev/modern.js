@@ -23,12 +23,24 @@ interface LoadablePluginOptions {
   chunkLoadingGlobal?: string;
 }
 
+const DEFAULT_CHUNK_LOADING_GLOBAL = '__LOADABLE_LOADED_CHUNKS__';
+
 type Compiler = Rspack.Compiler;
 
 type Compilation = Rspack.Compilation;
 
-const normalizeChunkId = (id: string | number | null | undefined) =>
-  typeof id === 'string' && /^\d+$/.test(id) ? Number(id) : id;
+// Chunk IDs reported by Rspack 2.0 can be numeric strings (for example `"1"`)
+// while the emitted runtime registers them as numbers, so they need converting.
+// The conversion must stay lossless: `compact-hashed` ids such as `"01"` only
+// match themselves as strings, and `Number()` would collapse them to `1`, which
+// then never satisfies `loadableReady`'s strict `indexOf` lookup.
+const normalizeChunkId = (id: string | number | null | undefined) => {
+  if (typeof id !== 'string' || !/^\d+$/.test(id)) {
+    return id;
+  }
+  const num = Number(id);
+  return String(num) === id ? num : id;
+};
 
 const normalizeChunkGroup = (
   group: Record<string, any>,
@@ -48,11 +60,10 @@ class LoadablePlugin {
       path,
       writeToDisk,
       outputAsset = true,
-      chunkLoadingGlobal = '__LOADABLE_LOADED_CHUNKS__',
+      chunkLoadingGlobal,
     }: LoadablePluginOptions = {
       filename: 'loadable-stats.json',
       outputAsset: true,
-      chunkLoadingGlobal: '__LOADABLE_LOADED_CHUNKS__',
     },
   ) {
     this.opts = {
@@ -69,7 +80,28 @@ class LoadablePlugin {
   apply(compiler: Compiler) {
     this.compiler = compiler;
 
-    compiler.options.output.chunkLoadingGlobal = this.opts.chunkLoadingGlobal;
+    if (this.opts.chunkLoadingGlobal) {
+      compiler.options.output.chunkLoadingGlobal = this.opts.chunkLoadingGlobal;
+    }
+
+    // Read the final value after all Rspack plugins have been applied, because
+    // another plugin may update chunkLoadingGlobal directly on the compiler.
+    compiler.hooks.initialize.tap(
+      {
+        name: LoadablePlugin.name,
+        stage: Number.POSITIVE_INFINITY,
+      },
+      () => {
+        const chunkLoadingGlobal =
+          compiler.options.output.chunkLoadingGlobal ||
+          DEFAULT_CHUNK_LOADING_GLOBAL;
+
+        new compiler.webpack.DefinePlugin({
+          'process.env.MODERN_CHUNK_LOADING_GLOBAL':
+            JSON.stringify(chunkLoadingGlobal),
+        }).apply(compiler);
+      },
+    );
 
     if (this.opts.outputAsset || this.opts.writeToDisk) {
       compiler.hooks.make.tap(

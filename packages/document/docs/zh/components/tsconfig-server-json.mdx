@@ -1,0 +1,14 @@
+```json title="tsconfig.server.json"
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noEmit": false,
+    "declaration": false
+  },
+  "include": ["api", "server", "shared"]
+}
+```
+
+编译 `api/`、`server/`、`shared/` 以及开发时运行服务端代码，都会使用这个文件。其中的 `compilerOptions` 只覆盖同名选项，其余选项（包括 `paths`）继承自 `tsconfig.json`。这些选项与 `@modern-js/tsconfig/server` 相同，直接写在文件中是为了兼容不支持 `extends` 数组的 ts-node 10。

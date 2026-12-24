@@ -113,6 +113,10 @@ export const renderNestedRoute = (
     routeProps.element = element;
   }
 
+  if (nestedRoute.loading) {
+    routeProps.hydrateFallbackElement = <nestedRoute.loading />;
+  }
+
   const childElements = children?.map(childRoute => {
     return renderNestedRoute(childRoute, {
       parent: nestedRoute,
@@ -130,7 +134,10 @@ export const renderNestedRoute = (
   return routeElement;
 };
 
-function isPlainObject(value: any): value is Record<string, any> {
+// Whether a loader result is an object literal. `createLoader` below registers
+// such a result in `activeDeferreds`, and the data loader runtime uses the same
+// check to decide whether to respond with deferred data.
+export function isPlainObject(value: any): value is Record<string, any> {
   return (
     value != null &&
     typeof value === 'object' &&
@@ -138,12 +145,20 @@ function isPlainObject(value: any): value is Record<string, any> {
   );
 }
 
+// Loaders start downloading the route module early and do not wait for it.
+// A failure here must not surface as an unhandled rejection: the component's
+// own import retries the chunk and reports the real error to the route's
+// error boundary.
+function preloadRouteModule(lazyImport: () => Promise<unknown>) {
+  lazyImport().catch(() => {});
+}
+
 function createLoader(route: NestedRoute): LoaderFunction {
   const { loader } = route;
   if (loader) {
     return async (args: LoaderFunctionArgs) => {
       if (typeof route.lazyImport === 'function') {
-        route.lazyImport();
+        preloadRouteModule(route.lazyImport);
       }
       const end = time();
       const res = await loader(args);
@@ -174,7 +189,7 @@ function createLoader(route: NestedRoute): LoaderFunction {
   } else {
     return () => {
       if (typeof route.lazyImport === 'function') {
-        route.lazyImport();
+        preloadRouteModule(route.lazyImport);
       }
       return null;
     };

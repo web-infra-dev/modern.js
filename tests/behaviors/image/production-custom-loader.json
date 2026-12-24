@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/image-component",
+    "testFile": "tests/integration/image-component/tests/index.test.ts",
+    "testNamePattern": "loads production density candidates from the configured loader"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/image-loader.ts",
+    "from": "return `${src}?w=${width}&q=${quality}`;",
+    "to": "return src;"
+  },
+  "matrix": [
+    {
+      "name": "hashed-image-filename",
+      "configAppend": "output: { filenameHash: true }"
+    }
+  ]
+}

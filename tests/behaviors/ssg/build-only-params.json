@@ -1,0 +1,21 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssg/fixtures/nested-routes",
+    "fixtureRoot": "tests/integration/ssg",
+    "configFile": "modern.params.config.ts",
+    "testFile": "tests/integration/ssg/tests/nested-routes.test.ts",
+    "testNamePattern": "keeps the parameter generator"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "params-src/routes/blog/[language]/[slug]/page.data.ts",
+    "from": "export const ssgParams = generatePostParams;",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "synchronous-entry",
+      "configAppend": "source: { enableAsyncEntry: false }"
+    }
+  ]
+}

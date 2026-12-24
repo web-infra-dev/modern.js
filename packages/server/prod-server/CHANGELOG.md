@@ -1,5 +1,236 @@
 # @modern-js/prod-server
 
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [bbf4a8a]
+- Updated dependencies [c41cdee]
+- Updated dependencies [3f36fb1]
+- Updated dependencies [fc0cd34]
+  - @modern-js/runtime-utils@3.18.0
+  - @modern-js/server-core@3.18.0
+  - @modern-js/utils@3.18.0
+
+## 3.17.0
+
+### Patch Changes
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/server-core@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- Updated dependencies [da347ba]
+  - @modern-js/server-core@3.16.1
+  - @modern-js/runtime-utils@3.16.1
+  - @modern-js/utils@3.16.1
+
+## 3.16.0
+
+### Patch Changes
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+  - @modern-js/utils@3.16.0
+  - @modern-js/server-core@3.16.0
+  - @modern-js/runtime-utils@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- 6b9a177: fix(server): omit sensitive request headers from SSR and server error logs and support additional names via `server.logger.redactHeaders`
+
+  fix(server): SSR 和服务端错误日志默认过滤敏感请求头，支持通过 `server.logger.redactHeaders` 追加要过滤的请求头
+
+- Updated dependencies [6b9a177]
+  - @modern-js/server-core@3.15.0
+  - @modern-js/runtime-utils@3.15.0
+  - @modern-js/utils@3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- Updated dependencies [6b8fe32]
+  - @modern-js/utils@3.14.0
+  - @modern-js/server-core@3.14.0
+  - @modern-js/runtime-utils@3.14.0
+
+## 3.13.0
+
+### Patch Changes
+
+- Updated dependencies [2d22b2c]
+  - @modern-js/utils@3.13.0
+  - @modern-js/server-core@3.13.0
+  - @modern-js/runtime-utils@3.13.0
+
+## 3.12.0
+
+### Patch Changes
+
+- 58fc58d: Remove an obsolete ambient type reference to the unavailable module-tools package.
+- Updated dependencies [b35f295]
+- Updated dependencies [67fc367]
+- Updated dependencies [d378801]
+- Updated dependencies [8bb2f02]
+  - @modern-js/utils@3.12.0
+  - @modern-js/server-core@3.12.0
+  - @modern-js/runtime-utils@3.12.0
+
+## 3.11.3
+
+### Patch Changes
+
+- @modern-js/server-core@3.11.3
+- @modern-js/runtime-utils@3.11.3
+- @modern-js/utils@3.11.3
+
+## 3.11.2
+
+### Patch Changes
+
+- @modern-js/server-core@3.11.2
+- @modern-js/runtime-utils@3.11.2
+- @modern-js/utils@3.11.2
+
+## 3.11.1
+
+### Patch Changes
+
+- 1391159: fix(prod-server): default production server logging to info and document MODERN_SERVER_LOG_LEVEL. Set MODERN_SERVER_LOG_LEVEL=verbose to restore per-request logs.
+
+  fix(prod-server)：生产服务器默认使用 info 日志级别，并补充 MODERN_SERVER_LOG_LEVEL 文档。设置 MODERN_SERVER_LOG_LEVEL=verbose 可恢复逐请求日志。
+
+- Updated dependencies [b11c3cd]
+  - @modern-js/server-core@3.11.1
+  - @modern-js/runtime-utils@3.11.1
+  - @modern-js/utils@3.11.1
+
+## 3.11.0
+
+### Patch Changes
+
+- Updated dependencies [6a50ea0]
+  - @modern-js/runtime-utils@3.11.0
+  - @modern-js/server-core@3.11.0
+  - @modern-js/utils@3.11.0
+
+## 3.10.4
+
+### Patch Changes
+
+- @modern-js/server-core@3.10.4
+- @modern-js/runtime-utils@3.10.4
+- @modern-js/utils@3.10.4
+
+## 3.10.3
+
+### Patch Changes
+
+- Updated dependencies [52b4a4e]
+  - @modern-js/server-core@3.10.3
+  - @modern-js/runtime-utils@3.10.3
+  - @modern-js/utils@3.10.3
+
+## 3.10.2
+
+### Patch Changes
+
+- Updated dependencies [76c675d]
+- Updated dependencies [2f314e5]
+- Updated dependencies [b1c1018]
+- Updated dependencies [23587d0]
+- Updated dependencies [3b42ce4]
+- Updated dependencies [6a891f0]
+  - @modern-js/runtime-utils@3.10.2
+  - @modern-js/server-core@3.10.2
+  - @modern-js/utils@3.10.2
+
+## 3.10.1
+
+### Patch Changes
+
+- Updated dependencies [e046a11]
+  - @modern-js/server-core@3.10.1
+  - @modern-js/runtime-utils@3.10.1
+  - @modern-js/utils@3.10.1
+
+## 3.10.0
+
+### Patch Changes
+
+- Updated dependencies [b5f56d5]
+- Updated dependencies [9a766ec]
+- Updated dependencies [9a766ec]
+- Updated dependencies [1d7a38e]
+  - @modern-js/server-core@3.10.0
+  - @modern-js/runtime-utils@3.10.0
+  - @modern-js/utils@3.10.0
+
+## 3.9.3
+
+### Patch Changes
+
+- Updated dependencies [1dcb43c]
+- Updated dependencies [283dc5a]
+- Updated dependencies [a9c110f]
+  - @modern-js/server-core@3.9.3
+  - @modern-js/runtime-utils@3.9.3
+  - @modern-js/utils@3.9.3
+
+## 3.9.2
+
+### Patch Changes
+
+- @modern-js/server-core@3.9.2
+- @modern-js/runtime-utils@3.9.2
+- @modern-js/utils@3.9.2
+
+## 3.9.1
+
+### Patch Changes
+
+- Updated dependencies [2e6d853]
+  - @modern-js/runtime-utils@3.9.1
+  - @modern-js/server-core@3.9.1
+  - @modern-js/utils@3.9.1
+
+## 3.9.0
+
+### Patch Changes
+
+- Updated dependencies [2f4d9c4]
+  - @modern-js/server-core@3.9.0
+  - @modern-js/runtime-utils@3.9.0
+  - @modern-js/utils@3.9.0
+
+## 3.8.3
+
+### Patch Changes
+
+- @modern-js/server-core@3.8.3
+- @modern-js/runtime-utils@3.8.3
+- @modern-js/utils@3.8.3
+
 ## 3.8.2
 
 ### Patch Changes

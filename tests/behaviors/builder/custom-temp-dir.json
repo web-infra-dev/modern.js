@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/temp-dir",
+    "testFile": "tests/integration/temp-dir/tests/index.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "path.join('node_modules', '.temp-dir')",
+    "to": "''"
+  },
+  "matrix": [
+    {
+      "name": "absolute-temp-dir",
+      "configAppend": "output: { tempDir: path.resolve(__dirname, 'node_modules', '.temp-dir') }"
+    }
+  ]
+}

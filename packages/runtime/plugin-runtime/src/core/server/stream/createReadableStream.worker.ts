@@ -1,21 +1,72 @@
 import { renderSSRStream } from '@modern-js/render/ssr';
 import { storage } from '@modern-js/runtime-utils/node';
-import { ESCAPED_SHELL_STREAM_END_MARK } from '../../../common';
+import type { DefaultTreeAdapterTypes } from 'parse5';
+import type { TInternalRuntimeContext } from '../../context';
+import { escapeAttribute } from '../../resources/html';
 import { RenderLevel } from '../../constants';
-import { enqueueFromEntries } from './deferredScript';
+import { enqueueFromEntries, hasDeferredResolvers } from './deferredScript';
+import { DeferredScriptOutputCoordinator } from './deferredScriptOutputCoordinator';
 import {
   type CreateReadableStreamFromElement,
   ShellChunkStatus,
+  createShellEndMarkSplitter,
   encodeForWebStream,
   getReadableStreamFromString,
   resolveStreamingMode,
 } from './shared';
 import { getTemplates } from './template';
 
+async function includeClientRouteStyles(
+  shell: string,
+  { rscDocumentStyles }: TInternalRuntimeContext,
+) {
+  if (!rscDocumentStyles?.size) return shell;
+  const hrefs = new Set(rscDocumentStyles);
+  // Use HTML locations rather than serializing the shell: custom inline scripts,
+  // comments and attribute escaping must remain byte-for-byte intact.
+  const { parse } = await import('parse5');
+  const doc = parse(shell, { sourceCodeLocationInfo: true });
+  let offset: number | undefined;
+  function visit(node: DefaultTreeAdapterTypes.Node) {
+    if ('tagName' in node) {
+      const location = node.sourceCodeLocation;
+      if (node.tagName === 'head')
+        offset = location?.endTag?.startOffset ?? location?.endOffset;
+      if (node.tagName === 'body') offset ??= location?.startOffset;
+      if (node.tagName === 'link') {
+        const rel = node.attrs
+          .find(attr => attr.name === 'rel')
+          ?.value.toLowerCase()
+          .split(/\s+/);
+        const href = node.attrs.find(attr => attr.name === 'href')?.value;
+        if (
+          href &&
+          rel?.includes('stylesheet') &&
+          !rel.includes('alternate') &&
+          !node.attrs.some(
+            attr =>
+              attr.name === 'disabled' ||
+              (attr.name === 'media' &&
+                !['', 'all'].includes(attr.value.trim().toLowerCase())),
+          )
+        )
+          hrefs.delete(href);
+      }
+    }
+    if ('childNodes' in node) for (const child of node.childNodes) visit(child);
+  }
+  visit(doc);
+  if (offset === undefined || !hrefs.size) return shell;
+  const links = [...hrefs]
+    .map(href => `<link rel="stylesheet" href="${escapeAttribute(href)}" />`)
+    .join('');
+  return shell.slice(0, offset) + links + shell.slice(offset);
+}
+
 export const createReadableStreamFromElement: CreateReadableStreamFromElement =
   async (request, rootElement, options) => {
     let shellChunkStatus = ShellChunkStatus.START;
-    const chunkVec: string[] = [];
+    const splitAtShellEndMark = createShellEndMarkSplitter();
     const {
       htmlTemplate,
       runtimeContext,
@@ -25,14 +76,21 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
       rscRoot,
     } = options;
 
-    const { shellBefore, shellAfter } = await getTemplates(htmlTemplate, {
-      renderLevel: RenderLevel.SERVER_RENDER,
-      runtimeContext,
-      ssrConfig,
-      request,
-      config,
-      entryName,
-    });
+    const { shellBefore: before, shellAfter } = await getTemplates(
+      htmlTemplate,
+      {
+        renderLevel: RenderLevel.SERVER_RENDER,
+        runtimeContext,
+        ssrConfig,
+        request,
+        config,
+        entryName,
+      },
+    );
+
+    const shellBefore = rscRoot
+      ? await includeClientRouteStyles(before, runtimeContext)
+      : before;
 
     try {
       const readableOriginal = await renderSSRStream(rootElement, {
@@ -59,7 +117,7 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
       // from: https://react.dev/reference/react-dom/server/renderToReadableStream#handling-different-errors-in-different-ways
       const forceStreamToString = Boolean(
         typeof process !== 'undefined' &&
-          process.env?.MODERN_JS_STREAM_TO_STRING,
+        process.env?.MODERN_JS_STREAM_TO_STRING,
       );
       const { waitForAllReady } = resolveStreamingMode(
         request,
@@ -72,11 +130,14 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
       }
 
       const reader = readableOriginal.getReader();
+      let coordinator: DeferredScriptOutputCoordinator | undefined;
 
       const stream = new ReadableStream({
         start(controller) {
+          const decoder = new TextDecoder();
           const pendingScripts: string[] = [];
           let isClosed = false;
+          let deferredResolversComplete = Promise.resolve();
 
           const safeEnqueue = (chunk: Uint8Array | unknown) => {
             if (isClosed) return;
@@ -98,23 +159,13 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
             }
           };
 
-          const flushPendingScripts = () => {
-            for (const s of pendingScripts) {
-              safeEnqueue(encodeForWebStream(s));
-            }
-            pendingScripts.length = 0;
-          };
-
-          const enqueueScript = (script: string) => {
-            if (shellChunkStatus === ShellChunkStatus.FINISH) {
-              safeEnqueue(encodeForWebStream(script));
-            } else {
-              pendingScripts.push(script);
-            }
-          };
+          coordinator = new DeferredScriptOutputCoordinator(content => {
+            safeEnqueue(encodeForWebStream(content));
+          });
 
           const storageContext = storage.useContext?.();
           const activeDeferreds = storageContext?.activeDeferreds;
+          const deferredScriptKeys = storageContext?.deferredScriptKeys;
           /**
            * activeDeferreds is injected into storageContext by @modern-js/runtime.
            * @see packages/toolkit/runtime-utils/src/browser/nestedRoutes.tsx
@@ -124,14 +175,36 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
               ? Array.from(activeDeferreds.entries())
               : [];
 
-          if (entries.length > 0) {
-            enqueueFromEntries(entries, config.nonce, enqueueScript);
+          if (hasDeferredResolvers(entries, deferredScriptKeys)) {
+            deferredResolversComplete = enqueueFromEntries(
+              entries,
+              deferredScriptKeys,
+              config.nonce,
+              script => {
+                if (!coordinator) {
+                  throw new Error('Deferred script coordinator is not ready');
+                }
+                if (shellChunkStatus === ShellChunkStatus.FINISH) {
+                  coordinator.enqueueResolver(script);
+                } else {
+                  pendingScripts.push(script);
+                }
+              },
+            );
+          } else {
+            coordinator.markNoResolvers();
           }
 
           async function push() {
             try {
               const { done, value } = await reader.read();
               if (done) {
+                const trailingText = decoder.decode();
+                if (trailingText) {
+                  coordinator?.writeReact(trailingText);
+                }
+                await deferredResolversComplete;
+                coordinator?.finish();
                 closeController();
                 return;
               }
@@ -139,9 +212,6 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
               if (isClosed) return;
 
               if (shellChunkStatus !== ShellChunkStatus.FINISH) {
-                chunkVec.push(new TextDecoder().decode(value));
-                const concatedChunk = chunkVec.join('');
-
                 /**
                  * React's chunk boundaries are byte-driven, so the marker can
                  * land in the middle of a chunk that already carries
@@ -151,32 +221,35 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
                  * so it lands past the closing `</html>` rather than being
                  * swallowed inside it.
                  */
-                const markerIndex = concatedChunk.indexOf(
-                  ESCAPED_SHELL_STREAM_END_MARK,
+                const shell = splitAtShellEndMark(
+                  decoder.decode(value, { stream: true }),
                 );
-                if (markerIndex !== -1) {
-                  const beforeMark = concatedChunk.slice(0, markerIndex);
-                  const afterMark = concatedChunk.slice(
-                    markerIndex + ESCAPED_SHELL_STREAM_END_MARK.length,
-                  );
+                if (shell) {
+                  const { beforeMark, afterMark } = shell;
 
                   shellChunkStatus = ShellChunkStatus.FINISH;
-                  safeEnqueue(
-                    encodeForWebStream(
-                      `${shellBefore}${beforeMark}${shellAfter}`,
-                    ),
+                  coordinator?.writeReact(
+                    `${shellBefore}${beforeMark}${shellAfter}`,
                   );
                   if (afterMark) {
-                    safeEnqueue(encodeForWebStream(afterMark));
+                    coordinator?.writeReact(afterMark);
                   }
-                  flushPendingScripts();
+                  coordinator?.markShellFinished();
+                  for (const script of pendingScripts) {
+                    coordinator?.enqueueResolver(script);
+                  }
+                  pendingScripts.length = 0;
                 }
               } else {
-                safeEnqueue(value);
+                const decodedChunk = decoder.decode(value, { stream: true });
+                if (decodedChunk) {
+                  coordinator?.writeReact(decodedChunk);
+                }
               }
 
               if (!isClosed) push();
             } catch (error) {
+              coordinator?.abort();
               if (!isClosed) {
                 isClosed = true;
                 try {
@@ -190,13 +263,14 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
           push();
         },
         cancel(reason) {
+          coordinator?.abort();
           reader.cancel(reason).catch(() => {
             // Ignore cancellation errors
           });
         },
       });
       return stream;
-    } catch (e) {
+    } catch {
       // Don't log error in `onShellError` callback, since it has been logged in `onError` callback
       const fallbackHtml = `${shellBefore}${shellAfter}`;
       const stream = getReadableStreamFromString(fallbackHtml);

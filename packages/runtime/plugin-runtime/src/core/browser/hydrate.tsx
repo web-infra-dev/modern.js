@@ -6,6 +6,7 @@ import { RenderLevel } from '../constants';
 import type { TRuntimeContext } from '../context/runtime';
 import { wrapRuntimeContextProvider } from '../react/wrapper';
 import { WithCallback } from './withCallback';
+import { markInteractiveStage } from '../resources/bridge';
 
 export async function hydrateWithReact(
   App: React.ReactElement,
@@ -33,6 +34,10 @@ export function hydrateRoot(
   const callback = () => {
     // won't cause component re-render because context's reference identity doesn't change
     delete hydrateContext._hydration;
+    if (process.env.MODERN_RESOURCE_STAGES) {
+      // Hydration is committed, the page is interactive.
+      markInteractiveStage();
+    }
   };
 
   // if render level not exist, use client render
@@ -67,17 +72,22 @@ export function hydrateRoot(
       return ModernRender(wrapRuntimeContextProvider(App, context));
     } else if (renderLevel === RenderLevel.SERVER_RENDER) {
       return new Promise<Root | HTMLElement>(resolve => {
-        loadableReady(() => {
-          // callback: https://github.com/reactwg/react-18/discussions/5
-          const SSRApp: React.FC = () => (
-            <WithCallback callback={callback}>{App}</WithCallback>
-          );
-          ModernHydrate(
-            wrapRuntimeContextProvider(<SSRApp />, hydrateContext),
-          ).then(root => {
-            resolve(root);
-          });
-        });
+        loadableReady(
+          () => {
+            // callback: https://github.com/reactwg/react-18/discussions/5
+            const SSRApp: React.FC = () => (
+              <WithCallback callback={callback}>{App}</WithCallback>
+            );
+            ModernHydrate(
+              wrapRuntimeContextProvider(<SSRApp />, hydrateContext),
+            ).then(root => {
+              resolve(root);
+            });
+          },
+          {
+            chunkLoadingGlobal: process.env.MODERN_CHUNK_LOADING_GLOBAL,
+          },
+        );
       });
     } else {
       // unknown renderlevel or renderlevel is server prefetch.

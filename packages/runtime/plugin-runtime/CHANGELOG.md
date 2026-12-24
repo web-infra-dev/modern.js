@@ -1,5 +1,465 @@
 # @modern-js/runtime
 
+## 3.18.0
+
+### Minor Changes
+
+- 3f36fb1: feat: add experimental staged resource loading: declare the stage of an `import()` with `stagedImport` from `@modern-js/runtime/resources`, enabled and configured by `performance.resourceStages`.
+
+  feat：新增实验性的按阶段加载，用 `@modern-js/runtime/resources` 的 `stagedImport` 声明 `import()` 在哪个阶段下载，通过 `performance.resourceStages` 开启和配置。
+
+### Patch Changes
+
+- 815f3da: fix(runtime): render the same hydration fallback on the server and client when a route loader returns undefined in non-RSC string or streaming SSR
+
+  fix(runtime): 修复非 RSC 的字符串和流式 SSR 中路由 loader 返回 undefined 时服务端首屏与浏览器水合不一致的问题
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- 7dd59cc: fix(runtime): log 404 responses thrown by SSR loaders at debug level and keep reporting other loader errors
+
+  fix(runtime): 将 SSR loader 主动抛出的 404 响应记录为调试日志，其他 loader 错误仍按错误级别记录
+
+- 005ad37: fix(runtime): resolve the loadable staged import loader in native ESM builds with string SSR
+
+  fix(runtime): 修复原生 ESM 项目使用字符串 SSR 构建时找不到 loadableStagedImport 加载器的问题
+
+- 49cf099: fix(router): include matched client route styles in the initial RSC HTML before hydration
+
+  fix(router): 在 RSC 首屏 HTML 中交付匹配的客户端路由样式，无需等待水合
+
+- 98998ea: perf(runtime): reuse the SSR route objects and static handler across requests and inject route CSS from the rendered matches
+
+  perf(runtime): SSR 在请求间复用路由对象和 static handler，并根据已渲染的匹配结果注入路由 CSS
+
+- fb8c5ab: perf(runtime): pass streaming SSR chunks after the shell through as bytes instead of decoding and re-encoding them when no deferred data script can be inserted
+
+  perf(runtime): 流式 SSR 在不会插入 deferred 数据脚本时，shell 之后的分块直接按字节透传，不再先解码成字符串再重新编码
+
+- 9186b9a: perf(runtime): skip text, attribute value and script runs at once when streaming SSR places deferred data scripts, instead of tokenizing them char by char
+
+  perf(runtime): 流式 SSR 放置 deferred 数据脚本时整段跳过文本、属性值和脚本内容，不再逐字符解析
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [3f36fb1]
+- Updated dependencies [49cf099]
+  - @modern-js/plugin@3.18.0
+  - @modern-js/plugin-data-loader@3.18.0
+  - @modern-js/render@3.18.0
+  - @modern-js/runtime-utils@3.18.0
+  - @modern-js/utils@3.18.0
+  - @modern-js/types@3.18.0
+
+## 3.17.0
+
+### Patch Changes
+
+- b32320c: perf(runtime): run the Document child compiler only for the web target, because HTML is not generated in the other compilations
+
+  perf(runtime): Document 的子编译器只在 web 环境运行，其他环境的编译不生成 HTML
+
+- 2b3359b: refactor: the runtime router and `renderSSRStream` render the stylesheet links of an RSC page with the same `CSSLinks` component. `@modern-js/render/css-links` is an internal entry through which `@modern-js/runtime` imports this component. It is not an API for applications
+
+  refactor: runtime 的路由与 `renderSSRStream` 使用同一个 `CSSLinks` 组件输出 RSC 页面的样式链接。`@modern-js/render/css-links` 是供 `@modern-js/runtime` 引用该组件的内部入口，不是面向应用的 API
+
+- 2b3359b: refactor: move `getServerCombinedModuleFile` to `@modern-js/utils`, so the runtime CLI that writes the combined server loader module and app-tools that adds it to the server build resolve the path with the same function
+
+  refactor: 将 `getServerCombinedModuleFile` 移到 `@modern-js/utils`，写入合并后的 server loader 模块的 runtime CLI 与把它加入服务端构建的 app-tools 使用同一个函数计算路径
+
+- 2b3359b: refactor: keep a single implementation of two rules that were written more than once. String SSR and stream SSR now share one `serializeErrors`, and app-tools and the runtime CLI share the new `isStreamSSRConfig` helper from `@modern-js/utils`. Also remove two unreferenced copies of `formatPath` and `replaceWithAlias`
+
+  refactor: 合并写了多份的两条规则。String SSR 与 Stream SSR 共用同一个 `serializeErrors`；app-tools 与 runtime 的 CLI 共用 `@modern-js/utils` 新增的 `isStreamSSRConfig`。同时删除没有任何引用的 `formatPath` 和 `replaceWithAlias` 副本
+
+- 2b6943a: perf(runtime): parse the `<link>` tags of the HTML template once per SSR request when checking which route stylesheets are already present, instead of once per css asset
+
+  perf(runtime): SSR 判断路由样式表是否已存在时，每个请求只解析一次 HTML 模板里的 `<link>` 标签，不再对每个 css 资源各解析一次
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/plugin-data-loader@3.17.0
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/render@3.17.0
+  - @modern-js/plugin@3.17.0
+  - @modern-js/types@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- 6b91e25: perf(runtime): avoid pulling lodash-es into Document builds when filtering the Root element's id prop
+
+  perf(runtime): 在 Root 组件中过滤 id 属性时避免将 lodash-es 引入 Document 构建
+
+  - @modern-js/plugin-data-loader@3.16.1
+  - @modern-js/render@3.16.1
+  - @modern-js/plugin@3.16.1
+  - @modern-js/runtime-utils@3.16.1
+  - @modern-js/types@3.16.1
+  - @modern-js/utils@3.16.1
+
+## 3.16.0
+
+### Patch Changes
+
+- 968d332: fix(router): attach page and splat route files independent of scan order and compile client loaders with their own file extension. Client loaders that were previously ignored because their extension differed from the server loader will now execute on the client. The client build now fails if it cannot resolve the client loader specified by a route, and warns when a route defines `clientData` without a matching `.data.*` or `.loader.*` file.
+
+  fix(router): 消除目录扫描顺序对页面和通配路由约定文件的影响，并按客户端 loader 自身的扩展名编译。此前因扩展名与服务端 loader 不一致而未生效的客户端 loader，升级后会正常执行。如果路由指定的客户端 loader 无法解析，客户端构建会报错并终止；如果路由仅定义了客户端 loader 而缺少对应的 `.data.*` 或 `.loader.*` 文件，构建时会输出警告。
+
+- Updated dependencies [968d332]
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [a5c80e8]
+- Updated dependencies [2d231e6]
+  - @modern-js/plugin-data-loader@3.16.0
+  - @modern-js/utils@3.16.0
+  - @modern-js/plugin@3.16.0
+  - @modern-js/render@3.16.0
+  - @modern-js/runtime-utils@3.16.0
+  - @modern-js/types@3.16.0
+
+## 3.15.0
+
+### Minor Changes
+
+- 227399a: feat(runtime): add native Memory Route support via `router.memory` config and React APIs (`MemoryRouteProvider`, `useMemoryRoute`, `<ModernRoot memoryRoute={...} />`) across CSR, SSR, hydration, and isolated multi-instance roots.
+
+  feat(runtime): 原生支持 Memory Route，提供 `router.memory` 运行时配置与 React API（`MemoryRouteProvider`、`useMemoryRoute`、`<ModernRoot memoryRoute={...} />`），完整覆盖 CSR、SSR、水合与多实例隔离场景。
+
+### Patch Changes
+
+- 95e918f: fix(runtime): use React Router's production build in client and SSR bundles
+
+  fix(runtime): 在客户端和 SSR 的生产构建中使用 React Router 的生产版本
+
+- Updated dependencies [227399a]
+  - @modern-js/plugin-data-loader@3.15.0
+  - @modern-js/render@3.15.0
+  - @modern-js/plugin@3.15.0
+  - @modern-js/runtime-utils@3.15.0
+  - @modern-js/types@3.15.0
+  - @modern-js/utils@3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- Updated dependencies [3fb216e]
+- Updated dependencies [6b8fe32]
+  - @modern-js/plugin@3.14.0
+  - @modern-js/utils@3.14.0
+  - @modern-js/types@3.14.0
+  - @modern-js/plugin-data-loader@3.14.0
+  - @modern-js/render@3.14.0
+  - @modern-js/runtime-utils@3.14.0
+
+## 3.13.0
+
+### Patch Changes
+
+- 6644a30: fix(runtime): keep body tags at the end of body for streaming entries with a custom Document
+
+  fix(runtime): 流式入口使用自定义 Document 时，body 标签保留在 body 末尾
+
+- Updated dependencies [e950060]
+- Updated dependencies [2d22b2c]
+  - @modern-js/plugin@3.13.0
+  - @modern-js/utils@3.13.0
+  - @modern-js/plugin-data-loader@3.13.0
+  - @modern-js/render@3.13.0
+  - @modern-js/runtime-utils@3.13.0
+  - @modern-js/types@3.13.0
+
+## 3.12.0
+
+### Minor Changes
+
+- d378801: feat: support a build-time `ssgParams` export alongside a conventional page's data loader to generate static paths from route parameters. Combine generated paths with explicit SSG route lists, giving explicit options precedence for duplicate URLs. Global SSG settings apply to every entry unless an entry map is provided.
+
+  feat: 支持在约定式路由的数据加载文件中导出构建期 `ssgParams`，由路由参数生成静态路径。合并生成路径与显式 SSG 路径列表，重复 URL 使用显式配置。未提供入口映射时，全局 SSG 配置适用于所有入口。
+
+### Patch Changes
+
+- 28fb881: fix: normalize Windows paths in generated route component imports, including custom entry directories and paths containing non-ASCII characters.
+
+  fix: 修复生成的路由组件 import 未转换 Windows 路径的问题，支持自定义入口目录及包含非 ASCII 字符的路径。
+
+- Updated dependencies [b35f295]
+- Updated dependencies [67fc367]
+- Updated dependencies [d378801]
+  - @modern-js/utils@3.12.0
+  - @modern-js/types@3.12.0
+  - @modern-js/plugin-data-loader@3.12.0
+  - @modern-js/render@3.12.0
+  - @modern-js/plugin@3.12.0
+  - @modern-js/runtime-utils@3.12.0
+
+## 3.11.3
+
+### Patch Changes
+
+- Updated dependencies [4d498bb]
+  - @modern-js/plugin@3.11.3
+  - @modern-js/plugin-data-loader@3.11.3
+  - @modern-js/render@3.11.3
+  - @modern-js/runtime-utils@3.11.3
+  - @modern-js/types@3.11.3
+  - @modern-js/utils@3.11.3
+
+## 3.11.2
+
+### Patch Changes
+
+- @modern-js/plugin-data-loader@3.11.2
+- @modern-js/render@3.11.2
+- @modern-js/plugin@3.11.2
+- @modern-js/runtime-utils@3.11.2
+- @modern-js/types@3.11.2
+- @modern-js/utils@3.11.2
+
+## 3.11.1
+
+### Patch Changes
+
+- 8f79d0b: feat(runtime): add `router.useTransitions` to control whether router state updates use `React.startTransition`
+
+  feat(runtime): 新增 `router.useTransitions` 配置，控制路由状态更新是否使用 `React.startTransition`
+
+- 2f19228: fix(runtime): keep chunk IDs that would lose information when converted to numbers in `loadable-stats.json`, so `compact-hashed` IDs with leading zeros still match the ones registered by the runtime and string SSR hydration can finish.
+
+  fix(runtime): 修复 `loadable-stats.json` 将 `compact-hashed` 产生的前导零 chunk ID 转为数字，导致与实际注册的 ID 不匹配、string SSR 水合无法完成的问题。
+
+- Updated dependencies [fc6ee73]
+- Updated dependencies [67782a5]
+- Updated dependencies [b11c3cd]
+- Updated dependencies [f74d24d]
+  - @modern-js/plugin@3.11.1
+  - @modern-js/render@3.11.1
+  - @modern-js/types@3.11.1
+  - @modern-js/plugin-data-loader@3.11.1
+  - @modern-js/runtime-utils@3.11.1
+  - @modern-js/utils@3.11.1
+
+## 3.11.0
+
+### Patch Changes
+
+- Updated dependencies [6a50ea0]
+  - @modern-js/runtime-utils@3.11.0
+  - @modern-js/plugin-data-loader@3.11.0
+  - @modern-js/plugin@3.11.0
+  - @modern-js/render@3.11.0
+  - @modern-js/types@3.11.0
+  - @modern-js/utils@3.11.0
+
+## 3.10.4
+
+### Patch Changes
+
+- @modern-js/plugin-data-loader@3.10.4
+- @modern-js/render@3.10.4
+- @modern-js/plugin@3.10.4
+- @modern-js/runtime-utils@3.10.4
+- @modern-js/types@3.10.4
+- @modern-js/utils@3.10.4
+
+## 3.10.3
+
+### Patch Changes
+
+- @modern-js/plugin-data-loader@3.10.3
+- @modern-js/render@3.10.3
+- @modern-js/plugin@3.10.3
+- @modern-js/runtime-utils@3.10.3
+- @modern-js/types@3.10.3
+- @modern-js/utils@3.10.3
+
+## 3.10.2
+
+### Patch Changes
+
+- 7139d1d: perf: skip parsing nested route data files that cannot export `action` when generating routes
+
+  perf: 生成路由时跳过不可能导出 `action` 的 data 文件的解析
+
+- cbcf4d9: perf: cache the inlined css and js assets read during SSR instead of reading them on every request
+
+  perf: SSR 内联 CSS 和 JS 资源时缓存文件内容，不再在每次请求时读取文件
+
+- 7de5ba6: perf: search only newly streamed text for the shell end marker in streaming SSR instead of re-decoding and re-scanning the whole buffered shell for every chunk
+
+  perf: 流式 SSR 查找 shell 结束标记时只搜索新到达的内容，不再为每个 chunk 重新解码并扫描整个已缓冲的 shell
+
+- 6990078: perf: skip HTML tokenizing of streaming SSR output when no deferred resolver script can be inserted, and skip the end tag search inside inline script and style text until a `<` shows up
+
+  perf: 流式 SSR 在不会插入任何 deferred resolver 脚本时跳过对输出的 HTML 逐字符解析，并且在内联 script 和 style 文本中遇到 `<` 之前不再进行结束标签匹配
+
+- 358a003: perf: apply the template replacements before inserting the app html in string SSR
+
+  perf: 字符串 SSR 在插入应用 HTML 之前完成模板替换，避免反复扫描和复制完整文档
+
+- Updated dependencies [76c675d]
+- Updated dependencies [b1c1018]
+  - @modern-js/plugin-data-loader@3.10.2
+  - @modern-js/runtime-utils@3.10.2
+  - @modern-js/plugin@3.10.2
+  - @modern-js/render@3.10.2
+  - @modern-js/types@3.10.2
+  - @modern-js/utils@3.10.2
+
+## 3.10.1
+
+### Patch Changes
+
+- @modern-js/plugin-data-loader@3.10.1
+- @modern-js/render@3.10.1
+- @modern-js/plugin@3.10.1
+- @modern-js/runtime-utils@3.10.1
+- @modern-js/types@3.10.1
+- @modern-js/utils@3.10.1
+
+## 3.10.0
+
+### Patch Changes
+
+- da0fe78: chore: upgrade Rsbuild to v2.2.13
+
+  chore: 升级 Rsbuild 至 v2.2.13
+
+- 743f1b5: fix: keep loadable hydration aligned with `output.chunkLoadingGlobal` customized by Rspack plugins
+
+  fix: 确保 loadable 水合使用 Rspack 插件自定义的 `output.chunkLoadingGlobal`
+
+- 9a766ec: fix(runtime): keep the original error when a route module fails to load
+  fix(runtime): 路由模块加载失败时保留原始错误
+
+  Preserve module initialization errors across preloads and repeated imports in SSR server bundles, without changing browser bundle error handling.
+  SSR server bundle 在 preload 和重复 import 后仍保留模块初始化的原始 error，不改变 browser bundle 的错误处理。
+
+- Updated dependencies [da0fe78]
+- Updated dependencies [14c23d0]
+- Updated dependencies [9a766ec]
+- Updated dependencies [7d9f0bb]
+  - @modern-js/plugin-data-loader@3.10.0
+  - @modern-js/plugin@3.10.0
+  - @modern-js/types@3.10.0
+  - @modern-js/runtime-utils@3.10.0
+  - @modern-js/render@3.10.0
+  - @modern-js/utils@3.10.0
+
+## 3.9.3
+
+### Patch Changes
+
+- 9f475f6: chore: upgrade Rsbuild to v2.2.9
+
+  chore: 升级 Rsbuild 至 v2.2.9
+
+- a9c110f: fix: emit streaming SSR deferred resolver scripts only at safe HTML boundaries
+
+  fix: Streaming SSR 的 deferred resolver script 仅在安全的 HTML 边界输出
+
+- a9c110f: fix: emit completion scripts for deferred fields serialized as pending during streaming SSR
+
+  fix: 流式 SSR 中，初始序列化为等待状态的 deferred 字段完成后发送通知
+
+- Updated dependencies [9f475f6]
+- Updated dependencies [a9c110f]
+  - @modern-js/plugin-data-loader@3.9.3
+  - @modern-js/plugin@3.9.3
+  - @modern-js/runtime-utils@3.9.3
+  - @modern-js/render@3.9.3
+  - @modern-js/types@3.9.3
+  - @modern-js/utils@3.9.3
+
+## 3.9.2
+
+### Patch Changes
+
+- b4dec57: chore: upgrade Rsbuild to v2.2.6
+
+  chore: 升级 Rsbuild 至 v2.2.6
+
+- e2bbad2: chore: upgrade Rsbuild to v2.2.7
+
+  chore: 升级 Rsbuild 至 v2.2.7
+
+- Updated dependencies [b4dec57]
+- Updated dependencies [e2bbad2]
+  - @modern-js/plugin-data-loader@3.9.2
+  - @modern-js/plugin@3.9.2
+  - @modern-js/render@3.9.2
+  - @modern-js/runtime-utils@3.9.2
+  - @modern-js/types@3.9.2
+  - @modern-js/utils@3.9.2
+
+## 3.9.1
+
+### Patch Changes
+
+- ca7563f: fix: preserve the SSR request abort signal when creating the router loader request
+
+  fix: 构造路由 loader 请求时保留 SSR 请求的取消信号
+
+- 4af5bf0: Upgrade Rsbuild to 2.2.4 and support its stricter bundler chain types, preserving service worker library options and handling non-string public paths in asset prefix templates.
+
+  升级 Rsbuild 至 2.2.4，兼容更严格的 bundler chain 类型，保留 service worker 的 library 配置，并在 assetPrefix 模板中处理非字符串 publicPath。
+
+- Updated dependencies [4af5bf0]
+- Updated dependencies [2e6d853]
+  - @modern-js/plugin-data-loader@3.9.1
+  - @modern-js/plugin@3.9.1
+  - @modern-js/runtime-utils@3.9.1
+  - @modern-js/render@3.9.1
+  - @modern-js/types@3.9.1
+  - @modern-js/utils@3.9.1
+
+## 3.9.0
+
+### Patch Changes
+
+- c4fd1c3: fix(app-tools): fix BFF ts-node-loader compatibility with ESM
+  fix(plugin-runtime): fix document CLI compatibility with ESM lib format
+
+  fix(app-tools): 修复 BFF ts-node-loader 在 ESM 构建格式下的兼容性问题
+  fix(plugin-runtime): 修复 document CLI 在 ESM 构建格式下的兼容性问题
+
+  - @modern-js/plugin-data-loader@3.9.0
+  - @modern-js/render@3.9.0
+  - @modern-js/plugin@3.9.0
+  - @modern-js/runtime-utils@3.9.0
+  - @modern-js/types@3.9.0
+  - @modern-js/utils@3.9.0
+
+## 3.8.3
+
+### Patch Changes
+
+- 3748f08: chore: upgrade Rsbuild to v2.2.0-rc.0 and the SWC plugin to the latest version
+
+  chore: 升级 Rsbuild 至 v2.2.0-rc.0，并将 SWC 插件升级至最新版本
+
+- 546e96e: chore: upgrade Rsbuild dependencies to the latest versions
+
+  chore: 升级 Rsbuild 相关依赖至最新版本
+
+- Updated dependencies [3748f08]
+- Updated dependencies [546e96e]
+  - @modern-js/plugin-data-loader@3.8.3
+  - @modern-js/plugin@3.8.3
+  - @modern-js/render@3.8.3
+  - @modern-js/runtime-utils@3.8.3
+  - @modern-js/types@3.8.3
+  - @modern-js/utils@3.8.3
+
 ## 3.8.2
 
 ### Patch Changes

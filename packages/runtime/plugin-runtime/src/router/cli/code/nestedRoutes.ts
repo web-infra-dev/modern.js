@@ -2,7 +2,12 @@ import * as path from 'path';
 import type { NestedRouteForCli } from '@modern-js/types';
 import { fs, JS_EXTENSIONS, normalizeToPosixPath } from '@modern-js/utils';
 import { NESTED_ROUTE } from '../constants';
-import { getPathWithoutExt, hasAction, replaceWithAlias } from './utils';
+import {
+  getPathWithoutExt,
+  hasAction,
+  hasSsgParams,
+  replaceWithAlias,
+} from './utils';
 
 const conventionNames = Object.values(NESTED_ROUTE);
 
@@ -151,20 +156,12 @@ export const walk = async (options: {
     origin: 'file-system',
   };
 
-  let pageLoaderFile = '';
-  let pageRoute = null;
-  let pageConfigFile = '';
-  let pageClientData = '';
-  let pageData = '';
-  let pageAction = '';
-  let splatLoaderFile = '';
-  let splatRoute = null;
-  let splatConfigFile = '';
-  let splatClientData = '';
-  let splatData = '';
-  let splatAction = '';
+  const pageFiles: Partial<NestedRouteForCli> = {};
+  const splatFiles: Partial<NestedRouteForCli> = {};
+  const pageRoutes: NestedRouteForCli[] = [];
+  const splatRoutes: NestedRouteForCli[] = [];
 
-  const items = await fs.readdir(dirname);
+  const items = (await fs.readdir(dirname)).sort();
 
   for (const item of items) {
     const itemPath = path.join(dirname, item);
@@ -228,26 +225,29 @@ export const walk = async (options: {
     }
 
     if (itemWithoutExt === NESTED_ROUTE.PAGE_LOADER_FILE) {
-      pageLoaderFile = itemPathWithAlias;
+      pageFiles.loader = itemPathWithAlias;
     }
 
     if (itemWithoutExt === NESTED_ROUTE.PAGE_CLIENT_LOADER) {
-      pageClientData = itemPathWithAlias;
+      pageFiles.clientData = itemPathWithAlias;
     }
 
     if (itemWithoutExt === NESTED_ROUTE.PAGE_DATA_FILE) {
-      pageData = itemPathWithAlias;
+      pageFiles.data = itemPathWithAlias;
       if (await hasAction(itemPath)) {
-        pageAction = itemPathWithAlias;
+        pageFiles.action = itemPathWithAlias;
+      }
+      if (await hasSsgParams(itemPath)) {
+        pageFiles.ssgParams = itemPathWithAlias;
       }
     }
 
     if (itemWithoutExt === NESTED_ROUTE.PAGE_CONFIG_FILE) {
-      pageConfigFile = itemPathWithAlias;
+      pageFiles.config = itemPathWithAlias;
     }
 
     if (itemWithoutExt === NESTED_ROUTE.PAGE_FILE) {
-      pageRoute = createIndexRoute(
+      const pageRoute = createIndexRoute(
         {
           _component: itemPathWithAlias,
         } as NestedRouteForCli,
@@ -257,51 +257,37 @@ export const walk = async (options: {
         isMainEntry,
       );
 
-      if (pageLoaderFile) {
-        pageRoute.loader = pageLoaderFile;
-      }
-      if (pageConfigFile) {
-        pageRoute.config = pageConfigFile;
-      }
-      if (pageData) {
-        pageRoute.data = pageData;
-      }
-      if (pageClientData) {
-        pageRoute.clientData = pageClientData;
-      }
-      if (pageAction) {
-        pageRoute.action = pageAction;
-      }
-
+      pageRoutes.push(pageRoute);
       // Should ensure that the `page.tsx` has a higher priority than `__a/layout.tsx`
       route.children?.unshift(pageRoute);
     }
 
     if (itemWithoutExt === NESTED_ROUTE.SPLATE_LOADER_FILE) {
-      splatLoaderFile = itemPathWithAlias;
+      splatFiles.loader = itemPathWithAlias;
     }
 
     if (itemWithoutExt === NESTED_ROUTE.SPLATE_CLIENT_DATA) {
-      splatClientData = itemPathWithAlias;
+      splatFiles.clientData = itemPathWithAlias;
     }
 
     if (itemWithoutExt === NESTED_ROUTE.SPLATE_CONFIG_FILE) {
-      if (!route.config) {
-        splatConfigFile = alias
-          ? replaceWithAlias(alias.basename, itemPath, alias.name)
-          : getPathWithoutExt(itemPath);
-      }
+      splatFiles.config = alias
+        ? replaceWithAlias(alias.basename, itemPath, alias.name)
+        : getPathWithoutExt(itemPath);
     }
 
     if (itemWithoutExt === NESTED_ROUTE.SPLATE_DATA_FILE) {
-      splatData = itemPathWithAlias;
+      splatFiles.data = itemPathWithAlias;
       if (await hasAction(itemPath)) {
-        splatAction = itemPathWithAlias;
+        splatFiles.action = itemPathWithAlias;
+      }
+      if (await hasSsgParams(itemPath)) {
+        splatFiles.ssgParams = itemPathWithAlias;
       }
     }
 
     if (itemWithoutExt === NESTED_ROUTE.SPLATE_FILE) {
-      splatRoute = createRoute(
+      const splatRoute = createRoute(
         {
           _component: itemPathWithAlias,
           path: '*',
@@ -313,21 +299,7 @@ export const walk = async (options: {
         isMainEntry,
       );
 
-      if (splatLoaderFile) {
-        splatRoute.loader = splatLoaderFile;
-      }
-      if (splatClientData) {
-        splatRoute.clientData = splatClientData;
-      }
-      if (splatData) {
-        splatRoute.data = splatData;
-      }
-      if (splatConfigFile) {
-        splatRoute.config = splatConfigFile;
-      }
-      if (splatAction) {
-        splatRoute.action = splatAction;
-      }
+      splatRoutes.push(splatRoute);
       route.children?.push(splatRoute);
     }
 
@@ -338,6 +310,13 @@ export const walk = async (options: {
     if (itemWithoutExt === NESTED_ROUTE.ERROR_FILE) {
       route.error = itemPathWithAlias;
     }
+  }
+
+  for (const pageRoute of pageRoutes) {
+    Object.assign(pageRoute, pageFiles);
+  }
+  for (const splatRoute of splatRoutes) {
+    Object.assign(splatRoute, splatFiles);
   }
 
   let finalRoute = createRoute(

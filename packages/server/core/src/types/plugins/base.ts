@@ -2,11 +2,7 @@ import type {
   CacheOption,
   Container,
   HttpMethodDecider,
-  Logger,
-  Metrics,
   MiddlewareContext,
-  Monitors,
-  Reporter,
   ServerRoute,
 } from '@modern-js/types';
 import type { Context, MiddlewareHandler } from 'hono';
@@ -15,24 +11,6 @@ import type { Render } from '../render';
 import type { ServerPlugin } from './plugin';
 
 export type { FileChangeEvent, ResetEvent } from '@modern-js/plugin';
-export type FallbackReason = 'error' | 'header' | 'query' | `header,${string}`;
-
-export type FallbackContext = {
-  request: Request;
-  monitors?: Monitors;
-};
-
-export type FallbackInput = {
-  reason: FallbackReason;
-  error: unknown;
-  context?: FallbackContext;
-};
-
-export type OnFallback = (
-  reason: FallbackReason,
-  error?: unknown,
-  context?: FallbackContext,
-) => Promise<void>;
 
 export type APIServerStartInput = {
   pwd: string;
@@ -74,7 +52,6 @@ export interface GetRenderHandlerOptions {
   pwd: string;
   routes: ServerRoute[];
   config: UserConfig;
-  onFallback?: OnFallback;
   cacheConfig?: CacheConfig;
   staticGenerate?: boolean;
   metaName?: string;

@@ -1,9 +1,10 @@
-import type { OutputConfig } from '@rsbuild/core';
-import { afterAll, afterEach, describe, expect, rs, test } from '@rstest/core';
-import { parseCommonConfig } from '../src/shared/parseCommonConfig';
-import type { BuilderConfig } from '../src/types';
+import { afterEach, describe, expect, rs, test } from '@rstest/core';
+import { type BuilderConfig, parseRspackConfig } from '../src';
 
-describe('parseCommonConfig', () => {
+const parseConfig = (config: BuilderConfig) =>
+  parseRspackConfig(config, { cwd: __dirname });
+
+describe('parseRspackConfig', () => {
   afterEach(() => {
     rs.unstubAllEnvs();
   });
@@ -17,18 +18,13 @@ describe('parseCommonConfig', () => {
       }
     }
 
-    const config = await parseCommonConfig(
-      {
-        tools: {
-          rspack: {
-            plugins: [new A()],
-          },
+    const config = await parseConfig({
+      tools: {
+        rspack: {
+          plugins: [new A()],
         },
       },
-      {
-        cwd: '',
-      },
-    );
+    });
 
     // @ts-expect-error
     const plugin = config.rsbuildConfig.tools!.rspack!.plugins![0];
@@ -36,28 +32,30 @@ describe('parseCommonConfig', () => {
     expect(plugin instanceof A).toBeTruthy();
   });
 
-  test('output.disableCssModuleExtension', async () => {
-    expect(
-      (
-        await parseCommonConfig({
-          output: {
-            disableCssModuleExtension: true,
-          },
-        })
-      ).rsbuildConfig,
-    ).toMatchSnapshot();
+  test('disableCssModuleExtension distinguishes application styles from dependency styles', async () => {
+    const { rsbuildConfig } = await parseConfig({
+      output: { disableCssModuleExtension: true },
+    });
+    const auto = rsbuildConfig.output?.cssModules?.auto;
+    if (typeof auto !== 'function') {
+      throw new Error('Expected a CSS module filename matcher');
+    }
+    expect(auto('/app/styles.css', '', '')).toBe(true);
+    expect(auto('/app/styles.global.css', '', '')).toBe(false);
+    expect(auto('/app/node_modules/pkg/styles.css', '', '')).toBe(false);
+    expect(auto('/app/node_modules/pkg/styles.module.css', '', '')).toBe(true);
   });
 
   test('output.assetsRetry', async () => {
     expect(
-      (await parseCommonConfig({}, {})).rsbuildPlugins.some(
+      (await parseConfig({})).rsbuildPlugins.some(
         item => item.name === 'rsbuild:assets-retry',
       ),
     ).toBeFalsy();
 
     expect(
       (
-        await parseCommonConfig({
+        await parseConfig({
           output: {
             assetsRetry: {},
           },
@@ -67,7 +65,7 @@ describe('parseCommonConfig', () => {
   });
 
   test('tools.htmlPlugin should preserve async template parameters', async () => {
-    const { rsbuildConfig } = await parseCommonConfig({
+    const { rsbuildConfig } = await parseConfig({
       html: {
         mountId: 'app',
       },
@@ -104,77 +102,35 @@ describe('parseCommonConfig', () => {
     });
   });
 
-  test('dev.xxx', async () => {
+  test('maps legacy dev server options in development only', async () => {
+    const input = {
+      dev: {
+        host: 'dev.example',
+        client: { path: '/hmr' },
+        hmr: false,
+      },
+      tools: {
+        devServer: { headers: { 'X-Custom-Foo': 'bar' } },
+      },
+    };
+
     rs.stubEnv('NODE_ENV', 'development');
-    expect(
-      (
-        await parseCommonConfig({
-          dev: {
-            https: {
-              key: 'xxxx',
-              cert: 'xxx',
-            },
-            host: 'xxx.xxx',
-            client: {
-              path: '/aaaa',
-            },
-            hmr: false,
-          },
-          tools: {
-            devServer: {
-              compress: false,
-              headers: {
-                'X-Custom-Foo': 'bar',
-              },
-              historyApiFallback: true,
-            },
-          },
-        })
-      ).rsbuildConfig,
-    ).toMatchSnapshot();
+    const dev = (await parseConfig(input)).rsbuildConfig;
+    expect(dev.server).toMatchObject({
+      host: 'dev.example',
+      headers: { 'X-Custom-Foo': 'bar' },
+    });
+    expect(dev.dev).toMatchObject({ client: { path: '/hmr' }, hmr: false });
 
     rs.stubEnv('NODE_ENV', 'production');
-    expect(
-      (
-        await parseCommonConfig({
-          dev: {
-            https: {
-              key: 'xxxx',
-              cert: 'xxx',
-            },
-            host: 'xxx.xxx',
-          },
-          tools: {
-            devServer: {
-              historyApiFallback: true,
-            },
-          },
-        })
-      ).rsbuildConfig,
-    ).toMatchSnapshot();
-  });
-
-  const injectStylesCases: [BuilderConfig['output'], OutputConfig][] = [
-    [{}, { injectStyles: undefined }],
-    [{ injectStyles: true }, { injectStyles: true }],
-    [{ injectStyles: false }, { injectStyles: false }],
-  ];
-  describe('output.injectStyles', () => {
-    for (const [config, output] of injectStylesCases) {
-      test(`${JSON.stringify(config)} => ${JSON.stringify(
-        output,
-      )}`, async () => {
-        expect(
-          (await parseCommonConfig({ output: config })).rsbuildConfig.output
-            ?.injectStyles,
-        ).toEqual(output.injectStyles);
-      });
-    }
+    const prod = (await parseConfig(input)).rsbuildConfig;
+    expect(prod.server?.host).toBeUndefined();
+    expect(prod.server?.headers).toBeUndefined();
   });
 
   describe('CSS source map configuration', () => {
     test('should not set css source map when output.sourceMap is true', async () => {
-      const config = await parseCommonConfig({
+      const config = await parseConfig({
         output: {
           sourceMap: true,
         },
@@ -185,7 +141,7 @@ describe('parseCommonConfig', () => {
     });
 
     test('should set css source map to false when output.sourceMap is false', async () => {
-      const config = await parseCommonConfig({
+      const config = await parseConfig({
         output: {
           sourceMap: false,
         },
@@ -195,7 +151,7 @@ describe('parseCommonConfig', () => {
     });
 
     test('should set css source map to true when output.sourceMap.css is explicitly true', async () => {
-      const config = await parseCommonConfig({
+      const config = await parseConfig({
         output: {
           sourceMap: {
             css: true,
@@ -209,7 +165,7 @@ describe('parseCommonConfig', () => {
     });
 
     test('should set css source map to false when output.sourceMap.css is explicitly false', async () => {
-      const config = await parseCommonConfig({
+      const config = await parseConfig({
         output: {
           sourceMap: {
             css: false,
@@ -225,16 +181,16 @@ describe('parseCommonConfig', () => {
     test('should set css source map to true when output.sourceMap.css is undefined in development', async () => {
       rs.stubEnv('NODE_ENV', 'development');
 
-      const config = await parseCommonConfig({
+      const config = await parseConfig({
         output: {
           sourceMap: {
-            js: true,
+            js: 'source-map',
           },
         },
       });
 
       expect(config.rsbuildConfig.output?.sourceMap).toEqual({
-        js: true,
+        js: 'source-map',
         css: true,
       });
     });
@@ -242,16 +198,16 @@ describe('parseCommonConfig', () => {
     test('should set css source map to false when output.sourceMap.css is undefined in production', async () => {
       rs.stubEnv('NODE_ENV', 'production');
 
-      const config = await parseCommonConfig({
+      const config = await parseConfig({
         output: {
           sourceMap: {
-            js: true,
+            js: 'source-map',
           },
         },
       });
 
       expect(config.rsbuildConfig.output?.sourceMap).toEqual({
-        js: true,
+        js: 'source-map',
         css: false,
       });
     });
@@ -259,7 +215,7 @@ describe('parseCommonConfig', () => {
     test('should set css source map to true when output.sourceMap is undefined in development', async () => {
       rs.stubEnv('NODE_ENV', 'development');
 
-      const config = await parseCommonConfig({
+      const config = await parseConfig({
         output: {},
       });
 
@@ -271,7 +227,7 @@ describe('parseCommonConfig', () => {
     test('should set css source map to false when output.sourceMap is undefined in production', async () => {
       rs.stubEnv('NODE_ENV', 'production');
 
-      const config = await parseCommonConfig({
+      const config = await parseConfig({
         output: {},
       });
 
@@ -283,7 +239,7 @@ describe('parseCommonConfig', () => {
     test('should respect explicitly set css source map in development', async () => {
       rs.stubEnv('NODE_ENV', 'development');
 
-      const config = await parseCommonConfig({
+      const config = await parseConfig({
         output: {
           sourceMap: {
             css: false,
@@ -300,7 +256,7 @@ describe('parseCommonConfig', () => {
     test('should respect explicitly set css source map in production', async () => {
       rs.stubEnv('NODE_ENV', 'production');
 
-      const config = await parseCommonConfig({
+      const config = await parseConfig({
         output: {
           sourceMap: {
             css: true,

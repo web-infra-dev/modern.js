@@ -20,7 +20,7 @@ sidebar_position: 3
 node -v
 ```
 
-如果你当前环境没有安装 Node.js，可以使用 [nvm](https://github.com/nvm-sh/nvm)或者 [fnm](https://github.com/Schniz/fnm) 来安装它。
+如果你当前环境没有安装 Node.js，可以使用 [nvm](https://github.com/nvm-sh/nvm) 或者 [fnm](https://github.com/Schniz/fnm) 来安装它。
 
 以下是如何通过 nvm 安装 Node.js 22 LTS 版本的示例：
 
@@ -33,13 +33,6 @@ nvm alias default 22
 
 # 切换到新安装的 Node.js 22
 nvm use 22
-```
-
-### 安装 pnpm
-
-```bash
-# 使用 corepack 启用 pnpm，仅在 Node.js >= `v14.19.0` 上可用
-corepack enable
 ```
 
 ### 安装依赖
@@ -55,28 +48,6 @@ pnpm install
 - 运行 `prepare` 脚本来构建所有包（这将需要一些时间，但可以保证所有包都被正确构建）
 
 > 在此之后，你通常不需要一次性构建所有 packages。如果你正在开发的新功能依赖另一个 package 的最新代码，通常只构建指定的 package 就足够了。
-
-### 设置 Git 邮箱
-
-请确保在 `<https://github.com/settings/emails>` 中设置了电子邮件，当你提交 Pull Request 时将需要它。
-
-检查你的 git 客户端是否已配置邮箱：
-
-```sh
-git config --list | grep email
-```
-
-全局设置邮箱：
-
-```sh
-git config --global user.email "SOME_EMAIL@example.com"
-```
-
-针对本地仓库设置邮箱：
-
-```sh
-git config user.email "SOME_EMAIL@example.com"
-```
 
 ## 代码变更和构建
 
@@ -112,6 +83,8 @@ pnpm run --filter @modern-js/some-package build
 pnpm run prepare
 ```
 
+构建后，运行 `pnpm check-package-exports` 检查公共导出的目标文件是否存在，以及原生 Node.js 能否加载声明的 ESM 和 CommonJS 入口。检查不会在 Node.js 中执行浏览器或 React Server 入口。只检查一个包时，可以运行 `pnpm check-package-exports --filter @modern-js/server`。
+
 如果你需要清理项目中的所有 `node_modules/*`，执行 `reset` 命令：
 
 ```sh
@@ -120,18 +93,20 @@ pnpm run reset
 
 ## 测试
 
-### 添加新测试
+### 验证变更与保留回归测试
 
-如果你进行了 bugfix，或者添加了需要测试的代码，请添加一些测试代码。
+默认不新增测试文件或 fixtures。修复 bug 或添加功能时，优先复用现有测试，或通过临时脚本、手动黑盒验证提供证据，并在 PR 中记录命令、结果及未执行的检查。临时验证不需要作为永久测试提交。
 
-Modern.js 仓库的单元测试统一使用 [Rstest](https://rstest.rs/)。你可以在 `<PACKAGE_DIR>/tests` 文件夹中添加测试用例，测试语法基于 Rstest。
+仅在需要保护明确的用户行为或公共契约、且现有覆盖不足时保留永久回归测试，并说明其必要性。不要为已有集成流程增加逐层 mock 的重复单测。纯逻辑优先使用轻量黑盒测试，断言输入输出而非内部调用顺序。不要通过收紧 TypeScript 类型来替代验证。快照可用于稳定的用户输出或公共协议，不用于锁定内部实现细节。
+
+Modern.js 仓库的单元测试统一使用 [Rstest](https://rstest.rs/)，已有用例位于 `<PACKAGE_DIR>/tests`。运行 `pnpm check-test-governance` 检查本次改动。`tests/integration` 顶层目录的冻结基线以[集成目录清单](https://github.com/web-infra-dev/modern.js/blob/main/scripts/test-governance/integration-allowlist.json)为准。新增清单条目需要维护者人工批准及 PR 标签 `approved-new-integration-fixture`。完整规则、命令和行内例外格式见仓库的 [测试治理说明](https://github.com/web-infra-dev/modern.js/blob/main/scripts/test-governance/README.md)。
 
 ### 运行单元测试
 
 在提交 pull request 之前，为了确保本次变更没有引入缺陷，你可以通过执行以下命令运行单元测试：
 
 ```sh
-pnpm run test
+pnpm run test:ut
 ```
 
 你也可以使用 `--filter` 选项运行单个包的单元测试：
@@ -144,10 +119,10 @@ pnpm run --filter @modern-js/some-package test
 
 除了单元测试之外，Modern.js 仓库还包括端到端 (E2E) 测试，用于检查整个应用程序的功能。
 
-你可以执行 `test:e2e` 命令来运行 E2E 测试：
+使用以下命令运行框架集成测试：
 
 ```sh
-pnpm run test:e2e
+pnpm run test:framework
 ```
 
 如果需要运行指定的测试，可以添加关键字进行过滤：
@@ -159,13 +134,21 @@ npx rstest copy-assets
 
 ## Linting
 
-为了帮助保持代码风格的一致性和可读性，我们使用 ESLint 对代码进行校验。
+为了帮助保持代码风格的一致性和可读性，我们使用 [Rstack CLI](https://rstack.rs/) 进行代码校验和格式化。
 
 你可以执行以下命令来运行 Linter：
 
 ```sh
 pnpm run lint
 ```
+
+在仓库根目录运行格式化命令：
+
+```sh
+pnpm run format
+```
+
+可以在命令后追加文件或目录路径来缩小范围。
 
 ## Benchmarking
 
@@ -247,6 +230,8 @@ pnpm prepare
 ```sh
 pnpm run bump
 ```
+
+该命令会先通过 Changesets 升级包版本，再自动将内部 `peerDependencies` 范围同步为 `workspace:^<依赖包版本>`，与 changeset 校验保持一致。
 
 5. 提交版本变更。
 

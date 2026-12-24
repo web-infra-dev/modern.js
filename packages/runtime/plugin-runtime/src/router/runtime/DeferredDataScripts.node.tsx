@@ -6,8 +6,8 @@ import { serializeJson, storage } from '@modern-js/runtime-utils/node';
 import type { StaticHandlerContext } from '@modern-js/runtime-utils/router';
 import { useEffect, useMemo, useRef } from 'react';
 import { ROUTER_DATA_JSON_ID } from '../../core/constants';
+import { serializeErrors } from '../../core/server/utils';
 import { modernInline, runWindowFnStr } from './constants';
-import { serializeErrors } from './utils';
 
 /**
  * DeferredDataScripts only renders in server side,
@@ -44,7 +44,8 @@ const DeferredDataScripts = (props?: {
       return null;
     }
 
-    const activeDeferreds = storage.useContext().activeDeferreds as Map<
+    const requestStorage = storage.useContext();
+    const activeDeferreds = requestStorage.activeDeferreds as Map<
       string,
       DeferredData
     >;
@@ -68,6 +69,10 @@ const DeferredDataScripts = (props?: {
     const initialScripts = Array.from(activeDeferreds.entries()).map(
       ([routeId, deferredData]) => {
         const pendingKeys = new Set(deferredData.pendingKeys);
+        requestStorage.deferredScriptKeys?.set(
+          routeId,
+          Array.from(pendingKeys),
+        );
         const { deferredKeys } = deferredData;
         const deferredKeyPromiseManifests = deferredKeys.map((key: string) => {
           if (pendingKeys.has(key)) {

@@ -1,5 +1,564 @@
 # @modern-js/app-tools
 
+## 3.18.0
+
+### Minor Changes
+
+- 3f36fb1: feat: add experimental staged resource loading: declare the stage of an `import()` with `stagedImport` from `@modern-js/runtime/resources`, enabled and configured by `performance.resourceStages`.
+
+  feat：新增实验性的按阶段加载，用 `@modern-js/runtime/resources` 的 `stagedImport` 声明 `import()` 在哪个阶段下载，通过 `performance.resourceStages` 开启和配置。
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [bbf4a8a]
+- Updated dependencies [c41cdee]
+- Updated dependencies [3f36fb1]
+- Updated dependencies [3b7571b]
+- Updated dependencies [fc0cd34]
+  - @modern-js/builder@3.18.0
+  - @modern-js/i18n-utils@3.18.0
+  - @modern-js/plugin@3.18.0
+  - @modern-js/plugin-data-loader@3.18.0
+  - @modern-js/prod-server@3.18.0
+  - @modern-js/server@3.18.0
+  - @modern-js/server-core@3.18.0
+  - @modern-js/server-utils@3.18.0
+  - @modern-js/utils@3.18.0
+  - @modern-js/types@3.18.0
+
+## 3.17.0
+
+### Minor Changes
+
+- 3600660: feat: add the experimental `performance.parallelBuild` option, which compiles the `server` build environment (present when SSR or SSG is enabled) in a worker process while the client environment is compiled in the main process
+
+  feat: 新增实验性配置 `performance.parallelBuild`，构建中的 `server` 环境（开启 SSR 或 SSG 时存在）在 worker 进程中编译，client 环境留在主进程
+
+### Patch Changes
+
+- 2b3359b: refactor: move `getServerCombinedModuleFile` to `@modern-js/utils`, so the runtime CLI that writes the combined server loader module and app-tools that adds it to the server build resolve the path with the same function
+
+  refactor: 将 `getServerCombinedModuleFile` 移到 `@modern-js/utils`，写入合并后的 server loader 模块的 runtime CLI 与把它加入服务端构建的 app-tools 使用同一个函数计算路径
+
+- 2b3359b: refactor: keep a single implementation of two rules that were written more than once. String SSR and stream SSR now share one `serializeErrors`, and app-tools and the runtime CLI share the new `isStreamSSRConfig` helper from `@modern-js/utils`. Also remove two unreferenced copies of `formatPath` and `replaceWithAlias`
+
+  refactor: 合并写了多份的两条规则。String SSR 与 Stream SSR 共用同一个 `serializeErrors`；app-tools 与 runtime 的 CLI 共用 `@modern-js/utils` 新增的 `isStreamSSRConfig`。同时删除没有任何引用的 `formatPath` 和 `replaceWithAlias` 副本
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [f3dd614]
+- Updated dependencies [82fb29d]
+- Updated dependencies [ef05ce6]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/plugin-data-loader@3.17.0
+  - @modern-js/server@3.17.0
+  - @modern-js/builder@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/server-core@3.17.0
+  - @modern-js/prod-server@3.17.0
+  - @modern-js/plugin@3.17.0
+  - @modern-js/server-utils@3.17.0
+  - @modern-js/i18n-utils@3.17.0
+  - @modern-js/types@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- Updated dependencies [da347ba]
+  - @modern-js/server-core@3.16.1
+  - @modern-js/plugin-data-loader@3.16.1
+  - @modern-js/prod-server@3.16.1
+  - @modern-js/server@3.16.1
+  - @modern-js/server-utils@3.16.1
+  - @modern-js/builder@3.16.1
+  - @modern-js/i18n-utils@3.16.1
+  - @modern-js/plugin@3.16.1
+  - @modern-js/types@3.16.1
+  - @modern-js/utils@3.16.1
+
+## 3.16.0
+
+### Minor Changes
+
+- d02e175: feat(app-tools): Compile explicit imports of .server and .node modules in web builds.
+
+  feat(app-tools): Web 构建正常编译显式导入的 .server 和 .node 模块。
+
+### Patch Changes
+
+- ee495ab: fix(server-utils): keep the server compile and dev loading of projects upgrading from 3.13 or earlier as before
+
+  fix(server-utils): 从 3.13 及更早版本升级的项目，服务端编译与 dev 加载行为保持不变
+
+- 2d231e6: feat: point type errors caused by the 3.14 tsconfig base change at the upgrade guide
+
+  feat: 类型检查报错中由 3.14 tsconfig base 变更导致的错误会提示查看升级指南
+
+- a5c80e8: chore(deps): upgrade @rsbuild/core to 2.3.9, which includes Rspack 2.3.7
+
+  chore(deps): 将 @rsbuild/core 升级至 2.3.9，包含 Rspack 2.3.7
+
+- Updated dependencies [968d332]
+- Updated dependencies [ee495ab]
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [a5c80e8]
+- Updated dependencies [2d231e6]
+  - @modern-js/plugin-data-loader@3.16.0
+  - @modern-js/server-utils@3.16.0
+  - @modern-js/utils@3.16.0
+  - @modern-js/builder@3.16.0
+  - @modern-js/plugin@3.16.0
+  - @modern-js/server@3.16.0
+  - @modern-js/server-core@3.16.0
+  - @modern-js/prod-server@3.16.0
+  - @modern-js/i18n-utils@3.16.0
+  - @modern-js/types@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- Updated dependencies [227399a]
+- Updated dependencies [6b9a177]
+  - @modern-js/plugin-data-loader@3.15.0
+  - @modern-js/server-core@3.15.0
+  - @modern-js/prod-server@3.15.0
+  - @modern-js/server@3.15.0
+  - @modern-js/server-utils@3.15.0
+  - @modern-js/builder@3.15.0
+  - @modern-js/i18n-utils@3.15.0
+  - @modern-js/plugin@3.15.0
+  - @modern-js/types@3.15.0
+  - @modern-js/utils@3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- 3fb216e: Upgrade @rsbuild/core to 2.3.4.
+
+  将 @rsbuild/core 升级至 2.3.4。
+
+- 6b8fe32: feat: move the tsconfig baseline to bundler mode, and compile server code with the project's own tsc command
+
+  feat: tsconfig 基线切换到 bundler 模式，服务端代码改用项目自己的 tsc 命令行编译
+
+- Updated dependencies [3fb216e]
+- Updated dependencies [6b8fe32]
+- Updated dependencies [6b8fe32]
+  - @modern-js/builder@3.14.0
+  - @modern-js/plugin@3.14.0
+  - @modern-js/server-utils@3.14.0
+  - @modern-js/utils@3.14.0
+  - @modern-js/server@3.14.0
+  - @modern-js/types@3.14.0
+  - @modern-js/server-core@3.14.0
+  - @modern-js/plugin-data-loader@3.14.0
+  - @modern-js/prod-server@3.14.0
+  - @modern-js/i18n-utils@3.14.0
+
+## 3.13.0
+
+### Patch Changes
+
+- e950060: Upgrade @rsbuild/core to 2.3.3.
+
+  将 @rsbuild/core 升级至 2.3.3。
+
+- b5752e3: fix(app-tools): when the swc require hook compiles server TypeScript to CommonJS, dynamic `import()` of an ESM-only package (one whose `exports` has no `require` condition, or one with top-level await) now falls back to a native `import()` instead of failing.
+
+  fix(app-tools)：swc require hook 把服务端 TypeScript 编译成 CommonJS 时，动态 `import()` 一个只能按 ESM 加载的包（`exports` 没有 `require` 条件，或包含顶层 await）不再报错，会回退到原生 `import()` 加载。
+
+- Updated dependencies [e950060]
+- Updated dependencies [2d22b2c]
+  - @modern-js/builder@3.13.0
+  - @modern-js/plugin@3.13.0
+  - @modern-js/utils@3.13.0
+  - @modern-js/server@3.13.0
+  - @modern-js/server-core@3.13.0
+  - @modern-js/plugin-data-loader@3.13.0
+  - @modern-js/prod-server@3.13.0
+  - @modern-js/server-utils@3.13.0
+  - @modern-js/i18n-utils@3.13.0
+  - @modern-js/types@3.13.0
+
+## 3.12.0
+
+### Minor Changes
+
+- ce64c5d: feat(app-tools): simplify the default HTML meta tags to UTF-8 charset and `width=device-width, initial-scale=1` viewport. Remove the default zoom restrictions, `shrink-to-fit`, `viewport-fit`, `x-ua-compatible`, `renderer`, `layoutmode`, `imagemode`, `wap-font-scale`, and `format-detection` settings. Existing applications using these defaults will receive the new tags after upgrading and rebuilding. Configure `html.meta` explicitly if the application needs any of the removed settings, such as `viewport-fit=cover` for edge-to-edge layouts or `format-detection: telephone=no` to disable phone number detection.
+
+  feat(app-tools)：将默认 HTML meta 标签精简为 UTF-8 字符编码和 `width=device-width, initial-scale=1` 视口配置。移除默认缩放限制、`shrink-to-fit`、`viewport-fit`、`x-ua-compatible`、`renderer`、`layoutmode`、`imagemode`、`wap-font-scale` 和 `format-detection` 设置。使用默认配置的已有应用在升级并重新构建后也会采用这些新值。如需保留已移除的设置，请通过 `html.meta` 显式配置，例如使用 `viewport-fit=cover` 保持页面铺满屏幕，或使用 `format-detection: telephone=no` 关闭电话号码自动识别。
+
+### Patch Changes
+
+- 1f61141: fix(app-tools): treat a build command followed only by `--help` or `-h` (for example `modern build --help` or `modern dev -h`) as printing help, so it no longer empties the output directory or regenerates `node_modules/.modern-js`. The plugin lifecycle order is unchanged.
+
+  fix(app-tools)：构建类命令后面只跟 `--help` 或 `-h` 时（例如 `modern build --help`、`modern dev -h`）视为打印帮助，不再清空产物目录，也不再重新生成 `node_modules/.modern-js`。插件生命周期顺序不变。
+
+- b35f295: fix(app-tools, utils): centralize CLI plugin loading in `compatibleRequire`. Fall back to ESM imports only when `require` reports an incompatible ESM module, including modules with top-level await. Preserve other loading errors without retrying, avoiding misleading Windows URL scheme errors, and report the actual ESM execution error if the fallback fails.
+
+  fix(app-tools, utils)：统一使用 `compatibleRequire` 加载 CLI 插件，仅在 `require` 无法加载 ESM 模块时回退到 ESM 导入，支持包含顶层 await 的模块。其他加载错误直接抛出，避免被 Windows URL 协议错误覆盖。ESM 回退执行失败时，报告实际的 ESM 执行错误。
+
+- Updated dependencies [b35f295]
+- Updated dependencies [67fc367]
+- Updated dependencies [58fc58d]
+- Updated dependencies [d378801]
+- Updated dependencies [8bb2f02]
+  - @modern-js/utils@3.12.0
+  - @modern-js/prod-server@3.12.0
+  - @modern-js/types@3.12.0
+  - @modern-js/server-core@3.12.0
+  - @modern-js/builder@3.12.0
+  - @modern-js/plugin-data-loader@3.12.0
+  - @modern-js/server@3.12.0
+  - @modern-js/server-utils@3.12.0
+  - @modern-js/i18n-utils@3.12.0
+  - @modern-js/plugin@3.12.0
+
+## 3.11.3
+
+### Patch Changes
+
+- 67d0de9: fix(app-tools): use a regular expression for watch ignores so node_modules and .git are ignored while generated files remain watched.
+
+  fix(app-tools)：将文件监听的忽略规则改为正则表达式，正确忽略 node_modules 和 .git，同时保留对生成文件的监听。
+
+- 4d498bb: Upgrade @rsbuild/core to 2.3.2, which includes Rspack 2.3.2.
+
+  将 @rsbuild/core 升级至 2.3.2，其中包含 Rspack 2.3.2。
+
+- 3d9233b: fix(app-tools): keep watching a custom output.tempDir inside node_modules and keep the watch ignore in array form so Module Federation does not replace it.
+
+  fix(app-tools): 自定义的 output.tempDir 在 node_modules 下时也保持监听，监听忽略规则保持数组形式，避免被 Module Federation 插件替换。
+
+- Updated dependencies [4d498bb]
+  - @modern-js/builder@3.11.3
+  - @modern-js/plugin@3.11.3
+  - @modern-js/server@3.11.3
+  - @modern-js/server-core@3.11.3
+  - @modern-js/plugin-data-loader@3.11.3
+  - @modern-js/prod-server@3.11.3
+  - @modern-js/server-utils@3.11.3
+  - @modern-js/i18n-utils@3.11.3
+  - @modern-js/types@3.11.3
+  - @modern-js/utils@3.11.3
+
+## 3.11.2
+
+### Patch Changes
+
+- 90174a9: chore(app-tools): release version
+
+  chore(app-tools): 发布版本
+
+  - @modern-js/builder@3.11.2
+  - @modern-js/plugin-data-loader@3.11.2
+  - @modern-js/server-core@3.11.2
+  - @modern-js/prod-server@3.11.2
+  - @modern-js/server@3.11.2
+  - @modern-js/server-utils@3.11.2
+  - @modern-js/i18n-utils@3.11.2
+  - @modern-js/plugin@3.11.2
+  - @modern-js/types@3.11.2
+  - @modern-js/utils@3.11.2
+
+## 3.11.1
+
+### Patch Changes
+
+- fc6ee73: Upgrade @rsbuild/core to 2.3.1.
+
+  将 @rsbuild/core 升级至 2.3.1。
+
+- Updated dependencies [fc6ee73]
+- Updated dependencies [b7eaa44]
+- Updated dependencies [b11c3cd]
+- Updated dependencies [f74d24d]
+- Updated dependencies [1391159]
+  - @modern-js/builder@3.11.1
+  - @modern-js/plugin@3.11.1
+  - @modern-js/server@3.11.1
+  - @modern-js/server-core@3.11.1
+  - @modern-js/types@3.11.1
+  - @modern-js/plugin-data-loader@3.11.1
+  - @modern-js/prod-server@3.11.1
+  - @modern-js/server-utils@3.11.1
+  - @modern-js/utils@3.11.1
+  - @modern-js/i18n-utils@3.11.1
+
+## 3.11.0
+
+### Patch Changes
+
+- @modern-js/plugin-data-loader@3.11.0
+- @modern-js/server-core@3.11.0
+- @modern-js/prod-server@3.11.0
+- @modern-js/server@3.11.0
+- @modern-js/plugin@3.11.0
+- @modern-js/server-utils@3.11.0
+- @modern-js/builder@3.11.0
+- @modern-js/i18n-utils@3.11.0
+- @modern-js/types@3.11.0
+- @modern-js/utils@3.11.0
+
+## 3.10.4
+
+### Patch Changes
+
+- 9c94a22: fix(app-tools): recognize `-e` as an alias of `--entry` when selecting dev entries
+
+  fix(app-tools): 选择开发入口时，将 `-e` 识别为 `--entry` 的别名
+
+- ea77774: fix: compile server TypeScript files to CommonJS with swc when ts-node is not installed, so the dev server can reload them and syntax like enum and decorators works on every Node.js version
+
+  fix: 未安装 ts-node 时用 swc 把服务端 TypeScript 文件编译为 CommonJS，使 dev server 能热更新这些文件，并在所有 Node.js 版本下支持 enum、装饰器等语法
+
+  - @modern-js/builder@3.10.4
+  - @modern-js/plugin-data-loader@3.10.4
+  - @modern-js/server-core@3.10.4
+  - @modern-js/prod-server@3.10.4
+  - @modern-js/server@3.10.4
+  - @modern-js/server-utils@3.10.4
+  - @modern-js/i18n-utils@3.10.4
+  - @modern-js/plugin@3.10.4
+  - @modern-js/types@3.10.4
+  - @modern-js/utils@3.10.4
+
+## 3.10.3
+
+### Patch Changes
+
+- Updated dependencies [52b4a4e]
+  - @modern-js/server-core@3.10.3
+  - @modern-js/plugin-data-loader@3.10.3
+  - @modern-js/prod-server@3.10.3
+  - @modern-js/server@3.10.3
+  - @modern-js/server-utils@3.10.3
+  - @modern-js/builder@3.10.3
+  - @modern-js/i18n-utils@3.10.3
+  - @modern-js/plugin@3.10.3
+  - @modern-js/types@3.10.3
+  - @modern-js/utils@3.10.3
+
+## 3.10.2
+
+### Patch Changes
+
+- 031e081: perf: load `ndepe` lazily in deploy presets so CLI startup no longer pays for it on every command
+
+  perf: 部署预设中按需加载 `ndepe`，避免每个 CLI 命令启动时都加载它
+
+- 8304ce7: perf: collect public folder routes in linear time without a stat call per file
+
+  perf: 以线性时间收集 public 目录路由，不再对每个文件调用 stat
+
+- a04362d: fix(app-tools): scope streaming HTML script rewriting to each entry so CSR and string SSR pages retain their script order and injection settings in mixed applications.
+
+  fix(app-tools): 按入口处理流式 HTML 脚本改写，避免混用应用中的 CSR 和字符串 SSR 页面丢失脚本执行顺序或插入位置配置。
+
+- Updated dependencies [0c7dad2]
+- Updated dependencies [76c675d]
+- Updated dependencies [2f314e5]
+- Updated dependencies [23587d0]
+- Updated dependencies [3b42ce4]
+- Updated dependencies [6a891f0]
+  - @modern-js/builder@3.10.2
+  - @modern-js/plugin-data-loader@3.10.2
+  - @modern-js/server-core@3.10.2
+  - @modern-js/server@3.10.2
+  - @modern-js/plugin@3.10.2
+  - @modern-js/prod-server@3.10.2
+  - @modern-js/server-utils@3.10.2
+  - @modern-js/i18n-utils@3.10.2
+  - @modern-js/types@3.10.2
+  - @modern-js/utils@3.10.2
+
+## 3.10.1
+
+### Patch Changes
+
+- Updated dependencies [e046a11]
+  - @modern-js/server-core@3.10.1
+  - @modern-js/server@3.10.1
+  - @modern-js/plugin-data-loader@3.10.1
+  - @modern-js/prod-server@3.10.1
+  - @modern-js/server-utils@3.10.1
+  - @modern-js/builder@3.10.1
+  - @modern-js/i18n-utils@3.10.1
+  - @modern-js/plugin@3.10.1
+  - @modern-js/types@3.10.1
+  - @modern-js/utils@3.10.1
+
+## 3.10.0
+
+### Patch Changes
+
+- da0fe78: chore: upgrade Rsbuild to v2.2.13
+
+  chore: 升级 Rsbuild 至 v2.2.13
+
+- 430b31e: Move the runtime script to the body before production inlining so streaming SSR hydration waits for initial router data. When runtime extraction is disabled, move the entry containing the runtime to the body and preload it from the head to preserve early downloading.
+- 14c23d0: chore: remove obsolete Jest test plugin hooks, configuration types, and the unused `testing` and `tools.jest` configuration options.
+
+  chore: 移除已废弃的 Jest 测试插件钩子、配置类型以及无用的 `testing` 和 `tools.jest` 配置项。
+
+- 7d9f0bb: chore(deps): upgrade Rsbuild to v2.2.12.
+
+  chore(deps): 升级 Rsbuild 到 v2.2.12。
+
+- Updated dependencies [da0fe78]
+- Updated dependencies [b5f56d5]
+- Updated dependencies [14c23d0]
+- Updated dependencies [9a766ec]
+- Updated dependencies [1d7a38e]
+- Updated dependencies [7d9f0bb]
+  - @modern-js/plugin-data-loader@3.10.0
+  - @modern-js/plugin@3.10.0
+  - @modern-js/builder@3.10.0
+  - @modern-js/server-core@3.10.0
+  - @modern-js/types@3.10.0
+  - @modern-js/server@3.10.0
+  - @modern-js/prod-server@3.10.0
+  - @modern-js/server-utils@3.10.0
+  - @modern-js/utils@3.10.0
+  - @modern-js/i18n-utils@3.10.0
+
+## 3.9.3
+
+### Patch Changes
+
+- 9f475f6: chore: upgrade Rsbuild to v2.2.9
+
+  chore: 升级 Rsbuild 至 v2.2.9
+
+- b721140: Remove the programmatic `build` and `deploy` exports and restore CLI-owned
+  build and deploy lifecycles. Programmatic dev and start calls no longer change
+  CLI-only initialization behavior, and completed non-watch builds are no longer
+  closed automatically. Keep the public `closeServer` API and `DeployOptions`
+  type.
+- Updated dependencies [9f475f6]
+- Updated dependencies [1dcb43c]
+- Updated dependencies [283dc5a]
+- Updated dependencies [a851cf4]
+  - @modern-js/plugin-data-loader@3.9.3
+  - @modern-js/plugin@3.9.3
+  - @modern-js/builder@3.9.3
+  - @modern-js/server-core@3.9.3
+  - @modern-js/server@3.9.3
+  - @modern-js/prod-server@3.9.3
+  - @modern-js/server-utils@3.9.3
+  - @modern-js/i18n-utils@3.9.3
+  - @modern-js/types@3.9.3
+  - @modern-js/utils@3.9.3
+
+## 3.9.2
+
+### Patch Changes
+
+- b4dec57: chore: upgrade Rsbuild to v2.2.6
+
+  chore: 升级 Rsbuild 至 v2.2.6
+
+- e2bbad2: chore: upgrade Rsbuild to v2.2.7
+
+  chore: 升级 Rsbuild 至 v2.2.7
+
+- 6a50153: fix(app-tools): remove `@modern-js/server-runtime` from the SSR bundle externals
+- Updated dependencies [b4dec57]
+- Updated dependencies [e2bbad2]
+  - @modern-js/plugin-data-loader@3.9.2
+  - @modern-js/plugin@3.9.2
+  - @modern-js/builder@3.9.2
+  - @modern-js/server-core@3.9.2
+  - @modern-js/server@3.9.2
+  - @modern-js/prod-server@3.9.2
+  - @modern-js/server-utils@3.9.2
+  - @modern-js/i18n-utils@3.9.2
+  - @modern-js/types@3.9.2
+  - @modern-js/utils@3.9.2
+
+## 3.9.1
+
+### Patch Changes
+
+- 4af5bf0: Upgrade Rsbuild to 2.2.4 and support its stricter bundler chain types, preserving service worker library options and handling non-string public paths in asset prefix templates.
+
+  升级 Rsbuild 至 2.2.4，兼容更严格的 bundler chain 类型，保留 service worker 的 library 配置，并在 assetPrefix 模板中处理非字符串 publicPath。
+
+- Updated dependencies [bc59ee1]
+- Updated dependencies [4af5bf0]
+  - @modern-js/server-utils@3.9.1
+  - @modern-js/builder@3.9.1
+  - @modern-js/plugin-data-loader@3.9.1
+  - @modern-js/plugin@3.9.1
+  - @modern-js/server@3.9.1
+  - @modern-js/server-core@3.9.1
+  - @modern-js/prod-server@3.9.1
+  - @modern-js/i18n-utils@3.9.1
+  - @modern-js/types@3.9.1
+  - @modern-js/utils@3.9.1
+
+## 3.9.0
+
+### Minor Changes
+
+- e2c3858: chore: prepare the 3.9.0 minor release.
+
+### Patch Changes
+
+- Updated dependencies [2f4d9c4]
+  - @modern-js/server-core@3.9.0
+  - @modern-js/plugin-data-loader@3.9.0
+  - @modern-js/prod-server@3.9.0
+  - @modern-js/server@3.9.0
+  - @modern-js/server-utils@3.9.0
+  - @modern-js/builder@3.9.0
+  - @modern-js/i18n-utils@3.9.0
+  - @modern-js/plugin@3.9.0
+  - @modern-js/types@3.9.0
+  - @modern-js/utils@3.9.0
+
+## 3.8.3
+
+### Patch Changes
+
+- 3748f08: chore: upgrade Rsbuild to v2.2.0-rc.0 and the SWC plugin to the latest version
+
+  chore: 升级 Rsbuild 至 v2.2.0-rc.0，并将 SWC 插件升级至最新版本
+
+- 546e96e: chore: upgrade Rsbuild dependencies to the latest versions
+
+  chore: 升级 Rsbuild 相关依赖至最新版本
+
+- f4bc5ee: fix: stop writing the ESM loader files twice
+
+  fix: 修复 ESM loader 文件被重复写入的问题
+
+- Updated dependencies [3748f08]
+- Updated dependencies [546e96e]
+  - @modern-js/plugin-data-loader@3.8.3
+  - @modern-js/plugin@3.8.3
+  - @modern-js/builder@3.8.3
+  - @modern-js/server-core@3.8.3
+  - @modern-js/server@3.8.3
+  - @modern-js/prod-server@3.8.3
+  - @modern-js/server-utils@3.8.3
+  - @modern-js/i18n-utils@3.8.3
+  - @modern-js/types@3.8.3
+  - @modern-js/utils@3.8.3
+
 ## 3.8.2
 
 ### Patch Changes

@@ -1,4 +1,7 @@
-import { transformNestedRoutes } from '@modern-js/runtime-utils/browser';
+import {
+  isPlainObject,
+  transformNestedRoutes,
+} from '@modern-js/runtime-utils/browser';
 import type { DeferredData } from '@modern-js/runtime-utils/browser';
 import {
   createRequestContext,
@@ -14,7 +17,6 @@ import { matchEntry } from '@modern-js/runtime-utils/server';
 import { time } from '@modern-js/runtime-utils/time';
 import { parseHeaders } from '@modern-js/runtime-utils/universal/request';
 import type { ServerLoaderBundle } from '@modern-js/server-core';
-import { isPlainObject } from '@modern-js/utils/lodash';
 import { LOADER_REPORTER_NAME } from '@modern-js/utils/universal/constants';
 import { CONTENT_TYPE_DEFERRED, LOADER_ID_PARAM } from '../common/constants';
 import { errorResponseToJson, serializeError } from './errors';
@@ -64,6 +66,44 @@ export function hasFileExtension(pathname: string): boolean {
   return extension !== '.html';
 }
 
+type StaticHandler = ReturnType<typeof createStaticHandler>;
+
+// The routes config is static per server bundle and basename is the urlPath of
+// a server route, so the static handler can be reused by all requests. Loaders
+// do not capture request state, they read it from their arguments
+// (request, params, context) and the async local storage at call time.
+const staticHandlerCache = new WeakMap<
+  ServerLoaderBundle['routes'],
+  Map<string, StaticHandler>
+>();
+
+function getStaticHandler(
+  routesConfig: ServerLoaderBundle['routes'],
+  basename: string,
+): StaticHandler {
+  // The dev server reloads the loader bundle after a rebuild, but Node keeps the
+  // old bundle reachable (from the children of its parent module), so a cached
+  // handler would be retained with every old bundle.
+  if (process.env.NODE_ENV === 'development') {
+    return createStaticHandler(transformNestedRoutes(routesConfig), {
+      basename,
+    });
+  }
+
+  let handlers = staticHandlerCache.get(routesConfig);
+  if (!handlers) {
+    handlers = new Map();
+    staticHandlerCache.set(routesConfig, handlers);
+  }
+  let handler = handlers.get(basename);
+  if (!handler) {
+    const routes = transformNestedRoutes(routesConfig);
+    handler = createStaticHandler(routes, { basename });
+    handlers.set(basename, handler);
+  }
+  return handler;
+}
+
 export const handleRequest: ServerLoaderBundle['handleRequest'] = async ({
   request,
   serverRoutes,
@@ -100,10 +140,7 @@ export const handleRequest: ServerLoaderBundle['handleRequest'] = async ({
       activeDeferreds,
     },
     async () => {
-      const routes = transformNestedRoutes(routesConfig);
-      const { queryRoute } = createStaticHandler(routes, {
-        basename,
-      });
+      const { queryRoute } = getStaticHandler(routesConfig, basename);
 
       const requestContext = createRequestContext(loaderContext);
       // TODO: we may remove it or put it to other runtime plugins in next version

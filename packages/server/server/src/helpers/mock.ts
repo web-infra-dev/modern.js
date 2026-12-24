@@ -48,20 +48,6 @@ export const resolveMockDirectory = (
   mockDir = AGGRED_DIR.mock,
 ): string => path.resolve(pwd, mockDir);
 
-export const isPathInsideDirectory = (
-  filepath: string,
-  directory: string,
-): boolean => {
-  const relativePath = path.relative(directory, path.resolve(filepath));
-
-  return (
-    relativePath === '' ||
-    (relativePath !== '..' &&
-      !relativePath.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relativePath))
-  );
-};
-
 const parseKey = (key: string): { method: string; path: string } => {
   const _blank = ' ';
   // 'Method /pathname' | '/pathname'
@@ -109,7 +95,7 @@ const getMockModule = async (
 
   // Load through compatibleRequire (the same loader BFF API handlers use), not
   // a raw `import()`:
-  // - it resolves `.ts` via the CJS require + ts-node/swc hook, so users can
+  // - it resolves `.ts` via the CJS require + swc hook, so users can
   //   author mocks in TypeScript (a native `import('*.ts')` throws
   //   ERR_UNKNOWN_FILE_EXTENSION);
   // - in dev the runtime reload re-reads the module fresh — the watcher busts
@@ -121,9 +107,7 @@ const getMockModule = async (
   )) as MockModule;
 
   const enable = config?.enable as
-    | boolean
-    | ((req: NodeRequest, res: NodeResponse) => boolean)
-    | undefined;
+    boolean | ((req: NodeRequest, res: NodeResponse) => boolean) | undefined;
 
   if (enable === false) {
     return undefined;

@@ -10,11 +10,11 @@ import { Link } from '../../src/router';
 
 declare global {
   var __webpack_chunk_load_test__:
-    | ((chunkId: string) => Promise<void>)
-    | undefined;
+    ((chunkId: string) => Promise<void>) | undefined;
   var _SSR_DATA: unknown;
 }
 
+// Data prefetching requires loaders with at least one parameter.
 const mockRoutes = [
   {
     id: 'root',
@@ -24,7 +24,7 @@ const mockRoutes = [
   {
     id: 'aa',
     path: 'aa',
-    loader: ({ request }: LoaderFunctionArgs) => null,
+    loader: (_args: LoaderFunctionArgs) => null,
     element: <h1>idk</h1>,
   },
 ];
@@ -118,7 +118,7 @@ describe('prefetch', () => {
       {
         id: 'aa',
         path: 'aa',
-        loader: ({ request }: LoaderFunctionArgs) => null,
+        loader: (_args: LoaderFunctionArgs) => null,
         element: <h1>idk</h1>,
       },
     ];
@@ -127,9 +127,7 @@ describe('prefetch', () => {
     act(() => {
       router = createMemoryRouter(mockRoutes);
     });
-    const { container, unmount } = render(
-      <RouterProvider router={router as any} />,
-    );
+    const { unmount } = render(<RouterProvider router={router as any} />);
 
     act(() => {
       rstest.runAllTimers();

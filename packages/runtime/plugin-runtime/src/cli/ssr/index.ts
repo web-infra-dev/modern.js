@@ -3,47 +3,14 @@ import type {
   AppTools,
   AppToolsNormalizedConfig,
   CliPlugin,
-  ServerUserConfig,
 } from '@modern-js/app-tools';
 import type { CLIPluginAPI } from '@modern-js/plugin';
 import type { Entrypoint } from '@modern-js/types';
 import { LOADABLE_STATS_FILE, isUseSSRBundle } from '@modern-js/utils';
+import { getResourceStagesBundleId } from '@modern-js/utils/universal';
 import type { RsbuildPlugin } from '@rsbuild/core';
 import LoadableBundlerPlugin from './loadable-bundler-plugin';
 import { resolveSSRMode } from './mode';
-
-const hasStringSSREntry = (userConfig: AppToolsNormalizedConfig): boolean => {
-  const isStreaming = (ssr: ServerUserConfig['ssr']) =>
-    ssr && typeof ssr === 'object' && ssr.mode === 'stream';
-
-  const { server, output } = userConfig;
-
-  // ssg need use stringSSR.
-  if (output?.ssg) {
-    return true;
-  }
-
-  if (output?.ssgByEntries && Object.keys(output.ssgByEntries).length > 0) {
-    return true;
-  }
-
-  if (server?.ssr && !isStreaming(server.ssr)) {
-    return true;
-  }
-
-  if (server?.ssrByEntries && typeof server.ssrByEntries === 'object') {
-    for (const name of Object.keys(server.ssrByEntries)) {
-      if (
-        server.ssrByEntries[name] &&
-        !isStreaming(server.ssrByEntries[name])
-      ) {
-        return true;
-      }
-    }
-  }
-
-  return false;
-};
 
 /**
  * Check if any entry uses string SSR mode.
@@ -104,6 +71,8 @@ const ssrBuilderPlugin = (
         isUseSSRBundle(userConfig) &&
         checkUseStringSSR(userConfig, appDirectory, entrypoints);
 
+      const useResourceStages = Boolean(userConfig.performance?.resourceStages);
+
       return mergeEnvironmentConfig(config, {
         source: {
           define: {
@@ -117,21 +86,59 @@ const ssrBuilderPlugin = (
             'process.env.MODERN_ENABLE_RSC': JSON.stringify(
               Boolean(userConfig.server?.rsc),
             ),
+            'process.env.MODERN_RESOURCE_STAGES':
+              JSON.stringify(useResourceStages),
+            'process.env.MODERN_RESOURCE_STAGES_ID': JSON.stringify(
+              getResourceStagesBundleId(
+                appContext.packageName || appContext.appDirectory,
+              ),
+            ),
           },
         },
         output: {
           module: isServerEnvironment && outputModule,
         },
         tools: {
-          bundlerChain: useLoadablePlugin
-            ? chain => {
-                chain
-                  .plugin('loadable')
-                  .use(LoadableBundlerPlugin, [
-                    { filename: LOADABLE_STATS_FILE },
-                  ]);
-              }
-            : undefined,
+          // A loader can preload a route before SSR renders it. If module
+          // initialization throws, subsequent imports must rethrow that error
+          // instead of returning the partially initialized module's exports.
+          rspack:
+            isServerEnvironment && isUseSSRBundle(userConfig)
+              ? { output: { strictModuleErrorHandling: true } }
+              : undefined,
+          bundlerChain:
+            useLoadablePlugin || useLoadableComponents
+              ? chain => {
+                  if (useLoadablePlugin) {
+                    chain
+                      .plugin('loadable')
+                      .use(LoadableBundlerPlugin, [
+                        { filename: LOADABLE_STATS_FILE },
+                      ]);
+                  }
+                  if (useLoadableComponents) {
+                    // `loadable(stagedImport.<stage>(() => import()))`, with or
+                    // without `performance.resourceStages`: loadable needs the
+                    // annotation to render it on the server. Before the SWC
+                    // loader, so the loadable SWC plugin sees it.
+                    chain.module
+                      .rule('loadable-staged-import')
+                      .test(/\.[cm]?[jt]sx?$/)
+                      .exclude.add(/[\\/]node_modules[\\/]/)
+                      .end()
+                      .enforce('pre')
+                      .use('loadable-staged-import')
+                      .loader(
+                        require.resolve(
+                          `./loadableStagedImport${path.extname(__filename)}`,
+                        ),
+                      )
+                      .options({
+                        sources: ['@loadable/component', exportLoadablePath],
+                      });
+                  }
+                }
+              : undefined,
           swc: useLoadableComponents
             ? {
                 jsc: {

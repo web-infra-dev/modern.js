@@ -18,12 +18,12 @@ tests/
 !.vscode/extensions.json
 .idea/
 
-jest.config.js
 .eslintrc.js
 .eslintrc
 tsconfig.json
 CHANGELOG.md
 
 .nx-cache/
+.turbo/
 scripts/
 doc_build

@@ -1,5 +1,80 @@
 # @modern-js/create
 
+## 3.18.0
+
+## 3.17.0
+
+## 3.16.1
+
+## 3.16.0
+
+## 3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- 6b8fe32: fix(plugin-bff): fail the build on type errors in api/ when the server tsconfig sets "noEmitOnError": true, and keep the dev server running on compile errors
+
+  fix(plugin-bff): 服务端 tsconfig 设置 "noEmitOnError": true 时，api/ 的类型错误让构建失败；dev 时编译错误只打印不中断
+
+- 6b8fe32: feat: move the tsconfig baseline to bundler mode, and compile server code with the project's own tsc command
+
+  feat: tsconfig 基线切换到 bundler 模式，服务端代码改用项目自己的 tsc 命令行编译
+
+## 3.13.0
+
+### Patch Changes
+
+- 5db5d67: Add an `inline` option to `mcpAppsPlugin` for building self-contained local cards. Set `inline: 'dev'` to rebuild cards on edits and use the printed `modern-mcp-stdio` connector to debug them through the running HTTP dev server. The connector discovers the current port and forwards MCP routing headers so requests reach the application's middleware. Enable this workflow in the Todo example and document it in the project template.
+
+## 3.12.0
+
+## 3.11.3
+
+## 3.11.2
+
+## 3.11.1
+
+## 3.11.0
+
+### Minor Changes
+
+- 712e1b6: Add MCP Apps support in a single `@modern-js/mcp-apps` package with build plugin, server plugin, BFF and Fetch adapters, React and Module Federation views, manifest-based UI resource registration, and an `mcp-apps` project template.
+
+  新增 MCP Apps 支持，由单一的 `@modern-js/mcp-apps` 包提供构建插件、服务端插件、BFF 和 Fetch 适配器、React 和 Module Federation 视图、基于清单的 UI 资源注册，以及 `mcp-apps` 项目模板。
+
+## 3.10.4
+
+## 3.10.3
+
+## 3.10.2
+
+## 3.10.1
+
+## 3.10.0
+
+### Minor Changes
+
+- 8525dea: Add a pre-commit hook to new standalone projects using Rstack CLI to lint and format staged files.
+- 778f778: Use Rstack CLI for linting and formatting in new projects.
+
+### Patch Changes
+
+- e6cb9d3: Add Rstack CLI documentation guidance to AGENTS.md in new projects.
+- de0d25f: Recommend the Rstack VS Code extension in new standalone projects.
+- 00017a1: Generate only AGENTS.md for AI coding guidance. Stop creating or updating CLAUDE.md in project templates and the --agents-md-only command.
+
+## 3.9.3
+
+## 3.9.2
+
+## 3.9.1
+
+## 3.9.0
+
+## 3.8.3
+
 ## 3.8.2
 
 ## 3.8.1

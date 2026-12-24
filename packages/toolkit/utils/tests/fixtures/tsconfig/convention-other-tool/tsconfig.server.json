@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "module": "commonjs", "outDir": "dist-server" },
+  "include": ["scripts"]
+}

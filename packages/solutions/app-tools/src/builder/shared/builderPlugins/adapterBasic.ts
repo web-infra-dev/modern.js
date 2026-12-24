@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { SERVICE_WORKER_ENVIRONMENT_NAME } from '@modern-js/builder';
 import type { RsbuildPlugin, RspackChain } from '@rsbuild/core';
 import type { BuilderOptions } from '../types';
@@ -9,7 +8,7 @@ export const builderPluginAdapterBasic = (
   name: 'builder-plugin-adapter-modern-basic',
 
   setup(api) {
-    api.modifyBundlerChain((chain, { target, CHAIN_ID, environment }) => {
+    api.modifyBundlerChain((chain, { target, environment }) => {
       const isServiceWorker =
         environment.name === SERVICE_WORKER_ENVIRONMENT_NAME;
 
@@ -18,26 +17,12 @@ export const builderPluginAdapterBasic = (
         applyNodeCompat(isServiceWorker, chain);
       }
 
-      if (target === 'web') {
-        const bareServerModuleReg = /\.(server|node)\.[tj]sx?$/;
-        const depExt = process.env.MODERN_LIB_FORMAT === 'esm' ? 'mjs' : 'js';
-        chain.module.rule(CHAIN_ID.RULE.JS).exclude.add(bareServerModuleReg);
-        chain.module
-          .rule('bare-server-module')
-          .test(bareServerModuleReg)
-          .use('server-module-loader')
-          .loader(
-            path.join(__dirname, `../loaders/serverModuleLoader.${depExt}`),
-          );
-      }
-
       const { appContext } = options;
-      const { metaName } = appContext;
 
+      // Keep the array form: plugins such as Module Federation append their
+      // own entries to an array, but replace a single RegExp.
       chain.watchOptions({
-        ignored: [
-          `[\\\\/](?:node_modules(?![\\\\/]\\.${metaName})|.git)[\\\\/]`,
-        ],
+        ignored: [createWatchIgnored(appContext.internalDirectory)],
       });
     });
 
@@ -98,4 +83,20 @@ function applyNodeCompat(isServiceWorker: boolean, chain: RspackChain) {
       chain.resolve.extensions.prepend(ext);
     }
   }
+}
+
+// Ignore node_modules and .git, but keep watching the generated internal
+// directory (`output.tempDir`), which usually lives inside node_modules.
+function createWatchIgnored(internalDirectory: string) {
+  const segments = internalDirectory.split(/[\\/]/);
+  const index = segments.lastIndexOf('node_modules');
+  const internalPath = segments
+    .slice(index + 1)
+    .map(segment => segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[\\\\/]');
+  const nodeModules =
+    index === -1 || !internalPath
+      ? 'node_modules'
+      : `node_modules(?![\\\\/]${internalPath}(?:[\\\\/]|$))`;
+  return new RegExp(`[\\\\/](?:${nodeModules}|\\.git)[\\\\/]`);
 }

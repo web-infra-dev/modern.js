@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-corss-project/bff-client-app",
+    "fixtureRoot": "tests/integration/bff-corss-project",
+    "testFile": "tests/integration/bff-corss-project/tests/index.test.ts",
+    "testNamePattern": "calls the mounted producer SDK from the consumer origin"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "from": "plugins: [bffPlugin(), crossProjectApiPlugin()],",
+    "to": "plugins: [bffPlugin()],"
+  }
+}

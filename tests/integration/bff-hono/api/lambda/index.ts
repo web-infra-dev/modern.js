@@ -16,15 +16,15 @@ export default async () => {
   const c = useHonoContext();
   const userid = c.get('userid');
   return {
-    message: 'Hello Modern.js',
+    message: `Hello ${c.req.header('x-greeting-name') ?? 'Modern.js'}`,
     userid,
   };
 };
 
 export const post = async ({ formUrlencoded }: { formUrlencoded: any }) => {
   return {
-    message: 'formUrlencoded data',
     formUrlencoded,
+    confirmation: `Saved: ${formUrlencoded?.username}`,
   };
 };
 
@@ -95,7 +95,7 @@ export const getHello = Api(
     try {
       const c = useHonoContext();
       c.res.headers.set('x-bff-api', c.req.path);
-    } catch (error) {
+    } catch {
       return {
         query: 0,
       };

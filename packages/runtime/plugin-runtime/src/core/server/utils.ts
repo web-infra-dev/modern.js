@@ -30,6 +30,33 @@ export function checkIsNode(): boolean {
   return typeof process !== 'undefined' && process.release?.name === 'node';
 }
 
+// Holds each inlined build output once, so its size is bounded by the build.
+const assetCache = new Map<string, Promise<string>>();
+
+/**
+ * Read a build output file (e.g. an inlined css / js chunk) by its absolute path.
+ * Inlining only applies in production, where build outputs don't change at
+ * runtime, so the content is cached. Failed reads are not cached.
+ */
+export function readAssetWithCache(filepath: string): Promise<string> {
+  const cached = assetCache.get(filepath);
+  if (cached) {
+    return cached;
+  }
+
+  const content = import('fs/promises').then(fs =>
+    fs.readFile(filepath, 'utf-8'),
+  );
+  assetCache.set(filepath, content);
+  // Only drops the failed entry, callers still receive the rejection.
+  content.catch(() => {
+    if (assetCache.get(filepath) === content) {
+      assetCache.delete(filepath);
+    }
+  });
+  return content;
+}
+
 /**
  * forked from https://github.com/remix-run/remix/blob/main/packages/remix-server-runtime/errors.ts
  * license at https://github.com/remix-run/remix/blob/main/LICENSE.md
@@ -82,7 +109,7 @@ export function getSSRMode(ssrConfig?: SSRConfig): 'string' | 'stream' | false {
   return result;
 }
 
-const getLinkAttributes = (linkTag: string) => {
+export const getLinkAttributes = (linkTag: string) => {
   const attributes = new Map<string, string>();
   const attributeRegExp =
     /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
@@ -102,24 +129,46 @@ const getLinkAttributes = (linkTag: string) => {
   return attributes;
 };
 
-/**
- * Whether the template already contains a `<link rel="stylesheet">` for `href`.
- * Other link rels (e.g. `<link rel="prefetch">` emitted by `performance.prefetch`,
- * or `<link rel="preload" as="style">`) may reference the same css URL but do not
- * apply styles, so they must not block stylesheet injection during SSR.
- */
-export const hasStylesheetLink = (template: string, href: string) => {
+const getStylesheetHrefs = (template: string) => {
+  const hrefs = new Set<string>();
   const linkTags = template.match(/<link\b[^>]*>/gi) ?? [];
-  return linkTags.some(linkTag => {
+
+  for (const linkTag of linkTags) {
     const attributes = getLinkAttributes(linkTag);
-    const linkHref = attributes.get('href');
+    const href = attributes.get('href');
     const rel = attributes.get('rel');
 
-    return (
-      linkHref === href &&
+    if (
+      href !== undefined &&
       rel
         ?.split(/\s+/)
         .some(relToken => relToken.toLowerCase() === 'stylesheet')
-    );
-  });
+    ) {
+      hrefs.add(href);
+    }
+  }
+
+  return hrefs;
+};
+
+/**
+ * Returns a function that tells whether the template already contains a
+ * `<link rel="stylesheet">` for a css URL.
+ * Other link rels (e.g. `<link rel="prefetch">` emitted by `performance.prefetch`,
+ * or `<link rel="preload" as="style">`) may reference the same css URL but do not
+ * apply styles, so they must not block stylesheet injection during SSR.
+ *
+ * Callers check several css URLs against one template. The template is parsed
+ * on the first check and the result is reused for the other ones, so a request
+ * without css assets does not parse it at all.
+ */
+export const createStylesheetLinkChecker = (template: string) => {
+  let hrefs: Set<string> | undefined;
+
+  return (href: string) => {
+    if (!hrefs) {
+      hrefs = getStylesheetHrefs(template);
+    }
+    return hrefs.has(href);
+  };
 };

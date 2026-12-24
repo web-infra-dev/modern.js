@@ -1,14 +1,15 @@
+import fs from 'node:fs';
 import path from 'path';
 import { renderString } from '@modern-js/codesmith-api-handlebars';
-import { fs } from '@modern-js/codesmith-utils/fs-extra';
 import recursive from 'recursive-readdir';
 
 const IgnoreFiles = [
   '.nvmrc',
   '.vscode/extensions.json',
   '.vscode/settings.json',
-  '.husky/pre-commit',
+  '.rstack/hooks/pre-commit',
   'README.md',
+  'rstack.config.mts',
 ];
 
 export async function handleTemplate(
@@ -68,6 +69,8 @@ async function handleCreateTemplate() {
   const files = await handleTemplate(templateDir, {
     packageName: 'modern-app',
     version,
+    // Online demos omit repository-level linting and formatting tools.
+    isSubproject: true,
   });
 
   return files;

@@ -18,6 +18,7 @@ coverage/
 release/
 
 # git ignore for local test projects
+/.behavior-verifier-*/
 local-test-project/*/
 local-test-project/*
 
@@ -44,6 +45,7 @@ website/**/.temp
 .wireit/
 .nx-cache/
 .nx/
+.turbo/
 playground/
 
 
@@ -55,6 +57,6 @@ playground/
 
 .swe
 .cursor
-.claude
-.agents/
+.claude/settings.local.json
+.agents/runs/
 .specify/

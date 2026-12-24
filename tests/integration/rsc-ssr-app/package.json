@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "rsc-ssr-app",
-  "version": "2.66.0",
+  "version": "2.66.15",
   "scripts": {
     "dev": "cross-env modern dev",
     "build": "cross-env modern build",
@@ -12,8 +12,8 @@
     "@modern-js/render": "workspace:*",
     "@modern-js/runtime": "workspace:*",
     "client-only": "^0.0.1",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-server-dom-rspack": "0.1.0",
     "server-only": "^0.0.1"
   },
@@ -21,8 +21,8 @@
     "@modern-js/app-tools": "workspace:*",
     "@modern-js/builder": "workspace:*",
     "@types/node": "^20",
-    "@types/react": "^19.2.17",
-    "@types/react-dom": "^19.2.3",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
     "cross-env": "^7.0.3",
     "typescript": "^5"
   }

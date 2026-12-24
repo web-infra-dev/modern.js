@@ -6,9 +6,9 @@ export default function Layout() {
   };
 
   return (
-    <div>
+    <section aria-label="User">
       <span className="user-layout">{`${data?.message} layout`}</span>
-      {<Outlet />}
-    </div>
+      <Outlet />
+    </section>
   );
 }

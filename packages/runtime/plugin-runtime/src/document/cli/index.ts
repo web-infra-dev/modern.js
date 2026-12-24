@@ -7,7 +7,16 @@ import type {
   AppNormalizedConfig as NormalizedConfig,
 } from '@modern-js/app-tools';
 import type { Entrypoint } from '@modern-js/types/cli';
-import { fs, createDebugger, findExists, logger } from '@modern-js/utils';
+import {
+  fs,
+  MAIN_ENTRY_NAME,
+  createDebugger,
+  findExists,
+  getEntryOptions,
+  isStreamSSRConfig,
+  isUseRsc,
+  logger,
+} from '@modern-js/utils';
 import type { Rspack, RspackChain } from '@rsbuild/core';
 import { decodeHTML } from 'entities';
 
@@ -180,7 +189,12 @@ const processCommentPlaceholders = (html: string): string => {
 
 // load CommonJS module from code string (evaluated in Node), returns exports
 const requireFromString = (code: string, filename: string) => {
-  const m = new Module.Module(filename, module.parent as Module);
+  const m = new Module.Module(
+    filename,
+    process.env.MODERN_LIB_FORMAT === 'esm'
+      ? undefined
+      : (module.parent as Module),
+  );
   m.filename = filename;
   // set proper resolution paths for nested requires
   // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -192,6 +206,28 @@ const requireFromString = (code: string, filename: string) => {
   m._compile(code, filename);
 
   return m.exports;
+};
+
+/**
+ * Whether the entry's HTML is processed for streaming, the same rule app-tools
+ * uses to apply HtmlAsyncChunkPlugin.
+ */
+const isStreamingEntry = (
+  config: NormalizedConfig,
+  entryName: string,
+  packageName?: string,
+): boolean => {
+  if (isUseRsc(config)) {
+    return true;
+  }
+  const ssr = getEntryOptions(
+    entryName,
+    entryName === (config.source?.mainEntryName || MAIN_ENTRY_NAME),
+    config.server?.ssr,
+    config.server?.ssrByEntries,
+    packageName,
+  );
+  return isStreamSSRConfig(ssr);
 };
 
 export const getDocumentByEntryName = function (
@@ -268,10 +304,8 @@ const applyExternalsPlugin = (child: Compiler, compiler: Compiler) => {
 };
 
 const generateEntryCode = (docPath: string, _entryName: string): string => {
-  const runtimeAPI = require.resolve('../');
-  const esmRuntimeAPI = runtimeAPI
-    .replace(`cjs`, `esm`)
-    .replace(/.js$/, '.mjs');
+  // this entry will always resolve to "./dist/esm/document/index.mjs"
+  const esmRuntimeAPI = require.resolve('@modern-js/runtime/document');
 
   return `import React from 'react';
 import ReactDomServer from 'react-dom/server';
@@ -484,7 +518,12 @@ export const documentPlugin = (): CliPlugin<AppTools> => ({
     api.config(() => {
       return {
         tools: {
-          bundlerChain: (chain: RspackChain) => {
+          bundlerChain: (chain: RspackChain, { target }) => {
+            // HTML is generated only for the web target, so the Document is
+            // never rendered in the other compilations, such as the server one.
+            if (target !== 'web') {
+              return;
+            }
             chain
               .plugin('modernjs-document-child-compiler')
               .use(ModernJsDocumentChildCompilerPlugin, []);
@@ -575,13 +614,17 @@ export const documentPlugin = (): CliPlugin<AppTools> => ({
     const extractHtmlTags = (
       htmlPlugin: HtmlRspackPlugin,
       templateParameters: Record<string, unknown>,
+      keepBodyTags: boolean,
     ) => {
-      const scripts = [
-        htmlPlugin.tags.headTags
-          .filter(item => item.tagName === 'script')
-          .join(''),
-        htmlPlugin.tags.bodyTags.toString(),
-      ].join('');
+      const headScripts = htmlPlugin.tags.headTags
+        .filter(item => item.tagName === 'script')
+        .join('');
+      const allBodyTags = htmlPlugin.tags.bodyTags.toString();
+      // Streaming entries move the script that starts the app into body, so it
+      // runs after the root node and the SSR data. Keep it at the end of body;
+      // other entries keep body tags at the Scripts placeholder as before.
+      const scripts = keepBodyTags ? headScripts : headScripts + allBodyTags;
+      const bodyTags = keepBodyTags ? allBodyTags : '';
 
       const links = htmlPlugin.tags.headTags
         .filter(item => item.tagName === 'link')
@@ -605,13 +648,14 @@ export const documentPlugin = (): CliPlugin<AppTools> => ({
         .replace('<title>', '')
         .replace('</title>', '');
 
-      return { scripts, links, metas, titles };
+      return { scripts, bodyTags, links, metas, titles };
     };
 
     const processPlaceholders = (
       html: string,
       config: NormalizedConfig,
       scripts: string,
+      bodyTags: string,
       links: string,
       metas: string,
       titles: string,
@@ -633,7 +677,8 @@ export const documentPlugin = (): CliPlugin<AppTools> => ({
         )
         .replace(
           DOCUMENT_SSRDATASCRIPT_PLACEHOLDER,
-          () => PLACEHOLDER_REPLACER_MAP[DOCUMENT_SSRDATASCRIPT_PLACEHOLDER],
+          () =>
+            `${PLACEHOLDER_REPLACER_MAP[DOCUMENT_SSRDATASCRIPT_PLACEHOLDER]}${bodyTags}`,
         )
         .replace(DOCUMENT_TITLE_PLACEHOLDER, () => titles);
     };
@@ -686,15 +731,21 @@ export const documentPlugin = (): CliPlugin<AppTools> => ({
             'Failed to get HTML plugin tags from template parameters.',
           );
         }
-        const { scripts, links, metas, titles } = extractHtmlTags(
+        const { scripts, bodyTags, links, metas, titles } = extractHtmlTags(
           htmlPlugin,
           templateParameters,
+          isStreamingEntry(
+            config as NormalizedConfig,
+            entryName,
+            api.getAppContext().packageName,
+          ),
         );
 
         return processPlaceholders(
           html,
           config as NormalizedConfig,
           scripts,
+          bodyTags,
           links,
           metas,
           titles,

@@ -1,0 +1,17 @@
+{
+  "views": {
+    "todos": {
+      "expose": "./Todos"
+    },
+    "local": {
+      "component": "./src/components/LocalTodos.tsx",
+      "http": false
+    },
+    "localAlt": "./src/components/LocalTodos.tsx"
+  },
+  "csp": {
+    "resourceDomains": [],
+    "connectDomains": []
+  },
+  "prefersBorder": true
+}

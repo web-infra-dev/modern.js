@@ -4,6 +4,7 @@ import type {
 } from '@modern-js/app-tools';
 import type { DeferredData } from '@modern-js/runtime-utils/browser';
 import { storage } from '@modern-js/runtime-utils/node';
+import { isRouteErrorResponse } from '@modern-js/runtime-utils/router';
 import {
   getPathname,
   parseCookie,
@@ -97,6 +98,18 @@ type RedirectContext = {
  */
 const isRedirectStatus = (status: number): boolean =>
   status >= 300 && status <= 399;
+
+function isLoaderNotFound(error: unknown): boolean {
+  // React Router marks unmatched routes as internal. Keep logging errors if
+  // this private marker is ever absent.
+  return (
+    !(error instanceof Error) &&
+    isRouteErrorResponse(error) &&
+    error.status === 404 &&
+    'internal' in error &&
+    error.internal === false
+  );
+}
 
 /**
  * Process redirect response based on context
@@ -228,6 +241,7 @@ export const createRequestHandler: CreateRequestHandler = async (
       status: -1,
     };
     const activeDeferreds = new Map<string, DeferredData>();
+    const deferredScriptKeys = new Map<string, string[]>();
     return storage.run(
       {
         headers: headersData,
@@ -235,6 +249,7 @@ export const createRequestHandler: CreateRequestHandler = async (
         monitors: options.monitors,
         responseProxy,
         activeDeferreds,
+        deferredScriptKeys,
         serverPayload: undefined,
       },
       async () => {
@@ -289,12 +304,18 @@ export const createRequestHandler: CreateRequestHandler = async (
           );
         }
 
-        // log error by monitors when data loader throw error
-        const errors = Object.values(
-          (context.routerContext?.errors || {}) as Record<string, Error>,
-        );
+        const errors = Object.values(context.routerContext?.errors ?? {});
         if (errors.length > 0) {
-          options.onError(errors[0], SSRErrors.LOADER_ERROR);
+          // A parent loader's 404 must not hide a nested loader failure.
+          const index = errors.findIndex(error => !isLoaderNotFound(error));
+          if (index === -1) {
+            options.monitors?.debug(
+              'SSR data loader - 404 Not Found, req.url = %s',
+              ssrContext.request.pathname,
+            );
+          } else {
+            options.onError(errors[index], SSRErrors.LOADER_ERROR);
+          }
         }
 
         // Handle redirect from loader (beforeRenderResult)

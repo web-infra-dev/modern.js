@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import {
   type AppTools,
   type CliPlugin,
@@ -5,34 +7,47 @@ import {
   defineConfig,
 } from '@modern-js/app-tools';
 
-const MyPlugin = (): CliPlugin<AppTools> => ({
-  name: 'test',
+const assetLayout = (): CliPlugin<AppTools> => ({
+  name: 'asset-layout',
   setup(api) {
-    api.config(() => {
-      return {
-        tools: {
-          rspack: () => {
-            console.log('tools.rspack');
-          },
-          bundlerChain: () => {
-            console.log('tools.bundlerChain');
-          },
-        },
-      };
+    api.modifyBundlerChain(chain => {
+      chain.output.filename('[name].bundle.js');
     });
-    api.modifyBundlerChain(async (chain, utils) => {
-      console.log('modifyBundlerChain');
-    });
-    api.modifyRsbuildConfig(async (config, utils) => {
-      console.log('modifyRsbuildConfig');
-    });
-    api.modifyRspackConfig(async (config, utils) => {
-      console.log('modifyRspackConfig');
+    api.modifyRspackConfig(config => {
+      if (typeof config.output?.filename === 'string') {
+        config.output.filename = `web/${config.output.filename}`;
+      }
     });
   },
 });
+const releaseTitle = (): CliPlugin<AppTools> => ({
+  name: 'release-title',
+  setup(api) {
+    api.modifyRsbuildConfig(async config => {
+      const manifest = JSON.parse(
+        await readFile(path.join(__dirname, 'package.json'), 'utf8'),
+      );
+      config.html = { ...config.html, title: manifest.name };
+    });
+  },
+});
+
 export default defineConfig({
-  plugins: [appTools(), MyPlugin()],
+  plugins: [appTools(), releaseTitle(), assetLayout()],
+  html: { title: 'Draft site' },
+  tools: {
+    bundlerChain(chain) {
+      const filename = chain.output.get('filename');
+      if (typeof filename === 'string') {
+        chain.output.filename(`scripts/${filename}`);
+      }
+    },
+    rspack(config) {
+      if (typeof config.output?.filename === 'string') {
+        config.output.filename = `releases/v1/${config.output.filename}`;
+      }
+    },
+  },
   performance: {
     buildCache: false,
   },

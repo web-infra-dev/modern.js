@@ -36,13 +36,6 @@ nvm alias default 22
 nvm use 22
 ```
 
-### Install pnpm
-
-```sh
-# Enable pnpm with corepack, only available on Node.js >= `v14.19.0`
-corepack enable
-```
-
 ### Install Dependencies
 
 ```sh
@@ -56,28 +49,6 @@ What this will do:
 - Run the `prepare` script to build all packages (this will take some time, but is necessary to make ensure all packages are built)
 
 > A full rebuild of all packages is generally not required after this. If a new feature you are developing requires an updated version of another package, it is usually sufficient to build the changed dependencies.
-
-### Set Git Email
-
-Please make sure you have your email set up in `<https://github.com/settings/emails>`. This will be needed later when you want to submit a pull request.
-
-Check that your git client is already configured the email:
-
-```sh
-git config --list | grep email
-```
-
-Set the email to global config:
-
-```sh
-git config --global user.email "SOME_EMAIL@example.com"
-```
-
-Set the email for local repo:
-
-```sh
-git config user.email "SOME_EMAIL@example.com"
-```
 
 ## Making Changes and Building
 
@@ -113,6 +84,8 @@ Build all packages:
 pnpm run prepare
 ```
 
+After building, run `pnpm check-package-exports` to check that public export targets exist and that native Node.js can load the declared ESM and CommonJS entries. The check never executes browser or React Server targets. To check just one package, run `pnpm check-package-exports --filter @modern-js/server`.
+
 If you need to clean all `node_modules/*` in the project, run the `reset` command:
 
 ```sh
@@ -121,18 +94,20 @@ pnpm run reset
 
 ## Testing
 
-### Add New Tests
+### Validate Changes and Retain Regression Tests
 
-If you've fixed a bug or added code that should be tested, then add some tests.
+Do not add new test files or fixtures by default. When fixing bugs or adding features, reuse existing tests or provide evidence through temporary scripts or manual black-box validation. Record commands, results and checks not run in the PR. Temporary validation does not need to be committed as permanent tests.
 
-Modern.js uses [Rstest](https://rstest.rs/) for unit tests across the repository. You can add test cases in the `<PACKAGE_DIR>/tests` folder, using Rstest syntax.
+Retain permanent regression tests only to protect specific user-visible behavior or public contracts that existing coverage does not protect, and explain why they are needed. Do not duplicate existing integration flows with layer-by-layer mocked unit tests. Prefer lightweight black-box input/output tests for pure logic rather than internal invocation-order assertions. Do not narrow TypeScript types to replace validation. Snapshots may cover stable user output or public protocols, but should not lock down implementation details.
+
+Modern.js uses [Rstest](https://rstest.rs/) for unit tests across the repository, with existing cases in `<PACKAGE_DIR>/tests`. Run `pnpm check-test-governance` to check your changes. The [integration allowlist](https://github.com/web-infra-dev/modern.js/blob/main/scripts/test-governance/integration-allowlist.json) defines the frozen baseline for top-level directories under `tests/integration`. New allowlist entries require human maintainer approval and the `approved-new-integration-fixture` PR label. See the repository's [test governance guide](https://github.com/web-infra-dev/modern.js/blob/main/scripts/test-governance/README.md) for all rules, commands and inline exceptions.
 
 ### Run Unit Tests
 
 Before submitting a pull request, it's important to make sure that the changes haven't introduced any regressions or bugs. You can run the unit tests for the project by executing the following command:
 
 ```sh
-pnpm run test
+pnpm run test:ut
 ```
 
 Alternatively, you can run the unit tests of single package using the `--filter` option:
@@ -145,10 +120,10 @@ pnpm run --filter @modern-js/some-package test
 
 In addition to the unit tests, the Modern.js also includes end-to-end (E2E) tests, which checks the functionality of the application as a whole.
 
-You can run the `test:e2e` command to run the E2E tests:
+Run the framework integration tests with the following command:
 
 ```sh
-pnpm run test:e2e
+pnpm run test:framework
 ```
 
 If you need to run a specified test, you can add keywords to filter:
@@ -160,13 +135,21 @@ npx rstest copy-assets
 
 ## Linting
 
-To help maintain consistency and readability of the codebase, we use a ESLint to lint the codes.
+To help maintain consistency and readability across the codebase, we use [Rstack CLI](https://rstack.rs/) for linting and formatting.
 
 You can run the Linter by executing the following command:
 
 ```sh
 pnpm run lint
 ```
+
+Run the formatter from the repository root:
+
+```sh
+pnpm run format
+```
+
+Append a file or directory path to either command to limit its scope.
 
 ## Benchmarking
 
@@ -248,6 +231,8 @@ pnpm run prepare
 ```sh
 pnpm run bump
 ```
+
+After Changesets updates the package versions, this command synchronizes internal `peerDependencies` ranges to `workspace:^<dependency version>` to satisfy the changeset validation.
 
 5. Commit the version change.
 

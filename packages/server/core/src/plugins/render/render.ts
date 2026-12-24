@@ -3,23 +3,18 @@ import type { NodeRequest } from '@modern-js/types/server';
 import { cutNameByHyphen } from '@modern-js/utils/universal';
 import type { Router } from 'hono/router';
 import { TrieRouter } from 'hono/router/trie-router';
+import { getPath } from 'hono/utils/url';
 import { X_MODERNJS_RENDER } from '../../constants';
-import type {
-  CacheConfig,
-  FallbackContext,
-  FallbackReason,
-  OnFallback,
-  UserConfig,
-} from '../../types';
+import type { CacheConfig, UserConfig } from '../../types';
 import type { Render } from '../../types';
 import type { Params } from '../../types/requestHandler';
 import { uniqueKeyByRoute } from '../../utils';
 import {
   ErrorDigest,
   createErrorHtml,
-  getPathname,
+  getHeadersForErrorLog,
+  getRoutePath,
   getRuntimeEnv,
-  parseHeaders,
   parseQuery,
   sortRoutes,
 } from '../../utils';
@@ -35,17 +30,15 @@ interface CreateRenderOptions {
   config: UserConfig;
   cacheConfig?: CacheConfig;
   staticGenerate?: boolean;
-  onFallback?: OnFallback;
   metaName?: string;
   forceCSR?: boolean;
   forceCSRMap?: Map<string, boolean>;
   nonce?: string;
 }
 
-type FallbackWrapper = (
-  reason: FallbackReason,
-  err?: unknown,
-) => ReturnType<OnFallback>;
+type FallbackReason = 'error' | 'header' | 'query' | `header,${string}`;
+
+type FallbackWrapper = (reason: FallbackReason) => void;
 
 const DYNAMIC_ROUTE_REG = /\/:./;
 
@@ -69,11 +62,7 @@ function getRouter(routes: ServerRoute[]): Router<ServerRoute> {
   const router = new TrieRouter<ServerRoute>();
 
   for (const route of finalRoutes) {
-    const { urlPath: originUrlPath } = route;
-
-    const urlPath = originUrlPath.endsWith('/')
-      ? `${originUrlPath}*`
-      : `${originUrlPath}/*`;
+    const urlPath = getRoutePath(route);
     router.add('*', urlPath, route);
   }
 
@@ -110,16 +99,6 @@ export function matchRoute(
   }
 }
 
-function getHeadersWithoutCookie(headers: Record<string, any>) {
-  const _headers = {
-    ...headers,
-    cookie: undefined,
-  };
-  delete _headers.cookie;
-
-  return _headers;
-}
-
 export async function createRender({
   routes,
   pwd,
@@ -129,9 +108,10 @@ export async function createRender({
   forceCSR,
   forceCSRMap,
   config,
-  onFallback,
 }: CreateRenderOptions): Promise<Render> {
   const router = getRouter(routes);
+  const framework = cutNameByHyphen(metaName || 'modern-js');
+  const fallbackHeader = `x-${framework}-ssr-fallback`;
 
   return async (
     req,
@@ -139,6 +119,7 @@ export async function createRender({
       monitors,
       nodeReq,
       templates,
+      loadSsgHtml,
       serverManifest,
       rscClientManifest,
       rscSSRManifest,
@@ -151,23 +132,19 @@ export async function createRender({
       reporter,
     },
   ) => {
-    const forMatchpathname = matchPathname ?? getPathname(req);
+    // Match the normalized path used by Hono's outer middleware router.
+    const forMatchpathname = matchPathname ?? getPath(req);
     const [routeInfo, params] = matchRoute(
       router,
       forMatchpathname,
       matchEntryName,
     );
-    const framework = cutNameByHyphen(metaName || 'modern-js');
-    const fallbackHeader = `x-${framework}-ssr-fallback`;
     let fallbackReason = null;
-    const fallbackContext: FallbackContext = {
-      request: req,
-      monitors,
-    };
 
-    const fallbackWrapper: FallbackWrapper = async (reason, error?) => {
+    const fallbackWrapper: FallbackWrapper = reason => {
       fallbackReason = reason;
-      return onFallback?.(reason, error, fallbackContext);
+      monitors?.warn('fallback to CSR reason: %o', { type: reason });
+      monitors?.counter('ssr-fallback', { type: reason });
     };
 
     if (!routeInfo) {
@@ -179,7 +156,11 @@ export async function createRender({
       });
     }
 
-    const html = templates[uniqueKeyByRoute(routeInfo)];
+    const html =
+      templates[uniqueKeyByRoute(routeInfo)] ??
+      (routeInfo.isSSG && routeInfo.entryName
+        ? await loadSsgHtml?.(routeInfo.entryPath)
+        : undefined);
     if (!html) {
       return new Response(createErrorHtml(404), {
         status: 404,
@@ -203,8 +184,6 @@ export async function createRender({
       contextForceCSR,
     );
 
-    const headerData = parseHeaders(req);
-
     const onError = (e: unknown, key?: string) => {
       monitors?.error(
         `SSR Error - ${
@@ -212,7 +191,7 @@ export async function createRender({
         }, error = %s, req.url = %s, req.headers = %o`,
         e instanceof Error ? e.stack || e.message : e,
         forMatchpathname,
-        getHeadersWithoutCookie(headerData),
+        getHeadersForErrorLog(req, config.server?.logger),
       );
     };
 
@@ -346,7 +325,7 @@ async function renderHandler(
       response = await ssrRender(request, options);
     } catch (e) {
       options.onError(e as Error, ErrorDigest.ERENDER);
-      await fallbackWrapper('error', e);
+      fallbackWrapper('error');
 
       response = await csrRender(request, {
         ...options,
@@ -406,6 +385,14 @@ async function getRenderMode(
         const reason = fallbackHeaderValue?.split(';')[1]?.split('=')[1];
         await onFallback?.(reason ? `header,${reason}` : 'header');
       }
+      return 'csr';
+    }
+
+    // `c.set('forceCSR', ...)` is set by server code, so it also applies when
+    // `ssr.forceCSR` is off. The request header may come from the client in
+    // this case, so its reason is not reported.
+    if (contextForceCSR) {
+      await onFallback?.('header');
       return 'csr';
     }
     return 'ssr';

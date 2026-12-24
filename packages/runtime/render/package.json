@@ -15,32 +15,30 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.8.2",
+  "version": "3.18.0",
   "files": [
     "dist",
     "hook.d.ts"
   ],
   "scripts": {
     "prepublishOnly": "only-allow-pnpm",
-    "dev": "modern-lib build --watch",
-    "build": "modern-lib build",
+    "dev": "rs lib --watch",
+    "build": "rs lib",
     "test": "rstest --passWithNoTests"
   },
   "dependencies": {
     "@modern-js/types": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@swc/helpers": "^0.5.17"
+    "@swc/helpers": "^0.5.24"
   },
   "devDependencies": {
     "@modern-js/rslib": "workspace:*",
     "@modern-js/server-core": "workspace:*",
-    "@rslib/core": "0.23.2",
-    "@scripts/build": "workspace:*",
     "@scripts/rstest-config": "workspace:*",
-    "@types/react": "^19.2.17",
-    "@types/react-dom": "^19.2.3",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-server-dom-rspack": "0.1.0",
     "typescript": "^5"
   },
@@ -61,6 +59,10 @@
     "./client": {
       "types": "./dist/types/client/index.d.ts",
       "default": "./dist/esm/client/index.js"
+    },
+    "./css-links": {
+      "types": "./dist/types/server/CSSLinks.d.ts",
+      "default": "./dist/esm/server/CSSLinks.js"
     }
   },
   "typesVersions": {
@@ -73,13 +75,15 @@
       ],
       "client": [
         "./dist/types/client/index.d.ts"
+      ],
+      "css-links": [
+        "./dist/types/server/CSSLinks.d.ts"
       ]
     }
   },
   "sideEffects": false,
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",
-    "access": "public",
-    "types": "./dist/types/browser.d.ts"
+    "access": "public"
   }
 }

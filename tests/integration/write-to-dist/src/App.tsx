@@ -3,13 +3,7 @@ import './App.css';
 const App = () => (
   <div className="container">
     <main>
-      <div className="logo">
-        <img
-          src="https://lf3-static.bytednsdoc.com/obj/eden-cn/ylaelkeh7nuhfnuhf/modernjs-cover.png"
-          width="300"
-          alt="Modern.js Logo"
-        />
-      </div>
+      <h1>Development preview</h1>
       <p className="description">
         Get started by editing <code className="code">src/App.tsx</code>
       </p>

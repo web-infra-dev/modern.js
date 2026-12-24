@@ -1,21 +1,3 @@
-import type { Config as JestConfigTypes } from '@jest/types';
-
-export type JestConfig = JestConfigTypes.Config;
-
-export interface TestConfig {
-  /**
-   * Decide which transformer will be used to compile file
-   * @default 'babel-jest'
-   */
-  transformer?: 'babel-jest' | 'ts-jest';
-
-  /**
-   * Original jest config
-   * Doc: https://jestjs.io/docs/configuration
-   */
-  jest?: JestConfig | ((jestConfig: JestConfig) => JestConfig);
-}
-
 /**
  * Bundle entrypoint
  */
@@ -82,6 +64,8 @@ export interface NestedRoute<T = string | (() => JSX.Element)> extends Route {
   routeType?: 'page' | 'layout';
   parentId?: string;
   data?: string;
+  /** Data module exporting the build-time SSG parameter generator. */
+  ssgParams?: string;
   clientData?: string;
   children?: NestedRoute<T>[];
   filename?: string;
@@ -126,6 +110,11 @@ export type SSGRouteOptions =
       headers?: Record<string, any>;
     };
 
+/** Generate complete parameter combinations for one page during SSG. */
+export type SSGParams = () =>
+  | Record<string, string | undefined>[]
+  | Promise<Record<string, string | undefined>[]>;
+
 export type SSGSingleEntryOptions =
   | boolean
   | {
@@ -144,8 +133,6 @@ export type SSGMultiEntryOptions = Record<
 >;
 
 export type SSGConfig =
-  | boolean
-  | SSGSingleEntryOptions
-  | SSGSingleEntryOptionsFactory;
+  boolean | SSGSingleEntryOptions | SSGSingleEntryOptionsFactory;
 
 export type { Merge } from 'type-fest';

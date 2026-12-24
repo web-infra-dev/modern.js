@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { moduleResolve } from 'import-meta-resolve';
 import { findExists } from './fs';
 
@@ -50,11 +50,13 @@ async function compatibleRequireCJS(
       ? requiredModule.default
       : requiredModule;
   } catch (err: any) {
-    if (err.code === 'ERR_REQUIRE_ESM') {
+    if (
+      err?.code === 'ERR_REQUIRE_ESM' ||
+      err?.code === 'ERR_REQUIRE_ASYNC_MODULE'
+    ) {
       return await compatibleRequireESM(path, interop);
-    } else {
-      throw err;
     }
+    throw err;
   }
 }
 
@@ -137,13 +139,12 @@ const tryResolveESM = (name: string, ...resolvePath: string[]) => {
   const conditions = new Set(['node', 'import', 'module', 'default']);
   for (const p of resolvePath) {
     try {
-      return moduleResolve(
-        name,
-        pathToFileURL(`${p}/`),
-        conditions,
-        false,
-      ).pathname.replace(/^\/(\w)\:/, '$1:');
-    } catch (err) {
+      // `fileURLToPath` decodes `%7E`, `%20`, etc.; `URL#pathname` keeps them
+      // encoded, which breaks paths like Windows 8.3 names (`RUNNER~1`).
+      return fileURLToPath(
+        moduleResolve(name, pathToFileURL(`${p}/`), conditions, false),
+      );
+    } catch {
       // ignore
     }
   }

@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/nonce",
+    "testFile": "tests/integration/nonce/tests/index.test.ts",
+    "testNamePattern": "marks inline and external scripts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "nonce: 'test-nonce',",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "module-scripts",
+      "configAppend": "html: { scriptLoading: 'module' }"
+    }
+  ]
+}

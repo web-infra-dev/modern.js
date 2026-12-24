@@ -17,7 +17,10 @@ import type {
   ServerPlugin,
   ServerRoute,
 } from '@modern-js/types';
-import type { EagerRouteComponentFilesByEntry } from '@modern-js/utils';
+import type {
+  EagerRouteComponentFilesByEntry,
+  TsconfigUpgradeHint,
+} from '@modern-js/utils';
 import type { EnvironmentConfig } from '@rsbuild/core';
 import type { AppTools } from '.';
 import type { getHookRunners } from '../compat/hooks';
@@ -84,8 +87,10 @@ export interface AppToolsExtendAPI {
   useHookRunners: () => ReturnType<typeof getHookRunners>;
 }
 
-export interface AppToolsExtendHooks
-  extends Record<string, PluginHook<(...args: any[]) => any>> {
+export interface AppToolsExtendHooks extends Record<
+  string,
+  PluginHook<(...args: any[]) => any>
+> {
   onAfterPrepare: AsyncHook<AfterPrepareFn>;
   deploy: AsyncHook<DeplpoyFn>;
   checkEntryPoint: AsyncHook<CheckEntryPointFn>;
@@ -152,6 +157,13 @@ export interface AppToolsExtendContext {
    * @private
    */
   eagerRouteComponentFilesByEntry?: EagerRouteComponentFilesByEntry;
+  /**
+   * Rewords the hint printed after type errors caused by the tsconfig base
+   * preset change, for frameworks that ship their own preset (set through
+   * `api.updateAppContext`).
+   * @private
+   */
+  tsconfigUpgradeHint?: TsconfigUpgradeHint;
 }
 
 export type AppToolsContext = AppContext<AppTools> & AppToolsExtendContext;

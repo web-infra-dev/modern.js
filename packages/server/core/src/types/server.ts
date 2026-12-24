@@ -11,7 +11,7 @@ import type {
   SSRManifest as RscSSRManifest,
   ServerManifest as RscServerManifest,
 } from '@modern-js/types/server';
-import type { SSRRenderOptions } from '../plugins/render/ssrRender';
+
 import type {
   RequestHandler as BundleRequestHandler,
   OnError,
@@ -70,6 +70,8 @@ export type ServerManifest = {
   nestedRoutesJson?: Record<string, any>;
 };
 
+export type LoadSsgHtml = (entryPath: string) => Promise<string | undefined>;
+
 type ServerVariables = {
   /** @deprecated */
   logger: Logger;
@@ -91,6 +93,8 @@ type ServerVariables = {
   rscSSRManifest?: RscSSRManifest;
 
   templates?: Record<string, string>;
+
+  loadSsgHtml?: LoadSsgHtml;
 
   matchPathname?: string;
 

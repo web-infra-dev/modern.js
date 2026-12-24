@@ -1,5 +1,286 @@
 # @modern-js/server-plugin
 
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- bbf4a8a: fix(server): preserve the request context when Connect middleware resumes a request after compilation
+
+  fix(server): 修复 Connect 中间件在编译完成后继续处理请求时丢失请求上下文的问题
+
+- c41cdee: fix(server): read development SSR client manifests from the compiler output filesystem
+
+  fix(server): 开发时从编译器输出文件系统读取 SSR 所需的客户端资源清单
+
+- fc0cd34: perf(server): Load prerendered SSG pages on demand to reduce production server memory usage.
+
+  perf(server): 生产服务器按需读取 SSG 预渲染页面，减少常驻内存占用。
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [3f36fb1]
+  - @modern-js/plugin@3.18.0
+  - @modern-js/runtime-utils@3.18.0
+  - @modern-js/utils@3.18.0
+
+## 3.17.0
+
+### Patch Changes
+
+- 2b3359b: refactor: the server uses `parseQuery` and `getPathname` from `@modern-js/runtime-utils/universal/request` instead of its own copies, and that export now has a CommonJS entry for Node.js. Also remove the unreferenced `getHost` and `parseCookie` copies from the server
+
+  refactor: server 改用 `@modern-js/runtime-utils/universal/request` 的 `parseQuery` 和 `getPathname`，不再保留自己的副本，该导出同时为 Node.js 补充了 CommonJS 入口。同时删除 server 中没有任何引用的 `getHost` 和 `parseCookie` 副本
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/plugin@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- da347ba: fix(server-core): let `c.set('forceCSR', ...)` from server middlewares fall back to CSR without requiring `server.ssr.forceCSR`
+
+  fix(server-core): 服务端中间件调用 `c.set('forceCSR', ...)` 时无需开启 `server.ssr.forceCSR` 即可降级到 CSR
+
+  - @modern-js/plugin@3.16.1
+  - @modern-js/runtime-utils@3.16.1
+  - @modern-js/utils@3.16.1
+
+## 3.16.0
+
+### Patch Changes
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [a5c80e8]
+- Updated dependencies [2d231e6]
+  - @modern-js/utils@3.16.0
+  - @modern-js/plugin@3.16.0
+  - @modern-js/runtime-utils@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- 6b9a177: fix(server): omit sensitive request headers from SSR and server error logs and support additional names via `server.logger.redactHeaders`
+
+  fix(server): SSR 和服务端错误日志默认过滤敏感请求头，支持通过 `server.logger.redactHeaders` 追加要过滤的请求头
+
+  - @modern-js/plugin@3.15.0
+  - @modern-js/runtime-utils@3.15.0
+  - @modern-js/utils@3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- Updated dependencies [3fb216e]
+- Updated dependencies [6b8fe32]
+  - @modern-js/plugin@3.14.0
+  - @modern-js/utils@3.14.0
+  - @modern-js/runtime-utils@3.14.0
+
+## 3.13.0
+
+### Patch Changes
+
+- Updated dependencies [e950060]
+- Updated dependencies [2d22b2c]
+  - @modern-js/plugin@3.13.0
+  - @modern-js/utils@3.13.0
+  - @modern-js/runtime-utils@3.13.0
+
+## 3.12.0
+
+### Minor Changes
+
+- 8bb2f02: feat(server-core): set `Cache-Control` for static files served by the production server. Build assets with a content hash get `public, max-age=31536000, immutable`, other static files get `no-cache`. Static files also get an `ETag` computed from their content and answer `If-None-Match` with `304`. Configure or disable it with `server.staticCacheControl`.
+
+  feat(server-core)：生产服务器为静态文件设置 `Cache-Control`。文件名包含内容哈希的构建产物使用 `public, max-age=31536000, immutable`，其他静态文件使用 `no-cache`。静态文件还会带上根据内容计算的 `ETag`，并对 `If-None-Match` 返回 `304`。可以通过 `server.staticCacheControl` 修改或关闭。
+
+### Patch Changes
+
+- Updated dependencies [b35f295]
+- Updated dependencies [67fc367]
+- Updated dependencies [d378801]
+  - @modern-js/utils@3.12.0
+  - @modern-js/plugin@3.12.0
+  - @modern-js/runtime-utils@3.12.0
+
+## 3.11.3
+
+### Patch Changes
+
+- Updated dependencies [4d498bb]
+  - @modern-js/plugin@3.11.3
+  - @modern-js/runtime-utils@3.11.3
+  - @modern-js/utils@3.11.3
+
+## 3.11.2
+
+### Patch Changes
+
+- @modern-js/plugin@3.11.2
+- @modern-js/runtime-utils@3.11.2
+- @modern-js/utils@3.11.2
+
+## 3.11.1
+
+### Patch Changes
+
+- b11c3cd: fix: match prerendered SSG pages exactly and use available entry SSR or CSR fallbacks for other paths. Redirect trailing-slash SSG URLs to their canonical paths while preserving query strings. Skip non-2xx prerender responses with a warning instead of publishing error pages as successful HTML.
+
+  fix: 精确匹配 SSG 预渲染页面，其他路径使用可用的入口 SSR 或 CSR 回退。将带尾部斜杠的 SSG URL 重定向到对应路径，并保留查询参数。跳过非 2xx 预渲染响应并输出警告，避免将错误页面作为成功的静态 HTML 发布。
+
+- Updated dependencies [fc6ee73]
+  - @modern-js/plugin@3.11.1
+  - @modern-js/runtime-utils@3.11.1
+  - @modern-js/utils@3.11.1
+
+## 3.11.0
+
+### Patch Changes
+
+- Updated dependencies [6a50ea0]
+  - @modern-js/runtime-utils@3.11.0
+  - @modern-js/plugin@3.11.0
+  - @modern-js/utils@3.11.0
+
+## 3.10.4
+
+### Patch Changes
+
+- @modern-js/plugin@3.10.4
+- @modern-js/runtime-utils@3.10.4
+- @modern-js/utils@3.10.4
+
+## 3.10.3
+
+### Patch Changes
+
+- 52b4a4e: fix: use Hono's pathname normalization when matching render routes to handle encoded characters consistently
+
+  fix: 渲染路由匹配复用 Hono 的路径归一化，修复编码字符路径返回 404 的问题
+
+  - @modern-js/plugin@3.10.3
+  - @modern-js/runtime-utils@3.10.3
+  - @modern-js/utils@3.10.3
+
+## 3.10.2
+
+### Patch Changes
+
+- 2f314e5: fix: preserve literal characters when registering page render routes with Hono
+
+  fix: 向 Hono 注册页面渲染路由时保留路径中的字面字符，修复 HTML 路径及渲染中间件匹配失败
+
+- 23587d0: perf: write Node.js response bodies with a stream reader loop instead of `pipeTo(Writable.toWeb(res))`, `sendResponse` now resolves once `res.end()` is called
+
+  perf: 使用流读取循环代替 `pipeTo(Writable.toWeb(res))` 写入 Node.js 响应体，`sendResponse` 在调用 `res.end()` 后即完成
+
+- 3b42ce4: perf: trim per-request work in the render path and set Server-Timing with a single header update
+
+  perf: 减少渲染链路中每个请求的额外开销，并一次性写入 Server-Timing 响应头
+
+- 6a891f0: perf: create the public middleware once without sorting the shared routes on every request, and stat static files only once per request
+
+  perf: public 中间件只创建一次，不再在每次请求时排序共享的路由数组，静态文件每次请求只调用一次 stat
+
+- Updated dependencies [76c675d]
+- Updated dependencies [b1c1018]
+  - @modern-js/runtime-utils@3.10.2
+  - @modern-js/plugin@3.10.2
+  - @modern-js/utils@3.10.2
+
+## 3.10.1
+
+### Patch Changes
+
+- e046a11: Pass the server-core fileReader singleton from the runtime server into development helpers so HTML templates, static resources, compiler filesystem initialization and rebuild invalidation use the same reader even when the two packages resolve different runtime-utils copies.
+  - @modern-js/plugin@3.10.1
+  - @modern-js/runtime-utils@3.10.1
+  - @modern-js/utils@3.10.1
+
+## 3.10.0
+
+### Patch Changes
+
+- b5f56d5: 修复共享 Rslib 配置中多个构建目标并发写入同一声明目录导致的类型文件损坏问题。
+- 9a766ec: Wait for existing Node production SSR bundle warmup before starting the server, and preserve required SSR entry loading errors instead of starting with missing render modules. Non-SSR/static routes are not treated as required SSR entries. Missing optional loader bundles and manifests remain supported; CSR-only, RSC and development startup behavior is unchanged. Lazy route modules are not eagerly loaded.
+- 1d7a38e: fix(server-core): discard the AsyncLocalStorage callback result when registering request middleware so an unfinished Hono Context cannot escape as the response.
+
+  fix(server-core): 注册请求上下文中间件时，不再返回 AsyncLocalStorage 回调的结果，避免未完成的 Hono Context 被当作响应返回。
+
+- Updated dependencies [da0fe78]
+- Updated dependencies [9a766ec]
+- Updated dependencies [7d9f0bb]
+  - @modern-js/plugin@3.10.0
+  - @modern-js/runtime-utils@3.10.0
+  - @modern-js/utils@3.10.0
+
+## 3.9.3
+
+### Patch Changes
+
+- 1dcb43c: fix: correct the "Middlware" typo in BFF middleware identifiers — the exported `PublicMiddlwareOptions` type from `@modern-js/server-core` is renamed to `PublicMiddlewareOptions`, and the internal `routeMiddlwares` variable in `@modern-js/plugin-bff` is renamed to `routeMiddlewares`
+  fix: 修正 BFF 中间件标识符里的 "Middlware" 拼写错误——`@modern-js/server-core` 导出的 `PublicMiddlwareOptions` 类型更名为 `PublicMiddlewareOptions`，`@modern-js/plugin-bff` 内部变量 `routeMiddlwares` 更名为 `routeMiddlewares`
+- 283dc5a: Keep SSR cache revalidation running after a completed HTTP response while preserving cancellation for disconnected clients. Handle background render and stream failures without unhandled rejections or caching incomplete HTML.
+- Updated dependencies [9f475f6]
+- Updated dependencies [a9c110f]
+  - @modern-js/plugin@3.9.3
+  - @modern-js/runtime-utils@3.9.3
+  - @modern-js/utils@3.9.3
+
+## 3.9.2
+
+### Patch Changes
+
+- Updated dependencies [b4dec57]
+- Updated dependencies [e2bbad2]
+  - @modern-js/plugin@3.9.2
+  - @modern-js/runtime-utils@3.9.2
+  - @modern-js/utils@3.9.2
+
+## 3.9.1
+
+### Patch Changes
+
+- Updated dependencies [4af5bf0]
+- Updated dependencies [2e6d853]
+  - @modern-js/plugin@3.9.1
+  - @modern-js/runtime-utils@3.9.1
+  - @modern-js/utils@3.9.1
+
+## 3.9.0
+
+### Patch Changes
+
+- 2f4d9c4: Remove the server plugin `fallback` hook. SSR-to-CSR fallback events are now reported directly through request monitors as a warning and an `ssr-fallback` counter.
+  - @modern-js/plugin@3.9.0
+  - @modern-js/runtime-utils@3.9.0
+  - @modern-js/utils@3.9.0
+
+## 3.8.3
+
+### Patch Changes
+
+- Updated dependencies [3748f08]
+- Updated dependencies [546e96e]
+  - @modern-js/plugin@3.8.3
+  - @modern-js/runtime-utils@3.8.3
+  - @modern-js/utils@3.8.3
+
 ## 3.8.2
 
 ### Patch Changes

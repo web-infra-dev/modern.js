@@ -4,7 +4,6 @@ import {
   fs as fse,
   removeModuleSyncFromExports,
 } from '@modern-js/utils';
-import { nodeDepEmit as handleDependencies } from 'ndepe';
 import {
   createCopyWholePackage,
   readTemplate,
@@ -16,7 +15,6 @@ import type { CreatePreset } from './platform';
 export const createNodePreset: CreatePreset = ({
   appContext,
   modernConfig,
-  api,
 }) => {
   const { appDirectory, distDirectory, moduleType } = appContext;
   const isEsmProject = moduleType === 'module';
@@ -58,6 +56,8 @@ export const createNodePreset: CreatePreset = ({
       if (!entry) {
         throw new Error('Cannot find @modern-js/prod-server');
       }
+      // ndepe is heavy and only needed by `modern deploy`, so load it lazily.
+      const { nodeDepEmit: handleDependencies } = await import('ndepe');
       await handleDependencies({
         appDir: appDirectory,
         sourceDir: outputDirectory,

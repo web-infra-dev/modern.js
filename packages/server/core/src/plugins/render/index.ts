@@ -9,22 +9,10 @@ import type {
   ServerEnv,
   ServerPlugin,
 } from '../../types';
-import { sortRoutes } from '../../utils';
+import { getRoutePath, sortRoutes } from '../../utils';
 import { requestLatencyMiddleware } from '../monitors';
 
 export * from './inject';
-
-const DYNAMIC_ROUTE_REG = /\/:./;
-
-/**
- * Escape special regex characters in a path string.
- * This is needed because Hono's router converts paths to regex patterns,
- * and special characters like parentheses need to be escaped.
- */
-function escapeRegexSpecialChars(path: string): string {
-  // Escape special regex characters: ( ) [ ] { } * + ? . ^ $ | \
-  return path.replace(/[()[\]{}*+?.^$|\\]/g, '\\$&');
-}
 
 export const renderPlugin = (): ServerPlugin => ({
   name: '@modern-js/plugin-render',
@@ -46,18 +34,17 @@ export const renderPlugin = (): ServerPlugin => ({
       });
 
       for (const route of pageRoutes) {
-        const { urlPath: originUrlPath } = route;
-        const isDynamic = DYNAMIC_ROUTE_REG.test(originUrlPath);
+        // Hono accepts route paths and handles regex escaping internally.
+        const urlPath = getRoutePath(route);
 
-        // For static routes, escape special regex characters to prevent regex syntax errors
-        // For dynamic routes, keep as-is since they contain route parameters
-        const escapedPath = isDynamic
-          ? originUrlPath
-          : escapeRegexSpecialChars(originUrlPath);
-
-        const urlPath = escapedPath.endsWith('/')
-          ? `${escapedPath}*`
-          : `${escapedPath}/*`;
+        if (route.isSSG && !urlPath.endsWith('/')) {
+          middlewares.push({
+            name: 'ssg-trailing-slash-redirect',
+            path: `${urlPath}/`,
+            handler: async (c: Context) =>
+              c.redirect(`${urlPath}${new URL(c.req.url).search}`, 308),
+          });
+        }
 
         // config.renderMiddlewares can register by server config and prepare hook
         renderMiddlewares?.forEach(m => {
@@ -100,7 +87,7 @@ function createRenderHandler(
     const rscClientManifest = c.get('rscClientManifest');
     const rscSSRManifest = c.get('rscSSRManifest');
     const locals = c.get('locals');
-    const metrics = c.get('metrics');
+    c.get('metrics');
     const matchPathname = c.get('matchPathname');
     const matchEntryName = c.get('matchEntryName');
     const loaderContext = getLoaderCtx(c as Context);
@@ -113,6 +100,7 @@ function createRenderHandler(
       nodeReq,
       monitors,
       templates,
+      loadSsgHtml: c.get('loadSsgHtml'),
       serverManifest,
       rscServerManifest,
       rscClientManifest,

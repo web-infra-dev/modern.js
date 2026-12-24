@@ -2,7 +2,6 @@ import {
   type ResolveConfig,
   type RsbuildConfig,
   type RsbuildPlugin,
-  type ToolsConfig,
   mergeRsbuildConfig,
 } from '@rsbuild/core';
 import { pluginCssMinimizer } from '@rsbuild/plugin-css-minimizer';
@@ -17,6 +16,11 @@ import { pluginHtmlMinifierTerser } from '../plugins/htmlMinify';
 import { pluginRuntimeChunk } from '../plugins/runtimeChunk';
 import type { BuilderConfig, CreateBuilderCommonOptions } from '../types';
 import { transformToRsbuildServerOptions } from './devServer';
+import {
+  normalizeLessOptions,
+  normalizeSassOptions,
+  resolveSvgrOptions,
+} from './pluginOptions';
 import { NODE_MODULES_REGEX } from './utils';
 
 const CSS_MODULES_REGEX = /\.modules?\.\w+$/i;
@@ -79,15 +83,16 @@ export async function parseCommonConfig(
     } = {},
     dev = {},
     server = {},
-    security: { checkSyntax, sri, ...securityConfig } = {},
+    security: { checkSyntax, sri: _sri, ...securityConfig } = {},
     tools: {
       devServer,
       tsChecker,
       minifyCss,
       less,
       sass,
+      svgr,
       htmlPlugin,
-      autoprefixer,
+      autoprefixer: _autoprefixer,
       ...toolsConfig
     } = {},
     environments = {},
@@ -123,7 +128,13 @@ export async function parseCommonConfig(
     environments,
   };
 
-  rsbuildConfig.tools!.htmlPlugin = htmlPlugin as ToolsConfig['htmlPlugin'];
+  // In a merged config chain, a bare `true` would replace the HTML options
+  // from earlier plugins instead of keeping them for the next callback.
+  const normalizeHtmlPluginOption = <T>(option: T) =>
+    option === true ? {} : option;
+  rsbuildConfig.tools!.htmlPlugin = Array.isArray(htmlPlugin)
+    ? htmlPlugin.map(normalizeHtmlPluginOption)
+    : normalizeHtmlPluginOption(htmlPlugin);
 
   rsbuildConfig.tools!.lightningcssLoader ??= false;
 
@@ -149,7 +160,7 @@ export async function parseCommonConfig(
     output.sourceMap.css ??= process.env.NODE_ENV !== 'production';
   }
 
-  const { server: _server, worker, ...rsbuildDistPath } = distPath;
+  const { server: _server, worker: _worker, ...rsbuildDistPath } = distPath;
 
   output.distPath = rsbuildDistPath;
   output.distPath.html ??= 'html';
@@ -222,12 +233,8 @@ export async function parseCommonConfig(
       sourceMap,
     }),
     pluginEmitRouteFile(),
-    pluginSass({
-      sassLoaderOptions: sass,
-    }),
-    pluginLess({
-      lessLoaderOptions: less,
-    }),
+    pluginSass(normalizeSassOptions(sass)),
+    pluginLess(normalizeLessOptions(less)),
     pluginEnvironmentDefaults(distPath),
     pluginHtmlMinifierTerser(),
   ];
@@ -246,6 +253,11 @@ export async function parseCommonConfig(
         tsCheckerOptions: tsChecker,
       }),
     );
+    const { pluginTsconfigUpgradeHint } =
+      await import('../plugins/tsconfigUpgradeHint');
+    rsbuildPlugins.push(
+      pluginTsconfigUpgradeHint(options?.tsconfigUpgradeHint),
+    );
   }
 
   if (convertToRem) {
@@ -256,9 +268,8 @@ export async function parseCommonConfig(
   }
 
   if (enableCssModuleTSDeclaration) {
-    const { pluginTypedCSSModules } = await import(
-      '@rsbuild/plugin-typed-css-modules'
-    );
+    const { pluginTypedCSSModules } =
+      await import('@rsbuild/plugin-typed-css-modules');
     rsbuildPlugins.push(pluginTypedCSSModules());
   }
 
@@ -279,16 +290,14 @@ export async function parseCommonConfig(
     pluginReact(reactCompiler !== undefined ? { reactCompiler } : {}),
   );
 
-  if (!disableSvgr) {
+  const svgrOptions = resolveSvgrOptions({
+    svgr,
+    disableSvgr,
+    svgDefaultExport,
+  });
+  if (svgrOptions !== false) {
     const { pluginSvgr } = await import('@rsbuild/plugin-svgr');
-    rsbuildPlugins.push(
-      pluginSvgr({
-        mixedImport: true,
-        svgrOptions: {
-          exportType: svgDefaultExport === 'component' ? 'default' : 'named',
-        },
-      }),
-    );
+    rsbuildPlugins.push(pluginSvgr(svgrOptions));
   }
 
   // assetsRetry inject should be later

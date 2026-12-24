@@ -1,13 +1,14 @@
 {
   "private": true,
   "name": "integration-config-async-config-test",
+  "displayName": "Contributor handbook",
   "version": "2.66.0",
   "scripts": {
     "build": "modern build"
   },
   "dependencies": {
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@modern-js/app-tools": "workspace:*"

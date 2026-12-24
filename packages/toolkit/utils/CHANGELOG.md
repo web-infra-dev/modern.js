@@ -1,5 +1,120 @@
 # @modern-js/utils
 
+## 3.18.0
+
+### Minor Changes
+
+- 3f36fb1: feat: add experimental staged resource loading: declare the stage of an `import()` with `stagedImport` from `@modern-js/runtime/resources`, enabled and configured by `performance.resourceStages`.
+
+  feat：新增实验性的按阶段加载，用 `@modern-js/runtime/resources` 的 `stagedImport` 声明 `import()` 在哪个阶段下载，通过 `performance.resourceStages` 开启和配置。
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+## 3.17.0
+
+### Patch Changes
+
+- 626f9f8: fix(utils): rebuild the prebundled execa and glob so they include cross-spawn 7.0.6 and brace-expansion 1.1.21. glob stays on 7.2.0.
+
+  fix(utils): 重新预打包 execa 和 glob，使其内置的 cross-spawn 升至 7.0.6、brace-expansion 升至 1.1.21。glob 仍保持 7.2.0。
+
+- 2b3359b: refactor: move `getServerCombinedModuleFile` to `@modern-js/utils`, so the runtime CLI that writes the combined server loader module and app-tools that adds it to the server build resolve the path with the same function
+
+  refactor: 将 `getServerCombinedModuleFile` 移到 `@modern-js/utils`，写入合并后的 server loader 模块的 runtime CLI 与把它加入服务端构建的 app-tools 使用同一个函数计算路径
+
+- 2b3359b: refactor: keep a single implementation of two rules that were written more than once. String SSR and stream SSR now share one `serializeErrors`, and app-tools and the runtime CLI share the new `isStreamSSRConfig` helper from `@modern-js/utils`. Also remove two unreferenced copies of `formatPath` and `replaceWithAlias`
+
+  refactor: 合并写了多份的两条规则。String SSR 与 Stream SSR 共用同一个 `serializeErrors`；app-tools 与 runtime 的 CLI 共用 `@modern-js/utils` 新增的 `isStreamSSRConfig`。同时删除没有任何引用的 `formatPath` 和 `replaceWithAlias` 副本
+
+- 2be0440: perf(utils): `@modern-js/utils/lodash` resolves to a single file when Node.js imports it as ESM, so the server and the CLI of an ESM project no longer read every `lodash-es` file at startup. Bundlers and CommonJS resolve the same files as before
+
+  perf(utils): Node.js 以 ESM 方式加载 `@modern-js/utils/lodash` 时解析到单个文件，ESM 项目的服务端和 CLI 启动时不再逐个读取全部 `lodash-es` 文件。打包器与 CommonJS 解析到的文件不变
+
+## 3.16.1
+
+## 3.16.0
+
+### Patch Changes
+
+- ee495ab: fix(server-utils): keep the server compile and dev loading of projects upgrading from 3.13 or earlier as before
+
+  fix(server-utils): 从 3.13 及更早版本升级的项目，服务端编译与 dev 加载行为保持不变
+
+- 2d231e6: fix(utils): only pick up tsconfig.server.json by convention when it extends tsconfig.json with module NodeNext
+
+  fix(utils): 只有继承 tsconfig.json 且 module 为 NodeNext 的 tsconfig.server.json 才会按约定使用
+
+- 2d231e6: feat: point type errors caused by the 3.14 tsconfig base change at the upgrade guide
+
+  feat: 类型检查报错中由 3.14 tsconfig base 变更导致的错误会提示查看升级指南
+
+- 2d231e6: fix(utils): decode the resolved file URL in the ESM build of `tryResolve`, so paths with `~` or spaces (e.g. Windows short names like `RUNNER~1`) resolve
+
+  fix(utils): ESM 构建下 `tryResolve` 解码解析得到的文件 URL，含 `~` 或空格的路径（如 Windows 短路径 `RUNNER~1`）可以正常解析
+
+## 3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- 6b8fe32: feat: move the tsconfig baseline to bundler mode, and compile server code with the project's own tsc command
+
+  feat: tsconfig 基线切换到 bundler 模式，服务端代码改用项目自己的 tsc 命令行编译
+
+## 3.13.0
+
+### Patch Changes
+
+- 2d22b2c: fix(utils): update the prebundled `browserslist` to 4.29.5, so queries such as `not dead` no longer return IE 11.
+
+  fix(utils): 将预打包的 `browserslist` 更新到 4.29.5，`not dead` 等查询不再返回 IE 11。
+
+## 3.12.0
+
+### Patch Changes
+
+- b35f295: fix(app-tools, utils): centralize CLI plugin loading in `compatibleRequire`. Fall back to ESM imports only when `require` reports an incompatible ESM module, including modules with top-level await. Preserve other loading errors without retrying, avoiding misleading Windows URL scheme errors, and report the actual ESM execution error if the fallback fails.
+
+  fix(app-tools, utils)：统一使用 `compatibleRequire` 加载 CLI 插件，仅在 `require` 无法加载 ESM 模块时回退到 ESM 导入，支持包含顶层 await 的模块。其他加载错误直接抛出，避免被 Windows URL 协议错误覆盖。ESM 回退执行失败时，报告实际的 ESM 执行错误。
+
+- 67fc367: Use an explicit callable signature for the isFunction type guard when enabling TypeScript project discovery in the repository linter.
+- d378801: feat: support a build-time `ssgParams` export alongside a conventional page's data loader to generate static paths from route parameters. Combine generated paths with explicit SSG route lists, giving explicit options precedence for duplicate URLs. Global SSG settings apply to every entry unless an entry map is provided.
+
+  feat: 支持在约定式路由的数据加载文件中导出构建期 `ssgParams`，由路由参数生成静态路径。合并生成路径与显式 SSG 路径列表，重复 URL 使用显式配置。未提供入口映射时，全局 SSG 配置适用于所有入口。
+
+## 3.11.3
+
+## 3.11.2
+
+## 3.11.1
+
+## 3.11.0
+
+## 3.10.4
+
+## 3.10.3
+
+## 3.10.2
+
+## 3.10.1
+
+## 3.10.0
+
+## 3.9.3
+
+## 3.9.2
+
+## 3.9.1
+
+## 3.9.0
+
+## 3.8.3
+
 ## 3.8.2
 
 ## 3.8.1

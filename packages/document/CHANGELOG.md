@@ -1,5 +1,141 @@
 # @modern-js/main-doc
 
+## 3.18.0
+
+### Patch Changes
+
+- Updated dependencies [7f187c6]
+  - @modern-js/sandpack-react@3.18.0
+
+## 3.17.0
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.16.1
+
+## 3.16.0
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- Updated dependencies [6b8fe32]
+  - @modern-js/sandpack-react@3.14.0
+
+## 3.13.0
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.13.0
+
+## 3.12.0
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.12.0
+
+## 3.11.3
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.11.3
+
+## 3.11.2
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.11.2
+
+## 3.11.1
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.11.1
+
+## 3.11.0
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.11.0
+
+## 3.10.4
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.10.4
+
+## 3.10.3
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.10.3
+
+## 3.10.2
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.10.2
+
+## 3.10.1
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.10.1
+
+## 3.10.0
+
+### Patch Changes
+
+- Updated dependencies [00017a1]
+- Updated dependencies [778f778]
+  - @modern-js/sandpack-react@3.10.0
+
+## 3.9.3
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.9.3
+
+## 3.9.2
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.9.2
+
+## 3.9.1
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.9.1
+
+## 3.9.0
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.9.0
+
+## 3.8.3
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.8.3
+
 ## 3.8.2
 
 ### Patch Changes

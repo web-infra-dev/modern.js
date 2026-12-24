@@ -11,13 +11,13 @@ import type {
   PageRoute,
   Route,
   RouteLegacy,
-  SSRMode,
 } from '@modern-js/types';
 import {
   fs,
   type EagerRouteComponentFilesByEntry,
   collectRouteComponentFiles,
   getEntryOptions,
+  getServerCombinedModuleFile,
   isSSGEntry,
   isUseRsc,
   isUseSSRBundle,
@@ -34,7 +34,7 @@ import { resolveSSRMode } from '../../../cli/ssr/mode';
 import { FILE_SYSTEM_ROUTES_FILE_NAME } from '../constants';
 import { walk } from './nestedRoutes';
 import * as templates from './templates';
-import { getServerCombinedModuleFile, getServerLoadersFile } from './utils';
+import { getServerLoadersFile } from './utils';
 
 /**
  * Generate routing information for a single entry point (can be reused by the routes inspect feature)
@@ -69,9 +69,8 @@ export async function generateRoutesForEntry(
   const fileRoutes: NestedRouteForCli[] =
     routes.length > 0 ? (Array.isArray(routes) ? routes : [routes]) : [];
 
-  const { discoverAndParseConfigRoutes } = await import(
-    '../config-routes/parseRouteConfig'
-  );
+  const { discoverAndParseConfigRoutes } =
+    await import('../config-routes/parseRouteConfig');
 
   const configRoutesData = await discoverAndParseConfigRoutes(
     entrypoint,
@@ -98,6 +97,23 @@ export async function generateRoutesForEntry(
   }
 
   return routes;
+}
+
+function warnStandaloneClientData(
+  routes: RouteLegacy[] | (NestedRouteForCli | PageRoute)[],
+) {
+  for (const route of routes) {
+    if ('type' in route && route.type === 'nested') {
+      if (route.clientData && !route.data && !route.loader) {
+        logger.warn(
+          `Route "${route.id ?? route.path ?? ''}" has client loader "${route.clientData}" without a matching ".data.*" or ".loader.*" file, so it will be ignored.`,
+        );
+      }
+      if (route.children) {
+        warnStandaloneClientData(route.children);
+      }
+    }
+  }
 }
 
 export const generateCode = async (
@@ -138,7 +154,7 @@ export const generateCode = async (
     const { metaName } = api.getAppContext();
     if (isAutoMount) {
       const config = api.getNormalizedConfig();
-      const ssr = getEntryOptions(
+      getEntryOptions(
         entryName,
         isMainEntry,
         config.server.ssr,
@@ -177,9 +193,8 @@ export const generateCode = async (
         );
 
         // Remove component fields from generated routes
-        const { normalizeRoutes: removeComponentFields } = await import(
-          '../config-routes/converter'
-        );
+        const { normalizeRoutes: removeComponentFields } =
+          await import('../config-routes/converter');
         const normalizedRoutes = removeComponentFields(generatedRoutes);
 
         // Add all routes to initialRoutes
@@ -202,6 +217,8 @@ export const generateCode = async (
           entrypoint,
           routes: markedRoutes,
         });
+
+        warnStandaloneClientData(routes);
 
         // Collect route component files from the FINAL routes (after every
         // `modifyFileSystemRoutes` consumer ran), so the SSR builder plugin can
@@ -263,6 +280,7 @@ export const generateCode = async (
 
           const code = templates.routesForServer({
             routesForServerLoaderMatches,
+            ssg: isSSGEntry(config, entryName, entrypoints),
           });
 
           await fs.ensureFile(routesServerFile);

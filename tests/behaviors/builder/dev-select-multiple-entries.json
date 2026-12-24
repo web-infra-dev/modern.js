@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/select-entry/fixtures/select-mul-entry",
+    "fixtureRoot": "tests/integration/select-entry",
+    "testFile": "tests/integration/select-entry/tests/select-mul-entry.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "package.json",
+    "from": "modern dev --entry foo,bar",
+    "to": "modern dev"
+  },
+  "matrix": [
+    {
+      "name": "custom-script-directory",
+      "configAppend": "output: { distPath: { js: 'scripts' } }"
+    }
+  ]
+}

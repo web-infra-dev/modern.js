@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.8.2",
+  "version": "3.18.0",
   "types": "./src/index.ts",
   "main": "./dist/cjs/index.js",
   "exports": {
@@ -83,24 +83,23 @@
   },
   "scripts": {
     "prepublishOnly": "only-allow-pnpm",
-    "dev": "rslib build --watch",
-    "build": "rslib build",
+    "dev": "rs lib --watch",
+    "build": "rs lib",
     "test": "rstest"
   },
   "dependencies": {
     "@modern-js/runtime-utils": "workspace:*",
     "@modern-js/types": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@rsbuild/core": "2.2.0-rc.0",
-    "@swc/helpers": "^0.5.17",
-    "jiti": "^2.6.1"
+    "@rsbuild/core": "2.3.9",
+    "@swc/helpers": "^0.5.24",
+    "jiti": "^2.7.0"
   },
   "devDependencies": {
     "@modern-js/builder": "workspace:*",
     "@modern-js/rslib": "workspace:*",
-    "@rslib/core": "0.23.2",
     "@types/node": "^20",
-    "@types/react": "^19.2.17",
+    "@types/react": "^19.3.0",
     "typescript": "^5"
   },
   "sideEffects": false,

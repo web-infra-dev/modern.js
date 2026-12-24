@@ -1,15 +1,18 @@
+import { isUtf8 } from 'buffer';
 import { PassThrough, Readable, Transform } from 'stream';
+import { StringDecoder } from 'string_decoder';
 import { storage } from '@modern-js/runtime-utils/node';
 import { SSR_HYDRATION_ID_PREFIX } from '@modern-js/utils/universal/constants';
 import type { ReactElement } from 'react';
-import { ESCAPED_SHELL_STREAM_END_MARK } from '../../../common';
 import { RenderLevel } from '../../constants';
 import { getGlobalInternalRuntimeContext } from '../../context';
 import { getMonitors } from '../../context/monitors';
-import { enqueueFromEntries } from './deferredScript';
+import { enqueueFromEntries, hasDeferredResolvers } from './deferredScript';
+import { DeferredScriptOutputCoordinator } from './deferredScriptOutputCoordinator';
 import {
   type CreateReadableStreamFromElement,
   ShellChunkStatus,
+  createShellEndMarkSplitter,
   getReadableStreamFromString,
   resolveStreamingMode,
 } from './shared';
@@ -20,6 +23,15 @@ const defaultExtender = {
   getStyleTags: () => '',
   processStream: (stream: NodeJS.ReadWriteStream) => stream,
 };
+
+/**
+ * A `StringDecoder` holds no bytes of an incomplete character after it has
+ * decoded a non-empty, valid UTF-8 chunk: the chunk's first byte can't
+ * continue an earlier character, and its last character is complete. A false
+ * result doesn't mean that the decoder holds any bytes.
+ */
+const leavesDecoderEmpty = (chunk: Buffer): boolean =>
+  chunk.length > 0 && isUtf8(chunk);
 
 export const createReadableStreamFromElement: CreateReadableStreamFromElement =
   async (request, rootElement, options) => {
@@ -60,7 +72,7 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
       }
     });
 
-    const chunkVec: Buffer[] = [];
+    const splitAtShellEndMark = createShellEndMarkSplitter();
 
     return new Promise(resolve => {
       const { pipe: reactStreamingPipe } = renderToPipeableStream(
@@ -87,14 +99,34 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
               entryName,
               styledComponentsStyleTags,
             }).then(({ shellAfter, shellBefore }) => {
+              const decoder = new StringDecoder('utf8');
               const pendingScripts: string[] = [];
+              const outputState: {
+                coordinator?: DeferredScriptOutputCoordinator;
+              } = {};
+              let deferredResolversComplete = Promise.resolve();
+              let noDeferredResolvers = false;
+              /**
+               * Whether a React chunk may skip the decode -> string -> encode
+               * round trip: the shell has been written, no resolver script can
+               * be inserted, and the decoder holds no bytes of an earlier chunk.
+               */
+              let forwardChunks = false;
+
+              const writeReact = (content: string) => {
+                if (!outputState.coordinator) {
+                  throw new Error('Deferred script coordinator is not ready');
+                }
+                outputState.coordinator.writeReact(content);
+              };
+
               const body = new Transform({
                 transform(chunk, _encoding, callback) {
                   try {
+                    const bytes: Buffer = Buffer.isBuffer(chunk)
+                      ? chunk
+                      : Buffer.from(chunk);
                     if (shellChunkStatus !== ShellChunkStatus.FINISH) {
-                      chunkVec.push(
-                        Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk),
-                      );
                       /**
                        * The shell content of App may be splitted by multiple chunks to transform,
                        * when any node value's size is larger than the React limitation, refer to:
@@ -103,38 +135,54 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
                        *
                        * The marker can also land in the middle of a chunk that already carries
                        * suspense-boundary content emitted right after the shell (React's chunk
-                       * boundaries are byte-driven, not render-phase-driven). Concat first so
-                       * we also catch markers that straddle two chunks, then split the buffered
+                       * boundaries are byte-driven, not render-phase-driven). The splitter also
+                       * catches markers that straddle two chunks, then splits the buffered
                        * content at the marker: everything before goes between shellBefore and
                        * shellAfter; everything after goes out as-is so it lands past the
                        * closing `</html>` instead of being swallowed inside it.
                        */
-                      const concatedChunk = Buffer.concat(
-                        chunkVec as any,
-                      ).toString('utf-8');
-                      const markerIndex = concatedChunk.indexOf(
-                        ESCAPED_SHELL_STREAM_END_MARK,
-                      );
-                      if (markerIndex !== -1) {
-                        const beforeMark = concatedChunk.slice(0, markerIndex);
-                        const afterMark = concatedChunk.slice(
-                          markerIndex + ESCAPED_SHELL_STREAM_END_MARK.length,
-                        );
+                      const shell = splitAtShellEndMark(decoder.write(bytes));
+                      if (shell) {
+                        const { beforeMark, afterMark } = shell;
 
                         shellChunkStatus = ShellChunkStatus.FINISH;
-                        this.push(`${shellBefore}${beforeMark}${shellAfter}`);
+                        writeReact(`${shellBefore}${beforeMark}${shellAfter}`);
                         if (afterMark) {
-                          this.push(afterMark);
+                          writeReact(afterMark);
                         }
-                        // Flush any pending <script> collected before shell finished
-                        if (pendingScripts.length > 0) {
-                          for (const s of pendingScripts) {
-                            this.push(s);
+                        // FINISH retains its shell lifecycle meaning. The coordinator
+                        // becomes eligible only after this marker chunk's afterMark
+                        // bytes have been observed, preserving their original order.
+                        if (outputState.coordinator) {
+                          outputState.coordinator.markShellFinished();
+                          for (const script of pendingScripts) {
+                            outputState.coordinator.enqueueResolver(script);
                           }
+                          pendingScripts.length = 0;
                         }
+                        forwardChunks =
+                          noDeferredResolvers && leavesDecoderEmpty(bytes);
+                      }
+                    } else if (forwardChunks && isUtf8(bytes)) {
+                      // The coordinator would emit the decoded string as is,
+                      // and a complete, valid UTF-8 chunk encodes back to the
+                      // same bytes, so push the chunk itself. Output chunks
+                      // still end on character boundaries, which consumers
+                      // that decode chunk by chunk rely on.
+                      if (bytes.length > 0) {
+                        // Copy a small view (e.g. a partial flush of React's
+                        // 4 KB buffer) so that a stalled consumer doesn't keep
+                        // the whole backing buffer alive while it's queued.
+                        body.push(
+                          bytes.length * 2 < bytes.buffer.byteLength
+                            ? Buffer.from(bytes)
+                            : bytes,
+                        );
                       }
                     } else {
-                      this.push(chunk);
+                      writeReact(decoder.write(bytes));
+                      forwardChunks =
+                        noDeferredResolvers && leavesDecoderEmpty(bytes);
                     }
                     callback();
                   } catch (e) {
@@ -147,6 +195,52 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
                     }
                   }
                 },
+                flush(callback) {
+                  try {
+                    writeReact(decoder.end());
+                  } catch (error) {
+                    callback(
+                      error instanceof Error
+                        ? error
+                        : new Error('Received unknown error when streaming'),
+                    );
+                    return;
+                  }
+
+                  deferredResolversComplete.then(
+                    () => {
+                      try {
+                        outputState.coordinator?.finish();
+                        callback();
+                      } catch (error) {
+                        callback(
+                          error instanceof Error
+                            ? error
+                            : new Error(
+                                'Received unknown error when streaming',
+                              ),
+                        );
+                      }
+                    },
+                    error => {
+                      callback(
+                        error instanceof Error
+                          ? error
+                          : new Error('Received unknown error when streaming'),
+                      );
+                    },
+                  );
+                },
+              });
+
+              const coordinator = new DeferredScriptOutputCoordinator(
+                content => {
+                  body.push(content);
+                },
+              );
+              outputState.coordinator = coordinator;
+              body.once('close', () => {
+                coordinator.abort();
               });
 
               const passThrough = new PassThrough();
@@ -162,14 +256,12 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
                   processedStream = extender.processStream(processedStream);
                 }
               });
-              reactStreamingPipe(passThrough);
-
-              processedStream.pipe(body);
 
               // Inject router data scripts, enqueue until shell finished
               try {
                 const storageContext = storage.useContext?.();
                 const activeDeferreds = storageContext?.activeDeferreds;
+                const deferredScriptKeys = storageContext?.deferredScriptKeys;
 
                 /**
                  * activeDeferreds is injected into storageContext by @modern-js/runtime.
@@ -180,23 +272,38 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
                     ? Array.from(activeDeferreds.entries())
                     : [];
 
-                if (entries.length > 0) {
+                if (hasDeferredResolvers(entries, deferredScriptKeys)) {
                   const enqueueScript = (s: string) => {
+                    if (!outputState.coordinator) {
+                      throw new Error(
+                        'Deferred script coordinator is not ready',
+                      );
+                    }
                     if (shellChunkStatus === ShellChunkStatus.FINISH) {
-                      body.write(s);
+                      outputState.coordinator.enqueueResolver(s);
                     } else {
                       pendingScripts.push(s);
                     }
                   };
 
-                  enqueueFromEntries(entries, config.nonce, (s: string) =>
-                    enqueueScript(s),
+                  deferredResolversComplete = enqueueFromEntries(
+                    entries,
+                    deferredScriptKeys,
+                    config.nonce,
+                    enqueueScript,
                   );
+                } else {
+                  coordinator.markNoResolvers();
+                  noDeferredResolvers = true;
                 }
               } catch (err) {
                 const monitors = getMonitors();
                 monitors.error('cannot inject router data script', err);
               }
+
+              reactStreamingPipe(passThrough);
+
+              processedStream.pipe(body);
             });
           },
 
