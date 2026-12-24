@@ -25,7 +25,8 @@ export type SSR =
        * rendering: settled values are rendered and serialized as usual, values that are
        * still pending or rejected are fetched again by the browser for their route, so
        * only the `<Await>` regions that use them render later.
-       * Without a value the server waits for every promise.
+       * When omitted (or not a non-negative number) the server does not wait and keeps the
+       * previous string SSR behavior; a development warning points at the option.
        */
       deferredDataTimeout?: number;
     };
