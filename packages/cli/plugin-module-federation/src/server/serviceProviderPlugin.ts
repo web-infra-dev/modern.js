@@ -8,6 +8,7 @@ import type { Manifest } from '@module-federation/sdk';
 import type { BridgeServiceCacheOptions } from '@module-federation/bridge-react/service-node';
 import {
   serviceProviderRoutes,
+  normalizeServiceProviderCacheOptions,
   type ServiceProviderForwardHeaderPatterns,
 } from '../serviceProvider';
 import type { createBridgeServiceMiddleware } from './service';
@@ -29,6 +30,11 @@ export default (options: Options): ServerPlugin => ({
   setup(api) {
     api.onPrepare(() => {
       const context = api.getServerContext();
+      const policy = {
+        ...options,
+        ...api.getServerConfig?.().mfService?.provider,
+      };
+      const cache = normalizeServiceProviderCacheOptions(policy.cache);
       const filename = path.resolve(
         context.distDirectory!,
         options.manifestFileName,
@@ -95,12 +101,16 @@ export default (options: Options): ServerPlugin => ({
                   manifest: { url: manifestUrl, data: manifest },
                   distDirectory: context.distDirectory,
                   serverBundleDir: options.serverBundleDir,
-                  localBundles: options.localBundles,
-                  cache: options.cache,
-                  cors: options.cors,
-                  forwardHeaders: options.forwardHeaders,
+                  localBundles: policy.localBundles,
+                  cache,
+                  cors: policy.cors,
+                  forwardHeaders:
+                    options.forwardHeaders ??
+                    manifest.metaData.serviceForwardHeaders,
                   authorize: request =>
-                    api.getServerContext().mfServiceAuthorize?.(request),
+                    policy.authorize
+                      ? policy.authorize(request)
+                      : api.getServerContext().mfServiceAuthorize?.(request),
                 }),
               );
           }
@@ -139,7 +149,7 @@ export default (options: Options): ServerPlugin => ({
       const handler: MiddlewareHandler = async (context, next) => {
         if (
           context.req.raw.method !== 'POST' &&
-          !(options.cors && context.req.raw.method === 'OPTIONS')
+          !(policy.cors && context.req.raw.method === 'OPTIONS')
         )
           return next();
         // The server is already listening and dev compilation has completed.

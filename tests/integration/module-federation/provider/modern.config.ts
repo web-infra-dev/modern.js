@@ -106,13 +106,9 @@ export default defineConfig({
       : {}),
     ...(serviceEnabled
       ? {
-          serviceProvider: {
+          service: {
             origin: origin(name, 0),
-            cache: {
-              maxAgeMs: 60000,
-              maxEntries: 16,
-              maxBytes: 4 * 1024 * 1024,
-            },
+            forwardHeaders: ['accept-language', 'x-lab-update-policy'],
           },
         }
       : {}),

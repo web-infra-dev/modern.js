@@ -15,7 +15,6 @@ import {
 import { generateSnapshotFromManifest } from '@module-federation/sdk';
 import {
   createBridgeServiceHandler,
-  fetchBridgeService,
   type BridgeServiceAuthorizeOutcome,
   type BridgeServiceAuthorizeResult,
   type BridgeServiceCacheOptions,
@@ -23,8 +22,13 @@ import {
   type BridgeServiceRequestContext,
   type BridgeServices,
 } from '@module-federation/bridge-react/service-node';
-import type { BridgeProviderInstance } from '@module-federation/bridge-react/ssr';
-import { normalizeBridgeSSR } from '@module-federation/bridge-react/ssr-node';
+import {
+  normalizeBridgeSSR,
+  type BridgeProviderInstance,
+} from '@module-federation/bridge-react/ssr';
+import { createBridgeServiceProxyHandler } from '@module-federation/bridge-react/service';
+import { SERVICE_INGRESS_PREFIX } from '../servicePath';
+import type { ServiceConsumerServerOptions } from './serviceServerConfig';
 import type { Manifest } from '@module-federation/sdk';
 import type { SSRRequestWork } from '@modern-js/server-core/node';
 import ssrOwnership from '../cli/mfRuntimePlugins/ssr-ownership';
@@ -39,10 +43,8 @@ import { debugMFSSR, isMFSSRDebugEnabled } from './ssrLogger';
 import {
   attachProducerRscAssetPrefix,
   composeProducerServiceRenderResult,
-  dispatchBridgeServiceIngressRequest,
-  extractResolvedServiceDeployment,
   mergeEffectiveServiceRemotes,
-  parseServiceIngressOrigin,
+  trackServiceIngressResponse,
   resolveServiceAssetPrefix,
   resolveServiceExposeStylesheets,
 } from './edgeService';
@@ -409,7 +411,7 @@ export {
 /** Resolve only configured remotes (plus committed discovered remotes when applications is enabled). */
 export function createBridgeServiceIngressMiddleware(
   services: BridgeServices,
-  options: {
+  options: Omit<ServiceConsumerServerOptions, 'remotes' | 'services'> & {
     origin?: string;
     name?: string;
     ownerId?: string;
@@ -420,7 +422,6 @@ export function createBridgeServiceIngressMiddleware(
       | (() => Promise<ModuleFederationRuntimePlugin[]>);
   } = {},
 ) {
-  const publicOrigin = parseServiceIngressOrigin(options.origin);
   const consumerId = `${options.ownerId || 'service'}:${randomUUID()}`;
   type DiscoveryScope = {
     runtime: ModuleFederation;
@@ -535,37 +536,39 @@ export function createBridgeServiceIngressMiddleware(
     try {
       const { remoteMatchInfo: match } =
         await selected.runtime.remoteHandler.getRemoteModuleAndOptions({ id });
-      const resolved = extractResolvedServiceDeployment(id, match);
+      const buildVersion = match.remoteSnapshot?.buildVersion;
       if (isMFSSRDebugEnabled()) {
         lastResolvedVersions ||= new Map();
         const previousVersion = lastResolvedVersions.get(id);
-        if (previousVersion !== resolved.buildVersion) {
-          lastResolvedVersions.set(id, resolved.buildVersion);
+        if (buildVersion && previousVersion !== buildVersion) {
+          lastResolvedVersions.set(id, buildVersion);
           debugMFSSR('service-ingress-resolved', () => ({
             module: id,
             fromVer: previousVersion,
-            buildVersion: resolved.buildVersion,
-            serviceUrl: resolved.url,
+            buildVersion,
           }));
         }
       }
-      return resolved;
+      return match;
     } finally {
       selected.release();
     }
   };
+  const proxy = createBridgeServiceProxyHandler({
+    ...options,
+    basePath: SERVICE_INGRESS_PREFIX,
+    publicOrigin: options.publicOrigin ?? options.origin,
+    remotes: effectiveRemotes,
+    services,
+    resolveSnapshot: resolve,
+  });
   const middleware = async (context: Context, next: () => Promise<void>) =>
-    dispatchBridgeServiceIngressRequest({
-      request: context.req.raw,
-      work: context.get('ssrWork'),
-      next,
-      publicOrigin,
-      effectiveRemotes,
-      servicesOrGetter: services,
-      resolveDeployment: resolve,
-      createHandler: createBridgeServiceHandler,
-      fetchService: fetchBridgeService,
-    });
+    new URL(context.req.raw.url).pathname.startsWith(SERVICE_INGRESS_PREFIX)
+      ? trackServiceIngressResponse(
+          await proxy(context.req.raw),
+          context.get('ssrWork'),
+        )
+      : next();
   return Object.assign(middleware, {
     dispose() {
       if (disposal) return disposal;

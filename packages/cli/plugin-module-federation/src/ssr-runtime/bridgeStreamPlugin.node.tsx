@@ -1,62 +1,14 @@
 import React from 'react';
-import { Transform, type Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 import type { RuntimePlugin, RuntimePluginExtends } from '@modern-js/plugin';
-import { BridgeSSRContext } from '@module-federation/bridge-react/ssr';
-import { createBridgeSSRController } from '@module-federation/bridge-react/ssr-node';
+import {
+  BridgeSSRContext,
+  createBridgeSSRController,
+} from '@module-federation/bridge-react/ssr';
 import {
   buildNextConsumedSnapshotScript,
   ensureRequestConsumedState,
 } from './ssrConsumedTracker';
-
-function appendStreamConsumedSnapshots(
-  stream: NodeJS.ReadWriteStream,
-  request: object | undefined,
-  shellEndMarker: string | undefined,
-  nonce?: string,
-): NodeJS.ReadWriteStream {
-  if (!request) {
-    return stream;
-  }
-  const encoder = new TextEncoder();
-  let shellPassed = !shellEndMarker;
-  const injector = new Transform({
-    transform(chunk, _encoding, callback) {
-      if (!shellPassed) {
-        const text =
-          typeof chunk === 'string'
-            ? chunk
-            : Buffer.isBuffer(chunk)
-              ? chunk.toString('utf8')
-              : Buffer.from(chunk).toString('utf8');
-        this.push(chunk);
-        if (shellEndMarker && text.includes(shellEndMarker)) {
-          shellPassed = true;
-          const tag = buildNextConsumedSnapshotScript({ request, nonce });
-          if (tag) {
-            this.push(Buffer.from(encoder.encode(tag)));
-          }
-        }
-        callback();
-        return;
-      }
-      const tag = buildNextConsumedSnapshotScript({ request, nonce });
-      if (tag) {
-        this.push(Buffer.from(encoder.encode(tag)));
-      }
-      callback(null, chunk);
-    },
-    flush(callback) {
-      if (shellPassed) {
-        const tag = buildNextConsumedSnapshotScript({ request, nonce });
-        if (tag) {
-          this.push(Buffer.from(encoder.encode(tag)));
-        }
-      }
-      callback();
-    },
-  });
-  return stream.pipe(injector);
-}
 
 function appendReadableConsumedSnapshots(
   stream: ReadableStream<Uint8Array>,
@@ -176,19 +128,24 @@ export const bridgeStreamPlugin = (): RuntimePlugin<
           return `${consumedScript}${bridgeBootstrap}`;
         },
         processStream(input) {
-          const processed = controller.processStream(
-            input as unknown as Readable,
-          ) as unknown as NodeJS.ReadWriteStream;
-          return appendStreamConsumedSnapshots(
-            processed,
-            activeRequest,
-            activeShellEndMarker,
-            activeNonce,
+          const source = input as unknown as Readable;
+          const web = Readable.toWeb(source) as ReadableStream<Uint8Array>;
+          const output = Readable.fromWeb(
+            appendReadableConsumedSnapshots(
+              web.pipeThrough(controller.createTransformStream()),
+              activeRequest,
+              activeShellEndMarker,
+              activeNonce,
+            ) as Parameters<typeof Readable.fromWeb>[0],
           );
+          output.once('close', () => {
+            if (!source.destroyed) source.destroy();
+          });
+          return output as unknown as NodeJS.ReadWriteStream;
         },
         processReadableStream(input) {
           return appendReadableConsumedSnapshots(
-            controller.processReadableStream(input),
+            input.pipeThrough(controller.createTransformStream()),
             activeRequest,
             activeShellEndMarker,
             activeNonce,

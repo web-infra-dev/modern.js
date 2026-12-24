@@ -2929,7 +2929,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
     }
   });
 
-  it('supports CORS-safe mfServiceAuthorize via ServerContext for direct cross-origin OPTIONS preflight, 401 CORS headers, and cacheScope hits', async () => {
+  it('supports CORS-safe modern.server.ts authorize for direct cross-origin OPTIONS preflight, 401 CORS headers, and cacheScope hits', async () => {
     const distDir = await mkdtemp(path.join(os.tmpdir(), 'mf-cors-auth-'));
     tempDirs.push(distDir);
     const bundlesDir = path.join(distDir, 'bundles');
@@ -3034,12 +3034,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
     const plugin = serviceProviderPlugin({
       manifestFileName: 'mf-manifest.json',
       basePaths: ['/'],
-      cors: ['https://host.example'],
       forwardHeaders: ['cookie', 'accept-language'],
-      cache: {
-        maxAgeMs: 60_000,
-        varyHeaders: ['accept-language'],
-      },
     });
     let onPrepareCb: (() => void) | undefined;
     plugin.setup({
@@ -3047,13 +3042,20 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
         onPrepareCb = cb;
       },
       getServerContext: () => serverContext,
+      getServerConfig: () => ({
+        mfService: {
+          provider: {
+            cors: ['https://host.example'],
+            authorize: mfServiceAuthorize,
+            cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
+          },
+        },
+      }),
       updateServerContext(patch: Record<string, unknown>) {
         Object.assign(serverContext, patch);
       },
     } as any);
     onPrepareCb!();
-    // Register mfServiceAuthorize AFTER serviceProviderPlugin.onPrepare to prove plugin-order independence.
-    serverContext.mfServiceAuthorize = mfServiceAuthorize;
 
     const app = new Hono<ServerEnv>();
     for (const mw of middlewares) {
@@ -3157,9 +3159,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
       let edgeRenders = 0;
       const edgeProvider = createStaticBridgeServiceProvider({
         manifest,
-        cors: ['https://host.example'],
         forwardHeaders: ['cookie', 'accept-language'],
-        cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
         providers: {
           './App': () => ({
             render() {},
@@ -3187,7 +3187,6 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
       const edgeMiddlewares: Array<{ name: string; handler: any }> = [];
       const edgeServerContext: any = {
         middlewares: edgeMiddlewares,
-        mfServiceAuthorize,
       };
       let edgePrepare: (() => void) | undefined;
       edgeProvider.plugin.setup({
@@ -3195,6 +3194,15 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
           edgePrepare = cb;
         },
         getServerContext: () => edgeServerContext,
+        getServerConfig: () => ({
+          mfService: {
+            provider: {
+              cors: ['https://host.example'],
+              authorize: mfServiceAuthorize,
+              cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
+            },
+          },
+        }),
       } as any);
       edgePrepare!();
       const edgeApp = new Hono<ServerEnv>();

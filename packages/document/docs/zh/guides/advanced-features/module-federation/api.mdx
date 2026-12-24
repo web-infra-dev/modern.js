@@ -263,10 +263,10 @@ function updateRemotes(
 
 ## Service App 服务端鉴权与缓存分区
 
-当自定义托管 Service App 或在 `server/modern.server.ts` 中配合 `serviceProvider.cache.varyHeaders` 进行跨用户缓存分桶时，可使用以下上下文约定与编程式导出（来自 `@modern-js/plugin-module-federation/service`）：
+当自定义托管 Service App 或在 `server/modern.server.ts` 中配合 `mfService.provider.cache.varyHeaders` 进行跨用户缓存分桶时，可使用以下上下文约定与编程式导出（来自 `@modern-js/plugin-module-federation/service`）：
 
-| 名称                                                                                 | 类型 / 签名                                                                         | 说明                                                                                                                                                                                                                                             |
-| :----------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mfServiceAuthorize`（`ServerContext`，通过 `api.updateServerContext` 注册）         | `(request: Request) => void \| Response \| { cacheScope?: string } \| Promise<...>` | 推荐的 CORS 安全鉴权钩子；在 `OPTIONS` 预检之后、缓存查找之前执行，拒绝返回 `Response` 时自动附加 CORS 响应头，通过时返回 `{ cacheScope }` 按租户/角色隔离渲染流缓存（同时适用于 Node `mf-service-provider` 与 Edge `mf-edge-service-provider`） |
-| `MF_SERVICE_CACHE_SCOPE_KEY`                                                         | `'mfServiceCacheScope'`                                                             | Hono / Modern.js 服务端上下文键；在 `server/modern.server.ts` 前置中间件（配合 `method: 'post'`）中调用 `c.set('mfServiceCacheScope', scope)` 可按租户、角色或权限桶隔离 `mf-service-provider` / `mf-edge-service-provider` 的渲染流缓存         |
-| `authorize`（`createBridgeServiceMiddleware` / `createStaticBridgeServiceProvider`） | `(request: Request) => void \| Response \| { cacheScope?: string } \| Promise<...>` | 编程式托管时的底层鉴权回调；行为与 `mfServiceAuthorize` 一致                                                                                                                                                                                     |
+| 名称 | 类型 / 签名 | 说明 |
+| :--- | :--- | :--- |
+| `mfService.provider.authorize`（`server/modern.server.ts`） | `(request: Request) => void \| Response \| { cacheScope?: string } \| Promise<...>` | 推荐的 CORS 安全鉴权钩子；在 `OPTIONS` 预检之后、缓存查找之前执行，拒绝返回 `Response` 时自动附加 CORS 响应头，通过时返回 `{ cacheScope }` 按租户/角色隔离渲染流缓存（同时适用于 Node `mf-service-provider` 与 Edge `mf-edge-service-provider`） |
+| `MF_SERVICE_CACHE_SCOPE_KEY` | `'mfServiceCacheScope'` | Hono / Modern.js 服务端上下文键；在 `server/modern.server.ts` 前置中间件（配合 `method: 'post'`）中调用 `c.set('mfServiceCacheScope', scope)` 可按租户、角色或权限桶隔离 `mf-service-provider` / `mf-edge-service-provider` 的渲染流缓存 |
+| `authorize`（`createBridgeServiceMiddleware` / `createStaticBridgeServiceProvider`） | `(request: Request) => void \| Response \| { cacheScope?: string } \| Promise<...>` | 编程式托管时的底层鉴权回调；行为与 `mfService.provider.authorize` 一致 |

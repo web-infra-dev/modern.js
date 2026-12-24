@@ -1,3 +1,4 @@
+import type {} from '@modern-js/app-tools';
 import {
   defineServerConfig,
   type MiddlewareHandler,
@@ -7,6 +8,11 @@ const hostOrigin = `http://localhost:${JSON.parse(process.env.MF_LAB_PORTS || '{
 let serviceRequests = 0;
 
 export default defineServerConfig({
+  mfService: {
+    provider: {
+      cache: { maxAgeMs: 60000, maxEntries: 16, maxBytes: 4 * 1024 * 1024 },
+    },
+  },
   plugins: process.env.MF_LAB_UPDATES
     ? [
         createRequire(`${process.cwd()}/package.json`)(

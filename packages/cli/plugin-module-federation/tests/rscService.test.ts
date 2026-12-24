@@ -151,7 +151,7 @@ export default React.memo(Inner);\n`,
               'react-server-dom-rspack/client.browser': { singleton: true },
             },
           },
-          serviceProvider: { origin: 'https://product-list.workers.dev' },
+          service: { origin: 'https://product-list.workers.dev' },
         },
         userConfig: {},
         assetResources: {},
@@ -652,7 +652,7 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
               'react-dom': { singleton: true },
             },
           },
-          serviceProvider: { origin: 'https://ast.example.com' },
+          service: { origin: 'https://ast.example.com' },
         },
         userConfig: {},
         assetResources: {},
@@ -775,8 +775,8 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
         entry?: any;
         exposes?: any;
         remotes?: any;
-        services?: any;
-        serviceProvider?: any;
+        serviceBrowser?: any;
+        service?: any;
         modernConfig?: any;
       }) => {
         const outDir = path.join(dir, opts.name);
@@ -789,10 +789,10 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
             assetFileNames: {},
             originPluginOptions: {
               autoShared: opts.autoShared,
-              ...(opts.serviceProvider
-                ? { serviceProvider: opts.serviceProvider }
+              ...(opts.service ? { service: opts.service } : {}),
+              ...(opts.serviceBrowser
+                ? { serviceBrowser: opts.serviceBrowser }
                 : {}),
-              ...(opts.services ? { services: opts.services } : {}),
               config: {
                 name: opts.name,
                 exposes: opts.exposes,
@@ -902,7 +902,7 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
           server: { ssr: false, rsc: true },
           deploy: { worker: { ssr: true } },
         },
-        serviceProvider: { origin: 'https://product.workers.dev' },
+        service: { origin: 'https://product.workers.dev' },
         exposes: {
           './ProductList': { import: './ProductList.js', layer: 'catalog' },
         },
@@ -928,7 +928,7 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
         name: 'services_only_rsc_host',
         rscEnabled: true,
         autoShared: true,
-        services: {
+        serviceBrowser: {
           'product/ProductList': { direct: true },
         },
         entry: { index: { import: './host.js', layer: ssr } },
@@ -1480,7 +1480,10 @@ export default async function ProductList({ category = 'books' }: { category?: s
               'react-server-dom-rspack': { singleton: true },
             },
           },
-          serviceProvider: { origin: 'https://rsc-real.example' },
+          service: {
+            origin: 'https://rsc-real.example',
+            forwardHeaders: ['Accept-Language', 'x-tt-env'],
+          },
         },
       };
       const appContext = {
@@ -1561,6 +1564,10 @@ export default async function ProductList({ category = 'books' }: { category?: s
       const manifest = JSON.parse(
         fs.readFileSync(path.join(distDir, 'mf-manifest.json'), 'utf8'),
       );
+      expect(manifest.metaData.serviceForwardHeaders).toEqual([
+        'accept-language',
+        'x-tt-env',
+      ]);
       const findExpose = (key: string) =>
         manifest.exposes.find(
           (expose: { path: string }) => expose.path === key,

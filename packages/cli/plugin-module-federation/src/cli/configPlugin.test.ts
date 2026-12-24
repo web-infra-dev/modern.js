@@ -422,7 +422,7 @@ describe('moduleFederationConfigPlugin setup & output paths', () => {
           shareStrategy: 'version-first',
           remotes: { weather: 'producer@https://assets.test/mf-manifest.json' },
         },
-        services: privateServices,
+        serviceBrowser: privateServices,
       },
     });
     const browserPlugins = JSON.stringify(
@@ -437,8 +437,8 @@ describe('moduleFederationConfigPlugin setup & output paths', () => {
     expect(browserPlugins).not.toContain('cookie');
     expect(withPolicy.state.ssrConfig.shareStrategy).toBe('version-first');
     expect(
-      withPolicy.serverPlugins[0]({ plugins: [] }).plugins[0].options.services,
-    ).toEqual(privateServices);
+      JSON.stringify(withPolicy.serverPlugins[0]({ plugins: [] })),
+    ).not.toContain('private-test-value');
 
     const noRemotes = await runConfigPluginSetup({
       originPluginOptions: {
@@ -580,10 +580,8 @@ describe('Edge / webworker Service mode & Bridge metadata options', () => {
               exposes: { './App': './src/ServiceApp.tsx' },
               manifest: { filePath: 'custom', fileName: 'my-manifest.json' },
             },
-            serviceProvider: {
+            service: {
               origin: 'https://edge.example.com',
-              cache: { maxAgeMs: 5000 },
-              cors: ['https://static-csr.example.com'],
             },
           },
           userConfig: { ssr: true },
@@ -608,9 +606,7 @@ describe('Edge / webworker Service mode & Bridge metadata options', () => {
       expect(outputValues.get('asyncChunks')).toBe(false);
       const generated = fs.readFileSync(state.edgeServiceEntryPath, 'utf8');
       expect(generated).toContain('custom/my-manifest.json');
-      expect(generated).toContain(
-        'const cors = ["https://static-csr.example.com"];',
-      );
+      expect(generated).toContain('const governance = undefined;');
 
       const additionalData = state.csrConfig.manifest.additionalData;
       await expect(
@@ -697,7 +693,7 @@ describe('Edge / webworker Service mode & Bridge metadata options', () => {
             exposes: { './Util': './src/u.ts' },
             manifest: { collectBridgeMetadata: false },
           },
-          services: {
+          serviceBrowser: {
             '*': {
               direct: true,
               timeoutMs: 12000,
@@ -763,7 +759,7 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
             orders: 'vmok_orders@https://cdn.test/orders/vmok-manifest.json',
           },
         },
-        services: {
+        serviceBrowser: {
           '*': {
             headers: { 'x-app': 'csr-shell' },
             serviceHeaders: { authorization: 'server-private-secret' },
@@ -945,262 +941,103 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
     clearTimeout(deferredWin.__MF_BRIDGE_PREFETCH__[0].timer);
   });
 
-  it('validates and serializes serviceProvider.forwardHeaders and localBundles into Node serviceProviderPlugin and Edge entry', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-sp-headers-'));
-    try {
-      const distDir = path.join(tmpDir, 'dist');
-      const internalDir = path.join(tmpDir, '.modern-js');
-      const { serverPlugins } = await runConfigPluginSetup({
-        originPluginOptions: {
-          config: {
-            name: 'node_producer',
-            exposes: { './App': './src/ServiceApp.tsx' },
-          },
-          serviceProvider: {
-            origin: 'https://service.example.com',
-            forwardHeaders: ['Cookie', 'Accept-Language', 'X-GW-*', 'cookie'],
-            localBundles: true,
-          },
+  it('publishes the Service contract in manifest metadata, not generated server policy', async () => {
+    const run = await runConfigPluginSetup({
+      originPluginOptions: {
+        service: {
+          origin: 'https://service.example.com',
+          paths: { './App': 'render/App' },
+          forwardHeaders: ['Cookie', 'Accept-Language', 'x-gw-*', 'cookie'],
         },
-        modernConfig: {
-          server: { ssr: { mode: 'stream' }, baseUrl: '/app' },
-          output: { distPath: { server: 'custom-bundles' } },
+        config: {
+          name: 'producer',
+          exposes: { './App': './src/ServiceApp.tsx' },
         },
-        appContext: {
-          appDirectory: tmpDir,
-          distDirectory: distDir,
-          internalDirectory: internalDir,
-        },
-      });
+      },
+      modernConfig: { server: { ssr: true } },
+    });
+    const { chain } = createMockChain('node', {
+      path: '/tmp/mf-service-build',
+    });
+    run.chainCallbacks[0](chain);
+    const stats = await run.state.csrConfig.manifest.additionalData({
+      stats: {
+        metaData: {},
+        exposes: [{ name: 'App', path: './App', render: 'bridge' }],
+      },
+    });
+    expect(stats.metaData).toEqual({
+      serviceBaseUrl: 'https://service.example.com/',
+      serviceForwardHeaders: ['cookie', 'accept-language', 'x-gw-*'],
+    });
+    expect(stats.exposes[0].servicePath).toBe('render/App');
+    const plugins = run.serverPlugins[0]({ plugins: [] }).plugins;
+    expect(plugins[0].options).not.toHaveProperty('forwardHeaders');
+    expect(plugins[0].options).not.toHaveProperty('cache');
+  });
 
-      expect(serverPlugins).toHaveLength(2);
-      const registered: any[] = [];
-      serverPlugins[0]({ plugins: registered });
-      expect(registered).toHaveLength(1);
-      expect(registered[0].options).toMatchObject({
-        basePaths: ['/app/'],
-        serverBundleDir: 'custom-bundles',
-        localBundles: true,
-        forwardHeaders: ['cookie', 'accept-language', 'x-gw-*'],
-      });
-      // Must be 100% JSON-serializable for generated server bootstrap code.
-      expect(JSON.parse(JSON.stringify(registered[0].options))).toEqual(
-        registered[0].options,
-      );
-
-      // Edge Worker entry also receives serialized forwardHeaders.
-      const edgeRun = await runConfigPluginSetup({
-        originPluginOptions: {
-          config: {
-            name: 'edge_headers_producer',
-            exposes: { './App': './src/ServiceApp.tsx' },
-          },
-          serviceProvider: {
-            origin: 'https://edge.example.com',
-            forwardHeaders: ['Cookie', 'x-tt-env', 'x-gw-*'],
-          },
-        },
-        userConfig: { ssr: true },
-        distOutputDir: distDir,
-        modernConfig: {
-          server: { ssr: { mode: 'stream' } },
-          deploy: { worker: { ssr: true } },
-        },
-        appContext: {
-          appDirectory: tmpDir,
-          distDirectory: distDir,
-          internalDirectory: internalDir,
-        },
-      });
-      const { chain } = createMockChain('web-worker');
-      edgeRun.chainCallbacks[0](chain);
-      const generated = fs.readFileSync(
-        edgeRun.state.edgeServiceEntryPath,
-        'utf8',
-      );
-      expect(generated).toContain(
-        'const forwardHeaders = ["cookie","x-tt-env","x-gw-*"];',
-      );
-
-      // Reject non-serializable functions and invalid wildcard patterns in CLI config.
-      for (const invalid of [
-        (() => true) as any,
-        ['*'],
-        ['x-*-bad'],
-        ['   '],
-        [123 as any],
-      ]) {
-        await expect(
-          runConfigPluginSetup({
-            originPluginOptions: {
-              config: {
-                name: 'bad_producer',
-                exposes: { './App': './src/ServiceApp.tsx' },
-              },
-              serviceProvider: {
-                origin: 'https://service.example.com',
-                forwardHeaders: invalid,
-              },
-            },
-            modernConfig: { server: { ssr: { mode: 'stream' } } },
-          }),
-        ).rejects.toThrow(/forwardHeaders/);
-      }
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+  it('accepts service: true and rejects server-only or invalid contract fields', async () => {
+    const config = {
+      name: 'producer',
+      exposes: { './App': './src/ServiceApp.tsx' },
+    };
+    const run = await runConfigPluginSetup({
+      originPluginOptions: { config, service: true },
+    });
+    expect(run.serverPlugins).toHaveLength(1);
+    for (const invalid of [
+      { forwardHeaders: ['*'] },
+      { forwardHeaders: () => true },
+      { cors: true },
+      { cache: {} },
+      { localBundles: true },
+      { paths: 123 },
+    ]) {
+      await expect(
+        runConfigPluginSetup({
+          originPluginOptions: { config, service: invalid },
+        }),
+      ).rejects.toThrow();
     }
   });
 
-  it('validates and serializes serviceProvider.cache.varyHeaders into Node serviceProviderPlugin and Edge entry', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-sp-vary-'));
+  it('statically imports modern.server.ts into Edge service producer and SSR runtime entries', async () => {
+    const appDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'mf-worker-policy-'),
+    );
     try {
-      const distDir = path.join(tmpDir, 'dist');
-      const internalDir = path.join(tmpDir, '.modern-js');
-      const { serverPlugins } = await runConfigPluginSetup({
-        originPluginOptions: {
-          config: {
-            name: 'node_vary_producer',
-            exposes: { './App': './src/ServiceApp.tsx' },
-          },
-          serviceProvider: {
-            origin: 'https://service.example.com',
-            forwardHeaders: ['cookie', 'accept-language', 'x-region-*'],
-            cache: {
-              maxAgeMs: 30_000,
-              varyHeaders: [
-                ' Accept-Language ',
-                'X-Region-*',
-                'accept-language',
-              ],
-            },
-          },
-        },
-        modernConfig: {
-          server: { ssr: { mode: 'stream' } },
-        },
-        appContext: {
-          appDirectory: tmpDir,
-          distDirectory: distDir,
-          internalDirectory: internalDir,
-        },
-      });
-
-      const registered: any[] = [];
-      serverPlugins[0]({ plugins: registered });
-      expect(registered[0].options.cache).toEqual({
-        maxAgeMs: 30_000,
-        varyHeaders: ['accept-language', 'x-region-*'],
-      });
-      expect(JSON.parse(JSON.stringify(registered[0].options))).toEqual(
-        registered[0].options,
+      const serverDirectory = path.join(appDirectory, 'server');
+      fs.mkdirSync(serverDirectory);
+      const serverConfig = path.join(serverDirectory, 'modern.server.ts');
+      fs.writeFileSync(
+        serverConfig,
+        'export default { mfService: { provider: { cors: true } } };',
       );
-
-      // Edge Worker entry receives normalized cache.varyHeaders (including empty array []).
-      const edgeRun = await runConfigPluginSetup({
+      const run = await runConfigPluginSetup({
         originPluginOptions: {
           config: {
-            name: 'edge_vary_producer',
+            name: 'producer',
             exposes: { './App': './src/ServiceApp.tsx' },
           },
-          serviceProvider: {
-            origin: 'https://edge.example.com',
-            forwardHeaders: ['cookie', 'accept-language'],
-            cache: {
-              maxAgeMs: 60_000,
-              varyHeaders: ['Accept-Language'],
-            },
-          },
+          service: true,
         },
         userConfig: { ssr: true },
-        distOutputDir: distDir,
-        modernConfig: {
-          server: { ssr: { mode: 'stream' } },
-          deploy: { worker: { ssr: true } },
-        },
-        appContext: {
-          appDirectory: tmpDir,
-          distDirectory: distDir,
-          internalDirectory: internalDir,
-        },
+        modernConfig: { deploy: { worker: { ssr: true } } },
+        appContext: { appDirectory },
       });
-      const { chain } = createMockChain('web-worker');
-      edgeRun.chainCallbacks[0](chain);
-      const generated = fs.readFileSync(
-        edgeRun.state.edgeServiceEntryPath,
-        'utf8',
+      run.chainCallbacks[0](createMockChain('web-worker').chain);
+      expect(fs.readFileSync(run.state.edgeServiceEntryPath, 'utf8')).toContain(
+        'config.mfService?.provider',
       );
-      expect(generated).toContain(
-        'const cache = {"maxAgeMs":60000,"varyHeaders":["accept-language"]};',
+      const wrapper = path.join(
+        appDirectory,
+        'node_modules/.modern-js/mf-edge-service-runtime.ts',
       );
-
-      // Reject non-serializable or invalid varyHeaders patterns at CLI config time.
-      for (const invalid of [
-        (() => true) as any,
-        ['*'],
-        ['bad header'],
-        ['x-*-y'],
-        [''],
-      ]) {
-        await expect(
-          runConfigPluginSetup({
-            originPluginOptions: {
-              config: {
-                name: 'bad_vary_producer',
-                exposes: { './App': './src/ServiceApp.tsx' },
-              },
-              serviceProvider: {
-                origin: 'https://service.example.com',
-                cache: {
-                  maxAgeMs: 60_000,
-                  varyHeaders: invalid,
-                },
-              },
-            },
-            modernConfig: { server: { ssr: { mode: 'stream' } } },
-          }),
-        ).rejects.toThrow(/varyHeaders/);
-      }
-
-      // Reject invalid serviceProvider.cache shape, numeric limits, runtime, or non-serializable fields at CLI config time.
-      for (const [invalidCache, expectedPattern] of [
-        [null, /plain configuration object/],
-        [[], /plain configuration object/],
-        ['60000', /plain configuration object/],
-        [{}, /maxAgeMs/],
-        [{ maxAgeMs: 0 }, /maxAgeMs/],
-        [{ maxAgeMs: -1 }, /maxAgeMs/],
-        [{ maxAgeMs: 1.5 }, /maxAgeMs/],
-        [{ maxAgeMs: Number.NaN }, /maxAgeMs/],
-        [{ maxAgeMs: Number.POSITIVE_INFINITY }, /maxAgeMs/],
-        [{ maxAgeMs: Number.MAX_SAFE_INTEGER + 1 }, /maxAgeMs/],
-        [{ maxAgeMs: 1000, maxEntries: 0 }, /maxEntries/],
-        [{ maxAgeMs: 1000, maxBytes: -10 }, /maxBytes/],
-        [{ maxAgeMs: 1000, maxEntryBytes: 1.5 }, /maxEntryBytes/],
-        [
-          { maxAgeMs: 1000, maxBytes: 100, maxEntryBytes: 101 },
-          /maxEntryBytes must not exceed maxBytes/,
-        ],
-        [{ maxAgeMs: 1000, runtime: 'deno' }, /runtime/],
-        [{ maxAgeMs: 1000, customFn: () => true }, /JSON-serializable/],
-      ] as Array<[any, RegExp]>) {
-        await expect(
-          runConfigPluginSetup({
-            originPluginOptions: {
-              config: {
-                name: 'bad_cache_producer',
-                exposes: { './App': './src/ServiceApp.tsx' },
-              },
-              serviceProvider: {
-                origin: 'https://service.example.com',
-                cache: invalidCache,
-              },
-            },
-            modernConfig: { server: { ssr: { mode: 'stream' } } },
-          }),
-        ).rejects.toThrow(expectedPattern);
-      }
+      expect(fs.readFileSync(wrapper, 'utf8')).toContain(
+        'config.mfService?.consumer',
+      );
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      fs.rmSync(appDirectory, { recursive: true, force: true });
     }
   });
 });

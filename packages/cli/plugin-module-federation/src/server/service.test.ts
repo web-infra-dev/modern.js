@@ -15,7 +15,10 @@ import {
   bridgeServicePlugin,
   createBridgeServiceHandler,
 } from '@module-federation/bridge-react/service-node';
-import { createBridgeServiceIngressMiddleware } from './service';
+import {
+  createBridgeServiceIngressMiddleware,
+  createEdgeBridgeServiceIngressMiddleware,
+} from '@modern-js/plugin-module-federation/service';
 import { Hono, type ServerEnv } from '@modern-js/server-core';
 
 const servers: Server[] = [];
@@ -163,6 +166,7 @@ async function producer(root = false) {
       publicPath: `${origin}/assets/`,
       ssrPublicPath: `${origin}/assets/`,
       serviceBaseUrl: `${origin}/service-base/`,
+      serviceForwardHeaders: ['cookie', 'accept-language'],
     },
     exposes: [
       {
@@ -200,6 +204,7 @@ describe('Service same-origin ingress', () => {
         'weather/App': {
           serviceHeaders: { authorization: 'service-only' },
           forwardHeaders: ['cookie'],
+          allowForwardHeaders: ['cookie'],
         },
       },
       { name: upstream.name, remotes: [upstream.remote] },
@@ -230,7 +235,7 @@ describe('Service same-origin ingress', () => {
     expect(upstream.received).toEqual([
       {
         auth: 'service-only',
-        outerCookie: null,
+        outerCookie: 'trusted-user-context',
         headers: { cookie: 'trusted-user-context' },
       },
     ]);
@@ -243,6 +248,55 @@ describe('Service same-origin ingress', () => {
     expect(upstream.render).toHaveBeenCalledTimes(1);
     expect(tracked.length).toBeGreaterThan(0);
     expect(upstream.render.mock.calls[0][0].work).toBeUndefined();
+  });
+
+  it('uses the configured public origin and explicit credential approval', async () => {
+    const upstream = await producer();
+    const ingress = createBridgeServiceIngressMiddleware(
+      { 'weather/App': { serviceHeaders: { authorization: 'service-only' } } },
+      {
+        remotes: [upstream.remote],
+        publicOrigin: 'https://host.test',
+        allowForwardHeaders: ['cookie'],
+      },
+    );
+    try {
+      const response = await ingress(
+        incoming(
+          requestBody(),
+          { cookie: 'approved' },
+          'http://internal.test/_modern/mf/service/weather%2FApp',
+        ),
+        async () => {},
+      );
+      expect(await response!.text()).toContain('"type":"done"');
+      expect(upstream.received[0]).toMatchObject({
+        auth: 'service-only',
+        outerCookie: 'approved',
+      });
+    } finally {
+      await ingress.dispose();
+    }
+  });
+
+  it('uses the same manifest header gate on Edge ingress', async () => {
+    const upstream = await producer();
+    const ingress = createEdgeBridgeServiceIngressMiddleware(
+      {},
+      { remotes: [upstream.remote] },
+    );
+    try {
+      const response = await ingress(
+        incoming(requestBody(), { cookie: 'private', 'accept-language': 'fr' }),
+        async () => {},
+      );
+      expect(await response!.text()).toContain('"type":"done"');
+      expect(upstream.received).toEqual([
+        { auth: null, outerCookie: null, headers: { 'accept-language': 'fr' } },
+      ]);
+    } finally {
+      await ingress.dispose();
+    }
   });
 
   it('serves a configured remote without a Host policy or a hand-written URL', async () => {
@@ -271,6 +325,7 @@ describe('Service same-origin ingress', () => {
           [policyKey]: {
             serviceHeaders: { authorization: 'root-service-auth' },
             forwardHeaders: ['cookie'],
+            allowForwardHeaders: ['cookie'],
           },
         },
         { name: upstream.name, remotes: [upstream.remote] },
@@ -288,7 +343,7 @@ describe('Service same-origin ingress', () => {
       expect(upstream.received).toEqual([
         {
           auth: 'root-service-auth',
-          outerCookie: null,
+          outerCookie: 'root-user-context',
           headers: { cookie: 'root-user-context' },
         },
       ]);
@@ -474,7 +529,7 @@ describe('Service same-origin ingress', () => {
       {},
       { name: upstream.name, remotes: [upstream.remote] },
     );
-    for (const path of ['other%2FApp', 'weather%2fApp', '%ZZ']) {
+    for (const path of ['other%2FApp', 'weather%2F..%2FApp', '%ZZ']) {
       const response = await ingress(
         incoming(
           requestBody(),

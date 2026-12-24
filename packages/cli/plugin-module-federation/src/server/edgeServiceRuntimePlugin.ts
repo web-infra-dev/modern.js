@@ -1,6 +1,11 @@
 import type { ModuleFederationRuntimePlugin } from '@module-federation/enhanced/runtime';
 import bridgeServicePlugin from '@module-federation/bridge-react/service-runtime-plugin.node';
 import { getServiceConfig, hasServiceConfig } from './serviceConfig';
+import {
+  mergeServiceServerRemotes,
+  servicePolicies,
+  type ServiceConsumerServerOptions,
+} from './serviceServerConfig';
 import { recordSSRRemoteSnapshot } from './ssrRuntimeGraph';
 
 /**
@@ -10,16 +15,26 @@ import { recordSSRRemoteSnapshot } from './ssrRuntimeGraph';
  */
 export default function edgeServiceRuntimePlugin(
   options: { name?: string } = {},
+  consumer?: ServiceConsumerServerOptions,
 ): ModuleFederationRuntimePlugin {
   const servicePlugin = bridgeServicePlugin(() => {
     const key = options.name;
-    if (!key || !hasServiceConfig(key)) return {};
+    if (!key || !hasServiceConfig(key)) return servicePolicies(consumer);
     return getServiceConfig(key);
   });
 
   return {
     ...servicePlugin,
     name: 'modern-edge-bridge-service',
+    beforeInit(args) {
+      if (consumer?.remotes?.length) {
+        args.userOptions.remotes = mergeServiceServerRemotes(
+          args.userOptions.remotes,
+          consumer.remotes,
+        );
+      }
+      return args;
+    },
     afterResolve(match) {
       if (match.remoteSnapshot) {
         recordSSRRemoteSnapshot(

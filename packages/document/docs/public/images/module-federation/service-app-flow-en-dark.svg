@@ -27,7 +27,7 @@
   <text x="64" y="118" class="mono" font-size="11.5" fill="#f4f4f5">isService: true</text>
 
   <rect x="50" y="138" width="352" height="32" rx="5" fill="#202024" stroke="#3f3f46" stroke-width="1" />
-  <text x="64" y="158" class="mono" font-size="11.5" fill="#f4f4f5">moduleFederation.serviceProvider</text>
+  <text x="64" y="158" class="mono" font-size="11.5" fill="#f4f4f5">moduleFederation.service</text>
 
   <rect x="50" y="178" width="352" height="36" rx="5" fill="#172554" stroke="#1e40af" stroke-width="1" />
   <text x="64" y="200" class="mono" font-size="11" font-weight="600" fill="#93c5fd">Auto-registers: /_modern/mf/service/App</text>

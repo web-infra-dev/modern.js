@@ -23,6 +23,8 @@ To build a pure Edge RSC Worker without Node outputs, set `server: { rsc: true, 
 
 :::
 
+A Modern Worker SSR request handler automatically serves its configured Service remotes via same-origin ingress. Put optional `mfService.provider` and `mfService.consumer` policy in `server/modern.server.ts`. This file is bundled into the Worker, not into browser assets. For bindings that depend on a per-request `env`, use the Worker entrypoint adapters below.
+
 ## Worker Entrypoint Examples
 
 In Edge runtimes such as Cloudflare Workers, Modern.js keeps each application's own routes on native `dist/worker/<entry>.js` (exporting `requestHandler`) while statically assembling a standalone `dist/worker/mf-service-provider.js` for Producer apps (zero `node:fs`, zero `eval`/`vm`, finalized manifest injected at build time). Dispatch requests inside your Worker `fetch(request, env, ctx)` entrypoint:

@@ -1,10 +1,13 @@
 import type { ServerPlugin } from '@modern-js/server-runtime';
-import type { BridgeServices } from '@module-federation/bridge-react/service-node';
 import { createBridgeServiceIngressMiddleware } from './service';
 import {
   registerServiceConfig,
   unregisterServiceConfig,
 } from './serviceConfig';
+import {
+  mergeServiceServerRemotes,
+  servicePolicies,
+} from './serviceServerConfig';
 import type { ServiceRemote } from '../serviceRemotes';
 import {
   createServiceRuntimePluginLoader,
@@ -12,10 +15,8 @@ import {
 } from './serviceRuntimePlugins';
 export default (options: {
   name: string;
-  services: BridgeServices;
   remotes: ServiceRemote[];
   allowDynamicRemotes?: boolean;
-  origin?: string;
   runtimePluginsFile?: string;
   waitForRuntimePlugins?: () => Promise<void>;
 }): ServerPlugin => ({
@@ -23,7 +24,13 @@ export default (options: {
   setup(api) {
     api.onPrepare(() => {
       const ownerId = (api.getServerContext() as any).ssrUpdateOwnerId;
-      registerServiceConfig(ownerId || options.name, options.services);
+      const config = api.getServerConfig?.().mfService?.consumer;
+      const services = servicePolicies(config);
+      registerServiceConfig(ownerId || options.name, services, config?.remotes);
+      const remotes = mergeServiceServerRemotes(
+        options.remotes,
+        config?.remotes,
+      );
       if (options.runtimePluginsFile)
         api.getServerContext().middlewares.unshift({
           name: 'mf-service-private-runtime',
@@ -44,11 +51,11 @@ export default (options: {
             return loadPlugins();
           return (plugins ||= loadPlugins());
         });
-      const ingress = createBridgeServiceIngressMiddleware(options.services, {
-        origin: options.origin,
+      const ingress = createBridgeServiceIngressMiddleware(services, {
+        ...config,
         name: options.name,
         ownerId,
-        remotes: options.remotes,
+        remotes,
         allowDynamicRemotes: options.allowDynamicRemotes,
         plugins: preparePlugins,
       });
@@ -57,7 +64,7 @@ export default (options: {
       participants.push({
         dispose: async () => {
           await ingress.dispose();
-          if (ownerId) unregisterServiceConfig(ownerId);
+          unregisterServiceConfig(ownerId || options.name);
         },
         async invalidate() {
           await ingress.dispose();

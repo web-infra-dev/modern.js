@@ -11,6 +11,9 @@ import {
 } from './utils';
 import {
   EDGE_SERVICE_ENTRY_NAME,
+  getEdgeServiceServerConfig,
+  writeEdgeServiceRuntimePlugin,
+  writeEdgeBridgeStreamPlugin,
   writeEdgeServiceProviderEntry,
 } from './edgeServiceEntry';
 import {
@@ -54,16 +57,12 @@ import { SERVICE_INGRESS_PREFIX } from '../servicePath';
 import { serviceRemotes } from '../serviceRemotes';
 import { configureServiceProvider } from './serviceProvider';
 import {
-  normalizeServiceProviderCacheOptions,
-  normalizeServiceProviderForwardHeaders,
+  normalizeServiceOptions,
   serviceProviderBasePaths,
 } from '../serviceProvider';
 import { configureServiceRuntimePlugins } from './serviceRuntimePlugins';
 import { createDevManifestPublication } from './devManifest';
-import {
-  type BrowserSerializedServicePolicy,
-  createServicePrefetchBootstrapScript,
-} from './servicePrefetchBootstrap';
+import { createServicePrefetchBootstrapScript } from './servicePrefetchBootstrap';
 import {
   resolveDiscoveryOptions,
   writeDiscoveryRuntimePlugin,
@@ -289,13 +288,13 @@ export const patchMFConfig = (
 
 export const patchWorkerMFConfig = (
   mfConfig: moduleFederationPlugin.ModuleFederationPluginOptions,
+  serviceRuntimePath = resolveUniversalInternalPlugin(
+    '../server/edgeServiceRuntimePlugin',
+  ),
 ) => {
   const runtimePlugins = initBaseMFConfig(mfConfig);
   injectRuntimePlugins(
-    [
-      resolveUniversalInternalPlugin('../server/edgeServiceRuntimePlugin'),
-      { name: mfConfig.name },
-    ],
+    [serviceRuntimePath, { name: mfConfig.name }],
     runtimePlugins,
   );
   mfConfig.runtimePlugins = runtimePlugins;
@@ -501,8 +500,17 @@ export const moduleFederationConfigPlugin = (
     const mfConfig = await getMFConfig(userConfig.originPluginOptions);
     const { appDirectory, internalDirectory, metaName } = api.getAppContext();
     const rawAssetPrefix = modernjsConfig.output?.assetPrefix;
-    const configuredServiceOrigin =
-      userConfig.originPluginOptions.serviceProvider?.origin;
+    for (const legacy of ['serviceProvider', 'services', 'serviceOrigin']) {
+      if (Object.hasOwn(userConfig.originPluginOptions, legacy)) {
+        throw Error(
+          `moduleFederation.${legacy} has been removed. Use moduleFederation.service for the manifest contract and mfService in modern.server.ts for server policy.`,
+        );
+      }
+    }
+    const provider = normalizeServiceOptions(
+      userConfig.originPluginOptions.service,
+    );
+    const configuredServiceOrigin = provider?.origin;
     let buildRscAssetPrefix: string | undefined;
     if (
       typeof rawAssetPrefix === 'string' &&
@@ -520,8 +528,7 @@ export const moduleFederationConfigPlugin = (
         .href;
     }
     const defaultIsService = Boolean(
-      userConfig.originPluginOptions.serviceProvider ||
-      modernjsConfig.deploy?.worker?.ssr,
+      provider || modernjsConfig.deploy?.worker?.ssr,
     );
     const preparedRscExposes = isRscEnabled
       ? prepareRscServiceExposes({
@@ -574,7 +581,14 @@ export const moduleFederationConfigPlugin = (
         );
       }
     }
-    const services = userConfig.originPluginOptions.services || {};
+    const browserServices = Object.fromEntries(
+      Object.entries(userConfig.originPluginOptions.serviceBrowser || {}).map(
+        ([id, { timeoutMs, direct, credentials, headers }]) => [
+          id,
+          { timeoutMs, direct, credentials, headers },
+        ],
+      ),
+    );
     const remotes = serviceRemotes(mfConfig.remotes);
     const discovery = resolveDiscoveryOptions(
       userConfig.originPluginOptions.discovery,
@@ -593,7 +607,7 @@ export const moduleFederationConfigPlugin = (
     );
     const isRscConsumerHost = Boolean(
       hasConfiguredRemotes ||
-      Object.keys(services).length > 0 ||
+      Object.keys(browserServices).length > 0 ||
       discovery.enabled,
     );
     const rawSsrShared = ssrConfig.shared;
@@ -711,7 +725,6 @@ export const moduleFederationConfigPlugin = (
       return `${modernjsConfig.dev?.https ? 'https' : 'http'}://${host}:${port}`;
     };
     if (mfConfig.exposes && Object.keys(mfConfig.exposes).length) {
-      const provider = userConfig.originPluginOptions.serviceProvider;
       for (const config of [csrConfig, ssrConfig])
         configureServiceProvider(
           config,
@@ -722,12 +735,6 @@ export const moduleFederationConfigPlugin = (
           () => hasWorkerBuild && enableSSR,
         );
       if (csrConfig.manifest !== false && !isEdgeWorkerOnly) {
-        const normalizedForwardHeaders = normalizeServiceProviderForwardHeaders(
-          provider?.forwardHeaders,
-        );
-        const normalizedCache = normalizeServiceProviderCacheOptions(
-          provider?.cache,
-        );
         const serverBundleDir = modernjsConfig.output?.distPath?.server;
         api._internalServerPlugins(({ plugins }) => {
           plugins.push({
@@ -739,14 +746,6 @@ export const moduleFederationConfigPlugin = (
                 modernjsConfig.server?.baseUrl,
               ),
               ...(serverBundleDir ? { serverBundleDir } : {}),
-              ...(provider?.localBundles !== undefined
-                ? { localBundles: provider.localBundles }
-                : {}),
-              cache: normalizedCache,
-              ...(provider?.cors !== undefined ? { cors: provider.cors } : {}),
-              ...(normalizedForwardHeaders !== undefined
-                ? { forwardHeaders: normalizedForwardHeaders }
-                : {}),
             },
           });
           return { plugins };
@@ -839,27 +838,9 @@ export const moduleFederationConfigPlugin = (
       });
     }
     const rawServicePrefetch = userConfig.originPluginOptions.servicePrefetch;
-    const browserServices: Record<string, BrowserSerializedServicePolicy> =
-      Object.fromEntries(
-        Object.entries(services).map(([id, policy]) => [
-          id,
-          {
-            ...(policy.timeoutMs !== undefined
-              ? { timeoutMs: policy.timeoutMs }
-              : {}),
-            ...(policy.direct !== undefined ? { direct: policy.direct } : {}),
-            ...(policy.credentials !== undefined
-              ? { credentials: policy.credentials }
-              : {}),
-            ...(policy.headers !== undefined
-              ? { headers: policy.headers }
-              : {}),
-          },
-        ]),
-      );
     if (
       remotes.length ||
-      Object.keys(services).length ||
+      Object.keys(browserServices).length ||
       discovery.enabled ||
       Boolean(rawServicePrefetch)
     ) {
@@ -893,11 +874,9 @@ export const moduleFederationConfigPlugin = (
             options: {
               name: ssrConfig.name,
               remotes,
-              services,
               allowDynamicRemotes: discovery.enabled,
               runtimePluginsFile: runtimePlugins?.filename,
               waitForRuntimePlugins: runtimePlugins?.waitForBuild,
-              origin: userConfig.originPluginOptions.serviceOrigin,
             },
           });
           return { plugins };
@@ -953,7 +932,27 @@ export const moduleFederationConfigPlugin = (
           userConfig.originPluginOptions.autoOptimization,
           true,
         );
-        patchWorkerMFConfig(workerConfig);
+        const workerApp = api.getAppContext();
+        const serverConfig = getEdgeServiceServerConfig(
+          workerApp.appDirectory,
+          metaName,
+        );
+        if (remotes.length || discovery.enabled || serverConfig) {
+          userConfig.edgeBridgeStreamPluginPath = writeEdgeBridgeStreamPlugin({
+            ...workerApp,
+            serverConfig,
+            remotes,
+            allowDynamicRemotes: discovery.enabled,
+          });
+        }
+        patchWorkerMFConfig(
+          workerConfig,
+          serverConfig &&
+            writeEdgeServiceRuntimePlugin({
+              ...workerApp,
+              serverConfig,
+            }),
+        );
 
         chain.optimization.delete('runtimeChunk');
         patchIgnoreWarning(chain);
@@ -998,13 +997,6 @@ export const moduleFederationConfigPlugin = (
             : Object.keys(workerExposes).length > 0),
         );
         if (enableSSR && hasExposes && workerExposes) {
-          const normalizedForwardHeaders =
-            normalizeServiceProviderForwardHeaders(
-              userConfig.originPluginOptions.serviceProvider?.forwardHeaders,
-            );
-          const normalizedCache = normalizeServiceProviderCacheOptions(
-            userConfig.originPluginOptions.serviceProvider?.cache,
-          );
           userConfig.edgeServiceEntryPath = writeEdgeServiceProviderEntry({
             appDirectory: currentAppContext.appDirectory,
             internalDirectory: currentAppContext.internalDirectory,
@@ -1013,9 +1005,7 @@ export const moduleFederationConfigPlugin = (
             basePaths: serviceProviderBasePaths(modernjsConfig.server?.baseUrl),
             manifestFileName: getManifestFileName(csrConfig.manifest)
               .manifestFileName,
-            cache: normalizedCache,
-            cors: userConfig.originPluginOptions.serviceProvider?.cors,
-            forwardHeaders: normalizedForwardHeaders,
+            metaName,
           });
           userConfig.edgeServiceEntryName = EDGE_SERVICE_ENTRY_NAME;
         }
@@ -1284,7 +1274,7 @@ export const moduleFederationConfigPlugin = (
         prefetchOpts?.enabled !== false &&
         (Boolean(rawServicePrefetch) ||
           remotes.length > 0 ||
-          Object.keys(services).length > 0 ||
+          Object.keys(browserServices).length > 0 ||
           discovery.enabled);
       const servicePrefetchTag = shouldInjectServicePrefetch
         ? {

@@ -6,7 +6,7 @@ import ThemeDiagram from '@site/src/components/ThemeDiagram';
 
 In standard Module Federation SSR, the host Node process downloads the producer's server bundle and renders it **inside the host process**. That requires sharing server secrets or native runtime dependencies with the host, and pure CSR hosts cannot receive server-rendered remote HTML.
 
-A **Service App** moves remote SSR and initial data fetching into the **producer's own HTTP server**, streaming rendered HTML and matching client asset descriptors back to the host. Whether the host uses Streaming SSR or pure CSR (`server.ssr: false`), configuring `isService: true` and `serviceProvider` / `services` works out of the box — **no custom HTTP endpoints or same-origin proxies to hand-write**.
+A **Service App** moves remote SSR and initial data fetching into the **producer's own HTTP server**, streaming rendered HTML and matching client asset descriptors back to the host. Whether the host uses Streaming SSR or pure CSR (`server.ssr: false`), configuring `isService: true` and `service` works out of the box — **no custom HTTP endpoints or same-origin proxies to hand-write**.
 
 <ThemeDiagram
   light="/images/module-federation/service-app-flow-en-light.svg"
@@ -33,9 +33,9 @@ export default createModernBridgeComponent({
 });
 ```
 
-### Configure serviceProvider
+### Configure service
 
-Enable Streaming SSR and configure `serviceProvider` in the producer's `modern.config.ts`. Modern.js automatically registers HTTP endpoints for every `isService: true` expose and writes public manifest metadata:
+Enable Streaming SSR and configure `service` in the producer's `modern.config.ts`. Modern.js automatically registers HTTP endpoints for every `isService: true` expose and writes public manifest metadata:
 
 ```ts title="modern.config.ts"
 import { appTools, defineConfig } from '@modern-js/app-tools';
@@ -46,15 +46,12 @@ export default defineConfig({
     ssr: { mode: 'stream' },
   },
   moduleFederation: {
-    serviceProvider: {
+    service: {
       // Required in production (protocol + host + optional port, no path or credentials); omitted in dev to use dev server URL
       origin: 'https://weather.example.com',
       // Optional: customize relative path per expose (defaults to _modern/mf/service/<expose>)
       // paths: { './App': 'render/weather' },
-      // Optional: enable in-memory producer render cache (off by default)
-      cache: {
-        maxAgeMs: 60_000,
-      },
+      forwardHeaders: ['accept-language', 'cookie'],
     },
   },
   plugins: [appTools()],
@@ -62,42 +59,37 @@ export default defineConfig({
 ```
 
 - **Default endpoint URL**: `origin` + `server.baseUrl` + `_modern/mf/service/<expose>` (for example `https://weather.example.com/weather/_modern/mf/service/App`), independent of a CDN `output.assetPrefix`.
-- **Authentication**: `serviceProvider` is static configuration and does not accept function closures. Run authentication in `server/modern.server.ts` with `order: 'pre'` middleware or an upstream gateway so auth executes before the Service handler and cache lookup (cache hits bypass page loaders).
+- **Authentication**: Set `mfService.provider.authorize` in `server/modern.server.ts`. It runs after CORS preflight and before cache lookup. Use `mfService.provider.localBundles` to control Node disk loading.
 - **Independent releases & asset retention**: Set a unique `MF_BUILD_VERSION` (such as commit SHA) when building dual outputs and deploy the manifest, client assets, Node bundle, and server together. Service responses stream matching client descriptors so updating a stable endpoint **does not require rebuilding or notifying hosts**; retain previously hashed client chunks on CDN during rollouts for already-served HTML.
 
 ## Configure an SSR Host or CSR Host
 
-Keep standard `remotes` in the host's `module-federation.config.ts` (service endpoint URLs are derived automatically from the active snapshot). Add optional `moduleFederation.services` in `modern.config.ts` for timeouts, header forwarding, or upstream authentication:
+Keep standard `remotes` in the host MF config. With no `server/modern.server.ts`, Modern uses same-origin ingress and forwards only the non-sensitive headers requested by the manifest. `service: true` is shorthand for the producer contract without overrides in development. In production publish `service.origin` explicitly.
 
-```ts title="modern.config.ts"
-import { appTools, defineConfig } from '@modern-js/app-tools';
+Configure optional server policy in `server/modern.server.ts`. A producer's `forwardHeaders` declaration never grants permission to send credentials from a consumer.
 
-export default defineConfig({
-  // SSR Host: { mode: 'stream' }; CSR Host: false — no other config changes needed
-  server: {
-    ssr: { mode: 'stream' },
-  },
-  moduleFederation: {
-    // Set public host origin for ingress origin checks when behind a TLS-terminating or host-rewriting proxy
-    // serviceOrigin: 'https://app.example.com',
-    services: {
-      'weather/App': {
-        timeoutMs: 15_000,
-        // User request headers allowed to reach producer loaders (empty by default)
-        forwardHeaders: ['accept-language'],
-        // Host secret headers: sent upstream only, never exposed to browsers or business loaders
-        serviceHeaders: {
-          authorization: `Bearer ${process.env.WEATHER_SERVICE_TOKEN}`,
+```ts title="server/modern.server.ts"
+import type {} from '@modern-js/app-tools';
+import { defineServerConfig } from '@modern-js/server-runtime';
+
+export default defineServerConfig({
+  mfService: {
+    consumer: {
+      publicOrigin: 'https://app.example.com',
+      services: {
+        'weather/App': {
+          timeoutMs: 15_000,
+          allowForwardHeaders: ['cookie'],
+          serviceHeaders: { 'x-service-key': process.env.WEATHER_SERVICE_TOKEN! },
         },
       },
     },
   },
-  plugins: [appTools()],
 });
 ```
 
 - **Zero-boilerplate CSR Host (same-origin server ingress recommended by default)**: Setting `server.ssr: false` while running the Modern.js web server or an Edge gateway automatically exposes a same-origin ingress at `/_modern/mf/service/<encodedModuleId>`, validating origin and proxying upstream requests server-side without CORS preflights or exposing `serviceHeaders` and private upstream URLs to browsers.
-- **Pure static serverless CSR Host (opt-in `direct: true` mode)**: When a CSR host is deployed to pure static storage (CDN / OSS / S3 with no backend server, BFF, or Worker) and the producer endpoint is publicly reachable, users can opt into direct browser requests by configuring `cors: ['https://csr-host.example.com']` (or `cors: true`) on the producer's `serviceProvider` and setting `services: { '*': { direct: true } }` (or per module ID) on the consumer. Browsers then POST directly to the producer URL from the resolved Snapshot; cross-origin credentials are omitted by default, and can be enabled via `credentials: 'include'` and browser-safe `headers` (paired with an explicit Origin allowlist in producer `cors`; keep private secrets in server-only `serviceHeaders`). Whenever a host server or gateway exists, prefer the default same-origin forwarding mode.
+- **Pure static serverless CSR Host (opt-in `direct: true` mode)**: When a CSR host is deployed to pure static storage (CDN / OSS / S3 with no backend server, BFF, or Worker) and the producer endpoint is publicly reachable, users can opt into direct browser requests by configuring `cors: ['https://csr-host.example.com']` (or `cors: true`) in the producer's `mfService.provider` and setting `serviceBrowser: { '*': { direct: true } }` (or per module ID) on the consumer. Browsers then POST directly to the producer URL from the resolved Snapshot; cross-origin credentials are omitted by default, and can be enabled via `credentials: 'include'` and browser-safe `headers` (paired with an explicit Origin allowlist in producer `cors`; keep private secrets in server-only `serviceHeaders`). Whenever a host server or gateway exists, prefer the default same-origin forwarding mode.
 - **Custom host `runtimePlugins`**: Host runtime plugins participate automatically in snapshot resolution at the same-origin ingress without enabling page SSR.
 - **Share strategy requirement**: Service Apps require `shareStrategy: 'loaded-first'` (Modern.js default). Configuring `'version-first'` fails loudly at startup.
 
@@ -163,7 +155,7 @@ Share `'react-dom/'` (or `'react-dom/client'` explicitly) on both host and produ
 export default defineConfig({
   moduleFederation: {
     autoShared: true,
-    serviceProvider: {
+    service: {
       origin: 'https://weather.example.com',
     },
   },
@@ -173,17 +165,17 @@ export default defineConfig({
 ## Caching & Boundaries
 
 - **Serializable props**: Business props crossing HTTP must be JSON-serializable — no callbacks, closures, or DOM references.
-- **Response caching (off by default & why)**: Enable `serviceProvider.cache` explicitly with `maxAgeMs` (Node defaults: 128 entries, 32 MiB total, `min(1 MiB, maxBytes)` per entry; Edge isolate defaults: 64 entries, 4 MiB total, `min(512 KiB, maxBytes)` per entry; tunable via `maxEntries`, `maxBytes`, `maxEntryBytes`). Caches are per endpoint and store only successful renders; **when `varyHeaders` is omitted (default)**, cache keys include the exact serialized request (module, URL, `basename`, `memoryRoute`, props, all effective request headers, and CSP `nonce`). HTTP responses always send `Cache-Control: no-store`.
+- **Response caching (off by default & why)**: Enable `mfService.provider.cache` explicitly with `maxAgeMs` (Node defaults: 128 entries, 32 MiB total, `min(1 MiB, maxBytes)` per entry; Edge isolate defaults: 64 entries, 4 MiB total, `min(512 KiB, maxBytes)` per entry; tunable via `maxEntries`, `maxBytes`, `maxEntryBytes`). Caches are per endpoint and store only successful renders; **when `varyHeaders` is omitted (default)**, cache keys include the exact serialized request (module, URL, `basename`, `memoryRoute`, props, all effective request headers, and CSP `nonce`). HTTP responses always send `Cache-Control: no-store`.
   - **Why it is not enabled by default**: (1) real-time inventory/pricing or personalized state not captured in request inputs would serve stale snapshots during `maxAgeMs`; (2) per-request random CSP `nonce` values make every cache key unique (0% hit rate) while occupying LRU memory; (3) cache hits skip `render` and loaders completely (authentication must run in pre-middleware or `authorize`). Enable it selectively for read-heavy public views that tolerate short-lived eventual consistency.
 - **Timeouts & size limits**: Default HTTP timeout is 30s (covering the entire stream); failed Service requests never auto-retry on the server and never silently fall back to local host Node execution. Defaults: 3 MiB request/message body, 2 MiB HTML frame, 4 MiB queued frames.
 - **Response isolation & fallback**: Nested Service redirects, status codes, and headers do not replace the host response. On browser stream failure, timeout, or hydration error, consumers automatically fall back in-place to CSR rendering at the component level (with idempotent sync CSS injection; opt out with `ssrFallback: 'error'` or observe via `onSSRFallback`; HTTP `409` conflicts never retry via CSR). Explicit `csr=1` recovery and `noSSR: true` also bypass Service requests and render directly in the browser. React version boundaries follow [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic#boundaries).
 
 ### Two-Layer Caching for Authenticated Service Apps
 
-When a Service App forwards per-user `cookie` or `authorization` headers to upstream APIs (via `serviceProvider.forwardHeaders` or host `services.<id>.forwardHeaders`), all effective headers participate in the render cache key by default to prevent cross-user leakage. Choose between two caching layers depending on how much of the page is personalized:
+When a Service App forwards per-user `cookie` or `authorization` headers to upstream APIs (via `service.forwardHeaders` or host `mfService.consumer.services`), all effective headers participate in the render cache key by default to prevent cross-user leakage. Choose between two caching layers depending on how much of the page is personalized:
 
 1. **Shared data-function caching (recommended for dashboards with personalized or strongly consistent primary data)**
-   Enable `serviceProvider.forwardHeaders: ['cookie', 'accept-language']` without full-stream caching, and wrap shared lookup calls (catalogs, enums, feature dictionaries) with `@modern-js/runtime/cache` while keeping user-specific queries uncached:
+   Enable `service.forwardHeaders: ['cookie', 'accept-language']` without full-stream caching, and wrap shared lookup calls (catalogs, enums, feature dictionaries) with `@modern-js/runtime/cache` while keeping user-specific queries uncached:
 
    ```ts title="src/routes/page.data.ts"
    import { cache, CacheTime } from '@modern-js/runtime/cache';
@@ -210,61 +202,31 @@ When a Service App forwards per-user `cookie` or `authorization` headers to upst
    };
    ```
 
-2. **Cross-user render-stream caching (recommended for views shared by users in the same tenant/role)**
-   Configure `serviceProvider.cache.varyHeaders` to include only non-personal headers (such as `accept-language` or `x-region-*`) in the cache key, and register a CORS-safe `mfServiceAuthorize` hook via `api.updateServerContext({ mfServiceAuthorize })` in `server/modern.server.ts` to authenticate requests and return `{ cacheScope }` for tenant/role bucketing (on a cache miss, loaders still receive the full forwarded `cookie`):
+2. **Cross-user render-stream caching**
+   Use `mfService.provider.cache.varyHeaders` with authorization and a permission-specific `cacheScope`.
 
-   ```ts title="modern.config.ts"
-   export default defineConfig({
-     moduleFederation: {
-       serviceProvider: {
-         origin: 'https://portal.example.com',
-         // Optional trusted Origin allowlist when pure static CSR hosts connect via direct: true
-         // cors: ['https://host.example.com'],
-         forwardHeaders: ['cookie', 'accept-language'],
-         cache: {
-           maxAgeMs: 60_000,
-           // Only accept-language varies the cache key; cookie is excluded from the key but still passed to loaders on miss
-           varyHeaders: ['accept-language'],
+   ```ts title="server/modern.server.ts"
+   import type {} from '@modern-js/app-tools';
+   import { defineServerConfig } from '@modern-js/server-runtime';
+
+   export default defineServerConfig({
+     mfService: {
+       provider: {
+         cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
+         async authorize(request) {
+           const session = await verifySession(request.headers.get('cookie'));
+           if (!session) return new Response('Unauthorized', { status: 401 });
+           return { cacheScope: `${session.tenantId}:${session.role}` };
          },
        },
      },
    });
    ```
 
-   ```ts title="server/modern.server.ts"
-   import { defineServerConfig } from '@modern-js/server-runtime';
-
-   export default defineServerConfig({
-     plugins: [
-       {
-         name: 'service-auth',
-         setup(api) {
-           api.onPrepare(() => {
-             api.updateServerContext({
-               // Runs after CORS OPTIONS preflight and before cache lookup; preserves CORS headers on 401/403
-               mfServiceAuthorize: async request => {
-                 const session = await verifySession(
-                   request.headers.get('cookie'),
-                 );
-                 if (!session) {
-                   return new Response('Unauthorized', { status: 401 });
-                 }
-                 // Partition cross-user render cache by tenant and role so permission groups never share entries
-                 return {
-                   cacheScope: `tenant:${session.tenantId}:role:${session.role}`,
-                 };
-               },
-             });
-           });
-         },
-       },
-     ],
-   });
-   ```
-
-   If your service already authenticates requests in Hono `middlewares` (for example behind a same-origin gateway), you can also inject the partition key with `c.set('mfServiceCacheScope', ...)`. In that case, **always specify `method: 'post'`** (or return `next()` early when `c.req.raw.method === 'OPTIONS'`) so cookie-less browser CORS `OPTIONS` preflights under `direct: true` are never blocked with `401` (and note that pre-middleware `401`/`403` responses bypass `mf-service-provider`'s automatic CORS headers, so prefer `mfServiceAuthorize` above for cross-origin `direct: true` endpoints):
+   If your service already authenticates requests in Hono `middlewares` (for example behind a same-origin gateway), you can also inject the partition key with `c.set('mfServiceCacheScope', ...)`. In that case, **always specify `method: 'post'`** (or return `next()` early when `c.req.raw.method === 'OPTIONS'`) so cookie-less browser CORS `OPTIONS` preflights under `direct: true` are never blocked with `401` (and note that pre-middleware `401`/`403` responses bypass `mf-service-provider`'s automatic CORS headers, so prefer `mfService.provider.authorize` above for cross-origin `direct: true` endpoints):
 
    ```ts title="server/modern.server.ts"
+   import type {} from '@modern-js/app-tools';
    import { defineServerConfig } from '@modern-js/server-runtime';
 
    export default defineServerConfig({
@@ -289,7 +251,7 @@ When a Service App forwards per-user `cookie` or `authorization` headers to upst
 
    :::warning Security requirement when using `varyHeaders`
 
-   Whenever `cache.varyHeaders` (including `varyHeaders: []`) excludes `cookie` or `authorization` from the cache key, you **must** authenticate and authorize requests in `mfServiceAuthorize`, a pre-middleware (`server/modern.server.ts`), or a low-level `authorize` hook before cache lookup, and isolate differing permission groups via `{ cacheScope }` / `mfServiceCacheScope`. Otherwise unauthenticated or lower-privileged callers could receive cached renders generated for another user.
+   Whenever `cache.varyHeaders` (including `varyHeaders: []`) excludes `cookie` or `authorization` from the cache key, you **must** authenticate and authorize requests in `mfService.provider.authorize`, a pre-middleware (`server/modern.server.ts`), or a low-level `authorize` hook before cache lookup, and isolate differing permission groups via `{ cacheScope }` / `mfServiceCacheScope`. Otherwise unauthenticated or lower-privileged callers could receive cached renders generated for another user.
 
    :::
 

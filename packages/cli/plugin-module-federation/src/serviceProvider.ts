@@ -15,7 +15,7 @@ export type ServiceProviderCorsOptions = boolean | string | string[];
 export const MF_SERVICE_CACHE_SCOPE_KEY = 'mfServiceCacheScope' as const;
 
 /**
- * Serializable outer HTTP header allowlist for `moduleFederation.serviceProvider.forwardHeaders`.
+ * Serializable outer HTTP header allowlist for `moduleFederation.service.forwardHeaders`.
  * Supports case-insensitive exact header names (e.g. `'cookie'`, `'accept-language'`, `'x-tt-env'`)
  * and prefix wildcards ending with `'*'` (e.g. `'x-gw-*'`).
  */
@@ -27,32 +27,51 @@ export type ServiceProviderForwardHeaderPatterns = string[];
 export type ServiceProviderForwardHeaders =
   ServiceProviderForwardHeaderPatterns | ((name: string) => boolean);
 
-export interface ServiceProviderOptions {
-  /** Public HTTP origin. Development defaults to the actual Modern dev server. */
+export interface ServiceOptions {
+  /** Public Service HTTP origin. Development defaults to the listening server. */
   origin?: string;
   /** Relative HTTP paths, keyed by expose (for example './App'). */
   paths?: Record<string, string>;
-  /** Completed-render caching is disabled unless explicitly configured. */
-  cache?: BridgeServiceCacheOptions;
-  /**
-   * Optional CORS policy for pure static CSR hosts opting into `direct: true`
-   * (`true` for `*`, or a single origin / list of allowed HTTP(S) origins).
-   * Disabled by default; same-origin server ingress is recommended when a Host server exists.
-   */
-  cors?: ServiceProviderCorsOptions;
-  /**
-   * Serializable allowlist of outer HTTP request headers to merge into `BridgeSSRRequest.headers`
-   * when missing from the POST JSON body (`request.headers`). Supports case-insensitive exact
-   * header names and prefix wildcards such as `'x-gw-*'`.
-   * Disabled by default so sensitive outer headers are never implicitly forwarded.
-   */
-  forwardHeaders?: ServiceProviderForwardHeaderPatterns;
-  /**
-   * Prefer reading this producer's own SSR bundles directly from local `distDirectory`
-   * instead of fetching them over HTTP/CDN.
-   * @default true
-   */
-  localBundles?: boolean;
+  /** Incoming headers requested by the producer. Credential forwarding is a consumer decision. */
+  forwardHeaders?: string[];
+}
+
+export function normalizeServiceOptions(
+  service: unknown,
+): ServiceOptions | undefined {
+  if (service === undefined || service === false) return undefined;
+  if (service === true) return {};
+  if (!service || typeof service !== 'object' || Array.isArray(service)) {
+    throw Error(
+      'moduleFederation.service must be a boolean or a Service contract object.',
+    );
+  }
+  const options = service as ServiceOptions;
+  for (const key of Object.keys(options)) {
+    if (!['origin', 'paths', 'forwardHeaders'].includes(key)) {
+      throw Error(
+        `Unknown moduleFederation.service.${key}. Configure server policy in modern.server.ts.`,
+      );
+    }
+  }
+  if (options.origin !== undefined) serviceProviderOrigin(options.origin);
+  if (
+    options.paths !== undefined &&
+    (!options.paths ||
+      typeof options.paths !== 'object' ||
+      Array.isArray(options.paths) ||
+      Object.values(options.paths).some(value => typeof value !== 'string'))
+  ) {
+    throw Error(
+      'moduleFederation.service.paths must map expose keys to relative Service paths.',
+    );
+  }
+  return {
+    ...options,
+    forwardHeaders: normalizeServiceProviderForwardHeaders(
+      options.forwardHeaders,
+    ),
+  };
 }
 
 const VALID_HEADER_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9a-z]+$/;
@@ -97,7 +116,7 @@ export function normalizeServiceProviderForwardHeaders(
   if (patterns === undefined) return undefined;
   if (!Array.isArray(patterns)) {
     throw Error(
-      'moduleFederation.serviceProvider.forwardHeaders must be a serializable string[] of header names or prefix wildcards (such as "x-gw-*").',
+      'moduleFederation.service.forwardHeaders must be a serializable string[] of header names or prefix wildcards (such as "x-gw-*").',
     );
   }
   return [
@@ -109,14 +128,14 @@ export function normalizeServiceProviderForwardHeaders(
   ];
 }
 
-/** Validate and normalize serializable CLI `serviceProvider.cache.varyHeaders` patterns. */
+/** Validate and normalize server `mfService.provider.cache.varyHeaders` patterns. */
 export function normalizeServiceProviderCacheVaryHeaders(
   patterns: unknown,
 ): string[] | undefined {
   if (patterns === undefined) return undefined;
   if (!Array.isArray(patterns)) {
     throw Error(
-      'moduleFederation.serviceProvider.cache.varyHeaders must be a serializable string[] of header names or prefix wildcards (such as "x-region-*").',
+      'mfService.provider.cache.varyHeaders must be a serializable string[] of header names or prefix wildcards (such as "x-region-*").',
     );
   }
   return [
@@ -131,13 +150,13 @@ export function normalizeServiceProviderCacheVaryHeaders(
 function positiveCacheInteger(value: unknown, name: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
     throw Error(
-      `moduleFederation.serviceProvider.cache.${name} must be a positive safe integer.`,
+      `mfService.provider.cache.${name} must be a positive safe integer.`,
     );
   }
   return value;
 }
 
-/** Validate and normalize serializable CLI `serviceProvider.cache` options. */
+/** Validate and normalize server `mfService.provider.cache` options. */
 export function normalizeServiceProviderCacheOptions(
   cache: unknown,
 ): BridgeServiceCacheOptions | undefined {
@@ -151,15 +170,13 @@ export function normalizeServiceProviderCacheOptions(
     (proto !== Object.prototype && proto !== null)
   ) {
     throw Error(
-      'moduleFederation.serviceProvider.cache must be a plain configuration object.',
+      'mfService.provider.cache must be a plain configuration object.',
     );
   }
   const record = cache as Record<string, unknown>;
   for (const [key, value] of Object.entries(record)) {
     if (typeof value === 'function' || typeof value === 'symbol') {
-      throw Error(
-        `moduleFederation.serviceProvider.cache.${key} must be JSON-serializable.`,
-      );
+      throw Error(`mfService.provider.cache.${key} must be JSON-serializable.`);
     }
   }
   const maxAgeMs = positiveCacheInteger(record.maxAgeMs, 'maxAgeMs');
@@ -181,14 +198,12 @@ export function normalizeServiceProviderCacheOptions(
     maxEntryBytes > maxBytes
   ) {
     throw Error(
-      'moduleFederation.serviceProvider.cache.maxEntryBytes must not exceed maxBytes.',
+      'mfService.provider.cache.maxEntryBytes must not exceed maxBytes.',
     );
   }
   const runtime = record.runtime;
   if (runtime !== undefined && runtime !== 'node' && runtime !== 'edge') {
-    throw Error(
-      'moduleFederation.serviceProvider.cache.runtime must be "node" or "edge".',
-    );
+    throw Error('mfService.provider.cache.runtime must be "node" or "edge".');
   }
   const varyHeaders = normalizeServiceProviderCacheVaryHeaders(
     record.varyHeaders,
@@ -422,7 +437,7 @@ export function serviceProviderBasePaths(
 export function serviceProviderOrigin(origin?: string): string {
   if (!origin)
     throw Error(
-      'Service App requires moduleFederation.serviceProvider.origin in production.',
+      'Service App requires moduleFederation.service.origin in production.',
     );
   const url = new URL(origin);
   if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin)
@@ -435,12 +450,17 @@ export function serviceProviderOrigin(origin?: string): string {
 /** Called after Core detects isService, before the user's additionalData hook. */
 export function addServiceProviderMetadata(
   stats: Stats,
-  options: ServiceProviderOptions | undefined,
+  options: ServiceOptions | undefined,
   baseUrl?: string | string[],
   developmentOrigin?: string,
 ): Stats {
   const services = stats.exposes.filter(expose => expose.isService);
   if (!services.length) return stats;
+  const forwardHeaders = normalizeServiceProviderForwardHeaders(
+    options?.forwardHeaders,
+  );
+  if (forwardHeaders !== undefined)
+    stats.metaData.serviceForwardHeaders = forwardHeaders;
   const origin = serviceProviderOrigin(options?.origin || developmentOrigin);
   const paths = serviceProviderBasePaths(baseUrl);
   stats.metaData.serviceBaseUrl = `${origin}${paths[0]}`;

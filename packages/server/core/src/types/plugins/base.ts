@@ -64,10 +64,10 @@ export type CacheConfig = {
 
 export type ServerErrorHandler = (err: Error, c: Context) => Promise<any> | any;
 
-export type ServerConfig = {
+export interface ServerConfig extends UserConfig {
   // TODO: Middleware need more env
   renderMiddlewares?: MiddlewareObj[];
   middlewares?: MiddlewareObj[];
   plugins?: ServerPlugin[];
   onError?: ServerErrorHandler;
-} & UserConfig;
+}

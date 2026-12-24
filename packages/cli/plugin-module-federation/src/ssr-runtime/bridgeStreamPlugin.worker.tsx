@@ -1,7 +1,17 @@
 import React from 'react';
 import type { RuntimePlugin, RuntimePluginExtends } from '@modern-js/plugin';
-import { BridgeSSRContext } from '@module-federation/bridge-react/ssr';
-import { createBridgeSSRController } from '@module-federation/bridge-react/ssr-edge';
+import {
+  BridgeSSRContext,
+  createBridgeSSRController,
+} from '@module-federation/bridge-react/ssr';
+import { createEdgeBridgeServiceIngressMiddleware } from '../server/edgeService';
+import {
+  mergeServiceServerRemotes,
+  servicePolicies,
+  type ServiceConsumerServerOptions,
+} from '../server/serviceServerConfig';
+import { SERVICE_INGRESS_PREFIX } from '../servicePath';
+import type { ServiceRemote } from '../serviceRemotes';
 import {
   buildNextConsumedSnapshotScript,
   ensureRequestConsumedState,
@@ -53,11 +63,46 @@ function appendReadableConsumedSnapshots(
 }
 
 /** Edge / webworker builds compose Web ReadableStreams without node:stream. */
-export const bridgeStreamPlugin = (): RuntimePlugin<
-  Required<RuntimePluginExtends>
-> => ({
+export const bridgeStreamPlugin = (
+  options?: { remotes: ServiceRemote[]; allowDynamicRemotes?: boolean },
+  consumer?: ServiceConsumerServerOptions,
+): RuntimePlugin<Required<RuntimePluginExtends>> => ({
   name: '@modern-js/module-federation-bridge-stream',
   setup(api) {
+    if (
+      options &&
+      (options.remotes.length ||
+        options.allowDynamicRemotes ||
+        consumer?.remotes?.length)
+    ) {
+      const ingress = createEdgeBridgeServiceIngressMiddleware(
+        servicePolicies(consumer),
+        {
+          ...consumer,
+          remotes: mergeServiceServerRemotes(
+            options.remotes,
+            consumer?.remotes,
+          ),
+          allowDynamicRemotes: options.allowDynamicRemotes,
+        },
+      );
+      api.onDispose(() => ingress.dispose());
+      api.onBeforeRender(async (context, interrupt) => {
+        const request = (
+          context as { ssrContext?: { request: { raw?: Request } } }
+        ).ssrContext?.request.raw;
+        if (
+          request &&
+          new URL(request.url).pathname.startsWith(SERVICE_INGRESS_PREFIX)
+        ) {
+          const result = await ingress(
+            { req: { raw: request }, get: () => undefined },
+            async () => {},
+          );
+          if (result instanceof Response) return interrupt(result);
+        }
+      });
+    }
     api.onBeforeRender((context: Record<string, any>) => {
       const ssrContext = context.ssrContext;
       const rawRequest = ssrContext?.request?.raw;
@@ -77,7 +122,6 @@ export const bridgeStreamPlugin = (): RuntimePlugin<
         });
       }
     });
-
     api.extendStreamSSR(() => {
       let controller: ReturnType<typeof createBridgeSSRController>;
       let activeRequest: object | undefined;
@@ -126,7 +170,7 @@ export const bridgeStreamPlugin = (): RuntimePlugin<
         },
         processReadableStream(input) {
           return appendReadableConsumedSnapshots(
-            controller.processReadableStream(input),
+            input.pipeThrough(controller.createTransformStream()),
             activeRequest,
             activeShellEndMarker,
             activeNonce,

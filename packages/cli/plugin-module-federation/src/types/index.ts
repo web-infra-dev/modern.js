@@ -59,14 +59,14 @@ import type {
   ServiceProviderCorsOptions,
   ServiceProviderForwardHeaderPatterns,
   ServiceProviderForwardHeaders,
-  ServiceProviderOptions,
+  ServiceOptions,
 } from '../serviceProvider';
 
 export type {
   ServiceProviderCorsOptions,
   ServiceProviderForwardHeaderPatterns,
   ServiceProviderForwardHeaders,
-  ServiceProviderOptions,
+  ServiceOptions,
 };
 
 export type DiscoveryStrategy = 'matched-then-idle' | 'on-demand' | 'eager';
@@ -129,12 +129,16 @@ export interface PluginOptions {
    * or pass an `afterInit` module path / options object for custom early prefetch rules.
    */
   earlyRuntime?: moduleFederationPlugin.ModuleFederationPluginOptions['earlyRuntime'];
-  /** Automatically publish and serve isService Bridge exposes. */
-  serviceProvider?: ServiceProviderOptions;
-  /** Public Host origin when a trusted gateway terminates TLS or rewrites Host. */
-  serviceOrigin?: string;
-  /** Optional Host request policies. Service addresses come from the Snapshot. */
-  services?: ModernBridgeServices;
+  /** Compile and publish Bridge Service exposes. Object fields are manifest metadata only. */
+  service?: boolean | ServiceOptions;
+  /** Browser-only policy for static CSR deployments (never put secrets here). */
+  serviceBrowser?: Record<
+    string,
+    Pick<
+      ModernBridgeServicePolicy,
+      'timeoutMs' | 'direct' | 'credentials' | 'headers'
+    >
+  >;
   /**
    * Early CSR Service App streaming SSR prefetch configuration.
    * When enabled on a CSR Host, injects a lightweight `<head>` bootstrap that matches
@@ -188,6 +192,7 @@ export interface InternalModernPluginOptions {
   workerConfig?: moduleFederationPlugin.ModuleFederationPluginOptions;
   distOutputDir: string;
   workerDistOutputDir?: string;
+  edgeBridgeStreamPluginPath?: string;
   edgeServiceEntryPath?: string;
   edgeServiceEntryName?: string;
   rscServiceExposeKeys?: string[];
@@ -219,3 +224,9 @@ export interface InternalModernPluginOptions {
 export type BundlerPlugin = any;
 
 export type ModuleFederationConfig = boolean | PluginOptions;
+
+export type {
+  ServiceServerOptions,
+  ServiceConsumerServerOptions,
+  ServiceProducerServerOptions,
+} from '../server/serviceServerConfig';

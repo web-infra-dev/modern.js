@@ -93,7 +93,7 @@ export default defineConfig({
   plugins: [appTools()],
   moduleFederation: {
     ${!provider && mode === 'service-csr' ? 'ssr: true,' : ''}
-    ${provider && service ? `serviceProvider: { origin: ${JSON.stringify(providerURL)} },` : ''}
+    ${provider && service ? `service: { origin: ${JSON.stringify(providerURL)} },` : ''}
     config: ${JSON.stringify(federation)},
   },
 });

@@ -1,3 +1,4 @@
+import type {} from '@modern-js/app-tools';
 import { performance } from 'node:perf_hooks';
 import { writeHeapSnapshot } from 'node:v8';
 import { mkdirSync } from 'node:fs';
@@ -31,6 +32,16 @@ const state = (
 });
 
 export default defineServerConfig({
+  mfService: {
+    consumer: {
+      services: {
+        'provider/ServiceWeatherApplication': {
+          timeoutMs: 15000,
+          serviceHeaders: { 'x-weather-service-key': 'local-service-test-key' },
+        },
+      },
+    },
+  },
   plugins: process.env.MF_LAB_UPDATES
     ? [
         createRequire(path.join(process.cwd(), 'package.json'))(
