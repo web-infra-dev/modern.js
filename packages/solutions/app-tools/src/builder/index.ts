@@ -1,8 +1,4 @@
-export async function createBuilderGenerator() {
-  const { createRspackBuilderForModern } =
-    await import('./builder-rspack/index.js');
-  return createRspackBuilderForModern;
-}
+export { createBuilderGenerator } from './createBuilderGenerator';
 
 export { parseRspackConfig } from '@modern-js/builder';
 
