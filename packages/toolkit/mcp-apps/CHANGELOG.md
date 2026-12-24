@@ -1,5 +1,7 @@
 # @modern-js/mcp-apps
 
+## 3.18.0
+
 ## 3.17.0
 
 ### Patch Changes

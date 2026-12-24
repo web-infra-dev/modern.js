@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "configFile": "resource-stages.control.json",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "testNamePattern": "keeps route prefetches with the entry that owns the route|does not request a script for a chunk with only CSS"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "\"enabled\": true",
+    "to": "\"enabled\": false"
+  }
+}

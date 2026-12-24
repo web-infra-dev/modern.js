@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming-inline",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/streaming-inline.test.ts",
+    "testNamePattern": "reads the JSON request context after a custom streaming entry hands off the page"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "from": "useJsonScript: true",
+    "to": "useJsonScript: false"
+  },
+  "matrix": [
+    {
+      "name": "custom-mount-id",
+      "configAppend": "html: { mountId: 'stream-json' }"
+    }
+  ]
+}

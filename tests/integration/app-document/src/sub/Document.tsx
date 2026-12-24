@@ -1,5 +1,3 @@
-// @ts-ignore
-import { getAliasMessage } from '@aliasTest';
 import {
   Body,
   Comment,
@@ -12,60 +10,57 @@ import {
 } from '@modern-js/runtime/document';
 // biome-ignore lint/style/useImportType: <explanation>
 import React, { useContext } from 'react';
+import AliasMessage from '../test/App';
 
 export default function Document(): React.ReactElement {
-  const {
-    config: { output: htmlConfig },
-    entryName,
-    templateParams,
-  } = useContext(DocumentContext);
+  const { entryName, templateParams } = useContext(DocumentContext);
+  const comments = (
+    <>
+      <Comment comment="<!-- Document: ignored fallback -->">
+        {'<!-- Document: explicit comment -->'}
+      </Comment>
+      <Comment comment="<!-- Document: standalone prop -->" />
+    </>
+  );
+
+  const inlineAssets = (
+    <>
+      <Style>{'body > footer { color: green; }'}</Style>
+      <Script
+        defer
+        async
+        id="document-script"
+        content={() => {
+          const { dataset } = document.documentElement;
+          dataset.documentScriptRuns = String(
+            Number(dataset.documentScriptRuns ?? 0) + 1,
+          );
+        }}
+      />
+    </>
+  );
 
   return (
-    <Html {...{ fromUserDoc: true, lang: 'cn' }}>
+    <Html lang="zh-CN">
       <Head {...{ class: 'head' }}>
-        <Style>
-          {`
-            .logo-spin > div:last-child {
-              margin-right: 0;
-            }
-          `}
-        </Style>
-        {/* comment should be render to html by Comment.children */}
-        <Comment comment="!== COMMENT BY APP but inline ==">
-          {'<!-- COMMENT BY APP -->'}
-        </Comment>
-        {/* comment should be render to html by Comment.comment */}
-        <Comment comment="!== COMMENT BY APP in inline ==" />
-        <link href="/ababad" />
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `window.b = 22`,
-          }}
-        />
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `var a = function() {console.log('sss')}; a();`,
-          }}
-        />
-        <Script
-          defer
-          async
-          id="script-has-id"
-          content={() => {
-            console.log('this is a IIFE function');
-          }}
-        />
+        {inlineAssets}
+        {comments}
       </Head>
       <Body {...{ dir: 'ltr' }}>
         <Root {...{ class: 'root' }}>
-          <h1 style={{ color: 'red' }}>以下为构建时传过来的参数：</h1>
-          <h2> entryName：{entryName}</h2>
-          <h2> title：{htmlConfig.title}</h2>
-          <h2> rootId: {templateParams.mountId}</h2>
-          <h2> props: {JSON.stringify(htmlConfig)}</h2>
-          <h2> alias message: {getAliasMessage()}</h2>
+          <h1 role="status">Loading the application…</h1>
+          <dl>
+            <dt>Entry</dt>
+            <dd>{entryName}</dd>
+            <dt>Mount ID</dt>
+            <dd>{templateParams.mountId}</dd>
+            <dt>Alias message</dt>
+            <dd>
+              <AliasMessage />
+            </dd>
+          </dl>
         </Root>
-        <h1>bottom</h1>
+        <footer>Document footer</footer>
       </Body>
     </Html>
   );

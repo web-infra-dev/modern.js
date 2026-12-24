@@ -1,6 +1,12 @@
 import { applyBaseConfig } from '../../utils/applyBaseConfig';
 
 export default applyBaseConfig({
+  ...(process.env.SERVER_ONLY_SSR_ASSETS === '1'
+    ? {
+        dev: { writeToDisk: false },
+        environments: { server: { dev: { writeToDisk: true } } },
+      }
+    : {}),
   output: {
     copy: [{ from: './src/assets', to: '' }],
   },

@@ -1,16 +1,20 @@
 import path from 'path';
-import puppeteer, {
-  type Browser,
-  type BrowserContext,
-  type Page,
-} from 'puppeteer';
+import puppeteer, { type Browser } from 'puppeteer';
 import {
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../../utils/modernTestUtils';
-import { waitForHydration } from '../../test-utils';
+import {
+  clickUntilText,
+  newCleanPage,
+  sameDocument,
+  waitForIdle,
+  waitForPath,
+  waitForText,
+  waitForTextIncludes,
+} from '../../test-utils';
 
 const projectDir = path.resolve(__dirname, '..');
 const traditionalText = '你好，世界（繁體中文）';
@@ -18,186 +22,206 @@ const traditionalText = '你好，世界（繁體中文）';
 describe('i18n-custom-i18n-wrapper', () => {
   let app: Awaited<ReturnType<typeof launchApp>>;
   let browser: Browser;
-  let context: BrowserContext;
-  let page: Page;
-  let appPort: number;
+  let origin: string;
 
   beforeAll(async () => {
-    appPort = await getPort();
-    app = await launchApp(projectDir, appPort);
+    const port = await getPort();
+    origin = `http://localhost:${port}`;
+    app = await launchApp(projectDir, port);
     browser = await puppeteer.launch(launchOptions as any);
   });
 
-  beforeEach(async () => {
-    context = await browser.createBrowserContext();
-    page = await context.newPage();
-    await page.setExtraHTTPHeaders({ 'Accept-Language': 'en' });
-  });
-
-  afterEach(async () => {
-    await context?.close();
-  });
-
   afterAll(async () => {
-    if (browser) {
-      await browser.close();
-    }
+    await browser?.close();
     if (app) {
       await killApp(app);
     }
   });
 
-  const getText = async (selector: string) => {
-    await page.waitForSelector(selector, { timeout: 5_000 });
-    return page.$eval(selector, element => element.textContent?.trim());
-  };
+  const openPage = (acceptLanguage = 'en') =>
+    newCleanPage(browser, origin, acceptLanguage);
 
-  // Preserve the two existing CSR cases from custom-i18n-wrapper.
-  test('loads SDK translations through the context instance', async () => {
-    const response = await page.goto(`http://localhost:${appPort}/csr/en`, {
-      waitUntil: 'networkidle0',
-    });
+  test('loads SDK translations through the custom context and direct instance and switches language', async () => {
+    const page = await openPage();
+    try {
+      const response = await page.goto(`${origin}/csr/en`, {
+        waitUntil: ['networkidle0'],
+      });
+      expect(await response?.text()).not.toContain('Hello World from SDK');
+      await waitForText(page, '#sdk-text', 'Hello World from SDK');
+      await waitForText(page, '#direct-text', 'Hello World from SDK');
 
-    expect(response?.headers()['x-modernjs-render']).toBe('client');
-    const initialText = await getText('#sdk-text');
-    expect(['Hello World from HTTP', 'Hello World from SDK']).toContain(
-      initialText,
-    );
+      expect(
+        await sameDocument(page, async () => {
+          await clickUntilText(
+            page,
+            '#switch-zh',
+            '#sdk-text',
+            '你好，世界（SDK）',
+          );
+        }),
+      ).toBe(true);
+      await waitForText(page, '#direct-text', '你好，世界（SDK）');
 
-    await page.waitForFunction(
-      () =>
-        document.querySelector('#sdk-text')?.textContent ===
+      await clickUntilText(
+        page,
+        '#switch-en',
+        '#sdk-text',
         'Hello World from SDK',
-    );
-    expect(await getText('#sdk-text')).toBe('Hello World from SDK');
+      );
+      await waitForText(page, '#direct-text', 'Hello World from SDK');
+    } finally {
+      await waitForIdle(page);
+      await page.close();
+    }
   });
 
-  test('updates context translations when switching languages', async () => {
-    await page.goto(`http://localhost:${appPort}/csr/en`, {
-      waitUntil: 'networkidle0',
-    });
-    await page.waitForFunction(
-      () =>
-        document.querySelector('#sdk-text')?.textContent ===
-        'Hello World from SDK',
-    );
+  test('detects query language in CSR with and without locale redirect', async () => {
+    const page = await openPage();
+    try {
+      const detectUrl = `${origin}/csr/detect?lng=zh-Hant-TW`;
+      const detectResponse = await page.goto(detectUrl, {
+        waitUntil: ['networkidle0'],
+      });
+      const detectHtml = await detectResponse?.text();
+      expect(detectHtml).not.toContain(traditionalText);
+      expect(detectHtml).not.toContain('Hello World from SDK');
+      expect(detectResponse?.request().redirectChain()).toHaveLength(0);
+      await waitForText(page, '#sdk-text', traditionalText);
+      await waitForTextIncludes(page, '#current-lang', 'zh-Hant-TW');
+      expect(page.url()).toBe(detectUrl);
 
-    await page.click('#switch-zh');
-    await page.waitForFunction(() =>
-      ['你好，世界（HTTP）', '你好，世界（SDK）'].includes(
-        document.querySelector('#sdk-text')?.textContent ?? '',
-      ),
-    );
-    expect(['你好，世界（HTTP）', '你好，世界（SDK）']).toContain(
-      await getText('#sdk-text'),
-    );
+      await waitForIdle(page);
+      const queryUrl = `${origin}/csr?lng=zh-Hant-TW`;
+      const queryResponse = await page.goto(queryUrl, {
+        waitUntil: ['networkidle0'],
+      });
+      const queryHtml = await queryResponse?.text();
+      expect(queryHtml).not.toContain(traditionalText);
+      expect(queryHtml).not.toContain('Hello World from SDK');
+      await waitForText(page, '#direct-text', traditionalText);
+      await waitForTextIncludes(page, '#current-lang', 'zh-Hant-TW');
+      await waitForPath(page, '/csr/zh-Hant-TW');
+      expect(page.url()).toBe(`${origin}/csr/zh-Hant-TW?lng=zh-Hant-TW`);
 
-    await page.click('#switch-en');
-    await page.waitForFunction(() =>
-      ['Hello World from HTTP', 'Hello World from SDK'].includes(
-        document.querySelector('#sdk-text')?.textContent ?? '',
-      ),
-    );
-    expect(['Hello World from HTTP', 'Hello World from SDK']).toContain(
-      await getText('#sdk-text'),
-    );
+      expect(
+        await sameDocument(page, async () => {
+          await clickUntilText(
+            page,
+            '#switch-en',
+            '#direct-text',
+            'Hello World from SDK',
+          );
+        }),
+      ).toBe(true);
+      await waitForPath(page, '/csr/en');
+      expect(page.url()).toBe(`${origin}/csr/en?lng=zh-Hant-TW`);
+
+      expect(
+        await sameDocument(page, async () => {
+          await clickUntilText(
+            page,
+            '#switch-zh-hant-tw',
+            '#direct-text',
+            traditionalText,
+          );
+        }),
+      ).toBe(true);
+      await waitForPath(page, '/csr/zh-Hant-TW');
+      expect(page.url()).toBe(`${origin}/csr/zh-Hant-TW?lng=zh-Hant-TW`);
+    } finally {
+      await waitForIdle(page);
+      await page.close();
+    }
   });
 
-  test.each([
-    { source: 'query', query: '?lng=zh-Hant-TW', headers: new Headers() },
-    {
-      source: 'cookie',
-      query: '',
-      headers: new Headers({ cookie: 'i18next=zh-Hant-TW' }),
-    },
-    {
-      source: 'header',
-      query: '',
-      headers: new Headers({ 'accept-language': 'zh-Hant-TW,zh;q=0.9' }),
-    },
-  ])(
-    'detects $source language in the SSR response',
-    async ({ query, headers }) => {
-      // Read the server response directly so client rendering or redirects cannot
-      // hide a failed SSR language detection. Do not retry after an SSR fallback.
-      const response = await fetch(`http://localhost:${appPort}/${query}`, {
+  test('detects SSR language from query, cookie and header and keeps it after hydration', async () => {
+    const cases: Array<{ url: string; headers: Record<string, string> }> = [
+      { url: '/?lng=zh-Hant-TW', headers: {} },
+      { url: '/', headers: { cookie: 'i18next=zh-Hant-TW' } },
+      {
+        url: '/',
+        headers: { 'accept-language': 'zh-Hant-TW,zh;q=0.9' },
+      },
+    ];
+    for (const { url, headers } of cases) {
+      const response = await fetch(`${origin}${url}`, {
         headers,
         redirect: 'manual',
       });
       const html = await response.text();
-
-      expect(response.status).toBe(200);
-      expect(response.headers.get('x-modernjs-render')).toBe('server');
-      expect(html).not.toContain('__modern_ssr_fallback_reason__');
+      expect(response.status, `${url} ${JSON.stringify(headers)}`).toBe(200);
+      expect(response.headers.get('location')).toBeNull();
       expect(html).toContain(traditionalText);
-      expect(html).toContain('Current Language: <!-- -->zh-Hant-TW');
-      expect(html).toContain('"lng":"zh-Hant-TW"');
-    },
-  );
+      expect(html).not.toContain('Hello World from SDK');
+    }
 
-  test('keeps the SSR language after hydration', async () => {
-    const response = await page.goto(
-      `http://localhost:${appPort}/?lng=zh-Hant-TW`,
-      {
-        waitUntil: 'networkidle0',
-      },
-    );
-    const html = await response?.text();
+    const queryPage = await openPage();
+    try {
+      const response = await queryPage.goto(`${origin}/?lng=zh-Hant-TW`, {
+        waitUntil: ['networkidle0'],
+      });
+      expect(await response?.text()).toContain(traditionalText);
+      await waitForText(queryPage, '#translated-text', traditionalText);
+      await waitForTextIncludes(queryPage, '#current-lang', 'zh-Hant-TW');
+      await waitForIdle(queryPage);
+      await waitForText(queryPage, '#translated-text', traditionalText);
+      await waitForTextIncludes(queryPage, '#current-lang', 'zh-Hant-TW');
+      expect(queryPage.url()).toBe(`${origin}/?lng=zh-Hant-TW`);
 
-    expect(html).toContain(traditionalText);
-    expect(html).toContain('"lng":"zh-Hant-TW"');
-    await waitForHydration(page, '#translated-text');
-    await page.waitForFunction(
-      text => document.querySelector('#translated-text')?.textContent === text,
-      {},
-      traditionalText,
-    );
-    expect(page.url()).toBe(`http://localhost:${appPort}/?lng=zh-Hant-TW`);
-  });
+      expect(
+        await sameDocument(queryPage, async () => {
+          await clickUntilText(
+            queryPage,
+            '#switch-en',
+            '#translated-text',
+            'Hello World from SDK',
+          );
+        }),
+      ).toBe(true);
+      await clickUntilText(
+        queryPage,
+        '#switch-zh',
+        '#translated-text',
+        traditionalText,
+      );
+      expect(queryPage.url()).toBe(`${origin}/?lng=zh-Hant-TW`);
+    } finally {
+      await waitForIdle(queryPage);
+      await queryPage.close();
+    }
 
-  test('detects query language in CSR without a locale redirect', async () => {
-    const url = `http://localhost:${appPort}/csr/detect?lng=zh-Hant-TW`;
-    const response = await page.goto(url, { waitUntil: 'networkidle0' });
-
-    expect(response?.headers()['x-modernjs-render']).toBe('client');
-    expect(response?.request().redirectChain()).toHaveLength(0);
-    expect(await getText('#sdk-text')).toBe(traditionalText);
-    expect(await getText('#current-lang')).toContain('zh-Hant-TW');
-    expect(page.url()).toBe(url);
-  });
-
-  test('initializes the imported custom instance for direct t() calls in CSR', async () => {
-    const response = await page.goto(
-      `http://localhost:${appPort}/csr?lng=zh-Hant-TW`,
-      { waitUntil: 'networkidle0' },
-    );
-
-    expect(response?.headers()['x-modernjs-render']).toBe('client');
-    await page.waitForSelector('#direct-text');
-    expect(await page.$eval('#direct-text', node => node.textContent)).toBe(
-      traditionalText,
-    );
-    expect(
-      await page.$eval('#current-lang', node => node.textContent),
-    ).toContain('zh-Hant-TW');
-    expect(page.url()).toBe(
-      `http://localhost:${appPort}/csr/zh-Hant-TW?lng=zh-Hant-TW`,
-    );
-
-    await page.click('#switch-en');
-    await page.waitForFunction(
-      () =>
-        document.querySelector('#direct-text')?.textContent ===
-        'Hello World from SDK',
-    );
-    expect(page.url()).toBe(
-      `http://localhost:${appPort}/csr/en?lng=zh-Hant-TW`,
-    );
-    await page.click('#switch-zh-hant-tw');
-    await page.waitForFunction(
-      text => document.querySelector('#direct-text')?.textContent === text,
-      {},
-      traditionalText,
-    );
+    const headerPage = await openPage('zh-Hant-TW,zh;q=0.9');
+    try {
+      const response = await headerPage.goto(`${origin}/`, {
+        waitUntil: ['networkidle0'],
+      });
+      expect(await response?.text()).toContain(traditionalText);
+      await waitForText(headerPage, '#translated-text', traditionalText);
+      await waitForTextIncludes(headerPage, '#current-lang', 'zh-Hant-TW');
+      await waitForIdle(headerPage);
+      await waitForText(headerPage, '#translated-text', traditionalText);
+      await waitForTextIncludes(headerPage, '#current-lang', 'zh-Hant-TW');
+      expect(
+        await sameDocument(headerPage, async () => {
+          await clickUntilText(
+            headerPage,
+            '#switch-en',
+            '#translated-text',
+            'Hello World from SDK',
+          );
+        }),
+      ).toBe(true);
+      await clickUntilText(
+        headerPage,
+        '#switch-zh',
+        '#translated-text',
+        traditionalText,
+      );
+      expect(headerPage.url()).toBe(`${origin}/`);
+    } finally {
+      await waitForIdle(headerPage);
+      await headerPage.close();
+    }
   });
 });

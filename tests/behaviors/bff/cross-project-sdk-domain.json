@@ -1,0 +1,15 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-corss-project/bff-indep-client-app",
+    "fixtureRoot": "tests/integration/bff-corss-project",
+    "testFile": "tests/integration/bff-corss-project/tests/index.test.ts",
+    "testNamePattern": "calls the configured producer without changing the local SDK address"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/base/App.tsx",
+    "from": "setDomain: () => process.env.MODERN_BFF_API_ORIGIN!,",
+    "to": "setDomain: undefined,"
+  }
+}

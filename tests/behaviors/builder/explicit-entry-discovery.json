@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/entries/fixtures/app-server-entry",
+    "fixtureRoot": "tests/integration/entries",
+    "testFile": "tests/integration/entries/tests/entries.test.ts",
+    "testNamePattern": "publishes only explicitly declared entries without running an unrequested custom startup"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "disableDefaultEntries: true,",
+    "to": "disableDefaultEntries: false,"
+  },
+  "matrix": [
+    {
+      "name": "flat-html-output",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

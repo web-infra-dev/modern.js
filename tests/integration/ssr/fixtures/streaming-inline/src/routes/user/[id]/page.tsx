@@ -1,5 +1,5 @@
 import { Await, useLoaderData } from '@modern-js/runtime/router';
-import { Suspense } from 'react';
+import { Suspense, useState } from 'react';
 
 export interface User {
   name: string;
@@ -12,6 +12,7 @@ interface Data {
 
 const Page = () => {
   const data = useLoaderData() as Data;
+  const [confirmed, setConfirmed] = useState('');
 
   return (
     <div>
@@ -20,9 +21,19 @@ const Page = () => {
         <Await resolve={data.data}>
           {(user: User) => {
             return (
-              <div id="data">
-                {user.name}-{user.age}
-              </div>
+              <>
+                <div id="data">
+                  {user.name}-{user.age}
+                </div>
+                <button
+                  type="button"
+                  id="confirm-user"
+                  onClick={() => setConfirmed(user.name)}
+                >
+                  Confirm user
+                </button>
+                <output id="confirmed-user">{confirmed}</output>
+              </>
             );
           }}
         </Await>

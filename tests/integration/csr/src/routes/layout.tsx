@@ -7,6 +7,10 @@ export default function Layout() {
       <Link to="/user/222?revalidate=false">
         Open user 222 without reloading data
       </Link>
+      <Link to="/user/456">Open user 456</Link>
+      <Link to="/user/333?revalidate=true" defaultShouldRevalidate={false}>
+        Open user 333 and refresh data
+      </Link>
       <Outlet />
     </main>
   );
