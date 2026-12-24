@@ -933,7 +933,7 @@ importers:
         specifier: ^5
         version: 5.9.3
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
 
   packages/cli/plugin-data-loader:
@@ -1080,11 +1080,11 @@ importers:
         specifier: 2.3.9
         version: 2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0)
       storybook:
-        specifier: 10.6.8
-        version: 10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
+        specifier: 10.6.11
+        version: 10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
       storybook-builder-rsbuild:
         specifier: 3.6.4
-        version: 3.6.4(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)
+        version: 3.6.4(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -1434,7 +1434,7 @@ importers:
         specifier: ^5
         version: 5.9.3
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
 
   packages/server/bff-runtime:
@@ -1961,7 +1961,7 @@ importers:
         specifier: ^5
         version: 5.7.3
       zod:
-        specifier: ^4.2.0
+        specifier: ^4.6.7
         version: 4.6.7
 
   packages/toolkit/plugin:
@@ -2694,7 +2694,7 @@ importers:
         specifier: 3.15.0
         version: 3.15.0
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
@@ -2746,7 +2746,7 @@ importers:
         specifier: 3.15.0
         version: 3.15.0
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
@@ -2801,7 +2801,7 @@ importers:
         specifier: 3.15.0
         version: 3.15.0
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
@@ -2850,7 +2850,7 @@ importers:
         specifier: 3.15.0
         version: 3.15.0
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
@@ -3040,7 +3040,7 @@ importers:
         specifier: 3.15.0
         version: 3.15.0
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
@@ -3586,7 +3586,7 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
       zod:
-        specifier: ^4.2.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
@@ -3663,7 +3663,7 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
@@ -4742,11 +4742,11 @@ importers:
         specifier: 2.3.9
         version: 2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0)
       '@storybook/addon-docs':
-        specifier: 10.6.8
-        version: 10.6.8(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))
+        specifier: 10.6.11
+        version: 10.6.11(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))
       '@storybook/react':
-        specifier: 10.6.8
-        version: 10.6.8(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)
+        specifier: 10.6.11
+        version: 10.6.11(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)
       '@types/react':
         specifier: ^19.3.4
         version: 19.3.4
@@ -4760,14 +4760,14 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
       storybook:
-        specifier: 10.6.8
-        version: 10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
+        specifier: 10.6.11
+        version: 10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
       storybook-builder-rsbuild:
         specifier: 3.6.4
-        version: 3.6.4(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)
+        version: 3.6.4(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)
       storybook-react-rsbuild:
         specifier: 3.6.4
-        version: 3.6.4(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rollup@4.62.2)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)(webpack@5.104.1)
+        version: 3.6.4(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rollup@4.62.2)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)(webpack@5.104.1)
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -8494,11 +8494,11 @@ packages:
   '@stitches/core@1.2.8':
     resolution: {integrity: sha512-Gfkvwk9o9kE9r9XNBmJRfV8zONvXThnm1tcuojL04Uy5uRyqg93DC83lDebl0rocZCfKSjUv+fWYtMQmEDJldg==}
 
-  '@storybook/addon-docs@10.6.8':
-    resolution: {integrity: sha512-5Xa3HX/OHDxFlMwCe5CBRjUbxntTyI6O1s4vo9crDiHqO3wZJY1zwdVLzNCbdZ58sh2pxAWrATk9rKi6MjWp/w==}
+  '@storybook/addon-docs@10.6.11':
+    resolution: {integrity: sha512-R7SakntNG6l19uH9CcSUPioM+FXZiQ1VThqp4k1kuaxEjYV8o2+jqVN/sdciITiTGF6gz8mq3o0KGx7RZW02Uw==}
     peerDependencies:
       '@types/react': ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
-      storybook: ^10.6.8
+      storybook: ^10.6.11
     peerDependenciesMeta:
       '@types/react':
         optional: true
@@ -8517,28 +8517,28 @@ packages:
       typescript: '>= 3.x'
       webpack: '>= 4'
 
-  '@storybook/react-dom-shim@10.6.8':
-    resolution: {integrity: sha512-5OI3IEdi0kZYvbi3sAvg7Z/UHGYm8Dr/kl9DPgv5PiK4vqnyRvIOaufypQMNc9gujz4gm2X1WKMwffEAWV1EMQ==}
+  '@storybook/react-dom-shim@10.6.11':
+    resolution: {integrity: sha512-ZswkYXm7srVp0NlAHnCQjPDZXlnoXrsMjL0qyXsORLHMd7xdHfH6bWuLRAEtzGop73yuRMUd0vrZRQjjJ0cn4g==}
     peerDependencies:
       '@types/react': ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
       '@types/react-dom': ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
       react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
       react-dom: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
-      storybook: ^10.6.8
+      storybook: ^10.6.11
     peerDependenciesMeta:
       '@types/react':
         optional: true
       '@types/react-dom':
         optional: true
 
-  '@storybook/react@10.6.8':
-    resolution: {integrity: sha512-esvGyYhZp/c9REfTNg4ewcQugygWbRpff2iaJMZzez8KRchi+yW8mEdlG2SFQ2f4MDYzgPFHb7t+4+6OHxMA+A==}
+  '@storybook/react@10.6.11':
+    resolution: {integrity: sha512-OAk1C3TkbsXNKgT4Aegk3Bh9j2s9RNwwji6BfS9DlIl+fNfrWRaEr18jejSx64qRLqw8fS++Vl7cC48b9EsfCw==}
     peerDependencies:
       '@types/react': ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
       '@types/react-dom': ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
       react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
       react-dom: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
-      storybook: ^10.6.8
+      storybook: ^10.6.11
       typescript: '>= 4.9.x'
     peerDependenciesMeta:
       '@types/react':
@@ -15560,8 +15560,8 @@ packages:
       typescript:
         optional: true
 
-  storybook@10.6.8:
-    resolution: {integrity: sha512-evtpCo87LwamL5oMQJmtD0kaQNOBePOAbhW9WlM2zW5nItbtDHeXVBLJR4d3Wld9++XhPntaGJKE3RUw6c0VVg==}
+  storybook@10.6.11:
+    resolution: {integrity: sha512-GkZAMa43vaJsKzBp4KIKTzEQhPEPsj5W+R4OJRzcDyUQ6Vcrp/lgAQ6WEXWsfaliqP4/mHe4R0NDClZk4UbLEg==}
     hasBin: true
     peerDependencies:
       '@types/react': ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
@@ -22569,14 +22569,14 @@ snapshots:
 
   '@stitches/core@1.2.8': {}
 
-  '@storybook/addon-docs@10.6.8(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))':
+  '@storybook/addon-docs@10.6.11(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))':
     dependencies:
       '@mdx-js/react': 3.1.1(@types/react@19.3.4)(react@19.3.1)
       '@storybook/icons': 2.1.0(react@19.3.1)
-      '@storybook/react-dom-shim': 10.6.8(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))
+      '@storybook/react-dom-shim': 10.6.11(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
-      storybook: 10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
+      storybook: 10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
       ts-dedent: 2.3.0
       unplugin: 2.3.11
     optionalDependencies:
@@ -22604,24 +22604,24 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@storybook/react-dom-shim@10.6.8(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))':
+  '@storybook/react-dom-shim@10.6.11(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))':
     dependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
-      storybook: 10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
+      storybook: 10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
     optionalDependencies:
       '@types/react': 19.3.4
       '@types/react-dom': 19.3.0(@types/react@19.3.4)
 
-  '@storybook/react@10.6.8(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)':
+  '@storybook/react@10.6.11(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)':
     dependencies:
       '@storybook/global': 5.0.0
-      '@storybook/react-dom-shim': 10.6.8(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))
+      '@storybook/react-dom-shim': 10.6.11(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))
       react: 19.3.1
       react-docgen: 8.0.4
       react-docgen-typescript: 2.4.0(typescript@5.9.3)
       react-dom: 19.3.1(react@19.3.1)
-      storybook: 10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
+      storybook: 10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
     optionalDependencies:
       '@types/react': 19.3.4
       '@types/react-dom': 19.3.0(@types/react@19.3.4)
@@ -30863,7 +30863,7 @@ snapshots:
 
   std-env@4.3.0: {}
 
-  storybook-builder-rsbuild@3.6.4(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3):
+  storybook-builder-rsbuild@3.6.4(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3):
     dependencies:
       '@rsbuild/core': 2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0)
       '@rsbuild/plugin-type-check': 1.6.1(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(typescript@5.9.3)
@@ -30880,7 +30880,7 @@ snapshots:
       process: 0.11.10
       rsbuild-plugin-html-minifier-terser: 1.1.5(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))
       sirv: 2.0.4
-      storybook: 10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
+      storybook: 10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
       ts-dedent: 2.3.0
       url: 0.11.4
       util: 0.12.5
@@ -30893,11 +30893,11 @@ snapshots:
       - '@rspack/core'
       - '@typescript/native-preview'
 
-  storybook-react-rsbuild@3.6.4(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rollup@4.62.2)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)(webpack@5.104.1):
+  storybook-react-rsbuild@3.6.4(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rollup@4.62.2)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)(webpack@5.104.1):
     dependencies:
       '@rollup/pluginutils': 5.5.1(rollup@4.62.2)
       '@rsbuild/core': 2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0)
-      '@storybook/react': 10.6.8(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)
+      '@storybook/react': 10.6.11(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)
       '@storybook/react-docgen-typescript-plugin': 1.0.1(typescript@5.9.3)(webpack@5.104.1)
       magic-string: 1.4.5
       react: 19.3.1
@@ -30905,8 +30905,8 @@ snapshots:
       react-docgen-typescript: 2.4.0(typescript@5.9.3)
       react-dom: 19.3.1(react@19.3.1)
       resolve: 1.22.14
-      storybook: 10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
-      storybook-builder-rsbuild: 3.6.4(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)
+      storybook: 10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10)
+      storybook-builder-rsbuild: 3.6.4(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10))(typescript@5.9.3)
       tsconfig-paths: 4.2.0
     optionalDependencies:
       typescript: 5.9.3
@@ -30919,7 +30919,7 @@ snapshots:
       - supports-color
       - webpack
 
-  storybook@10.6.8(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10):
+  storybook@10.6.11(@types/react@19.3.4)(bufferutil@4.1.0)(prettier@3.9.10)(react@19.3.1)(utf-8-validate@5.0.10):
     dependencies:
       '@storybook/global': 5.0.0
       '@storybook/icons': 2.1.0(react@19.3.1)
