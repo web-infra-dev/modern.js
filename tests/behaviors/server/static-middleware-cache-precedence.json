@@ -13,7 +13,7 @@
   "matrix": [
     {
       "name": "explicit-static-policy",
-      "configAppend": "server: { staticCacheControl: { unhashed: 'no-cache' } }"
+      "configAppend": "server: { staticCacheControl: { unhashed: 'public, max-age=60' } }"
     }
   ]
 }

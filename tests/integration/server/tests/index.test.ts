@@ -10,6 +10,7 @@ import {
   modernBuild,
   modernServe,
 } from '../../../utils/modernTestUtils';
+import config from '../modern.config';
 
 rstest.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
@@ -17,6 +18,8 @@ const appDir = path.resolve(__dirname, '..');
 
 const HASHED_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const weakETag = /^W\/"[^"]+"$/;
+const readPublicFile = (file: string) =>
+  fs.readFileSync(path.join(appDir, 'config/public', file));
 const publicFiles = ['MP_verify_abcdef.txt', 'notes.0123456789ab.txt'].map(
   file => [`/${file}`, `config/public/${file}`] as const,
 );
@@ -114,7 +117,6 @@ describe.each(['dev', 'prod'])('server in %s', mode => {
       expect(res.headers.get('x-plugin-middleware'), route).toMatch(
         /^request; dur=\d+$/,
       );
-      const body = await res.text();
       const renderTiming = /(?:^|,\s*)render;\s*dur=\d+/;
       if (route === '/') {
         expect(res.headers.get('content-type')).toMatch(/^text\/html\b/);
@@ -122,14 +124,16 @@ describe.each(['dev', 'prod'])('server in %s', mode => {
         expect(res.headers.get('x-plugin-render-middleware')).toMatch(
           /^plugin; dur=\d+$/,
         );
-        expect(body).toMatch(/<body\b[^>]*>\s*<h3>bytedance<\/h3>/);
+        expect(await res.text()).toMatch(/<body\b[^>]*>\s*<h3>bytedance<\/h3>/);
       } else {
         expect(res.headers.get('content-type')).toMatch(/^text\/plain\b/);
         expect(res.headers.get('server-timing') ?? '').not.toMatch(
           renderTiming,
         );
         expect(res.headers.get('x-plugin-render-middleware')).toBeNull();
-        expect(body).toBe('MP_verify_abcdef.txt\n');
+        expect(Buffer.from(await res.arrayBuffer())).toEqual(
+          readPublicFile(path.basename(file)),
+        );
       }
     }
   });
@@ -466,24 +470,22 @@ describe.each(['dev', 'prod'])('server in %s', mode => {
 
     test('serves root public files by their literal names', async () => {
       const nameWithParenthesis = 'test(bug.txt';
-      const contentsWithParenthesis = Buffer.from('test\n');
-      for (const [file, contents] of [
-        ['MP_verify_abcdef.txt', Buffer.from('MP_verify_abcdef.txt\n')],
-        [nameWithParenthesis, contentsWithParenthesis],
-      ] as const) {
+      for (const file of ['MP_verify_abcdef.txt', nameWithParenthesis]) {
         const res = await fetch(`${baseUrl}/${file}`, {
           signal: AbortSignal.timeout(15_000),
         });
         expect(res.status, file).toBe(200);
         expect(res.headers.get('content-type'), file).toMatch(/^text\/plain\b/);
-        expect(Buffer.from(await res.arrayBuffer()), file).toEqual(contents);
+        expect(Buffer.from(await res.arrayBuffer()), file).toEqual(
+          readPublicFile(file),
+        );
       }
 
       const similar = await fetch(`${baseUrl}/testbug.txt`, {
         signal: AbortSignal.timeout(15_000),
       });
       expect(Buffer.from(await similar.arrayBuffer())).not.toEqual(
-        contentsWithParenthesis,
+        readPublicFile(nameWithParenthesis),
       );
     });
 
@@ -543,9 +545,19 @@ describe.each(['dev', 'prod'])('server in %s', mode => {
     });
 
     test('keeps the middleware cache policy only on its selected static file', async () => {
+      if (typeof config === 'function') {
+        throw new Error(
+          'Expected the server fixture to export a config object',
+        );
+      }
+      const staticCacheControl = config.server?.staticCacheControl;
+      const fallbackPolicy =
+        typeof staticCacheControl === 'object'
+          ? (staticCacheControl.unhashed ?? 'no-cache')
+          : 'no-cache';
       for (const [file, policy] of [
         ['no-store.txt', 'private, no-store'],
-        ['notes.0123456789ab.txt', 'no-cache'],
+        ['notes.0123456789ab.txt', fallbackPolicy],
       ]) {
         const res = await fetch(`${baseUrl}/${file}`, {
           signal: AbortSignal.timeout(15_000),
