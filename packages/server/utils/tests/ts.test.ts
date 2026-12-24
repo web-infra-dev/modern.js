@@ -1,8 +1,7 @@
 import os from 'os';
 import path from 'path';
 import { fs, logger } from '@modern-js/utils';
-import { compile } from '../src';
-import { getEmittedPath } from '../src/compilers/tsc';
+import { compile, getEmittedPath } from '../src';
 
 const REAL_TSC = require.resolve('typescript/bin/tsc');
 
@@ -1153,21 +1152,20 @@ describe('server compile', () => {
     it('maps source entries to the emitted JavaScript path', () => {
       const appDirectory = '/app';
       const distDir = '/app/dist';
-      expect(
-        getEmittedPath('/app/server/modern.server.ts', appDirectory, distDir),
-      ).toBe('/app/dist/server/modern.server.js');
-      expect(
-        getEmittedPath('/app/server/cache.js', appDirectory, distDir),
-      ).toBe('/app/dist/server/cache.js');
-      expect(
-        getEmittedPath('/app/server/view.tsx', appDirectory, distDir),
-      ).toBe('/app/dist/server/view.js');
-      expect(getEmittedPath('/app/server/mod.mts', appDirectory, distDir)).toBe(
-        '/app/dist/server/mod.mjs',
+      // getEmittedPath returns platform separators; normalize both sides so
+      // Windows backslashes and POSIX slashes are compared equivalently.
+      const expectEmitted = (entry: string, expected: string) =>
+        expect(
+          path.normalize(getEmittedPath(entry, appDirectory, distDir)),
+        ).toBe(path.normalize(expected));
+      expectEmitted(
+        '/app/server/modern.server.ts',
+        '/app/dist/server/modern.server.js',
       );
-      expect(getEmittedPath('/app/server/mod.cts', appDirectory, distDir)).toBe(
-        '/app/dist/server/mod.cjs',
-      );
+      expectEmitted('/app/server/cache.js', '/app/dist/server/cache.js');
+      expectEmitted('/app/server/view.tsx', '/app/dist/server/view.js');
+      expectEmitted('/app/server/mod.mts', '/app/dist/server/mod.mjs');
+      expectEmitted('/app/server/mod.cts', '/app/dist/server/mod.cjs');
     });
 
     it('emits runnable entries a type-check-only tsconfig leaves out, on every build', async () => {
