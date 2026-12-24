@@ -269,7 +269,7 @@ const source = (
 ) => `
 ${registry}
 import { createRoot as makeRoot } from '@modern-js/runtime/react';
-import { createBridgeComponent as bridge } from '@modern-js/runtime/mf';
+import { createBridgeComponent as bridge } from '@module-federation/bridge-react';
 const ProductRoot = makeRoot(${argument});
 const provider = bridge({ rootComponent: ProductRoot });
 export default provider;

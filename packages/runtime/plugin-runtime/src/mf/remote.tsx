@@ -7,23 +7,30 @@ import {
 } from '@modern-js/runtime-utils/router';
 import {
   type BridgeNavigation,
+  createReactRemote as CoreCreateReactRemote,
   ReactRemote as CoreReactRemote,
-  type CreateReactRemote,
-  type CreateReactRemoteOptions,
   type ReactRemoteProps,
 } from '@module-federation/bridge-react/base';
 import React, { useContext, useEffect, useMemo, useRef } from 'react';
 import { addBasename, normalizeBasename, removeBasename } from './location';
 import {
+  DirectRemote,
+  type ModernCreateReactRemote,
+  type ModernCreateReactRemoteOptions,
   type ModernReactRemoteComponent,
   type ModernReactRemoteInputProps,
-  ServerRoutedRemote,
-  useMountBasename,
+  ModernServerRemote,
+  extractCoreCreateReactRemoteOptions,
+  useInferredMountBasename,
   useResolvedModernRemoteProps,
 } from './remote.routing';
 
 export {
   useRemoteBasename,
+  type ModernCreateReactRemote,
+  type ModernCreateReactRemoteOptions,
+  type ModernReactRemoteAutoInject,
+  type ModernReactRemoteAutoInjectOptions,
   type ModernReactRemoteByIdProps,
   type ModernReactRemoteComponent,
 } from './remote.routing';
@@ -31,9 +38,21 @@ export {
 function RoutedRemote({
   props,
   inferBasename = false,
-  ...options
-}: ReactRemoteProps & { inferBasename?: boolean }) {
-  const basename = useMountBasename(options.basename, inferBasename);
+  injectInstance = true,
+  ...input
+}: ModernReactRemoteInputProps & {
+  inferBasename?: boolean;
+  injectInstance?: boolean;
+}) {
+  const options = useResolvedModernRemoteProps(
+    { ...input, props } as ModernReactRemoteInputProps,
+    injectInstance,
+  );
+  const basename = useInferredMountBasename(
+    options.basename,
+    inferBasename,
+    Boolean(options.memoryRoute),
+  );
   const context = useContext(UNSAFE_NavigationContext);
   const location = useLocation();
   const navigate = useNavigate();
@@ -90,47 +109,16 @@ function RoutedRemote({
           ? state.adapter
           : undefined)
       }
-      props={props}
     />
   );
 }
 
-/** Generic consumption stays independent unless a mount prefix is supplied. */
-function ModernReactRemote(input: ModernReactRemoteInputProps) {
-  const options = useResolvedModernRemoteProps(input);
-  const context = useContext(UNSAFE_NavigationContext);
-  if (typeof window === 'undefined') {
-    return context ? (
-      <ServerRoutedRemote {...options} />
-    ) : (
-      <CoreReactRemote {...options} />
-    );
-  }
-  return context ? (
-    <RoutedRemote {...options} />
-  ) : (
-    <BrowserRemote {...options} />
-  );
-}
-
-export const ReactRemote = ModernReactRemote as ModernReactRemoteComponent;
-
-export const createReactRemote = ((options: CreateReactRemoteOptions) =>
-  (props: Record<string, unknown>) => (
-    <ModernReactRemote {...options} props={props} />
-  )) as CreateReactRemote;
-
-/** Use in the Modern route that owns the application's URL. */
-export const createModernReactRemote = ((options: CreateReactRemoteOptions) =>
-  (props: Record<string, unknown>) =>
-    typeof window === 'undefined' ? (
-      <ServerRoutedRemote {...options} inferBasename props={props} />
-    ) : (
-      <RoutedRemote {...options} inferBasename props={props} />
-    )) as CreateReactRemote;
-
 /** Browser history compatibility for explicit mounts without a Modern Router. */
-function BrowserRemote(options: ReactRemoteProps) {
+function BrowserRemote({
+  injectInstance = true,
+  ...input
+}: ModernReactRemoteInputProps & { injectInstance?: boolean }) {
+  const options = useResolvedModernRemoteProps(input, injectInstance);
   const basename =
     options.basename === undefined
       ? undefined
@@ -177,3 +165,91 @@ function BrowserRemote(options: ReactRemoteProps) {
     />
   );
 }
+
+function ModernBrowserRemote({
+  inferBasename = false,
+  injectInstance = true,
+  ...input
+}: ModernReactRemoteInputProps & {
+  inferBasename?: boolean;
+  injectInstance?: boolean;
+}) {
+  const context = useContext(UNSAFE_NavigationContext);
+  return context ? (
+    <RoutedRemote
+      {...input}
+      inferBasename={inferBasename}
+      injectInstance={injectInstance}
+    />
+  ) : (
+    <BrowserRemote {...input} injectInstance={injectInstance} />
+  );
+}
+
+/** Internal generic component kept for package-internal callers and tests. */
+function ModernReactRemote(input: ModernReactRemoteInputProps) {
+  if (typeof window === 'undefined') {
+    return <ModernServerRemote {...input} />;
+  }
+  return <ModernBrowserRemote {...input} />;
+}
+
+export const ReactRemote = ModernReactRemote as ModernReactRemoteComponent;
+
+/**
+ * Create a remote React component / application wrapper for Modern.js hosts.
+ *
+ * By default (`autoInject: true`), automatically injects the active MF runtime
+ * `instance`, infers the matched Modern.js route `basename` (unless `basename`
+ * or `memoryRoute` is provided), connects host Router `BridgeNavigation`, and
+ * wires SSR routing context.
+ *
+ * Pass `autoInject: false` to bypass Modern.js auto-injection completely and
+ * delegate directly to `@module-federation/bridge-react`'s native
+ * `createReactRemote`. Explicit `instance`, `basename`, `navigation`,
+ * `memoryRoute`, `ssr`, and `noSSR` options always override auto-injected values.
+ */
+export const createReactRemote = ((options: ModernCreateReactRemoteOptions) => {
+  const { coreOptions, inject } = extractCoreCreateReactRemoteOptions(options);
+  if (!inject.instance && !inject.router && !inject.ssr) {
+    return CoreCreateReactRemote(coreOptions);
+  }
+  return function ModernCreatedReactRemote(props: Record<string, unknown>) {
+    if (typeof window === 'undefined') {
+      if (!inject.ssr || !inject.router) {
+        return (
+          <DirectRemote
+            {...(coreOptions as ReactRemoteProps)}
+            props={props}
+            injectInstance={inject.instance}
+          />
+        );
+      }
+      return (
+        <ModernServerRemote
+          {...(coreOptions as ReactRemoteProps)}
+          props={props}
+          injectInstance={inject.instance}
+          inferBasename
+        />
+      );
+    }
+    if (!inject.router) {
+      return (
+        <DirectRemote
+          {...(coreOptions as ReactRemoteProps)}
+          props={props}
+          injectInstance={inject.instance}
+        />
+      );
+    }
+    return (
+      <ModernBrowserRemote
+        {...(coreOptions as ReactRemoteProps)}
+        props={props}
+        injectInstance={inject.instance}
+        inferBasename
+      />
+    );
+  };
+}) as ModernCreateReactRemote;

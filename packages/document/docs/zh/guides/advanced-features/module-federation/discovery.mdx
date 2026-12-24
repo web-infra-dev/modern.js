@@ -210,7 +210,7 @@ export default function Layout() {
 
 ## 自定义渲染位置
 
-如果希望把动态发现的远程应用渲染在抽屉、侧边栏卡片或自定义插槽中，而不是自动挂载到根 `layout.tsx` 的 `<Outlet />`，可在 `modern.config.ts` 中将 `discovery.autoRoutes` 设为 `false`，再配合 `useDiscovery()`（按需调用 `ensureRouteResolved(pathname)` 获取完整 `RemoteRoute`）与 `createModernReactRemote` 手动渲染。
+如果希望把动态发现的远程应用渲染在抽屉、侧边栏卡片或自定义插槽中，而不是自动挂载到根 `layout.tsx` 的 `<Outlet />`，可在 `modern.config.ts` 中将 `discovery.autoRoutes` 设为 `false`，再配合 `useDiscovery()`（按需调用 `ensureRouteResolved(pathname)` 获取完整 `RemoteRoute`）与 `createReactRemote` 手动渲染。
 
 ## 处理版本过期
 

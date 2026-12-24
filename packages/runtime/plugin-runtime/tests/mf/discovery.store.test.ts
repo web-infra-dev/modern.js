@@ -1,14 +1,16 @@
 import { describe, expect, it, rs } from '@rstest/core';
 import {
-  type DiscoveredRoute,
-  type DiscoveryContext,
   DiscoveryError,
-  type RemoteRoute,
-  type SerializedDiscoveryState,
-  createDiscoveryStore,
   createSnapshotExpiredError,
   isSnapshotExpiredError,
-} from '../../src/mf';
+} from '../../src/mf/discovery/errors';
+import { createDiscoveryStore } from '../../src/mf/discovery/store';
+import type {
+  DiscoveredRoute,
+  DiscoveryContext,
+  RemoteRoute,
+  SerializedDiscoveryState,
+} from '../../src/mf/discovery/types';
 
 function createMockMFInstance() {
   const remotes: Array<{

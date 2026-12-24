@@ -47,7 +47,7 @@ it('renders a registry scope through built Node callbacks and the existing route
   const importTarget = (entry: { import?: string; default: string }) =>
     entry.import || entry.default;
   const scope = importTarget(manifest.exports['./internal/route-scope/server']);
-  const mf = importTarget(manifest.exports['./mf/server']);
+  const mf = importTarget(manifest.exports['./internal/mf/provider/server']);
   const plugin = manifest.exports['./plugin'].default;
   const router = manifest.exports['./router'].default;
   // The router build alias already selects the Node implementation in this

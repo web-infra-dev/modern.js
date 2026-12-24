@@ -27,6 +27,7 @@ import {
   hasTraditionalSsrExposes,
   resolveSharedRequiredVersions,
   sanitizeRscSharedConfig,
+  shouldEnableAutoSharedReact,
   stripServerOnlySharedLayers,
   supportsRspackSharedIssuerLayer,
 } from './sharedConfig';
@@ -550,8 +551,8 @@ export const moduleFederationConfigPlugin = (
       ? createNonRscPackageEntryResolver(appDirectory, resolveVersion)
       : undefined;
     csrConfig.shared = stripServerOnlySharedLayers(csrConfig.shared);
-    const autoShared = userConfig.originPluginOptions.autoShared;
-    if (autoShared) {
+    const autoShared = userConfig.originPluginOptions.autoShared ?? false;
+    if (shouldEnableAutoSharedReact(autoShared)) {
       for (const cfg of [csrConfig, ssrConfig, workerConfig]) {
         cfg.shared = applyAutoShared(
           cfg.shared,
@@ -1224,6 +1225,8 @@ export const moduleFederationConfigPlugin = (
         }
       }
       let fallbackModernRuntimeMf: string | undefined;
+      let fallbackModernRuntimeDiscovery: string | undefined;
+      let fallbackModernRuntimeProvider: string | undefined;
       let fallbackModernRuntimeDataLoader: string | undefined;
       if (!hasMetaRuntimeMf) {
         try {
@@ -1232,6 +1235,24 @@ export const moduleFederationConfigPlugin = (
           });
         } catch {
           fallbackModernRuntimeMf = '@modern-js/runtime/mf';
+        }
+        try {
+          fallbackModernRuntimeDiscovery = require.resolve(
+            '@modern-js/runtime/internal/mf/discovery',
+            { paths: [appDirectory, __dirname] },
+          );
+        } catch {
+          fallbackModernRuntimeDiscovery =
+            '@modern-js/runtime/internal/mf/discovery';
+        }
+        try {
+          fallbackModernRuntimeProvider = require.resolve(
+            '@modern-js/runtime/internal/mf/provider',
+            { paths: [appDirectory, __dirname] },
+          );
+        } catch {
+          fallbackModernRuntimeProvider =
+            '@modern-js/runtime/internal/mf/provider';
         }
         const dataLoaderSpecifier = [
           '@modern-js',
@@ -1292,6 +1313,18 @@ export const moduleFederationConfigPlugin = (
               resolve: {
                 alias: {
                   [`@${currentMetaName}/runtime/mf$`]: fallbackModernRuntimeMf,
+                  ...(fallbackModernRuntimeDiscovery
+                    ? {
+                        [`@${currentMetaName}/runtime/internal/mf/discovery$`]:
+                          fallbackModernRuntimeDiscovery,
+                      }
+                    : {}),
+                  ...(fallbackModernRuntimeProvider
+                    ? {
+                        [`@${currentMetaName}/runtime/internal/mf/provider$`]:
+                          fallbackModernRuntimeProvider,
+                      }
+                    : {}),
                   ...(fallbackModernRuntimeDataLoader
                     ? {
                         [`@${currentMetaName}/runtime/data-loader$`]:

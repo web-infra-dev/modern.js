@@ -608,7 +608,7 @@ export { provider as default };\n`,
         'FromReExportedFactory.ts': `import { make } from './factory'; export default make({ isService: true } as any);\n`,
         'NamespaceProvider.ts': `import * as Bridge from '@module-federation/bridge-react/server';
 export default Bridge.createBridgeComponent({ rootComponent: () => null });\n`,
-        'RuntimeMfServerProvider.ts': `import { createModernBridgeComponent } from '@modern-js/runtime/mf/server';
+        'RuntimeMfServerProvider.ts': `import { createModernBridgeComponent } from '@modern-js/runtime/internal/mf/provider/server';
 export default createModernBridgeComponent({ rootComponent: () => null });\n`,
       };
       for (const [name, content] of Object.entries(files)) {

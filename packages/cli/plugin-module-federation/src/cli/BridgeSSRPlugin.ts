@@ -130,6 +130,12 @@ export class BridgeSSRPlugin {
     };
     const runtimeClientMfModule = resolveRuntimeSubpath('./mf');
     const runtimeServerMfModule = resolveRuntimeSubpath('./mf/server');
+    const runtimeDiscoveryServerModule = resolveRuntimeSubpath(
+      './internal/mf/discovery/server',
+    );
+    const runtimeProviderServerModule = resolveRuntimeSubpath(
+      './internal/mf/provider/server',
+    );
     const runtimeRouteScopeServerModule = resolveRuntimeSubpath(
       './internal/route-scope/server',
     );
@@ -193,6 +199,20 @@ export class BridgeSSRPlugin {
             data.request =
               runtimeServerMfModule ?? `@${this.metaName}/runtime/mf/server`;
           }
+        } else if (
+          data.request === `@${this.metaName}/runtime/internal/mf/discovery` ||
+          data.request === '@modern-js/runtime/internal/mf/discovery'
+        ) {
+          data.request =
+            runtimeDiscoveryServerModule ??
+            `@${this.metaName}/runtime/internal/mf/discovery/server`;
+        } else if (
+          data.request === `@${this.metaName}/runtime/internal/mf/provider` ||
+          data.request === '@modern-js/runtime/internal/mf/provider'
+        ) {
+          data.request =
+            runtimeProviderServerModule ??
+            `@${this.metaName}/runtime/internal/mf/provider/server`;
         } else if (
           data.request === `@${this.metaName}/runtime/internal/route-scope` ||
           data.request === '@modern-js/runtime/internal/route-scope'

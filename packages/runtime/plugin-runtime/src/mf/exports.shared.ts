@@ -1,61 +1,47 @@
 export type { ModernBridgeComponentOptions } from './types';
 export type {
-  CreateReactRemoteOptions,
+  ModernCreateReactRemote as CreateReactRemote,
+  ModernCreateReactRemoteOptions as CreateReactRemoteOptions,
+  ModernCreateReactRemote,
+  ModernCreateReactRemoteOptions,
+  ModernReactRemoteAutoInject,
+  ModernReactRemoteAutoInjectOptions,
+  ModernReactRemoteByIdProps,
+  ModernReactRemoteComponent,
+} from './remote.routing';
+export type {
   ReactRemoteProps,
   ReactRemoteErrorInfo,
-  CreateReactRemote,
   ReactRemoteComponent,
   RemoteSource,
   RemoteExportName,
   InferRemoteProps,
   BridgeProvider,
+  BridgeServicePrefetchRequest,
+  BridgeServicePrefetchOptions,
+  BridgeServicePrefetchHandle,
 } from '@module-federation/bridge-react/base';
-
-export {
-  prefetchBridgeService,
-  clearPrefetchedBridgeServices,
-  type BridgeServicePrefetchRequest,
-  type BridgeServicePrefetchOptions,
-  type BridgeServicePrefetchHandle,
-} from '@module-federation/bridge-react/base';
-
-export {
-  defineDataLoader,
-  prefetchRouteLoader,
-  consumeRouteLoader,
-  type DataLoaderCallable,
-  type DataLoaderExecuteContext,
-  type DefineDataLoaderObjectOptions,
-  type DefineDataLoaderOptions,
+export type {
+  DataLoaderCallable,
+  DataLoaderExecuteContext,
+  DefineDataLoaderObjectOptions,
+  DefineDataLoaderOptions,
 } from '../data-loader';
-export {
-  prefetch,
-  prefetchPlugin,
-  type PrefetchOptions as RemotePrefetchOptions,
-} from '@module-federation/bridge-react/prefetch';
-
-export { shouldUpdateRemote, updateRemotes } from './update';
+export type { PrefetchOptions as RemotePrefetchOptions } from '@module-federation/bridge-react/prefetch';
 export type {
   RemoteUpdateTarget,
   RemoteUpdateOptions,
   RemoteUpdateReceipt,
   RemoteUpdateResult,
 } from './update';
-
-export { useDiscovery } from './discovery/context';
-export {
-  createSnapshotExpiredError,
-  isSnapshotExpiredError,
-  SnapshotExpiredError,
-  DiscoveryError,
-  SNAPSHOT_EXPIRED_CODE,
-} from './discovery/errors';
-export {
-  createDiscoveryStore,
-  getDynamicServiceRemotes,
-  type DiscoveryStore,
-  type DynamicServiceRemoteRecord,
+export type {
+  DiscoveryStore,
+  DynamicServiceRemoteRecord,
 } from './discovery/store';
+export type {
+  DiscoveryRuntimePluginConfig,
+  DiscoveryRuntimePlugin,
+} from './discovery/plugin';
 export type {
   GlobalModuleInfo,
   DiscoveryStrategy,

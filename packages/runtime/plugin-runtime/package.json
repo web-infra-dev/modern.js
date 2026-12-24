@@ -45,6 +45,24 @@
       "types": "./dist/types/core/react/scope.node.d.ts",
       "default": "./dist/esm/core/react/scope.node.mjs"
     },
+    "./internal/mf/discovery": {
+      "types": "./dist/types/mf/discovery/plugin.d.ts",
+      "node": "./dist/esm/mf/discovery/plugin.node.mjs",
+      "default": "./dist/esm/mf/discovery/plugin.mjs"
+    },
+    "./internal/mf/discovery/server": {
+      "types": "./dist/types/mf/discovery/plugin.node.d.ts",
+      "default": "./dist/esm/mf/discovery/plugin.node.mjs"
+    },
+    "./internal/mf/provider": {
+      "types": "./dist/types/mf/provider.d.ts",
+      "node": "./dist/esm/mf/provider.node.mjs",
+      "default": "./dist/esm/mf/provider.mjs"
+    },
+    "./internal/mf/provider/server": {
+      "types": "./dist/types/mf/provider.node.d.ts",
+      "default": "./dist/esm/mf/provider.node.mjs"
+    },
     "./package.json": "./package.json",
     "./context": {
       "types": "./dist/types/core/context/index.d.ts",
@@ -174,6 +192,18 @@
       ],
       "internal/route-scope/server": [
         "./dist/types/core/react/scope.node.d.ts"
+      ],
+      "internal/mf/discovery": [
+        "./dist/types/mf/discovery/plugin.d.ts"
+      ],
+      "internal/mf/discovery/server": [
+        "./dist/types/mf/discovery/plugin.node.d.ts"
+      ],
+      "internal/mf/provider": [
+        "./dist/types/mf/provider.d.ts"
+      ],
+      "internal/mf/provider/server": [
+        "./dist/types/mf/provider.node.d.ts"
       ],
       "loadable": [
         "./dist/types/exports/loadable.d.ts"

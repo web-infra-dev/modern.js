@@ -1,6 +1,8 @@
 import { createBridgeComponent } from '@module-federation/bridge-react/server';
-import { renderStream } from './callbacks.node';
+import { render, hydrate, renderStream } from './callbacks.node';
 import type { ModernBridgeComponentOptions } from './types';
+
+export { createBridgeComponent, render, hydrate, renderStream };
 
 /** The Node export renders the same scoped Root through the Modern request flow. */
 export function createModernBridgeComponent<Props = Record<string, unknown>>(

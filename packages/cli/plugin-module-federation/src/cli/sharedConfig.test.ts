@@ -14,6 +14,7 @@ import {
   hasTraditionalSsrExposes,
   resolveSharedRequiredVersions,
   sanitizeRscSharedConfig,
+  shouldEnableAutoSharedReact,
   stripServerOnlySharedLayers,
   supportsRspackSharedIssuerLayer,
 } from './sharedConfig';
@@ -489,6 +490,70 @@ describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => 
       expect(fallbackResolver('fallback-pkg')).toEqual({
         entryPath: fs.realpathSync(path.join(fallbackPkgDir, 'index.js')),
         version: '2.5.0',
+      });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('defaults autoShared to false when omitted and enables React singletons only when explicitly opted in', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-autoshared-def-'));
+    try {
+      fs.writeFileSync(
+        path.join(tmpDir, 'package.json'),
+        JSON.stringify({
+          dependencies: {
+            react: '^19.3.1',
+            'react-dom': '^19.3.1',
+            lodash: '^4.17.21',
+          },
+        }),
+      );
+
+      expect(shouldEnableAutoSharedReact(undefined)).toBe(false);
+      expect(shouldEnableAutoSharedReact(false)).toBe(false);
+      expect(shouldEnableAutoSharedReact({ react: false })).toBe(false);
+      expect(shouldEnableAutoSharedReact(true)).toBe(true);
+      expect(shouldEnableAutoSharedReact({})).toBe(true);
+      expect(shouldEnableAutoSharedReact({ react: true })).toBe(true);
+
+      const manualShared = { lodash: { singleton: true } };
+      expect(applyAutoShared(undefined, undefined, tmpDir)).toBeUndefined();
+      expect(applyAutoShared(manualShared, undefined, tmpDir)).toBe(
+        manualShared,
+      );
+      expect(applyAutoShared(manualShared, false, tmpDir)).toBe(manualShared);
+      expect(applyAutoShared(manualShared, { react: false }, tmpDir)).toBe(
+        manualShared,
+      );
+
+      for (const enabledOption of [true, {}, { react: true }] as const) {
+        expect(applyAutoShared(manualShared, enabledOption, tmpDir)).toEqual({
+          lodash: { singleton: true, requiredVersion: '^4.17.21' },
+          react: { singleton: true, requiredVersion: '^19.3.1' },
+          'react-dom': { singleton: true, requiredVersion: '^19.3.1' },
+          'react-dom/client': { singleton: true, requiredVersion: '^19.3.1' },
+        });
+      }
+
+      // Zero-config discovery activation also respects autoShared defaulting to false
+      const discoveryDefault = resolveActivation(
+        { name: 'portal', discovery: true },
+        tmpDir,
+        () => false,
+      );
+      expect(discoveryDefault.enabled).toBe(true);
+      expect(discoveryDefault.config.config?.shared).toBeUndefined();
+
+      const discoveryOptIn = resolveActivation(
+        { name: 'portal', discovery: true, autoShared: true },
+        tmpDir,
+        () => false,
+      );
+      expect(discoveryOptIn.config.config?.shared).toEqual({
+        react: { singleton: true, requiredVersion: '^19.3.1' },
+        'react-dom': { singleton: true, requiredVersion: '^19.3.1' },
+        'react-dom/client': { singleton: true, requiredVersion: '^19.3.1' },
       });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });

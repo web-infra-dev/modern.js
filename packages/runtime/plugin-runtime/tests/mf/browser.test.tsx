@@ -12,10 +12,9 @@ import {
 import { routerPlugin } from '../../src/router/internal';
 import {
   clearPrefetchedBridgeServices,
-  hydrate,
   prefetchBridgeService,
-  render,
-} from '../../src/mf';
+} from '@module-federation/bridge-react/base';
+import { hydrate, render } from '../../src/mf/callbacks';
 
 const APPLICATION_SNAPSHOT_PROTOCOL = 'modern-application/2' as const;
 

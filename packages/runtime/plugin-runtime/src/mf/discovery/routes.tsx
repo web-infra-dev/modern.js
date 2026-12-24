@@ -1,13 +1,13 @@
 import { type RouteObject, useLocation } from '@modern-js/runtime-utils/router';
 import React, { useEffect } from 'react';
-import { createModernReactRemote, useRemoteBasename } from '../remote';
+import { createReactRemote, useRemoteBasename } from '../remote';
 import { isResolvedRemoteRoute, normalizeRoutePattern } from './match';
 import { createDynamicRouteComponent, tagDynamicRoute } from './routes.shared';
 import type { DiscoveryStore } from './store';
 import type { DiscoveredRoute, RemoteRoute } from './types';
 
 const MAX_RESOURCE_CACHE_SIZE = 64;
-const browserRouteAdapter = { createModernReactRemote, useRemoteBasename };
+const browserRouteAdapter = { createReactRemote, useRemoteBasename };
 
 interface RouteResolutionResource {
   status: 'pending' | 'fulfilled' | 'rejected';

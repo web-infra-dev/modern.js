@@ -294,7 +294,7 @@ export function resolveSharedRequiredVersions(
   return shared;
 }
 
-function shouldEnableAutoSharedReact(
+export function shouldEnableAutoSharedReact(
   autoShared: boolean | AutoSharedOptions | undefined,
 ): boolean {
   if (!autoShared) return false;

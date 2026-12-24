@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { createReactRemote, ReactRemote } from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { ReactRemote } from '@module-federation/bridge-react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 import Shop, * as ShopModule from 'provider/InputCard';
 import type { InputCardProps } from 'provider/InputCard';

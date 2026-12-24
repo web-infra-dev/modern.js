@@ -210,7 +210,7 @@ export default function Layout() {
 
 ## Custom Render Placement
 
-To render discovered remotes inside a drawer, sidebar panel, or custom slot rather than automatically mounting them in the root `layout.tsx` `<Outlet />`, set `discovery.autoRoutes` to `false` in `modern.config.ts` and render manually with `useDiscovery()` (calling `ensureRouteResolved(pathname)` when resolving a skeleton route) and `createModernReactRemote`.
+To render discovered remotes inside a drawer, sidebar panel, or custom slot rather than automatically mounting them in the root `layout.tsx` `<Outlet />`, set `discovery.autoRoutes` to `false` in `modern.config.ts` and render manually with `useDiscovery()` (calling `ensureRouteResolved(pathname)` when resolving a skeleton route) and `createReactRemote`.
 
 ## Handle Expired Versions
 

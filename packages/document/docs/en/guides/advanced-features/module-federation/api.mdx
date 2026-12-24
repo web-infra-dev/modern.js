@@ -23,60 +23,40 @@ Returns: A Bridge factory function to default-export from an exposed module in `
 
 ## Consumer
 
-### createModernReactRemote
+### createReactRemote
 
-Imported from `@modern-js/runtime/mf`, creates a remote component or application wrapper for Modern.js hosts. Automatically infers `basename` and syncs navigation under Browser Router, or switches to Memory Router when `memoryRoute` is provided:
-
-```ts
-function createModernReactRemote<Props = Record<string, unknown>>(
-  options: CreateReactRemoteOptions<Props>,
-): ReactRemoteComponent<Props>;
-```
-
-| Parameter                     | Type                                              | Required / Default | Description                                                                                                                           |
-| :---------------------------- | :------------------------------------------------ | :----------------- | :------------------------------------------------------------------------------------------------------------------------------------ |
-| `remote`                      | `() => Promise<unknown> \| unknown`               | Required           | Loader function, e.g. `() => loadRemote('shop/ProductApp')`                                                                           |
-| `loading`                     | `React.ReactNode`                                 | —                  | Placeholder displayed while loading                                                                                                   |
-| `fallback`                    | `(info: ReactRemoteErrorInfo) => React.ReactNode` | —                  | Error fallback renderer receiving `{ error, retry }`                                                                                  |
-| `memoryRoute`                 | `MemoryRouteConfig`                               | —                  | Enables Memory Router (`entryPath`, `initialEntries`, `initialIndex`, `initialState`, `basename`) and skips host `basename` inference |
-| `basename`                    | `string`                                          | Auto-inferred      | Explicitly overrides the inferred mount prefix                                                                                        |
-| `exportName`                  | `string`                                          | `'default'`        | Named export to render for ordinary components                                                                                        |
-| `noSSR`                       | `boolean`                                         | `false`            | Skips server rendering and mounts only in the browser                                                                                 |
-| `ssrFallback`                 | `'csr' \| 'error' \| 'document'`                  | `'csr'`            | Recovery mode on remote SSR or hydration failure: `'csr'` (in-place CSR), `'error'` (render `fallback`), or `'document'` (`?csr=1`)   |
-| `onSSRFallback`               | `(info: ReactRemoteSSRFallbackInfo) => void`      | —                  | Callback fired when automatic in-place CSR fallback activates, receiving `{ moduleName, error, mode }`                                |
-| `dataFetchParams`             | `Record<string, unknown>`                         | —                  | Custom parameters forwarded to a remote component's `[name].data.ts` `fetchData`                                                      |
-| `injectLink` / `injectScript` | `boolean`                                         | `true` / `false`   | Controls SSR pre-injection of remote component CSS / JS tags                                                                          |
-
-Returns: A React component that forwards business props to the remote module.
-
-### createReactRemote and ReactRemote
-
-Generic consumer APIs imported from `@modern-js/runtime/mf` supporting ordinary components, application modules, and Service Apps. Unlike `createModernReactRemote`, they do **not** automatically infer the active Modern.js route `basename`.
+The single public runtime consumer API exported from `@modern-js/runtime/mf`, supporting ordinary components, application modules, and Service Apps. Modern.js auto-injection is enabled by default (injecting the active MF runtime `instance`, inferring `basename` from the matched route, wiring bidirectional `BridgeNavigation`, and connecting SSR routing context). Pass `memoryRoute` to switch to Memory Router, or pass `autoInject: false` to fall back directly to `@module-federation/bridge-react`'s native `createReactRemote`:
 
 ```ts
 function createReactRemote<Props = Record<string, unknown>>(
   options: CreateReactRemoteOptions<Props>,
-): ReactRemoteComponent<Props>;
-
-function ReactRemote<Props = Record<string, unknown>>(
-  props: ReactRemoteProps<Props> | ModernReactRemoteByIdProps<Props>,
-): React.ReactElement | null;
+): React.ComponentType<Props>;
 ```
 
-- `<ReactRemote>` is marked `'use client'` and supports two input forms:
-  - **Loader function**: pass `remote: () => loadRemote(...)` (keep the reference stable at module scope or with `useCallback`);
-  - **Serializable module ID**: pass `id: 'remote/Expose'` (`ModernReactRemoteByIdProps`) to render directly from **RSC Server Component hosts** without passing function props across the RSC boundary.
-- Forward business properties via `props`; see [Module Federation React Bridge API](https://module-federation.io/guide/bridge/react/api.html) for the full low-level specification.
+| Parameter                     | Type                                                                 | Required / Default | Description                                                                                                                                      |
+| :---------------------------- | :------------------------------------------------------------------- | :----------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `remote`                      | `() => Promise<unknown> \| unknown`                                  | Required           | Loader function, e.g. `() => loadRemote('shop/ProductApp')`                                                                                      |
+| `autoInject`                  | `boolean \| { instance?: boolean; router?: boolean; ssr?: boolean }` | `true`             | Controls Modern.js auto-injection. Pass `false` to bypass Modern.js context/router/SSR wrappers and call native `createReactRemote` directly     |
+| `loading`                     | `React.ReactNode`                                                    | —                  | Placeholder displayed while loading                                                                                                              |
+| `fallback`                    | `(info: ReactRemoteErrorInfo) => React.ReactNode`                    | —                  | Error fallback renderer receiving `{ error, retry }`                                                                                             |
+| `memoryRoute`                 | `MemoryRouteConfig`                                                  | —                  | Enables Memory Router (`entryPath`, `initialEntries`, `initialIndex`, `initialState`, `basename`) and skips host `basename` inference            |
+| `basename`                    | `string`                                                             | Auto-inferred      | Explicitly overrides the inferred mount prefix (always takes precedence)                                                                         |
+| `navigation`                  | `BridgeNavigation`                                                   | Auto-inferred      | Explicitly overrides the auto-wired navigation adapter (always takes precedence)                                                                 |
+| `instance`                    | `ModuleFederation \| null`                                           | Auto-inferred      | Explicitly overrides the auto-injected MF runtime instance (always takes precedence)                                                             |
+| `exportName`                  | `string`                                                             | `'default'`        | Named export to render for ordinary components                                                                                                   |
+| `ssr` / `noSSR`               | `boolean`                                                            | `true` / `false`   | Controls server rendering (`ssr: false` or `noSSR: true` mounts only in the browser)                                                             |
+| `ssrFallback`                 | `'csr' \| 'error' \| 'document'`                                     | `'csr'`            | Recovery mode on remote SSR or hydration failure: `'csr'` (in-place CSR), `'error'` (render `fallback`), or `'document'` (`?csr=1`)              |
+| `onSSRFallback`               | `(info: ReactRemoteSSRFallbackInfo) => void`                         | —                  | Callback fired when automatic in-place CSR fallback activates, receiving `{ moduleName, error, mode }`                                           |
+| `dataFetchParams`             | `Record<string, unknown>`                                            | —                  | Custom parameters forwarded to a remote component's `[name].data.ts` `fetchData`                                                                 |
+| `injectLink` / `injectScript` | `boolean`                                                            | `true` / `false`   | Controls SSR pre-injection of remote component CSS / JS tags                                                                                     |
 
-### useRemoteBasename
+Returns: A React component that forwards business props to the remote module.
 
-Imported from `@modern-js/runtime/mf`, computes the mount prefix for `<ReactRemote>` inside the currently matched Modern.js route (including host `router.basename` and resolved dynamic params, excluding trailing wildcards):
+:::note Explicit Overrides and Native Fallback
 
-```ts
-function useRemoteBasename(): string;
-```
+Regardless of `autoInject`, explicit `instance`, `basename`, `navigation`, `memoryRoute`, `ssr`, and `noSSR` options always take precedence over auto-inferred values. To use declarative `<ReactRemote>` or other low-level Bridge APIs directly, import them from `@module-federation/bridge-react`.
 
-Returns: Normalized route prefix string (for example `'/admin/stores/100/inventory'`).
+:::
 
 ### prefetchBridgeService and clearPrefetchedBridgeServices
 

@@ -17,8 +17,8 @@ import { createRequestHandler } from '../../src/core/server/server';
 import {
   type DiscoveryRuntimePluginConfig,
   mfDiscoveryPlugin,
-  useDiscovery,
-} from '../../src/mf.node';
+} from '../../src/mf/discovery/plugin.node';
+import { useDiscovery } from '../../src/mf/discovery/context';
 import routerPlugin from '../../src/router/internal';
 
 const DISCOVERY_DATA_SCRIPT_ID = '__MODERN_DISCOVERY_DATA__';

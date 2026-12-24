@@ -4,7 +4,7 @@ import {
   defineDataLoader,
   prefetchRouteLoader,
 } from '../../src/data-loader';
-import { createDiscoveryStore } from '../../src/mf';
+import { createDiscoveryStore } from '../../src/mf/discovery/store';
 
 afterEach(() => {
   delete (globalThis as Record<string, unknown>).__MODERN_EARLY_DISCOVERY__;

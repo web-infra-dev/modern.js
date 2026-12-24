@@ -2,7 +2,7 @@ import type {
   LoaderFunctionArgs,
   RouteObject,
 } from '@modern-js/runtime-utils/router';
-import type { CreateReactRemote } from '@module-federation/bridge-react/base';
+import type { ModernCreateReactRemote } from '../remote.routing';
 import { getInstance, helpers } from '@module-federation/enhanced/runtime';
 import React from 'react';
 import { composeRemoteId, deriveMountId } from './match';
@@ -226,7 +226,7 @@ export function isClientOnlyRemoteSnapshot(route: RemoteRoute): boolean {
 }
 
 export interface DynamicRouteAdapter {
-  createModernReactRemote: CreateReactRemote;
+  createReactRemote: ModernCreateReactRemote;
   useRemoteBasename: () => string;
 }
 
@@ -243,7 +243,7 @@ export function createDynamicRouteComponent(
   const requestId = composeRemoteId(route.moduleName, route.expose);
   const resolvedInstance = store?.getFederationInstance?.() ?? undefined;
   const noSSR = isClientOnlyRemoteSnapshot(route);
-  const Remote = adapter.createModernReactRemote({
+  const Remote = adapter.createReactRemote({
     ...(resolvedInstance ? { instance: resolvedInstance } : {}),
     // Forward optional render hint so legacy Bridge producers lacking
     // manifest `exposes[i].render` metadata are still mounted via Bridge.

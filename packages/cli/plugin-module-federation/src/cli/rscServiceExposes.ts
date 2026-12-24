@@ -323,7 +323,7 @@ function isBridgeProviderFactoryExport(
   ) {
     return BRIDGE_PROVIDER_FACTORY_NAMES.has(exportName);
   }
-  if (/^@[^/]+\/runtime\/mf(?:\/|$)/.test(moduleSource)) {
+  if (/^@[^/]+\/runtime\/(?:internal\/)?mf(?:\/|$)/.test(moduleSource)) {
     return (
       BRIDGE_PROVIDER_FACTORY_NAMES.has(exportName) ||
       exportName === 'createModernBridgeComponent'

@@ -1,10 +1,10 @@
 import { ProducerUpdateControls } from '../../components/ProducerUpdateControls';
 import { useState } from 'react';
-import { createModernReactRemote } from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 import { useSearchParams } from '@modern-js/runtime/router';
 
-const WeatherApplication = createModernReactRemote<{ label: string }>({
+const WeatherApplication = createReactRemote<{ label: string }>({
   remote: () => loadRemote('provider/WeatherApplication'),
   loading: <p role="status">Connecting to the weather station…</p>,
   fallback: ({ retry }) => (

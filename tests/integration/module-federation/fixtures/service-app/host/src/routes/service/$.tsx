@@ -1,10 +1,7 @@
 import { useState } from 'react';
 import { useLocation } from '@modern-js/runtime/router';
-import {
-  createModernReactRemote,
-  createReactRemote,
-  ReactRemote,
-} from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { ReactRemote } from '@module-federation/bridge-react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 import WeatherApp from 'provider/ServiceWeatherApplication';
 
@@ -20,15 +17,15 @@ const Control = createReactRemote({
   remote: () => loadRemote('provider/Weather'),
   ...options,
 });
-const Weather = createModernReactRemote<{ label: string }>({
+const Weather = createReactRemote<{ label: string }>({
   remote: load,
   ...options,
 });
-const LocalWeather = createModernReactRemote<{ label: string }>({
+const LocalWeather = createReactRemote<{ label: string }>({
   remote: () => loadRemote('provider/WeatherApplication'),
   ...options,
 });
-const NoSSRWeather = createModernReactRemote<{ label: string }>({
+const NoSSRWeather = createReactRemote<{ label: string }>({
   remote: load,
   noSSR: true,
   ...options,

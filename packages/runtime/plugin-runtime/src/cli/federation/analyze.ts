@@ -87,12 +87,12 @@ export function analyzeRootExport(
   );
   const providers = exports.filter(
     expression =>
-      isCall(
-        expression,
-        'createModernBridgeComponent',
-        `@${metaName}/runtime/mf`,
-      ) ||
       [
+        `@${metaName}/runtime/internal/mf/provider`,
+        `@${metaName}/runtime/mf`,
+      ].some(from => isCall(expression, 'createModernBridgeComponent', from)) ||
+      [
+        `@${metaName}/runtime/internal/mf/provider`,
         `@${metaName}/runtime/mf`,
         '@module-federation/bridge-react',
         '@module-federation/bridge-react/v18',

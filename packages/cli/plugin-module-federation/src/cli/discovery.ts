@@ -72,7 +72,7 @@ export function writeDiscoveryRuntimePlugin(options: {
     options.internalDirectory ||
     path.join(options.appDirectory, 'node_modules', '.modern-js');
   const filePath = path.join(dir, 'mf-discovery-plugin.mjs');
-  const mfImport = `@${options.metaName}/runtime/mf`;
+  const mfImport = `@${options.metaName}/runtime/internal/mf/discovery`;
   const normalizedResolver = options.resolverPath?.replace(/\\/g, '/');
   const content = normalizedResolver
     ? `import * as resolver from ${JSON.stringify(normalizedResolver)};\nimport { mfDiscoveryPlugin as createDiscoveryPlugin } from ${JSON.stringify(mfImport)};\n\nexport const mfDiscoveryPlugin = (config = {}) =>\n  createDiscoveryPlugin({ ...config, resolver });\n`

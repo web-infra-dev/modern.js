@@ -123,13 +123,13 @@ export default createModernBridgeComponent({
 
 ### Mount in the Consumer
 
-Mount with `createModernReactRemote` inside your wildcard route. **Whether or not `localePathRedirect` is enabled (such as `src/routes/[lang]/remote/$.tsx` or `src/routes/remote/$.tsx`), `createModernReactRemote` automatically infers the full `basename` including the active locale segment (e.g. `/zh/remote` or `/remote`)**—no manual `useParams().lang` concatenation needed:
+Mount with `createReactRemote` inside your wildcard route. **Whether or not `localePathRedirect` is enabled (such as `src/routes/[lang]/remote/$.tsx` or `src/routes/remote/$.tsx`), `createReactRemote` automatically infers the full `basename` including the active locale segment (e.g. `/zh/remote` or `/remote`)**—no manual `useParams().lang` concatenation needed:
 
 ```tsx title="src/routes/[lang]/remote/$.tsx"
-import { createModernReactRemote } from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-export default createModernReactRemote({
+export default createReactRemote({
   remote: () => loadRemote('AppRemote/App'),
   loading: <div>Loading remote app...</div>,
   fallback: ({ error, retry }) => (

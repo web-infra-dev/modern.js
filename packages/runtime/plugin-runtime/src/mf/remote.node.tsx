@@ -1,41 +1,58 @@
 'use client';
 
-import { UNSAFE_NavigationContext } from '@modern-js/runtime-utils/router';
 import {
-  ReactRemote as CoreReactRemote,
-  type CreateReactRemote,
-  type CreateReactRemoteOptions,
+  createReactRemote as CoreCreateReactRemote,
+  type ReactRemoteProps,
 } from '@module-federation/bridge-react/base';
-import React, { useContext } from 'react';
+import React from 'react';
 import {
+  DirectRemote,
+  type ModernCreateReactRemote,
+  type ModernCreateReactRemoteOptions,
   type ModernReactRemoteComponent,
   type ModernReactRemoteInputProps,
-  ServerRoutedRemote,
-  useResolvedModernRemoteProps,
+  ModernServerRemote,
+  extractCoreCreateReactRemoteOptions,
 } from './remote.routing';
 
 export {
   useRemoteBasename,
+  type ModernCreateReactRemote,
+  type ModernCreateReactRemoteOptions,
+  type ModernReactRemoteAutoInject,
+  type ModernReactRemoteAutoInjectOptions,
   type ModernReactRemoteByIdProps,
   type ModernReactRemoteComponent,
 } from './remote.routing';
 
 function ModernReactRemote(input: ModernReactRemoteInputProps) {
-  const options = useResolvedModernRemoteProps(input);
-  const context = useContext(UNSAFE_NavigationContext);
-  return context ? (
-    <ServerRoutedRemote {...options} />
-  ) : (
-    <CoreReactRemote {...options} />
-  );
+  return <ModernServerRemote {...input} />;
 }
 
 export const ReactRemote = ModernReactRemote as ModernReactRemoteComponent;
-export const createReactRemote = ((options: CreateReactRemoteOptions) =>
-  (props: Record<string, unknown>) => (
-    <ModernReactRemote {...options} props={props} />
-  )) as CreateReactRemote;
-export const createModernReactRemote = ((options: CreateReactRemoteOptions) =>
-  (props: Record<string, unknown>) => (
-    <ServerRoutedRemote {...options} props={props} inferBasename />
-  )) as CreateReactRemote;
+
+export const createReactRemote = ((options: ModernCreateReactRemoteOptions) => {
+  const { coreOptions, inject } = extractCoreCreateReactRemoteOptions(options);
+  if (!inject.instance && !inject.router && !inject.ssr) {
+    return CoreCreateReactRemote(coreOptions);
+  }
+  return function ModernCreatedReactRemote(props: Record<string, unknown>) {
+    if (!inject.ssr || !inject.router) {
+      return (
+        <DirectRemote
+          {...(coreOptions as ReactRemoteProps)}
+          props={props}
+          injectInstance={inject.instance}
+        />
+      );
+    }
+    return (
+      <ModernServerRemote
+        {...(coreOptions as ReactRemoteProps)}
+        props={props}
+        injectInstance={inject.instance}
+        inferBasename
+      />
+    );
+  };
+}) as ModernCreateReactRemote;

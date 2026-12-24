@@ -123,15 +123,16 @@ export default defineConfig({
 
 ## 消费 Service App
 
-消费端代码与普通应用级模块完全一致，支持 `createModernReactRemote`、`createReactRemote` 和 `<ReactRemote>`：
+消费端代码与普通应用级模块完全一致，使用 `@modern-js/runtime/mf` 导出的 `createReactRemote`（或从 `@module-federation/bridge-react` 导入 `<ReactRemote>`）：
 
 ```tsx title="src/routes/page.tsx"
-import { createModernReactRemote, ReactRemote } from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { ReactRemote } from '@module-federation/bridge-react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
 const loadWeather = () => loadRemote('weather/App');
 
-const WeatherPanel = createModernReactRemote<{ city: string }>({
+const WeatherPanel = createReactRemote<{ city: string }>({
   remote: loadWeather,
   loading: <p>正在连接天气服务...</p>,
   // 可选：以 Memory Router 运行，不修改宿主浏览器地址栏

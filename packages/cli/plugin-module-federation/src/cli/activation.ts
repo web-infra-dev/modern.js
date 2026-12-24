@@ -86,10 +86,15 @@ export function resolveActivation(
           '[Modern.js Module Federation] moduleFederation.name is required when enabling moduleFederation.discovery without module-federation.config.ts.',
         );
       }
+      const shared = applyAutoShared(
+        undefined,
+        config.autoShared ?? false,
+        appDirectory,
+      );
       config.config = {
         name: config.name,
         dts: false,
-        shared: applyAutoShared(undefined, true, appDirectory),
+        ...(shared ? { shared } : {}),
       };
     } else {
       throw new Error(

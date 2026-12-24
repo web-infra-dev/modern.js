@@ -435,6 +435,86 @@ describe('moduleFederationConfigPlugin setup & output paths', () => {
     ]);
     expect(noRemotes.serverPlugins).toHaveLength(0);
   });
+
+  it('keeps autoShared disabled by default and injects React singletons only when opted in', async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'mf-config-autoshared-'),
+    );
+    try {
+      fs.writeFileSync(
+        path.join(tmpDir, 'package.json'),
+        JSON.stringify({
+          name: 'autoshared-config-test',
+          dependencies: {
+            react: '^19.3.1',
+            'react-dom': '^19.3.1',
+            lodash: '^4.17.21',
+          },
+        }),
+      );
+
+      // 1. Omitted autoShared defaults to false (does not auto-inject React, still resolves manual shared)
+      const omitted = await runConfigPluginSetup({
+        originPluginOptions: {
+          config: {
+            name: 'host_default_off',
+            shared: { lodash: { singleton: true } },
+          },
+        },
+        appContext: { appDirectory: tmpDir },
+      });
+      for (const cfg of [
+        omitted.state.csrConfig,
+        omitted.state.ssrConfig,
+        omitted.state.workerConfig,
+      ]) {
+        expect(cfg.shared).toEqual({
+          lodash: { singleton: true, requiredVersion: '^4.17.21' },
+        });
+      }
+
+      // 2. autoShared: { react: false } behaves like disabled while still resolving manual shared versions
+      const reactDisabled = await runConfigPluginSetup({
+        originPluginOptions: {
+          autoShared: { react: false },
+          config: {
+            name: 'host_react_off',
+            shared: { lodash: { singleton: true } },
+          },
+        },
+        appContext: { appDirectory: tmpDir },
+      });
+      expect(reactDisabled.state.csrConfig.shared).toEqual({
+        lodash: { singleton: true, requiredVersion: '^4.17.21' },
+      });
+
+      // 3. Explicit autoShared: true injects react, react-dom, and react-dom/client singletons
+      const optedIn = await runConfigPluginSetup({
+        originPluginOptions: {
+          autoShared: true,
+          config: {
+            name: 'host_opt_in',
+            shared: { lodash: { singleton: true } },
+          },
+        },
+        appContext: { appDirectory: tmpDir },
+      });
+      for (const cfg of [
+        optedIn.state.csrConfig,
+        optedIn.state.ssrConfig,
+        optedIn.state.workerConfig,
+      ]) {
+        expect(cfg.shared).toEqual({
+          lodash: { singleton: true, requiredVersion: '^4.17.21' },
+          react: { singleton: true, requiredVersion: '^19.3.1' },
+          'react-dom': { singleton: true, requiredVersion: '^19.3.1' },
+          'react-dom/client': { singleton: true, requiredVersion: '^19.3.1' },
+        });
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('Edge / webworker Service mode & Bridge metadata options', () => {

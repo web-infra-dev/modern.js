@@ -115,7 +115,7 @@ export default function Host() {
           : `
 import { useState } from 'react';
 import { useLocation } from '@modern-js/runtime/router';
-import { ReactRemote } from '@modern-js/runtime/mf';
+import { ReactRemote } from '@module-federation/bridge-react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 const load = () => loadRemote('remote/App');
 export default function Host() {
@@ -151,7 +151,7 @@ export default function Host() {
       : `
 import '@modern-js/runtime/registry/index';
 import {createRoot} from '@modern-js/runtime/react';
-import {createModernBridgeComponent} from '@modern-js/runtime/mf';
+import {createModernBridgeComponent} from '@modern-js/runtime/internal/mf/provider';
 const Root = createRoot({route: '/remote'});
 export default createModernBridgeComponent({rootComponent: Root${service ? ', isService: true' : ''}});
 `,

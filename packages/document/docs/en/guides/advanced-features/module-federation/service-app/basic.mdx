@@ -123,15 +123,16 @@ You can also call `prefetchBridgeService` from `@modern-js/runtime/mf` inside `s
 
 ## Consume Service Apps
 
-Consumer code is identical to ordinary application modules — use `createModernReactRemote`, `createReactRemote`, or `<ReactRemote>`:
+Consumer code is identical to ordinary application modules — use `createReactRemote` from `@modern-js/runtime/mf` (or `<ReactRemote>` from `@module-federation/bridge-react`):
 
 ```tsx title="src/routes/page.tsx"
-import { createModernReactRemote, ReactRemote } from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { ReactRemote } from '@module-federation/bridge-react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
 const loadWeather = () => loadRemote('weather/App');
 
-const WeatherPanel = createModernReactRemote<{ city: string }>({
+const WeatherPanel = createReactRemote<{ city: string }>({
   remote: loadWeather,
   loading: <p>Connecting to weather service...</p>,
   // Optional: run with Memory Router without touching the browser URL
