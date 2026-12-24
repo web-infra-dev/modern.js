@@ -8,6 +8,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { mergeGlobalModuleInfo } from '@module-federation/sdk';
 import { afterEach, describe, expect, it, rs } from '@rstest/core';
 import type { InternalModernPluginOptions, PluginOptions } from '../types';
 import { moduleFederationConfigPlugin } from './configPlugin';
@@ -479,6 +480,7 @@ export default createRoot();
     expect(existsSync(out)).toBe(true);
     const code = readFileSync(out, 'utf8');
     expect(code).toContain('findModuleInfoKey');
+    expect(code).toContain('mergeGlobalModuleInfo');
     expect(code).toContain('__isUrlLike');
     expect(code).toContain('version: verOrUrl');
     expect(code).toContain('basename: matchedBasename');
@@ -505,6 +507,7 @@ export default createRoot();
         'window',
         'document',
         '__findModuleInfoKey',
+        '__mergeGlobalModuleInfo',
         'prefetch',
         '__resolver',
         `${evalBody}\nreturn earlyDiscoveryAfterInit;`,
@@ -512,6 +515,7 @@ export default createRoot();
         { location: { pathname: '/portal/shop/detail', search: '?sku=1' } },
         { getElementById: () => null },
         findKey,
+        mergeGlobalModuleInfo,
         prefetchFn,
         resolverMod,
       );
@@ -604,6 +608,7 @@ export default createRoot();
         'window',
         'document',
         '__findModuleInfoKey',
+        '__mergeGlobalModuleInfo',
         'prefetch',
         '__resolver',
         `${evalBody}\nreturn earlyDiscoveryAfterInit;`,
@@ -621,6 +626,7 @@ export default createRoot();
               : null,
         },
         opts.findKey ?? (() => undefined),
+        mergeGlobalModuleInfo,
         opts.prefetchFn,
         opts.resolverMod,
       );
@@ -884,6 +890,7 @@ export default createRoot();
       'window',
       'document',
       '__findModuleInfoKey',
+      '__mergeGlobalModuleInfo',
       'prefetch',
       '__resolver',
       `${evalBody}\nreturn earlyDiscoveryAfterInit;`,
@@ -891,6 +898,7 @@ export default createRoot();
       { location: { pathname: '/portal/billing/invoice/9', search: '' } },
       { getElementById: () => null },
       () => 'billing:1.0.0',
+      mergeGlobalModuleInfo,
       (o: any) => prefetchCalls.push(o),
       {
         load: async () => ({
@@ -970,6 +978,7 @@ export default createRoot();
         'window',
         'document',
         '__findModuleInfoKey',
+        '__mergeGlobalModuleInfo',
         'prefetch',
         '__resolver',
         `${evalBody}\nreturn earlyDiscoveryAfterInit;`,
@@ -977,6 +986,7 @@ export default createRoot();
         { location: { pathname, search: '' } },
         { getElementById: () => null },
         () => undefined,
+        mergeGlobalModuleInfo,
         (o: any) => prefetchCalls.push(o),
         {
           load: async (ctx: { basename: string }) => {
@@ -1114,6 +1124,7 @@ export default createRoot();
       'window',
       'document',
       '__findModuleInfoKey',
+      '__mergeGlobalModuleInfo',
       'prefetch',
       '__resolver',
       `${code}\nreturn earlyDiscoveryAfterInit;`,
@@ -1124,6 +1135,7 @@ export default createRoot();
       { location: { pathname: '/billing/42', search: '' } },
       { getElementById: () => null },
       (_info: any, name: string, ver: string) => `${name}:${ver}`,
+      mergeGlobalModuleInfo,
       (opts: any) => {
         prefetchCalls.push(opts);
         return Promise.resolve();
@@ -1353,6 +1365,7 @@ export default createRoot();
       'window',
       'document',
       '__findModuleInfoKey',
+      '__mergeGlobalModuleInfo',
       'prefetch',
       '__resolver',
       `${code}\nreturn earlyDiscoveryAfterInit;`,
@@ -1364,6 +1377,7 @@ export default createRoot();
         { location: { pathname, search: '' } },
         { getElementById: () => null },
         () => undefined,
+        mergeGlobalModuleInfo,
         (opts: any) => {
           ids.push(opts.id);
           return Promise.resolve();
@@ -1426,6 +1440,7 @@ export default createRoot();
         'window',
         'document',
         '__findModuleInfoKey',
+        '__mergeGlobalModuleInfo',
         'prefetch',
         '__resolver',
         `${code}\nreturn earlyDiscoveryAfterInit;`,
@@ -1465,6 +1480,7 @@ export default createRoot();
         { location: { pathname: opts.pathname, search: '' } },
         { getElementById: () => null },
         (_info: any, name: string, ver: string) => `${name}:${ver}`,
+        mergeGlobalModuleInfo,
         (p: any) => {
           afterResult = { id: p.id, basename: p.basename };
           return Promise.resolve();

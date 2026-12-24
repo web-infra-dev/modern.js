@@ -1,5 +1,4 @@
 import { type RouteObject, matchRoutes } from '@modern-js/runtime-utils/router';
-import { toRouteSkeleton as sdkToRouteSkeleton } from '@module-federation/sdk';
 import {
   addBasename,
   normalizeBasename,
@@ -57,7 +56,12 @@ export function isResolvedRemoteRoute(
 }
 
 export function toRouteSkeleton(route: DiscoveredRoute): RouteSkeleton {
-  return sdkToRouteSkeleton(route);
+  return {
+    route: route.route,
+    ...(route.title !== undefined ? { title: route.title } : {}),
+    ...(route.meta !== undefined ? { meta: { ...route.meta } } : {}),
+    ...(route.props !== undefined ? { props: { ...route.props } } : {}),
+  };
 }
 
 export function deriveMountId(

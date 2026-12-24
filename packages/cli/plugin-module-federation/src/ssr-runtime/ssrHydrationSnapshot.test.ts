@@ -379,4 +379,107 @@ describe('ssrHydrationSnapshot & ssrConsumedTracker', () => {
         .version,
     ).toBe('3.0.0');
   });
+
+  it('uses SDK getLoadedGlobalModuleInfo with __INSTANCES__ moduleCache for exact multi-version extraction and Vmok consumer merge', () => {
+    const globalModuleInfo = {
+      'app:@vmok-e2e/edenx-demo-app1': {
+        buildVersion: '1.0.0.100',
+        remoteEntry: 'host-entry.js',
+        remotesInfo: {
+          'app:@vmok-e2e/ssr-remote': { matchedVersion: 'deploy_channel' },
+          'app:@goofy/app2': { matchedVersion: '0.4.178' },
+        },
+      },
+      'app:@vmok-e2e/ssr-remote:deploy_channel': {
+        version: 'deploy_channel',
+        buildVersion: '1.0.0.2299',
+        remoteEntry: 'ssr-remote.new.js',
+        ssrRemoteEntry: 'internal-ssr.js',
+        ssrPublicPath: 'https://internal.ssr/',
+        publicPath: 'https://cdn.example.com/ssr-remote/',
+        remotesInfo: {},
+      },
+      'app:@goofy/app2:0.4.178': {
+        version: '0.4.178',
+        remoteEntry: 'app2.js',
+        publicPath: 'https://cdn.example.com/app2/',
+        remotesInfo: {},
+      },
+      'app:@goofy/app2:0.0.179': {
+        version: '0.0.179',
+        remoteEntry: 'app2-old.js',
+        publicPath: 'https://cdn.example.com/app2/',
+        remotesInfo: {},
+      },
+    };
+
+    const instances = [
+      {
+        name: '@vmok-e2e/edenx-demo-app1',
+        moduleCache: new Map([
+          [
+            '@vmok-e2e/ssr-remote',
+            {
+              remoteInfo: {
+                name: '@vmok-e2e/ssr-remote',
+                version: 'deploy_channel',
+              },
+            },
+          ],
+        ]),
+      },
+    ];
+
+    const slice = selectConsumedGlobalSnapshot({
+      consumedRemotes: new Map([
+        [
+          '@vmok-e2e/ssr-remote',
+          { name: '@vmok-e2e/ssr-remote', version: 'deploy_channel' },
+        ],
+      ]),
+      globalModuleInfo,
+      hostNames: ['@vmok-e2e/edenx-demo-app1'],
+      instances,
+    });
+
+    expect(Object.keys(slice).sort()).toEqual([
+      '@vmok-e2e/edenx-demo-app1',
+      '@vmok-e2e/ssr-remote:deploy_channel',
+    ]);
+    expect(slice['@vmok-e2e/ssr-remote:deploy_channel']).not.toHaveProperty(
+      'ssrRemoteEntry',
+    );
+    expect(slice['@vmok-e2e/ssr-remote:deploy_channel']).toMatchObject({
+      buildVersion: '1.0.0.2299',
+      remoteEntry: 'ssr-remote.new.js',
+    });
+
+    // Merging back into client globalModuleInfo preserves top-level consumer's own fields
+    // (even when the consumer carries remoteEntry) and merges remotesInfo with SSR priority.
+    const merged = mergeConsumedSsrSnapshot(slice, {
+      'app:@vmok-e2e/edenx-demo-app1': {
+        buildVersion: '1.0.0.100',
+        remoteEntry: 'client-host-entry.js',
+        remotesInfo: {
+          'app:@vmok-e2e/ssr-remote': { matchedVersion: 'old_channel' },
+          'app:@goofy/app2': { matchedVersion: '0.4.178' },
+        },
+      },
+      'app:@goofy/app2:0.4.178': globalModuleInfo['app:@goofy/app2:0.4.178'],
+    });
+
+    expect(merged['@vmok-e2e/edenx-demo-app1']).toEqual({
+      buildVersion: '1.0.0.100',
+      remoteEntry: 'client-host-entry.js',
+      remotesInfo: {
+        '@vmok-e2e/ssr-remote': { matchedVersion: 'deploy_channel' },
+        '@goofy/app2': { matchedVersion: '0.4.178' },
+      },
+    });
+    expect(merged['@vmok-e2e/ssr-remote:deploy_channel']).toMatchObject({
+      buildVersion: '1.0.0.2299',
+      remoteEntry: 'ssr-remote.new.js',
+    });
+    expect(merged['@goofy/app2:0.4.178']).toBeDefined();
+  });
 });

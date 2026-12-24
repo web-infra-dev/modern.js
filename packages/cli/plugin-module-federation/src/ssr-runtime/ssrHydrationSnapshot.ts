@@ -1,3 +1,10 @@
+import {
+  type FederationInstanceLike,
+  getLoadedGlobalModuleInfo,
+  mergeGlobalModuleInfo,
+  parseModuleInfoKey,
+} from '@module-federation/sdk';
+
 export const SSR_SNAPSHOT_SCRIPT_ATTR = 'data-modern-mf-ssr-snapshot';
 export const DISCOVERY_DATA_SCRIPT_ID = '__MODERN_DISCOVERY_DATA__';
 
@@ -15,8 +22,10 @@ const SERVER_ONLY_SNAPSHOT_FIELDS = [
   'ssrPublicPath',
 ] as const;
 
+const SNAPSHOT_TYPE_PREFIXES = ['app', 'npm', 'bnpm'] as const;
+
 function stripTypePrefix(value: string): string {
-  return value.replace(/^(?:app|bnpm):/, '');
+  return value.replace(/^(?:app|npm|bnpm):/, '');
 }
 
 function extractEntryModuleName(key: string, val: unknown): string | undefined {
@@ -27,9 +36,7 @@ function extractEntryModuleName(key: string, val: unknown): string | undefined {
   if (typeof item.name === 'string' && item.name) {
     return stripTypePrefix(item.name);
   }
-  const bare = stripTypePrefix(key);
-  const colonIdx = bare.indexOf(':');
-  return colonIdx === -1 ? bare : bare.slice(0, colonIdx);
+  return parseModuleInfoKey(key, { typePrefixes: SNAPSHOT_TYPE_PREFIXES }).name;
 }
 
 function hasUrlCredentials(rawUrl: unknown): boolean {
@@ -128,64 +135,27 @@ export function mergeConsumedSsrSnapshot(
 ): Record<string, Record<string, unknown>> {
   const normalizedSsr = normalizeSnapshotMap(ssrSnapshot);
   const normalizedClient = normalizeSnapshotMap(clientSnapshot);
-  const result: Record<string, Record<string, unknown>> = {
-    ...normalizedClient,
-  };
-
-  for (const [key, ssrEntry] of Object.entries(normalizedSsr)) {
-    const clientEntry = result[key];
-    if (!clientEntry) {
-      result[key] = ssrEntry;
-      continue;
-    }
-
-    const isSsrConsumerOnly = !(
-      'remoteEntry' in ssrEntry && Boolean(ssrEntry.remoteEntry)
-    );
-    const isClientConsumerOnly = !(
-      'remoteEntry' in clientEntry && Boolean(clientEntry.remoteEntry)
-    );
-
-    if (isSsrConsumerOnly || isClientConsumerOnly) {
-      const clientRemotes =
-        clientEntry.remotesInfo && typeof clientEntry.remotesInfo === 'object'
-          ? (clientEntry.remotesInfo as Record<string, unknown>)
-          : undefined;
-      const ssrRemotes =
-        ssrEntry.remotesInfo && typeof ssrEntry.remotesInfo === 'object'
-          ? (ssrEntry.remotesInfo as Record<string, unknown>)
-          : undefined;
-      result[key] = {
-        ...clientEntry,
-        ...ssrEntry,
-        ...(clientRemotes || ssrRemotes
-          ? {
-              remotesInfo: {
-                ...(clientRemotes || {}),
-                ...(ssrRemotes || {}),
-              },
-            }
-          : {}),
-      };
-      continue;
-    }
-
-    // Provider conflict on identical key: SSR-rendered entry wins completely.
-    result[key] = ssrEntry;
-  }
-
-  return result;
+  return mergeGlobalModuleInfo(normalizedClient, normalizedSsr, {
+    priority: 'incoming',
+    typePrefixes: SNAPSHOT_TYPE_PREFIXES,
+  });
 }
 
 /**
  * Select ONLY the `moduleInfo` entries actually consumed during this SSR render
  * (plus transitive `remotesInfo` dependencies and slimmed host `remotesInfo` mappings).
+ *
+ * When live Federation runtime instances with populated `moduleCache` are available,
+ * delegates exact version/instance resolution to `@module-federation/sdk`'s
+ * `getLoadedGlobalModuleInfo`, then applies browser sanitization and fallback handling
+ * for manifest-URL remotes not indexed in `globalThis.__FEDERATION__.moduleInfo`.
  */
 export function selectConsumedGlobalSnapshot(options: {
   consumedRemotes: ReadonlyMap<string, ConsumedRemoteRecord>;
   globalModuleInfo?: Record<string, unknown>;
   hostNames?: Iterable<string>;
   excludeKeys?: ReadonlySet<string>;
+  instances?: readonly FederationInstanceLike[];
 }): Record<string, Record<string, unknown>> {
   const { consumedRemotes, globalModuleInfo, hostNames, excludeKeys } = options;
   if (consumedRemotes.size === 0) {
@@ -225,9 +195,9 @@ export function selectConsumedGlobalSnapshot(options: {
       knownHosts.has(modName) ||
       Boolean(
         val.remotesInfo &&
-        !val.remoteEntry &&
-        !val.ssrRemoteEntry &&
-        !val.serviceBaseUrl,
+          !val.remoteEntry &&
+          !val.ssrRemoteEntry &&
+          !val.serviceBaseUrl,
       );
     if (isConsumer) {
       consumerEntries.push([key, val]);
@@ -246,12 +216,69 @@ export function selectConsumedGlobalSnapshot(options: {
 
   const scoped: Record<string, Record<string, unknown>> = {};
   const includedModules = new Set<string>();
-  const visited = new Set<string>();
+  const resolvedBySdk = new Set<string>();
+
+  // 1) Prefer SDK's instance-aware `getLoadedGlobalModuleInfo` when runtime instances
+  //    with populated `moduleCache` are available.
+  const activeInstances = options.instances;
+  if (
+    globalModuleInfo &&
+    Array.isArray(activeInstances) &&
+    activeInstances.some(
+      inst => inst?.moduleCache instanceof Map && inst.moduleCache.size > 0,
+    )
+  ) {
+    const sdkSlice = getLoadedGlobalModuleInfo({
+      federationGlobal: {
+        moduleInfo: globalModuleInfo,
+        __INSTANCES__: activeInstances,
+      },
+      ...(knownHosts.size > 0 ? { instanceNames: [...knownHosts] } : {}),
+      remoteNames: [...consumedNames],
+      includeTransitive: true,
+      pruneConsumerRemotesInfo: true,
+      typePrefixes: SNAPSHOT_TYPE_PREFIXES,
+    });
+
+    for (const [rawKey, rawVal] of Object.entries(sdkSlice)) {
+      if (!rawVal || typeof rawVal !== 'object' || Array.isArray(rawVal)) {
+        continue;
+      }
+      const mKey = stripTypePrefix(rawKey);
+      const val = rawVal as Record<string, unknown>;
+      const modName = extractEntryModuleName(mKey, val);
+      if (!modName || knownHosts.has(modName)) {
+        continue;
+      }
+      const isConsumerOnly = Boolean(
+        val.remotesInfo &&
+          !val.remoteEntry &&
+          !val.ssrRemoteEntry &&
+          !val.serviceBaseUrl,
+      );
+      if (isConsumerOnly) {
+        continue;
+      }
+      resolvedBySdk.add(modName);
+      const sanitized = sanitizeBrowserModuleInfoEntry(val);
+      if (!sanitized) {
+        continue;
+      }
+      includedModules.add(modName);
+      if (!excludeKeys?.has(mKey)) {
+        scoped[mKey] = sanitized;
+      }
+    }
+  }
+
+  // 2) Fallback resolution for remaining consumed remotes (e.g., manifest-URL remotes
+  //    not pre-indexed in globalModuleInfo or runtimes without populated moduleCache).
+  const visited = new Set<string>(resolvedBySdk);
   const queue: string[] = [];
 
   for (const rec of consumedRemotes.values()) {
     const targetName = stripTypePrefix(rec.name);
-    if (targetName) {
+    if (targetName && !visited.has(targetName)) {
       queue.push(targetName);
     }
   }
@@ -293,12 +320,13 @@ export function selectConsumedGlobalSnapshot(options: {
       }
 
       for (const [mKey, mVal] of selected) {
+        const sanitized = sanitizeBrowserModuleInfoEntry(mVal);
+        if (!sanitized) {
+          continue;
+        }
         includedModules.add(target);
         if (!excludeKeys?.has(mKey)) {
-          const sanitized = sanitizeBrowserModuleInfoEntry(mVal);
-          if (sanitized) {
-            scoped[mKey] = sanitized;
-          }
+          scoped[mKey] = sanitized;
         }
         if (mVal.remotesInfo && typeof mVal.remotesInfo === 'object') {
           for (const [depKey, depMeta] of Object.entries(
@@ -328,10 +356,10 @@ export function selectConsumedGlobalSnapshot(options: {
       }
       const keySuffix = record.version || record.entry;
       const snapKey = keySuffix ? `${target}:${keySuffix}` : target;
-      includedModules.add(target);
-      if (!excludeKeys?.has(snapKey)) {
-        const sanitized = sanitizeBrowserModuleInfoEntry(record.snapshot);
-        if (sanitized) {
+      const sanitized = sanitizeBrowserModuleInfoEntry(record.snapshot);
+      if (sanitized) {
+        includedModules.add(target);
+        if (!excludeKeys?.has(snapKey)) {
           scoped[snapKey] = sanitized;
         }
       }

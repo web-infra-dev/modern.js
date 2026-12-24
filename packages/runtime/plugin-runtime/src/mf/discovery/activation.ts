@@ -324,7 +324,7 @@ export function createModuleActivator(options: {
       let hasLayerModuleInfo = false;
       for (const layer of layers) {
         if (layer.moduleInfo && typeof layer.moduleInfo === 'object') {
-          Object.assign(mergedLayerModuleInfo, layer.moduleInfo);
+          mergeGlobalModuleInfo(mergedLayerModuleInfo, layer.moduleInfo);
           hasLayerModuleInfo = true;
         }
       }

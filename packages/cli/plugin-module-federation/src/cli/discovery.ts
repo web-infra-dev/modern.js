@@ -106,7 +106,7 @@ export function writeEarlyDiscoveryAfterInit(options: {
   const resolverImport = normalizedResolver
     ? `import * as __resolver from ${JSON.stringify(normalizedResolver)};\n`
     : 'const __resolver = undefined;\n';
-  const sdkImport = `import { findModuleInfoKey as __findModuleInfoKey } from '@module-federation/sdk';\n`;
+  const sdkImport = `import { findModuleInfoKey as __findModuleInfoKey, mergeGlobalModuleInfo as __mergeGlobalModuleInfo } from '@module-federation/sdk';\n`;
   const prefetchImport = `import { prefetch } from '@module-federation/bridge-react/prefetch';\n`;
 
   const content = `${sdkImport}${prefetchImport}${resolverImport}
@@ -392,31 +392,11 @@ export default function earlyDiscoveryAfterInit({ instance }) {
     if (!result || !Array.isArray(result.routes)) return;
     if (result.moduleInfo && typeof result.moduleInfo === 'object') {
       globalThis.__FEDERATION__ = globalThis.__FEDERATION__ || {};
-      const prevMap = globalThis.__FEDERATION__.moduleInfo || {};
-      const nextMap = { ...prevMap };
-      for (const [k, nextVal] of Object.entries(result.moduleInfo)) {
-        const prevVal = nextMap[k];
-        if (
-          prevVal &&
-          typeof prevVal === 'object' &&
-          nextVal &&
-          typeof nextVal === 'object' &&
-          (prevVal.remotesInfo || nextVal.remotesInfo) &&
-          (!prevVal.remoteEntry || !nextVal.remoteEntry)
-        ) {
-          nextMap[k] = {
-            ...prevVal,
-            ...nextVal,
-            remotesInfo: {
-              ...(prevVal.remotesInfo || {}),
-              ...(nextVal.remotesInfo || {}),
-            },
-          };
-        } else {
-          nextMap[k] = nextVal;
-        }
-      }
-      globalThis.__FEDERATION__.moduleInfo = nextMap;
+      globalThis.__FEDERATION__.moduleInfo = __mergeGlobalModuleInfo(
+        globalThis.__FEDERATION__.moduleInfo || {},
+        result.moduleInfo,
+        { priority: 'incoming', typePrefixes: ['app', 'npm', 'bnpm'] },
+      );
     }
 
     const matchResult = __matchRoute(result.routes, pathname, basename);

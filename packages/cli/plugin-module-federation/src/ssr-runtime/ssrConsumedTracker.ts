@@ -256,13 +256,19 @@ export function buildNextConsumedSnapshotScript(options: {
     ...discoveryKeys,
   ]);
 
-  const globalModuleInfo = (globalThis as any).__FEDERATION__?.moduleInfo as
-    Record<string, unknown> | undefined;
+  const fedGlobal = (globalThis as any).__FEDERATION__;
+  const globalModuleInfo = fedGlobal?.moduleInfo as
+    | Record<string, unknown>
+    | undefined;
+  const instances = Array.isArray(fedGlobal?.__INSTANCES__)
+    ? fedGlobal.__INSTANCES__
+    : undefined;
   const slice = selectConsumedGlobalSnapshot({
     consumedRemotes: effective.consumedRemotes,
     globalModuleInfo,
     hostNames: effective.hostNames,
     excludeKeys,
+    instances,
   });
 
   const keys = Object.keys(slice);

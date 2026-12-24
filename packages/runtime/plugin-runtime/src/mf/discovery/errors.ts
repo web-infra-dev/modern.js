@@ -1,11 +1,6 @@
-import {
-  DeploymentSnapshotExpiredError,
-  SNAPSHOT_EXPIRED_CODE,
-  isSnapshotExpiredError,
-} from '@module-federation/sdk';
 import type { ApplicationRef } from './types';
 
-export { SNAPSHOT_EXPIRED_CODE, isSnapshotExpiredError };
+export const SNAPSHOT_EXPIRED_CODE = 'MF_DEPLOYMENT_SNAPSHOT_EXPIRED';
 
 export interface SnapshotExpiredErrorOptions {
   source?: string;
@@ -14,7 +9,39 @@ export interface SnapshotExpiredErrorOptions {
   cause?: unknown;
 }
 
-export class SnapshotExpiredError extends DeploymentSnapshotExpiredError {}
+export class SnapshotExpiredError extends Error {
+  readonly code = SNAPSHOT_EXPIRED_CODE;
+  readonly source?: string;
+  readonly expectedSid?: string;
+  readonly receivedSid?: string;
+
+  constructor(
+    message = 'Deployment snapshot has expired.',
+    options: SnapshotExpiredErrorOptions = {},
+  ) {
+    super(
+      message,
+      options.cause !== undefined ? { cause: options.cause } : undefined,
+    );
+    this.name = 'SnapshotExpiredError';
+    this.source = options.source;
+    this.expectedSid = options.expectedSid;
+    this.receivedSid = options.receivedSid;
+  }
+}
+
+export function isSnapshotExpiredError(
+  error: unknown,
+): error is SnapshotExpiredError {
+  return (
+    error instanceof SnapshotExpiredError ||
+    Boolean(
+      error &&
+        typeof error === 'object' &&
+        (error as { code?: unknown }).code === SNAPSHOT_EXPIRED_CODE,
+    )
+  );
+}
 
 export function createSnapshotExpiredError(
   message?: string,
