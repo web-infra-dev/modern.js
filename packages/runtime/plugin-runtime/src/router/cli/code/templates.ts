@@ -22,7 +22,10 @@ import {
   slash,
 } from '@modern-js/utils';
 import { APP_INIT_EXPORTED, TEMP_LOADERS_DIR } from '../constants';
-import { isModuleFederationActive } from '../../../cli/federation/active';
+import {
+  isModuleFederationActive,
+  isModuleFederationReloadableSSR,
+} from '../../../cli/federation/active';
 import {
   getPathWithoutExt,
   getServerLoadersFile,
@@ -613,10 +616,10 @@ export function ssrLoaderCombinedModule(
           serverLoaderRuntime,
         )}"; export * from "${slash(serverLoadersFile)}"`;
 
-    const reloadableSSR =
-      typeof mf === 'object' &&
-      typeof mf.ssr === 'object' &&
-      mf.ssr.cacheUpdates;
+    const reloadableSSR = isModuleFederationReloadableSSR(
+      mf,
+      appContext as { appDirectory: string; mfReloadableSSR?: boolean },
+    );
     if (!config.source.enableAsyncEntry && !reloadableSSR) {
       return combinedModule;
     }

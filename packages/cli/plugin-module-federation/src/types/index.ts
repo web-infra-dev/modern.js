@@ -158,8 +158,6 @@ export interface PluginOptions {
   ssr?:
     | {
         distOutputDir?: string;
-        /** Enable the experimental server entry invalidation integration. */
-        cacheUpdates?: boolean;
         /** Admission and drain policy used by explicit updates and development refresh. */
         application?: Partial<
           Pick<
@@ -211,6 +209,7 @@ export interface InternalModernPluginOptions {
   recoverDevSSR?: () => Promise<void>;
   waitForServiceRuntimePlugins?: (compilation?: object) => Promise<void>;
   userConfig?: PluginOptions;
+  enableNodeSsrCacheUpdates?: boolean;
   fetchServerQuery?: Record<string, unknown>;
   secondarySharedTreeShaking?: boolean;
 }

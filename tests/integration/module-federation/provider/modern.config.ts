@@ -100,7 +100,6 @@ export default defineConfig({
     (process.env.MF_LAB_MODE === 'dev' || process.env.MF_LAB_SERVICE_NESTED)
       ? {
           ssr: {
-            cacheUpdates: true,
             application: { requestPolicy: updateRequestPolicy },
           },
         }

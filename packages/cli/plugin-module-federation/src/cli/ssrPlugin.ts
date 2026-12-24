@@ -410,11 +410,7 @@ export const moduleFederationSSRPlugin = (
           fetchServerQuery,
         },
       });
-      if (
-        !isDev() ||
-        (typeof pluginOptions.userConfig.ssr === 'object' &&
-          pluginOptions.userConfig.ssr.cacheUpdates)
-      ) {
+      if (!isDev() || pluginOptions.enableNodeSsrCacheUpdates) {
         return { entrypoint, plugins };
       }
       plugins.push({
@@ -514,10 +510,7 @@ export const moduleFederationSSRPlugin = (
       }
 
       if (isDev() && isWeb) {
-        if (
-          typeof pluginOptions.userConfig.ssr === 'object' &&
-          pluginOptions.userConfig.ssr.cacheUpdates
-        ) {
+        if (pluginOptions.enableNodeSsrCacheUpdates) {
           chain.module
             .rule('mf-react-refresh-renderers')
             .test(/[/\\]react-refresh[/\\]runtime\.js$/)

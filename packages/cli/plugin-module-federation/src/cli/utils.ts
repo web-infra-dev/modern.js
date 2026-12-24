@@ -78,6 +78,25 @@ export function isDev() {
   return process.env.NODE_ENV === 'development';
 }
 
+export function isNativeEsmPackage(appDirectory?: string): boolean {
+  if (!appDirectory) return false;
+  let dir = path.resolve(appDirectory);
+  for (;;) {
+    const pkgPath = path.join(dir, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+        return pkg?.type === 'module';
+      } catch {
+        return false;
+      }
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+}
+
 // Prefer the browser/worker-safe dist/esm build (which has no `node:module` shim)
 // for plugins bundled into web or webworker targets.
 export function resolveUniversalInternalPlugin(relativePath: string): string {

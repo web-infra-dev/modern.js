@@ -6,6 +6,10 @@ import type {
 } from '@modern-js/app-tools';
 import type { DeferredData } from '@modern-js/runtime-utils/browser';
 import { storage } from '@modern-js/runtime-utils/node';
+
+(globalThis as Record<symbol, unknown>)[
+  Symbol.for('modern-js.mf.ssr.current-request')
+] = () => storage.useContext()?.request;
 import {
   getPathname,
   parseCookie,

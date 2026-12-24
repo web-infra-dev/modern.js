@@ -8,6 +8,11 @@ import {
   recordSSRRemoteSnapshot,
 } from '../../server/ssrRuntimeGraph';
 import {
+  clearCompiledConsumedHost,
+  recordConsumedSSRRemote,
+  stashPendingRemoteSnapshot,
+} from '../../ssr-runtime/ssrConsumedTracker';
+import {
   helpers,
   type ModuleFederation,
   type ModuleFederationRuntimePlugin,
@@ -56,8 +61,23 @@ export default function ssrOwnership(): ModuleFederationRuntimePlugin {
   return {
     name: 'modern-ssr-consumption-owner',
     beforeLoadRemote({ origin, remote, remoteSnapshot }) {
-      if (remoteSnapshot)
+      if (remoteSnapshot) {
         recordSSRRemoteSnapshot(origin, remote.name, remoteSnapshot);
+        stashPendingRemoteSnapshot(
+          origin,
+          remote.name,
+          remoteSnapshot as unknown as Record<string, unknown>,
+        );
+      }
+    },
+    afterLoadRemote(args) {
+      recordConsumedSSRRemote({
+        origin: args.origin,
+        remote: args.remote,
+        options: args.options,
+        error: (args as { error?: unknown }).error,
+      });
+      return args;
     },
     loadSnapshot: candidates.loadSnapshot,
     loadRemoteSnapshot: candidates.loadRemoteSnapshot,
@@ -65,8 +85,7 @@ export default function ssrOwnership(): ModuleFederationRuntimePlugin {
     beforeInit(args) {
       const currentOwner = currentSSRUpdateOwner();
       const existingOwner = (args.origin as any)[runtimeOwnerKey] as
-        | SSRUpdateOwner
-        | undefined;
+        SSRUpdateOwner | undefined;
       const instanceName = args.userOptions.name || args.origin.name;
       // Only a host's own root MF instance initialized directly under its
       // update owner context (never a remote container loaded inside loadRemote
@@ -74,11 +93,11 @@ export default function ssrOwnership(): ModuleFederationRuntimePlugin {
       // cross-generation registrations.
       const isRoot = Boolean(
         currentOwner &&
-          !isInsideSSRRemoteLoad() &&
-          (!existingOwner ||
-            (existingOwner === currentOwner &&
-              currentOwner.instances.has(args.origin))) &&
-          instanceName === currentOwner.name,
+        !isInsideSSRRemoteLoad() &&
+        (!existingOwner ||
+          (existingOwner === currentOwner &&
+            currentOwner.instances.has(args.origin))) &&
+        instanceName === currentOwner.name,
       );
       // A build-identified container can already serve another application.
       // Re-initialization must retain its physical owner rather than rebinding
@@ -193,9 +212,7 @@ export default function ssrOwnership(): ModuleFederationRuntimePlugin {
             shared.useIn?.some(
               (name: string) =>
                 !owners.has(name) ||
-                otherInstances.some(
-                  (instance: any) => instance.name === name,
-                ),
+                otherInstances.some((instance: any) => instance.name === name),
             ),
         );
         const externallyLoaded = otherInstances.some((instance: any) =>
@@ -219,6 +236,7 @@ export default function ssrOwnership(): ModuleFederationRuntimePlugin {
       }
       entries.clear();
       sharedProviders = [];
+      clearCompiledConsumedHost(origin);
       (origin as any)[ownershipKey]?.context.disable();
       const owner = (origin as any)[runtimeOwnerKey];
       owner?.instances.delete(origin);
@@ -232,7 +250,11 @@ export default function ssrOwnership(): ModuleFederationRuntimePlugin {
         owner: undefined as object | undefined,
       };
       Object.defineProperty(host, ownershipKey, { value: state });
-      for (const method of ['loadRemote', 'loadShare', 'preloadRemote'] as const) {
+      for (const method of [
+        'loadRemote',
+        'loadShare',
+        'preloadRemote',
+      ] as const) {
         const current = host[method];
         if (typeof current !== 'function') continue;
         host[method] = function (this: any, ...args: any[]) {

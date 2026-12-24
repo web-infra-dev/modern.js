@@ -92,7 +92,7 @@ export default defineConfig({
   source: { alias: { react: ${JSON.stringify(react)}, 'react-dom': ${JSON.stringify(reactDOM)} } },
   plugins: [appTools()],
   moduleFederation: {
-    ssr: { cacheUpdates: true },
+    ${!provider && mode === 'service-csr' ? 'ssr: true,' : ''}
     ${provider && service ? `serviceProvider: { origin: ${JSON.stringify(providerURL)} },` : ''}
     config: ${JSON.stringify(federation)},
   },

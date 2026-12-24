@@ -1,13 +1,13 @@
 # Cache Updates
 
-In standard SSR deployments, the host Node process caches loaded remote modules in memory and typically requires a restart to pick up newly released producer builds. Enabling `moduleFederation.ssr.cacheUpdates` lets you check for and apply updated remote modules **without restarting the Node server**, while automatically coordinating in-flight SSR requests and generational switching (for both component SSR and application SSR):
+In standard SSR deployments, the host Node process caches loaded remote modules in memory and typically requires a restart to pick up newly released producer builds. When Node SSR is enabled (and `manifest` is not disabled), Modern.js automatically enables SSR cache update coordination and per-request consumed SSR snapshot hydration so you can check for and apply updated remote modules **without restarting the Node server**, while automatically coordinating in-flight SSR requests and generational switching (for both component SSR and application SSR):
 
 - **In-place snapshot update (`mode: 'snapshot'`)**: When a global snapshot update only changes remotes that have not yet been loaded by the active instance, Modern.js updates candidate snapshots and release metadata in place without draining in-flight requests.
 - **Application generational rebuild (`mode: 'application'`)**: When a loaded remote changes (or when recovering from an unavailable state), Modern.js drains in-flight SSR requests, streams, and tracked async work, disposes the retiring host MF instances and any provider instances not shared by other applications, and reloads the SSR entry bundles to publish a fresh generation with an isolated HTML cache namespace.
 
 ## Enable Configuration
 
-Enable `moduleFederation.ssr.cacheUpdates` in `modern.config.ts` (a pure CSR host consuming Service Apps with server-side `runtimePlugins` can also enable this independently):
+SSR cache updates are enabled by default whenever Node SSR is active (`server.ssr` is enabled and `manifest` is not `false`). Pure CSR hosts consuming Service Apps with server-side `runtimePlugins` can also opt in via `moduleFederation: { ssr: true }`:
 
 ```ts title="modern.config.ts"
 import { appTools, defineConfig } from '@modern-js/app-tools';
@@ -15,11 +15,6 @@ import { appTools, defineConfig } from '@modern-js/app-tools';
 export default defineConfig({
   plugins: [appTools()],
   server: { ssr: { mode: 'stream' } },
-  moduleFederation: {
-    ssr: {
-      cacheUpdates: true,
-    },
-  },
 });
 ```
 
@@ -139,7 +134,6 @@ By default, incoming SSR requests queue and wait (`'wait'`) while an update is d
 ```ts title="modern.config.ts"
 moduleFederation: {
   ssr: {
-    cacheUpdates: true,
     application: {
       requestPolicy: ({ entryName }) =>
         entryName === 'weather' ? 'csr' : 'wait',

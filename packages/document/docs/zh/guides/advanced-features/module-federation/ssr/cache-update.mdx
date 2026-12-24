@@ -1,13 +1,13 @@
 # 缓存更新
 
-在常规 SSR 部署中，宿主 Node 进程会缓存已加载的远端模块；生产者发布新版本后，宿主通常需要重启进程才能加载新产物。开启 `moduleFederation.ssr.cacheUpdates` 后，你可以在**不重启 Node 服务**的前提下主动检查并刷新服务端远端缓存，框架会自动协调在途 SSR 请求与代际切换（同时适用于组件 SSR 与应用级 SSR）：
+在常规 SSR 部署中，宿主 Node 进程会缓存已加载的远端模块；生产者发布新版本后，宿主通常需要重启进程才能加载新产物。开启 Node SSR（且未关闭 `manifest`）时，框架默认启用 SSR 缓存更新协调与当次请求已消费 SSR 快照水合同步，你可以在**不重启 Node 服务**的前提下主动检查并刷新服务端远端缓存，框架会自动协调在途 SSR 请求与代际切换（同时适用于组件 SSR 与应用级 SSR）：
 
 - **快照原地更新（`mode: 'snapshot'`）**：传入全局快照且变更仅涉及当前实例尚未加载的远端时，直接原地更新候选快照与客户端发布信息，无需排空在途请求。
 - **应用级代际重建（`mode: 'application'`）**：变更涉及已加载的远端或需要恢复不可用状态时，先排空在途 SSR 请求、流式响应及关联异步工作，释放旧代宿主 MF 实例及未被其他应用共享的远端生产者实例，再重新加载 SSR 入口并发布新一代资源与独立的 HTML 缓存命名空间。
 
 ## 开启配置
 
-在 `modern.config.ts` 中启用 `moduleFederation.ssr.cacheUpdates`（纯 CSR 宿主消费 Service App 且使用服务端 `runtimePlugins` 时也可单独开启）：
+开启 Node SSR（`server.ssr` 启用且 `manifest` 未设为 `false`）时默认自动启用；纯 CSR 宿主消费 Service App 且使用服务端 `runtimePlugins` 时，也可通过 `moduleFederation: { ssr: true }` 单独开启：
 
 ```ts title="modern.config.ts"
 import { appTools, defineConfig } from '@modern-js/app-tools';
@@ -15,11 +15,6 @@ import { appTools, defineConfig } from '@modern-js/app-tools';
 export default defineConfig({
   plugins: [appTools()],
   server: { ssr: { mode: 'stream' } },
-  moduleFederation: {
-    ssr: {
-      cacheUpdates: true,
-    },
-  },
 });
 ```
 
@@ -139,7 +134,6 @@ export async function loader() {
 ```ts title="modern.config.ts"
 moduleFederation: {
   ssr: {
-    cacheUpdates: true,
     application: {
       requestPolicy: ({ entryName }) =>
         entryName === 'weather' ? 'csr' : 'wait',
