@@ -4,6 +4,7 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "noEmit": false,
+    "sourceMap": true,
     "declaration": false
   },
   "include": ["shared", "server", "api"]

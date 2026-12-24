@@ -1,10 +1,11 @@
 // Adapted from rstackjs/storybook-rsbuild's Modern.js e2e suite (v3.6.3, MIT).
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { createRsbuild } from '@rsbuild/core';
 import { afterEach, beforeEach, expect, test } from '@rstest/core';
 import puppeteer from 'puppeteer';
 import {
@@ -132,35 +133,12 @@ test('renders component docs and hot-updates a newly added story', async () => {
   }
 }, 180_000);
 
-test('builds the client preview and preserves the application output', async () => {
+test('serves the built client story without changing the application output', async () => {
   const file = (name: string) => path.join(app.appDir, name);
-  await rename(file('modern.config.ts'), file('base.config.ts'));
+  // The other environments still build and render a button if selected by mistake.
   await writeFile(
-    file('modern.config.mjs'),
-    `
-    import path from 'node:path';
-    import base from './base.config.ts';
-    export default {
-      ...base,
-      output: {
-        ...base.output,
-        distPath: { root: 'dist' },
-        cleanDistPath: true,
-        filename: { js: 'host-only-[name].js' },
-        assetPrefix: '/host-only-base/',
-      },
-      environments: {
-        client: {
-          output: { assetPrefix: '/host-only-client/' },
-          resolve: { alias: { '@preview-button': path.resolve('src/Button') } },
-        },
-        server: {
-          output: { assetPrefix: '/host-only-server/' },
-          resolve: { alias: { '@preview-button': './missing-server-button' } },
-        },
-      },
-    };
-  `,
+    file('src/HostButton.tsx'),
+    `export function Button() { return <button>Host button</button> }`,
   );
   await addButtonStory('@preview-button');
   await mkdir(file('dist'));
@@ -179,7 +157,48 @@ test('builds the client preview and preserves the application output', async () 
   expect(await readFile(file('dist/sentinel.txt'), 'utf8')).toBe(
     'existing application build',
   );
-  const html = await readFile(file('storybook-static/iframe.html'), 'utf8');
-  expect(html).not.toContain('host-only-');
-  expect(html).toContain('iframe.bundle.js');
+  const publishPath = '/reviews/42/';
+  const host = await createRsbuild({
+    cwd: file('storybook-static'),
+    rsbuildConfig: {
+      output: { distPath: { root: '.' } },
+      server: {
+        base: publishPath,
+        host: '127.0.0.1',
+        port: await getPort(),
+        htmlFallback: false,
+        publicDir: false,
+        printUrls: false,
+      },
+    },
+  });
+  const { server, port } = await host.preview();
+  try {
+    const browser = await puppeteer.launch({ args: ['--no-sandbox'] });
+    try {
+      const page = await browser.newPage();
+      const hostAssetRequests: string[] = [];
+      page.on('request', request => {
+        const { pathname } = new URL(request.url());
+        if (pathname.includes('/host-only-')) hostAssetRequests.push(pathname);
+      });
+      await page.goto(
+        `http://127.0.0.1:${port}${publishPath}?path=/story/design--preview`,
+      );
+      const preview = await page.waitForFrame(frame =>
+        frame.url().includes('/iframe.html'),
+      );
+      const button = await preview.waitForSelector('#storybook-root button', {
+        visible: true,
+      });
+      expect(await button!.evaluate(el => el.textContent?.trim())).toBe(
+        'New preview',
+      );
+      expect(hostAssetRequests).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await server.close();
+  }
 }, 300_000);

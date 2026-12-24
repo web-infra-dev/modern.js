@@ -60,6 +60,8 @@ For detailed migration guide, please refer to [CSR Project Migration to RSC](#cs
 
 By default, when RSC is enabled, all components in Modern.js are **Server Components** by default. Server Components allow you to fetch data on the server and render UI. When you need interactivity (such as event handling, state management) or use browser APIs, you can use the `"use client"` directive to mark components as **Client Components**.
 
+With streaming SSR, a direct visit includes the styles imported by the matched route layouts and page in the initial HTML. Their styles do not need to wait for hydration, even when the layout or page uses `"use client"`.
+
 ### Component Type Selection
 
 #### When to Use Client Component

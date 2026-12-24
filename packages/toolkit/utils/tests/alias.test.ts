@@ -63,11 +63,12 @@ describe('getAliasConfig', () => {
     const appDirectory = path.join(fixtures, 'alias-inherit-baseurl');
 
     const result = getAliasConfig(undefined, {
-      appDirectory: path.join(appDirectory, 'somewhere-else'),
+      appDirectory,
       tsconfigPath: path.join(appDirectory, 'tsconfig.json'),
     });
 
-    // config/tsconfig.base.json declares `baseUrl: "../"`, i.e. the app root.
+    // config/tsconfig.base.json declares `baseUrl: "../"`, i.e. the app root,
+    // not the directory of the file that declares it.
     expect(result.absoluteBaseUrl).toBe(appDirectory);
     expect(result.paths).toEqual({ '@src/*': ['src/*'] });
     expect(result.isTsPath).toBe(true);

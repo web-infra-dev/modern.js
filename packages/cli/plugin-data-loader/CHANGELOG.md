@@ -1,5 +1,68 @@
 # @modern-js/plugin-data-loader
 
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [3f36fb1]
+  - @modern-js/runtime-utils@3.18.0
+  - @modern-js/utils@3.18.0
+
+## 3.17.0
+
+### Patch Changes
+
+- d4aa1e0: perf(plugin-data-loader): avoid importing lodash in the data loader runtime, so the server compilation no longer builds all of `lodash-es`. The runtime now uses the `isPlainObject` check exported from `@modern-js/runtime-utils/browser`
+
+  perf(plugin-data-loader): data loader 运行时不再引用 lodash，server 编译不再构建整个 `lodash-es`。运行时改用 `@modern-js/runtime-utils/browser` 导出的 `isPlainObject` 判断
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/utils@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- @modern-js/runtime-utils@3.16.1
+- @modern-js/utils@3.16.1
+
+## 3.16.0
+
+### Patch Changes
+
+- 968d332: fix(router): attach page and splat route files independent of scan order and compile client loaders with their own file extension. Client loaders that were previously ignored because their extension differed from the server loader will now execute on the client. The client build now fails if it cannot resolve the client loader specified by a route, and warns when a route defines `clientData` without a matching `.data.*` or `.loader.*` file.
+
+  fix(router): 消除目录扫描顺序对页面和通配路由约定文件的影响，并按客户端 loader 自身的扩展名编译。此前因扩展名与服务端 loader 不一致而未生效的客户端 loader，升级后会正常执行。如果路由指定的客户端 loader 无法解析，客户端构建会报错并终止；如果路由仅定义了客户端 loader 而缺少对应的 `.data.*` 或 `.loader.*` 文件，构建时会输出警告。
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+  - @modern-js/utils@3.16.0
+  - @modern-js/runtime-utils@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- 227399a: feat(runtime): add native Memory Route support via `router.memory` config and React APIs (`MemoryRouteProvider`, `useMemoryRoute`, `<ModernRoot memoryRoute={...} />`) across CSR, SSR, hydration, and isolated multi-instance roots.
+
+  feat(runtime): 原生支持 Memory Route，提供 `router.memory` 运行时配置与 React API（`MemoryRouteProvider`、`useMemoryRoute`、`<ModernRoot memoryRoute={...} />`），完整覆盖 CSR、SSR、水合与多实例隔离场景。
+
+  - @modern-js/runtime-utils@3.15.0
+  - @modern-js/utils@3.15.0
+
 ## 3.14.0
 
 ### Patch Changes

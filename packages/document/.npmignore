@@ -24,5 +24,6 @@ tsconfig.json
 CHANGELOG.md
 
 .nx-cache/
+.turbo/
 scripts/
 doc_build

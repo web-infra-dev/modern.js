@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.14.0",
+  "version": "3.18.0",
   "types": "./src/index.ts",
   "main": "./dist/cjs/index.js",
   "exports": {
@@ -72,7 +72,7 @@
     "@modern-js/plugin": "workspace:*",
     "@modern-js/runtime-utils": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@swc/helpers": "^0.5.17",
+    "@swc/helpers": "^0.5.24",
     "@web-std/fetch": "^4.2.1",
     "@web-std/file": "^3.0.3",
     "@web-std/stream": "^1.0.3",

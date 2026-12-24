@@ -5,7 +5,7 @@
 ## 这是什么仓库
 
 - Modern.js：基于 React 的渐进式 Web 框架（当前主仓为 **v3**）。
-- pnpm + nx monorepo。包的划分见 `pnpm-workspace.yaml`，主要分区：
+- pnpm + turborepo monorepo。包的划分见 `pnpm-workspace.yaml`，主要分区：
   - `packages/solutions/app-tools` — 应用工程方案（高风险区）
   - `packages/cli/*` — 构建器与 CLI 插件（builder 等，高风险区）
   - `packages/runtime/*` — 运行时（高风险区）
@@ -20,11 +20,10 @@
 - 跑测试（按类型分别跑）：
   - 单测（rstest）：根目录 `pnpm test:ut`，或单包 `pnpm --filter <pkg> test`（包内即 `rstest`）。
   - 框架集成测试：`pnpm test:framework`（实际在 `tests/` 下跑 rstest 集成用例）。
-  - 构建器（builder）e2e 测试：`pnpm test:builder`（在 `tests/e2e/builder` 下）。
   - Skill 回归：`node tests/skill/run.mjs`（migrate-to-v3）、`node tests/skill/migrate-tsconfig.mjs`（migrate-tsconfig）、`node tests/skill/feature-enable.mjs`（feature-enable）。
 - 代码与格式检查：`pnpm check`（Rstack CLI，见 `rstack.config.mts`）。仅代码校验：`pnpm lint`。
 - 全仓格式化：`pnpm format`
-- 变更需 changeset：`pnpm change`（影响发布的改动必须加）。
+- 变更需 changeset：影响发布包时按 [Changeset 规范](.changeset/README.md) 添加，并运行 `pnpm check-changeset` 校验。
 
 ## 禁改区（除非任务明确要求并人工确认）
 
@@ -38,6 +37,10 @@
 - 默认不新增测试文件或 fixtures。先复用已有用例，或通过临时脚本、手动黑盒验证提供证据，并在 PR 中记录命令、结果及未执行项。
 - 行内例外须经维护者人工批准，agent 不得自行批准。
 - 运行 `pnpm check-test-governance` 验证变更。详细规则、命令选项、例外格式和 CI 流程见[测试治理说明](scripts/test-governance/README.md)。
+- **新增或修改 `tests/integration/` 下的 E2E 测试时，必须通过 `scripts/behavior-verifier` 验证**，不得用单跑 `rstest` 通过代替：
+  1. 先运行 `node scripts/behavior-verifier/preflight.mjs --list --format md`，检查目标 E2E 是否已绑定行为 ID。
+  2. **已有绑定**：先跑 `node scripts/behavior-verifier/preflight.mjs --behavior <id>`，再跑 `node scripts/behavior-verifier/verify.mjs --behavior <id>`；若需变更契约，先向用户确认。
+  3. **新增或尚未绑定**：从用户可见结果提炼行为契约（要验证的行为、必须做到的、绝不能出现的、适用形态），**展示给用户确认后再**写入 `tests/behaviors/<能力域>/<行为名>.{md,json}`（格式以 `node scripts/behavior-verifier/verify.mjs --help` 和[行为验证清单规范](tests/behaviors/README.md)为准），随后跑通 `preflight.mjs` 与 `verify.mjs --behavior <id>`。排查见[验证器使用与排查指南](scripts/behavior-verifier/README.md)。
 
 ## 查文档（知识检索）
 

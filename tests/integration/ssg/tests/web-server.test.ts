@@ -1,19 +1,35 @@
-import path, { join } from 'path';
-import { fs } from '@modern-js/utils';
-import { modernBuild } from '../../../utils/modernTestUtils';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import puppeteer, { type LaunchOptions } from 'puppeteer';
+import {
+  createIsolatedTestApp,
+  launchOptions,
+  modernBuild,
+} from '../../../utils/modernTestUtils';
 
-rstest.setConfig({ testTimeout: 1000 * 60 * 2, hookTimeout: 1000 * 60 * 2 });
-
-const fixtureDir = path.resolve(__dirname, '../fixtures');
-
-describe('ssg', () => {
-  test('should web-server ssg work correctly', async () => {
-    const appDir = join(fixtureDir, 'web-server');
-    await modernBuild(appDir);
-
-    const htmlPath = path.join(appDir, './dist/html/index/index.html');
-    const content = fs.readFileSync(htmlPath, 'utf-8');
-    expect(content).toMatch('Hello, Modern.js');
-    expect(content).toMatch('bytedance');
-  });
+test('publishes both the middleware addition and the application content', async () => {
+  const { appDir, cleanup } = await createIsolatedTestApp(
+    join(__dirname, '../fixtures/web-server'),
+  );
+  try {
+    const build = await modernBuild(appDir);
+    expect(build.code, build.stdout + build.stderr).toBe(0);
+    const html = await readFile(
+      join(appDir, 'dist/html/index/index.html'),
+      'utf8',
+    );
+    const browser = await puppeteer.launch(launchOptions as LaunchOptions);
+    try {
+      const page = await browser.newPage();
+      await page.setJavaScriptEnabled(false);
+      await page.setContent(html);
+      const body = await page.evaluate(() => document.body.innerText);
+      expect(body).toContain('bytedance');
+      expect(body).toContain('Hello, Modern.js');
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await cleanup();
+  }
 });

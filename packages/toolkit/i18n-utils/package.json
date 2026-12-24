@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.14.0",
+  "version": "3.18.0",
   "types": "./src/index.ts",
   "main": "./dist/cjs/index.js",
   "typesVersions": {
@@ -56,7 +56,7 @@
   },
   "dependencies": {
     "@modern-js/utils": "workspace:*",
-    "@swc/helpers": "^0.5.17"
+    "@swc/helpers": "^0.5.24"
   },
   "devDependencies": {
     "@modern-js/rslib": "workspace:*",

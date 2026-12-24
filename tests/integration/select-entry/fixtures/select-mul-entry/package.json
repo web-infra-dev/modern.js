@@ -1,9 +1,9 @@
 {
   "private": true,
   "name": "select-mul-entry-test",
-  "version": "2.66.10",
+  "version": "2.66.15",
   "scripts": {
-    "dev": "modern dev",
+    "dev": "modern dev --entry foo,bar",
     "build": "modern build",
     "serve": "modern serve",
     "new": "modern new"

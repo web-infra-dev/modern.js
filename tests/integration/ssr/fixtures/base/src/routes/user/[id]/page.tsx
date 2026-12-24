@@ -6,7 +6,8 @@ export interface User {
 }
 
 const Page = () => {
-  const user = useLoaderData() as User;
+  const user = useLoaderData() as User | undefined;
+  if (!user) return <div id="data">No user data</div>;
 
   return (
     <div>

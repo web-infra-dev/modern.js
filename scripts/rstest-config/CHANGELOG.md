@@ -1,5 +1,36 @@
 # @scripts/rstest-config
 
+## 2.66.15
+
+### Patch Changes
+
+- @modern-js/tsconfig@3.18.0
+
+## 2.66.14
+
+### Patch Changes
+
+- @modern-js/tsconfig@3.17.0
+
+## 2.66.13
+
+### Patch Changes
+
+- @modern-js/tsconfig@3.16.1
+
+## 2.66.12
+
+### Patch Changes
+
+- Updated dependencies [2d231e6]
+  - @modern-js/tsconfig@3.16.0
+
+## 2.66.11
+
+### Patch Changes
+
+- @modern-js/tsconfig@3.15.0
+
 ## 2.66.10
 
 ### Patch Changes

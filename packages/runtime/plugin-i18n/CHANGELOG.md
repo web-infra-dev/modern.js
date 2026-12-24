@@ -1,5 +1,82 @@
 # @modern-js/plugin-i18n
 
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [bbf4a8a]
+- Updated dependencies [c41cdee]
+- Updated dependencies [3f36fb1]
+- Updated dependencies [fc0cd34]
+  - @modern-js/plugin@3.18.0
+  - @modern-js/runtime-utils@3.18.0
+  - @modern-js/server-core@3.18.0
+  - @modern-js/server-runtime@3.18.0
+  - @modern-js/utils@3.18.0
+  - @modern-js/types@3.18.0
+
+## 3.17.0
+
+### Patch Changes
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/server-core@3.17.0
+  - @modern-js/server-runtime@3.17.0
+  - @modern-js/plugin@3.17.0
+  - @modern-js/types@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- Updated dependencies [da347ba]
+  - @modern-js/server-core@3.16.1
+  - @modern-js/server-runtime@3.16.1
+  - @modern-js/plugin@3.16.1
+  - @modern-js/runtime-utils@3.16.1
+  - @modern-js/types@3.16.1
+  - @modern-js/utils@3.16.1
+
+## 3.16.0
+
+### Patch Changes
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [a5c80e8]
+- Updated dependencies [2d231e6]
+  - @modern-js/utils@3.16.0
+  - @modern-js/plugin@3.16.0
+  - @modern-js/server-core@3.16.0
+  - @modern-js/runtime-utils@3.16.0
+  - @modern-js/server-runtime@3.16.0
+  - @modern-js/types@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- Updated dependencies [6b9a177]
+  - @modern-js/server-core@3.15.0
+  - @modern-js/server-runtime@3.15.0
+  - @modern-js/plugin@3.15.0
+  - @modern-js/runtime-utils@3.15.0
+  - @modern-js/types@3.15.0
+  - @modern-js/utils@3.15.0
+
 ## 3.14.0
 
 ### Patch Changes

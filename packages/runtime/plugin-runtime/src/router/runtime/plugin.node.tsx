@@ -10,6 +10,7 @@ import {
   createRoutesFromElements,
 } from '@modern-js/runtime-utils/router';
 import { time } from '@modern-js/runtime-utils/time';
+import type { SSRMode } from '@modern-js/types';
 import { LOADER_REPORTER_NAME } from '@modern-js/utils/universal/constants';
 import type React from 'react';
 import { useContext } from 'react';
@@ -34,18 +35,82 @@ import {
   handleRSCRedirect,
   prepareRSCRoutes,
 } from './rsc-router';
+import {
+  ActiveMemoryRouteContext,
+  normalizeMemoryRouterConfig,
+} from './memory';
 import type { RouterConfig } from './types';
 import { createRouteObjectsFromConfig, renderRoutes, urlJoin } from './utils';
 
-function createRemixRequest(request: Request) {
+function createRemixRequest(request: Request, overrideUrl?: string) {
   const method = 'GET';
   const { headers } = request;
 
-  return new Request(request.url, {
+  return new Request(overrideUrl ?? request.url, {
     method,
     headers,
     signal: request.signal,
   });
+}
+
+interface ServerRouter {
+  routes: RouteObject[];
+  query: ReturnType<typeof createStaticHandler>['query'];
+}
+
+// The inputs of the route objects and the static handler besides the routes
+// config of the entry.
+interface ServerRouterInputs {
+  globalApp: unknown;
+  ssrMode?: SSRMode;
+  nonce?: string;
+  basename: string;
+}
+
+// The routes config is static per server bundle and the other inputs come from
+// the server config, so the route objects and the static handler, which
+// converts and ranks all routes when it is created, can be reused by all
+// requests. Rendering does not mutate the route objects, and loaders read the
+// request state from their arguments and the async local storage.
+const serverRouterCache = new WeakMap<
+  object,
+  (ServerRouter & ServerRouterInputs)[]
+>();
+// The inputs only vary with the server routes of an entry (basename) and SSG
+// renders (ssrMode), the limit keeps the cache bounded if they change per request.
+const MAX_SERVER_ROUTERS_PER_ROUTES_CONFIG = 8;
+
+function getServerRouter(
+  routesConfig: object,
+  inputs: ServerRouterInputs,
+  createServerRouter: () => ServerRouter,
+): ServerRouter {
+  let routers = serverRouterCache.get(routesConfig);
+  if (!routers) {
+    routers = [];
+    serverRouterCache.set(routesConfig, routers);
+  }
+  const cached = routers.find(
+    router =>
+      router.globalApp === inputs.globalApp &&
+      router.ssrMode === inputs.ssrMode &&
+      router.nonce === inputs.nonce &&
+      router.basename === inputs.basename,
+  );
+  if (cached) {
+    return cached;
+  }
+  const router = createServerRouter();
+  if (routers.length < MAX_SERVER_ROUTERS_PER_ROUTES_CONFIG) {
+    routers.push({ ...inputs, ...router });
+  }
+  return router;
+}
+
+// A plugin can register its own hook under the name of a router hook, which
+// replaces the router hook and does not track taps, so treat it as tapped.
+function isHookTapped(hook: { isTapped?: () => boolean }) {
+  return typeof hook.isTapped !== 'function' || hook.isTapped();
 }
 
 export const routerPlugin = (
@@ -66,9 +131,10 @@ export const routerPlugin = (
         const pluginConfig: Record<string, any> = api.getRuntimeConfig();
         const {
           basename = '',
+          memory,
           routesConfig,
           createRoutes,
-        } = merge(pluginConfig.router || {}, userConfig);
+        } = merge(pluginConfig.router || {}, userConfig) as RouterConfig;
         finalRouteConfig = {
           routes: getGlobalRoutes(),
           globalApp: getGlobalLayoutApp(),
@@ -92,8 +158,22 @@ export const routerPlugin = (
           loaderFailureMode = 'errorBoundary',
           baseUrl,
         } = context.ssrContext!;
-        const _basename =
+        const defaultBasename =
           baseUrl === '/' ? urlJoin(baseUrl, basename) : baseUrl;
+        const normalizedMemory = normalizeMemoryRouterConfig(
+          context._internalMemoryRoute ?? memory,
+          context.ssrContext!.request.raw.url,
+          defaultBasename,
+        );
+        const _basename = normalizedMemory?.basename ?? defaultBasename;
+        context._internalMemoryRouteState = normalizedMemory
+          ? {
+              enabled: true,
+              initialEntries: normalizedMemory.initialEntries,
+              initialIndex: normalizedMemory.initialIndex,
+              basename: _basename,
+            }
+          : { enabled: false };
 
         const requestContext = createRequestContext(
           context.ssrContext?.loaderContext,
@@ -102,37 +182,67 @@ export const routerPlugin = (
 
         await hooks.onBeforeCreateRoutes.call(context);
 
-        let routes: RouteObject[] = [];
-        if (enableRsc) {
-          routes = createRoutes
-            ? createRoutes()
-            : createRouteObjectsFromConfig({
-                routesConfig: finalRouteConfig,
-              });
-        } else {
-          routes = createRoutes
-            ? createRoutes()
-            : createRoutesFromElements(
-                renderRoutes({
-                  routesConfig: finalRouteConfig,
+        const createServerRouter = (): ServerRouter => {
+          let routes: RouteObject[] = [];
+          if (enableRsc) {
+            routes =
+              (createRoutes
+                ? createRoutes()
+                : createRouteObjectsFromConfig({
+                    routesConfig: finalRouteConfig,
+                  })) || [];
+          } else {
+            routes = createRoutes
+              ? createRoutes()
+              : createRoutesFromElements(
+                  renderRoutes({
+                    routesConfig: finalRouteConfig,
+                    ssrMode,
+                    props: {
+                      nonce,
+                    },
+                  }),
+                );
+          }
+
+          routes = hooks.modifyRoutes.call(routes);
+
+          const { query } = createStaticHandler(routes, {
+            basename: _basename,
+          });
+          return { routes, query };
+        };
+
+        // Routes from `createRoutes`, RSC routes and routes changed by the
+        // router hooks may differ per request. In development, the dev server
+        // reloads the server bundle after a rebuild while old bundles stay
+        // reachable, so cached routers would be retained with every old bundle.
+        const { routes, query } =
+          process.env.NODE_ENV !== 'development' &&
+          !enableRsc &&
+          !createRoutes &&
+          !isHookTapped(hooks.onBeforeCreateRoutes) &&
+          !isHookTapped(hooks.modifyRoutes)
+            ? getServerRouter(
+                finalRouteConfig.routes,
+                {
+                  globalApp: finalRouteConfig.globalApp,
                   ssrMode,
-                  props: {
-                    nonce,
-                  },
-                }),
-              );
-        }
-
-        routes = hooks.modifyRoutes.call(routes);
-
-        const { query } = createStaticHandler(routes, {
-          basename: _basename,
-        });
+                  nonce,
+                  basename: _basename,
+                },
+                createServerRouter,
+              )
+            : createServerRouter();
 
         // We can't pass post request to query,due to post request would trigger react-router submit action.
         // But user maybe do not define action for page.
+        const rawRequest = context.ssrContext!.request.raw;
         const remixRequest = createRemixRequest(
-          context.ssrContext!.request.raw,
+          rawRequest,
+          normalizedMemory?.hasExplicitInitialEntry
+            ? new URL(normalizedMemory.activePath, rawRequest.url).toString()
+            : undefined,
         );
 
         const end = time();
@@ -174,6 +284,27 @@ export const routerPlugin = (
           routerContext.statusCode = 200;
           throw errors[0];
         }
+        const activeMemoryEntry =
+          normalizedMemory?.initialEntries[normalizedMemory.initialIndex];
+        if (
+          activeMemoryEntry &&
+          typeof activeMemoryEntry === 'object' &&
+          'state' in activeMemoryEntry &&
+          activeMemoryEntry.state !== undefined
+        ) {
+          routerContext.location = {
+            ...routerContext.location,
+            state: activeMemoryEntry.state,
+          };
+        }
+        if (!enableRsc) {
+          // JSON omits undefined loader results. Give the static router the same
+          // missing keys so it renders the same hydration fallback as the client.
+          const { loaderData } = routerContext;
+          for (const id of Object.keys(loaderData)) {
+            if (loaderData[id] === undefined) delete loaderData[id];
+          }
+        }
         context.routerContext = routerContext;
 
         let payload: ServerPayload;
@@ -187,7 +318,12 @@ export const routerPlugin = (
             }
           }
 
-          payload = createServerPayload(routerContext, routes);
+          if (!isRSCNavigation) context.rscDocumentStyles = new Set<string>();
+          payload = createServerPayload(
+            routerContext,
+            routes,
+            context.rscDocumentStyles,
+          );
           setServerPayload(payload);
         }
 
@@ -216,9 +352,12 @@ export const routerPlugin = (
             const { basename } = routerContext!;
 
             const remixRouter = createStaticRouter(routes!, routerContext!);
+            const memoryState = context._internalMemoryRouteState ?? {
+              enabled: false,
+            };
             if (!enableRsc) {
               const routerWrapper = (
-                <>
+                <ActiveMemoryRouteContext.Provider value={memoryState}>
                   <StaticRouterProvider
                     router={remixRouter!}
                     context={routerContext!}
@@ -234,7 +373,7 @@ export const routerPlugin = (
                       useJsonScript={useJsonScript}
                     />
                   )}
-                </>
+                </ActiveMemoryRouteContext.Provider>
               );
               return App ? <App>{routerWrapper}</App> : routerWrapper;
             } else {

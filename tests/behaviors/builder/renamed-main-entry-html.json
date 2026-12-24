@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/main-entry-name",
+    "testFile": "tests/integration/main-entry-name/tests/index.test.ts",
+    "testNamePattern": "emits the main HTML under its new name instead of the default"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "mainEntryName: 'portal',",
+    "to": "mainEntryName: '',"
+  },
+  "matrix": [
+    {
+      "name": "async-entry",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}

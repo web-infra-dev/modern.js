@@ -1,0 +1,21 @@
+{
+  "runtime": "browser",
+  "modern": {
+    "appDir": "tests/integration/i18n/routes-csr",
+    "fixtureRoot": "tests/integration/i18n",
+    "testFile": "tests/integration/i18n/routes-csr/test/index.test.ts",
+    "testNamePattern": "updates visible translations when the chained SDK backend"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/modern.runtime.tsx",
+    "from": "sdk: createMockSdkLoader(),",
+    "to": "sdk: undefined,"
+  },
+  "matrix": [
+    {
+      "name": "flat-html-output",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

@@ -1,5 +1,147 @@
 # @modern-js/app-tools
 
+## 3.18.0
+
+### Minor Changes
+
+- 3f36fb1: feat: add experimental staged resource loading: declare the stage of an `import()` with `stagedImport` from `@modern-js/runtime/resources`, enabled and configured by `performance.resourceStages`.
+
+  feat：新增实验性的按阶段加载，用 `@modern-js/runtime/resources` 的 `stagedImport` 声明 `import()` 在哪个阶段下载，通过 `performance.resourceStages` 开启和配置。
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [bbf4a8a]
+- Updated dependencies [c41cdee]
+- Updated dependencies [3f36fb1]
+- Updated dependencies [3b7571b]
+- Updated dependencies [fc0cd34]
+  - @modern-js/builder@3.18.0
+  - @modern-js/i18n-utils@3.18.0
+  - @modern-js/plugin@3.18.0
+  - @modern-js/plugin-data-loader@3.18.0
+  - @modern-js/prod-server@3.18.0
+  - @modern-js/server@3.18.0
+  - @modern-js/server-core@3.18.0
+  - @modern-js/server-utils@3.18.0
+  - @modern-js/utils@3.18.0
+  - @modern-js/types@3.18.0
+
+## 3.17.0
+
+### Minor Changes
+
+- 3600660: feat: add the experimental `performance.parallelBuild` option, which compiles the `server` build environment (present when SSR or SSG is enabled) in a worker process while the client environment is compiled in the main process
+
+  feat: 新增实验性配置 `performance.parallelBuild`，构建中的 `server` 环境（开启 SSR 或 SSG 时存在）在 worker 进程中编译，client 环境留在主进程
+
+### Patch Changes
+
+- 2b3359b: refactor: move `getServerCombinedModuleFile` to `@modern-js/utils`, so the runtime CLI that writes the combined server loader module and app-tools that adds it to the server build resolve the path with the same function
+
+  refactor: 将 `getServerCombinedModuleFile` 移到 `@modern-js/utils`，写入合并后的 server loader 模块的 runtime CLI 与把它加入服务端构建的 app-tools 使用同一个函数计算路径
+
+- 2b3359b: refactor: keep a single implementation of two rules that were written more than once. String SSR and stream SSR now share one `serializeErrors`, and app-tools and the runtime CLI share the new `isStreamSSRConfig` helper from `@modern-js/utils`. Also remove two unreferenced copies of `formatPath` and `replaceWithAlias`
+
+  refactor: 合并写了多份的两条规则。String SSR 与 Stream SSR 共用同一个 `serializeErrors`；app-tools 与 runtime 的 CLI 共用 `@modern-js/utils` 新增的 `isStreamSSRConfig`。同时删除没有任何引用的 `formatPath` 和 `replaceWithAlias` 副本
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [f3dd614]
+- Updated dependencies [82fb29d]
+- Updated dependencies [ef05ce6]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/plugin-data-loader@3.17.0
+  - @modern-js/server@3.17.0
+  - @modern-js/builder@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/server-core@3.17.0
+  - @modern-js/prod-server@3.17.0
+  - @modern-js/plugin@3.17.0
+  - @modern-js/server-utils@3.17.0
+  - @modern-js/i18n-utils@3.17.0
+  - @modern-js/types@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- Updated dependencies [da347ba]
+  - @modern-js/server-core@3.16.1
+  - @modern-js/plugin-data-loader@3.16.1
+  - @modern-js/prod-server@3.16.1
+  - @modern-js/server@3.16.1
+  - @modern-js/server-utils@3.16.1
+  - @modern-js/builder@3.16.1
+  - @modern-js/i18n-utils@3.16.1
+  - @modern-js/plugin@3.16.1
+  - @modern-js/types@3.16.1
+  - @modern-js/utils@3.16.1
+
+## 3.16.0
+
+### Minor Changes
+
+- d02e175: feat(app-tools): Compile explicit imports of .server and .node modules in web builds.
+
+  feat(app-tools): Web 构建正常编译显式导入的 .server 和 .node 模块。
+
+### Patch Changes
+
+- ee495ab: fix(server-utils): keep the server compile and dev loading of projects upgrading from 3.13 or earlier as before
+
+  fix(server-utils): 从 3.13 及更早版本升级的项目，服务端编译与 dev 加载行为保持不变
+
+- 2d231e6: feat: point type errors caused by the 3.14 tsconfig base change at the upgrade guide
+
+  feat: 类型检查报错中由 3.14 tsconfig base 变更导致的错误会提示查看升级指南
+
+- a5c80e8: chore(deps): upgrade @rsbuild/core to 2.3.9, which includes Rspack 2.3.7
+
+  chore(deps): 将 @rsbuild/core 升级至 2.3.9，包含 Rspack 2.3.7
+
+- Updated dependencies [968d332]
+- Updated dependencies [ee495ab]
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [a5c80e8]
+- Updated dependencies [2d231e6]
+  - @modern-js/plugin-data-loader@3.16.0
+  - @modern-js/server-utils@3.16.0
+  - @modern-js/utils@3.16.0
+  - @modern-js/builder@3.16.0
+  - @modern-js/plugin@3.16.0
+  - @modern-js/server@3.16.0
+  - @modern-js/server-core@3.16.0
+  - @modern-js/prod-server@3.16.0
+  - @modern-js/i18n-utils@3.16.0
+  - @modern-js/types@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- Updated dependencies [227399a]
+- Updated dependencies [6b9a177]
+  - @modern-js/plugin-data-loader@3.15.0
+  - @modern-js/server-core@3.15.0
+  - @modern-js/prod-server@3.15.0
+  - @modern-js/server@3.15.0
+  - @modern-js/server-utils@3.15.0
+  - @modern-js/builder@3.15.0
+  - @modern-js/i18n-utils@3.15.0
+  - @modern-js/plugin@3.15.0
+  - @modern-js/types@3.15.0
+  - @modern-js/utils@3.15.0
+
 ## 3.14.0
 
 ### Patch Changes

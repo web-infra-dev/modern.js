@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.14.0",
+  "version": "3.18.0",
   "types": "./src/index.ts",
   "main": "./dist/cjs/index.js",
   "module": "./dist/esm/index.mjs",
@@ -78,6 +78,11 @@
     },
     "./lodash": {
       "types": "./dist/compiled/lodash/index.d.ts",
+      "node": {
+        "require": "./dist/compiled/lodash/index.js",
+        "module": "./dist/compiled/lodash/index.mjs",
+        "import": "./dist/compiled/lodash/index.node.mjs"
+      },
       "import": "./dist/compiled/lodash/index.mjs",
       "default": "./dist/compiled/lodash/index.js"
     },
@@ -185,7 +190,7 @@
     "test": "rstest --passWithNoTests"
   },
   "dependencies": {
-    "@swc/helpers": "^0.5.17",
+    "@swc/helpers": "^0.5.24",
     "caniuse-lite": "^1.0.30001520",
     "import-meta-resolve": "^4.2.0",
     "lodash": "^4.18.1",

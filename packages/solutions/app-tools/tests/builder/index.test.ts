@@ -52,13 +52,15 @@ describe('createBuilderGenerator', () => {
       output: { ssg: true, copy: [pattern] },
     });
     const { client, workerSSR } = rsbuildConfig.environments!;
-    expect(client.output?.copy).toEqual([
-      pattern,
-      expect.objectContaining({
-        context: join(cwd, 'config/upload').replaceAll('\\', '/'),
-        to: 'upload',
-      }),
-    ]);
+    expect(client.output?.copy).toEqual({
+      patterns: [
+        pattern,
+        expect.objectContaining({
+          context: join(cwd, 'config/upload').replaceAll('\\', '/'),
+          to: 'upload',
+        }),
+      ],
+    });
     expect(workerSSR.output?.target).toBe('web-worker');
     expect(workerSSR.output?.copy).toBeUndefined();
     expect(rsbuildConfig.output?.copy).toBeUndefined();

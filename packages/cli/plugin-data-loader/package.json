@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.14.0",
+  "version": "3.18.0",
   "engines": {
     "node": ">=20"
   },
@@ -50,14 +50,14 @@
   "dependencies": {
     "@modern-js/runtime-utils": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@swc/helpers": "^0.5.17",
+    "@swc/helpers": "^0.5.24",
     "path-to-regexp": "^6.3.0"
   },
   "devDependencies": {
     "@modern-js/rslib": "workspace:*",
     "@modern-js/server-core": "workspace:*",
     "@modern-js/types": "workspace:*",
-    "@rsbuild/core": "2.3.4",
+    "@rsbuild/core": "2.3.9",
     "@scripts/rstest-config": "workspace:*",
     "@types/node": "^20",
     "@types/supertest": "^2.0.16",

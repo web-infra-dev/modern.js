@@ -1,5 +1,89 @@
 # @modern-js/server
 
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- 3b7571b: fix(server): keep dev server reloads working when consecutive edits are observed during file truncation
+
+  fix(server): 修复连续编辑时文件监听器两次读到空文件导致开发服务器漏掉热重载的问题
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [bbf4a8a]
+- Updated dependencies [c41cdee]
+- Updated dependencies [3f36fb1]
+- Updated dependencies [fc0cd34]
+  - @modern-js/runtime-utils@3.18.0
+  - @modern-js/server-core@3.18.0
+  - @modern-js/server-utils@3.18.0
+  - @modern-js/utils@3.18.0
+  - @modern-js/types@3.18.0
+
+## 3.17.0
+
+### Patch Changes
+
+- f3dd614: perf(server): compile the ignore globs of the dev server's dependency tree once, instead of for every cached module on each server-side file change
+
+  perf(server): 开发服务器的依赖树只编译一次 ignore glob，不再在每次 server 端文件变更时对每个已缓存模块重新编译
+
+- ef05ce6: fix(server): reload server dependencies and HTTP mocks during development when the app is under a hidden directory
+
+  fix(server): 修复应用位于隐藏目录下时，开发服务无法热更新服务端依赖和 HTTP mock 的问题
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/server-core@3.17.0
+  - @modern-js/server-utils@3.17.0
+  - @modern-js/types@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- Updated dependencies [da347ba]
+  - @modern-js/server-core@3.16.1
+  - @modern-js/server-utils@3.16.1
+  - @modern-js/runtime-utils@3.16.1
+  - @modern-js/types@3.16.1
+  - @modern-js/utils@3.16.1
+
+## 3.16.0
+
+### Patch Changes
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+  - @modern-js/server-utils@3.16.0
+  - @modern-js/utils@3.16.0
+  - @modern-js/server-core@3.16.0
+  - @modern-js/runtime-utils@3.16.0
+  - @modern-js/types@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- Updated dependencies [6b9a177]
+  - @modern-js/server-core@3.15.0
+  - @modern-js/server-utils@3.15.0
+  - @modern-js/runtime-utils@3.15.0
+  - @modern-js/types@3.15.0
+  - @modern-js/utils@3.15.0
+
 ## 3.14.0
 
 ### Patch Changes

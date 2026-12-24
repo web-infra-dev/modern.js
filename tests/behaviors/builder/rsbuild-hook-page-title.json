@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsbuild-hook",
+    "testFile": "tests/integration/rsbuild-hook/tests/index.test.ts",
+    "testNamePattern": "publishes only the plugin title"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": ", releaseTitle()",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "different-application-title",
+      "configAppend": "html: { title: 'Preview site' }"
+    }
+  ]
+}

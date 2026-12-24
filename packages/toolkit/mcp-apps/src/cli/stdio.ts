@@ -91,10 +91,12 @@ function parseTimeout(raw: string): number {
 }
 
 export async function readDevServerUrl(cwd: string): Promise<string> {
-  const infoPath = path.resolve(
-    cwd,
-    'node_modules/.modern-js/mcp-apps/dev-server.json',
+  return readDevServerInfo(
+    path.resolve(cwd, 'node_modules/.modern-js/mcp-apps/dev-server.json'),
   );
+}
+
+async function readDevServerInfo(infoPath: string): Promise<string> {
   let raw: string;
   try {
     raw = await fs.readFile(infoPath, 'utf8');
@@ -422,7 +424,10 @@ Options:
   -h, --help           Show this help message
 `;
 
-export async function runStdioBridgeCli(argv = process.argv.slice(2)) {
+export async function runStdioBridgeCli(
+  argv = process.argv.slice(2),
+  devServerInfo?: string,
+) {
   let parsed: ParsedStdioCliArgs;
   try {
     parsed = parseStdioCliArgs(argv);
@@ -439,7 +444,7 @@ export async function runStdioBridgeCli(argv = process.argv.slice(2)) {
     return;
   }
 
-  if (!parsed.url && !parsed.cwd) {
+  if (!parsed.url && !parsed.cwd && !devServerInfo) {
     process.stderr.write(
       `[modern-mcp-stdio] Provide a target MCP URL or --cwd <app-dir>.\n\n${USAGE}`,
     );
@@ -449,7 +454,11 @@ export async function runStdioBridgeCli(argv = process.argv.slice(2)) {
 
   const bridge = createStdioBridge({
     url: parsed.url,
-    resolveUrl: parsed.url ? undefined : () => readDevServerUrl(parsed.cwd!),
+    resolveUrl: parsed.url
+      ? undefined
+      : devServerInfo && !parsed.cwd
+        ? () => readDevServerInfo(devServerInfo)
+        : () => readDevServerUrl(parsed.cwd!),
     headers: parsed.headers,
     timeoutMs: parsed.timeoutMs,
   });

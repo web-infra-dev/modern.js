@@ -1,7 +1,16 @@
 // Configuration guide: https://rstack.rs/config
 import { execFileSync, spawnSync } from 'node:child_process';
 import { define } from 'rstack';
-import { modernLintPlugin } from './scripts/lint/no-unused-destructuring.mjs';
+import { noUnusedDestructuring } from './scripts/lint/no-unused-destructuring.mjs';
+import { preferTargetFiles } from './scripts/lint/prefer-target-files.mjs';
+
+const modernLintPlugin = {
+  meta: { name: 'modern-js-repository-lint' },
+  rules: {
+    'no-unused-destructuring': noUnusedDestructuring,
+    'prefer-target-files': preferTargetFiles,
+  },
+};
 
 const sharedIgnores = [
   // Preserve generated files.
@@ -19,6 +28,14 @@ define.lint(({ js, ts }) => [
     plugins: { modern: modernLintPlugin },
     rules: {
       'modern/no-unused-destructuring': 'error',
+    },
+  },
+  {
+    files: ['packages/runtime/plugin-runtime/src/**/*.{js,jsx,mjs,ts,tsx}'],
+    // CLI code can generate both browser and server entries in one process.
+    ignores: ['packages/runtime/plugin-runtime/src/**/cli/**'],
+    rules: {
+      'modern/prefer-target-files': 'error',
     },
   },
   {
@@ -51,6 +68,17 @@ define.lint(({ js, ts }) => [
       'prefer-rest-params': 'off',
       'prefer-spread': 'off',
       'preserve-caught-error': 'off',
+    },
+  },
+  {
+    // Keep lint exceptions in the repository config for shipped sources and test fixtures.
+    files: [
+      'examples/deploy/self-built-node/server.js',
+      'packages/solutions/app-tools/bin/**',
+      '**/fixtures/**',
+    ],
+    rules: {
+      '@typescript-eslint/no-unused-vars': 'off',
     },
   },
   {

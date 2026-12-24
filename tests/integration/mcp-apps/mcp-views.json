@@ -3,7 +3,10 @@
     "todos": {
       "expose": "./Todos"
     },
-    "local": "./src/components/LocalTodos.tsx",
+    "local": {
+      "component": "./src/components/LocalTodos.tsx",
+      "http": false
+    },
     "localAlt": "./src/components/LocalTodos.tsx"
   },
   "csp": {

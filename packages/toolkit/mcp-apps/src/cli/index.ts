@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRsbuild } from '@rsbuild/core';
 import type { AppTools, CliPlugin } from '@modern-js/app-tools';
 import { validateViewsConfig, type McpViewsConfig } from '../manifest';
@@ -105,8 +105,6 @@ const packageRoot = () =>
   path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const packageFile = (filename: string) =>
   path.resolve(packageRoot(), 'dist/esm', filename);
-const stdioBinFile = () =>
-  path.resolve(packageRoot(), 'bin/modern-mcp-stdio.js');
 
 export const mcpAppsPlugin = (
   options: McpAppsPluginOptions = {},
@@ -213,19 +211,29 @@ export const mcpAppsPlugin = (
             `View ${name} references missing application entry: ${view.entry}`,
           );
       }
+      // Validate all component names before writing generated entries. Normalized
+      // names are also the public keys used by server.routes.
+      const componentNames = new Map<string, string>();
+      for (const [name, view] of Object.entries(definition.views)) {
+        if (typeof view !== 'string' && !('component' in view)) continue;
+        const entryName = viewEntryName(name);
+        const previous = componentNames.get(entryName);
+        if (previous !== undefined)
+          throw new Error(
+            `MCP component views ${JSON.stringify(previous)} and ${JSON.stringify(name)} generate the same entry ${entryName}. Rename one of the views.`,
+          );
+        if (entrypoints.some(entry => entry.entryName === entryName))
+          throw new Error(
+            `MCP entry conflicts with application entry: ${entryName}. Rename the view or application entry.`,
+          );
+        componentNames.set(entryName, name);
+      }
       for (const [name, viewSource] of Object.entries(definition.views)) {
         if (typeof viewSource !== 'string' && !('component' in viewSource))
           continue;
         const component =
           typeof viewSource === 'string' ? viewSource : viewSource.component;
         const entryName = viewEntryName(name);
-        if (
-          !useInline &&
-          entrypoints.some(entry => entry.entryName === entryName)
-        )
-          throw new Error(
-            `MCP entry conflicts with application entry: ${entryName}`,
-          );
         const entry = path.join(entryDir, `${entryName}.jsx`);
         const mountEntry =
           !useInline && enableAsyncEntry
@@ -233,7 +241,7 @@ export const mcpAppsPlugin = (
             : entry;
         await writeArtifact(
           mountEntry,
-          `import React from ${JSON.stringify(appRequire.resolve('react'))};\nimport { createRoot } from ${JSON.stringify(appRequire.resolve('react-dom/client'))};\nimport { createMcpView } from ${JSON.stringify(packageFile('react.mjs'))};\nimport View, * as viewModule from ${JSON.stringify(path.resolve(path.dirname(configPath()), component))};\ncreateRoot(document.getElementById('root')).render(React.createElement(createMcpView(View, ${JSON.stringify({ name, version: '1.0.0' })}, Reflect.get(viewModule, 'mcpCapabilities'))));\n`,
+          `import React from ${JSON.stringify(appRequire.resolve('react'))};\nimport { createRoot } from ${JSON.stringify(appRequire.resolve('react-dom/client'))};\nimport { createMcpView } from ${JSON.stringify(packageFile('react.mjs'))};\nimport View, * as viewModule from ${JSON.stringify(path.resolve(path.dirname(configPath()), component))};\ncreateRoot(document.getElementById('root')).render(React.createElement(createMcpView(View, ${JSON.stringify({ name, version: '1.0.0' })}, Reflect.get(viewModule, 'mcpCapabilities'), { errorView: Reflect.get(viewModule, 'mcpErrorView') })));\n`,
         );
         if (useInline) {
           inlineEntries[entryName] = mountEntry;
@@ -710,11 +718,20 @@ export const mcpAppsPlugin = (
         `${JSON.stringify({ url: mcpUrl, inline: useInline }, null, 2)}\n`,
       );
       if (useInline) {
+        const launcher = path.join(ctx.internalDirectory, 'mcp-apps/stdio.mjs');
+        // Keep pnpm's physical package path inside the generated launcher. Resolve
+        // discovery relative to this file so wrapping frameworks use their own directory.
+        await writeArtifact(
+          launcher,
+          `import { runStdioBridgeCli } from ${JSON.stringify(pathToFileURL(path.resolve(packageRoot(), 'dist/esm-node/stdio.mjs')).href)};\n` +
+            `import { fileURLToPath } from 'node:url';\n` +
+            `await runStdioBridgeCli(process.argv.slice(2), fileURLToPath(new URL('./dev-server.json', import.meta.url)));\n`,
+        );
         const connector = {
           mcpServers: {
             app: {
               command: process.execPath,
-              args: [stdioBinFile(), '--cwd', ctx.appDirectory],
+              args: [launcher],
             },
           },
         };

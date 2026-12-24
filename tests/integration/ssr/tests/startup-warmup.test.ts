@@ -30,7 +30,7 @@ beforeAll(async () => {
   builtApp = isolated.appDir;
   cleanupBuild = isolated.cleanup;
   await fs.copy(
-    path.join(fixtures, 'route-module-error/module-error'),
+    path.join(builtApp, 'route-module-error/module-error'),
     path.join(builtApp, 'src/routes/module-error'),
   );
   const result = await modernBuild(builtApp);
@@ -235,12 +235,13 @@ describe('Node production SSR startup warmup', () => {
       ]) {
         await fs.remove(path.join(isolated.appDir, 'dist', file));
       }
-      child = startServe(isolated.appDir, await getPort());
+      const port = await getPort();
+      child = startServe(isolated.appDir, port);
       await expect
         .poll(() => child!.output(), { timeout: 15_000 })
         .toMatch(/> Local:/i);
       expect(child.app.exitCode).toBeNull();
-      expect(child.output()).not.toContain('bundle failed');
+      expect(await isListening(port)).toBe(true);
     } finally {
       await stopServe(child?.app);
       await isolated.cleanup();
@@ -262,8 +263,11 @@ describe('Node production SSR startup warmup', () => {
         const response = await fetch(
           `http://localhost:${port}/module-error?no-cache=1`,
         );
-        await response.text();
+        const body = await response.text();
         expect(response.status).toBe(200);
+        expect(response.headers.get('content-type')).toContain('text/html');
+        expect(body).not.toContain('SSR_ROUTE_MODULE_INIT_FAILED');
+        expect(body).toContain('<script');
         await expect
           .poll(() => child!.output().slice(start))
           .toContain(originalError);

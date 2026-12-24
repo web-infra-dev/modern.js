@@ -1,0 +1,7 @@
+We recommend migrating with the `modernjs-migrate-tsconfig` Skill. After installing it, ask your agent in the project directory to "migrate the tsconfig to the new base". The Skill rewrites the tsconfig, fixes the type errors, and runs a type check and a build:
+
+```bash
+npx skills add web-infra-dev/modern.js --skill modernjs-migrate-tsconfig
+```
+
+Anything it cannot handle automatically is listed in the `manual` field of `.agents/runs/modernjs-migrate-tsconfig/report.json`.

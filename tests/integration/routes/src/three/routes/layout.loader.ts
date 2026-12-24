@@ -1,5 +1,5 @@
-export default () => {
-  return {
-    message: 'root layout',
-  };
-};
+export default () =>
+  Response.json(
+    { message: 'root layout' },
+    { headers: { 'x-fixture-loader': 'root-layout' } },
+  );

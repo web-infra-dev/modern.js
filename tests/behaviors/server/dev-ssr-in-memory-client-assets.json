@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/server",
+    "testFile": "tests/integration/server/tests/index.test.ts",
+    "testNamePattern": "delivers streaming and string SSR without writing client assets to disk"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "dev: { writeToDisk: false }",
+    "to": "dev: { writeToDisk: true }"
+  },
+  "matrix": [
+    {
+      "name": "inline-ssr-data",
+      "configAppend": "server: { useJsonScript: false }"
+    }
+  ]
+}

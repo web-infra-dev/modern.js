@@ -33,6 +33,17 @@ const initPlugin = (): RuntimePlugin => {
     },
   };
 };
-export default defineRuntimeConfig({
-  plugins: [initPlugin()],
+const initialDataPlugin = (): RuntimePlugin => ({
+  name: 'initial-data',
+  setup: api => {
+    api.onBeforeRender(context => {
+      context.initialData = { source: 'Runtime plugin' };
+    });
+  },
+});
+
+export default defineRuntimeConfig(entryName => {
+  if (entryName === 'runtime-data') return { plugins: [initialDataPlugin()] };
+  if (entryName === 'custom-ssr') return { plugins: [initPlugin()] };
+  return {};
 });

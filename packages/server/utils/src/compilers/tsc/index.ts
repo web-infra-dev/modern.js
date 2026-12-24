@@ -126,6 +126,7 @@ export const compileByTsc: CompileFunc = async (
     tsconfigPath,
     compilerOptions,
     throwErrorInsteadOfExit: compileOptions.throwErrorInsteadOfExit,
+    tsconfigUpgradeHint: compileOptions.tsconfigUpgradeHint,
   });
 
   logger.info('Server code compiled');

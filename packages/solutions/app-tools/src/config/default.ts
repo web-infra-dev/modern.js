@@ -1,5 +1,5 @@
 import { AGGRED_DIR } from '@modern-js/server-core';
-import { DEFAULT_ENTRY_NAME } from '@modern-js/utils';
+import { DEFAULT_ENTRY_NAME, isStreamSSRConfig } from '@modern-js/utils';
 import type { AppUserConfig } from '../types';
 import type { AppToolsContext } from '../types/plugin';
 import { getAutoInjectEnv } from '../utils/env';
@@ -94,19 +94,6 @@ export function createDefaultConfig(
     builderPlugins: [],
   };
 }
-
-type ServerSSRConfig = NonNullable<AppUserConfig['server']>['ssr'];
-
-const isStreamSSRConfig = (ssr: ServerSSRConfig) => {
-  if (!ssr) {
-    return false;
-  }
-  if (typeof ssr === 'boolean') {
-    // `ssr: true` defaults to stream SSR in Modern.
-    return ssr;
-  }
-  return ssr.mode !== 'string';
-};
 
 /**
  * Default-enable lazy compilation for pure CSR and stream SSR. Stream SSR keeps

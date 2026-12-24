@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/tools-plugin-options",
+    "testFile": "tests/integration/tools-plugin-options/tests/index.test.ts",
+    "testNamePattern": "loads the Sass entry image instead of the partial image"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "sass: {\n      rewriteUrls: false,\n    }",
+    "to": "sass: {}"
+  },
+  "matrix": [
+    {
+      "name": "external-images",
+      "configAppend": "output: { dataUriLimit: 0 }"
+    }
+  ]
+}

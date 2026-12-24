@@ -23,9 +23,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Pnpm
-        run: |
-          npm install -g corepack@latest --force
-          corepack enable
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -33,9 +31,24 @@ jobs:
           node-version: 22
           cache: 'pnpm'
 
-      - name: Install Dependencies and Build
-        run: |
-          pnpm install
+      - name: Restore Turbo Cache
+        id: turbo-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4
+        with:
+          path: .turbo/cache
+          key: turbo-v1-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            turbo-v1-${{ runner.os }}-${{ github.ref_name }}-
+            turbo-v1-${{ runner.os }}-main-
+
+      - name: Install Dependencies
+        run: pnpm install --ignore-scripts --frozen-lockfile
+
+      - name: Build Required Packages
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+        run: pnpm exec turbo run build --filter="@modern-js/bundle-diff-benchmark^..." --filter="@modern-js/render..." --concurrency=4
 
       - name: Build Demo Project
         run: |

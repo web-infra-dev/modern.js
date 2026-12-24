@@ -13,6 +13,7 @@ export const upload = Api(
       data: {
         code: 10,
         file_name: formData.images.name,
+        size: formData.images.size,
       },
     };
   },

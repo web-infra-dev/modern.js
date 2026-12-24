@@ -1,3 +1,0 @@
-// Rstest Snapshot v1
-
-exports[`custom template > should allow to custom template by html.template option 1`] = `"<!doctype html><html><head><title>Hello World</title><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script defer="defer" src="/static/js/index.js"></script></head><body><div id="root"></div></body></html>"`;

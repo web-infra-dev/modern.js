@@ -270,7 +270,7 @@ dist/
 ├─ mcp-apps/
 │  ├─ ui-manifest.json
 │  └─ ui/
-│     ├─ mcp-ui-<name>-<hash>.html
+│     ├─ mcp-ui-<name>.html
 │     └─ mcp-shell.html
 └─ static/
    └─ mf-manifest.json
@@ -292,7 +292,7 @@ dist/
   },
   "views": {
     "todos": {
-      "html": "./ui/mcp-ui-local-25bf8e1a2393.html",
+      "html": "./ui/mcp-ui-local.html",
       "ui": { "prefersBorder": true }
     },
     "stats": { "remote": "todo_ui", "expose": "./Stats", "ui": {} }
@@ -502,28 +502,46 @@ mcpAppsPlugin({
 });
 ```
 
-启动 `pnpm dev` 后，终端会输出一段可直接复制到本机 MCP 连接器的配置，使用 `@modern-js/mcp-apps` 内置的轻量脚本 `modern-mcp-stdio` 将 stdio 的 JSON-RPC 转发到本地 HTTP 开发服务（例如 `http://localhost:8088/api/mcp`）：
+启动 `pnpm dev` 后，终端会输出一段可直接复制到本机 MCP 连接器的配置，使用项目内生成的启动脚本将 stdio 的 JSON-RPC 转发到本地 HTTP 开发服务（例如 `http://localhost:8088/api/mcp`）：
 
 ```json
 {
   "mcpServers": {
     "app": {
       "command": "node",
-      "args": [
-        "<app>/node_modules/@modern-js/mcp-apps/bin/modern-mcp-stdio.js",
-        "--cwd",
-        "<app>"
-      ]
+      "args": ["<app>/node_modules/.modern-js/mcp-apps/stdio.mjs"]
     }
   }
 }
 ```
 
 - **请求处理**：开发服务通过应用的 BFF 路由、自定义 Hono 中间件和服务端插件处理 HTTP 请求。需要向鉴权中间件透传请求头时，可追加 `--header "Authorization: Bearer <token>"`（可重复传多个）
-- **自动端口发现**：默认连接器使用 `--cwd <项目目录>`，脚本在每次请求时读取 `node_modules/.modern-js/mcp-apps/dev-server.json` 自动定位当前开发服务地址。也可直接传入固定的 HTTP MCP URL
+- **自动端口发现**：启动脚本每次请求都会读取同目录的 `dev-server.json`，自动定位当前开发服务地址，无需填写 `--cwd` 或端口。EdenX 等包装框架使用各自的内部目录，以终端输出为准。`<app>` 替换为项目绝对路径。重新安装依赖后先运行开发服务，以重新生成脚本。也可通过 `--url` 指定固定的 HTTP MCP URL
 - **增量构建**：`inline` 模式下本地组件卡片通过独立的 watch 构建打包为单文件自包含 HTML（内联脚本、样式和导入资源，上限 5 MiB，不注入 `<base>` 或本地 CSP），修改组件后自动重编，下次读取卡片资源时生效。普通页面使用主应用的 HMR。若同一份 `mcp-views.json` 还包含 Module Federation 卡片，本地卡片走内联、MF 卡片使用 HTTP shell
 - **日志输出**：开发服务的日志输出在 `pnpm dev` 终端，转发脚本的 `stdout` 仅用于 JSON-RPC。`modern dev` 未启动或重启期间，转发脚本会返回 JSON-RPC 错误而不是退出进程，待开发服务就绪后下一次调用自动恢复
 
 入口连接的浏览器事件供非 React 消费方接收后续通知，不提供历史状态快照。宿主关闭视图时触发 `mcp-app-teardown`，关闭后忽略迟到结果和连接回调。React 消费方应使用 `useEntryMcpApp` 读取已保留的状态并订阅变化。初始状态为 `standalone`，由入口脚本启动连接后才切换为 `connecting`。在 iframe 中嵌入页面会触发握手尝试，不代表已经确认父页面是 MCP 宿主。
 
 应用同时需要普通 iframe 嵌入时，可设置 `mcpAppsPlugin({ entryAutoConnect: false })` 禁用自动注入的握手。在应用接入逻辑明确选择 MCP 模式时，调用 `@modern-js/mcp-apps/react` 导出的 `connectEntryMcpApp()`。重复调用复用当前连接，顶层页面和服务端调用不建立连接。连接失败后释放 App 实例，可再次显式调用重试。宿主身份通过 SDK 握手确认，不能仅凭 iframe 判断。
+
+### 组件入口名与页面路由
+
+本地组件视图生成不带 hash 的入口名，例如 `mcp-ui-todos`。视图名会转换为小写，将非 ASCII 字母、数字和连字符替换为连字符，合并连续连字符并移除首尾连字符。规范化后的名称必须为 1–48 个字符，不再静默截断。若两个组件生成相同入口名，或与应用已有入口重名，构建会报错并提示修改名称。inline 组件构建也会执行这些校验。
+
+非 inline 组件页面直接复用已有 `server.routes` 配置修改 HTTP 路径，无需新增 MCP 专属配置：
+
+```ts
+export default {
+  server: {
+    routes: {
+      'mcp-ui-todos': {
+        route: '/people/mcp-apps/app-123/todos',
+      },
+    },
+  },
+};
+```
+
+该配置控制应用页面及 `route.json` 中的页面路由，不修改 MCP 接口、`ui://` 资源 URI 或可选的 `/mcp-views/<name>` HTTP 资源处理器。inline 视图不生成应用入口，不使用 `server.routes`。
+
+旧版本的组件入口名和生成 HTML 文件名包含 hash。升级时需重新构建并整体部署，同步修改引用旧入口名的 `server.routes` 键和直接访问链接。MCP 资源 URI 不变。

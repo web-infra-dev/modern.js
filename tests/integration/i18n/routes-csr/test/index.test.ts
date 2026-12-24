@@ -1,214 +1,165 @@
 import path from 'path';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import puppeteer, { type Browser } from 'puppeteer';
 import {
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../../utils/modernTestUtils';
-import { clearI18nTestState } from '../../test-utils';
+import {
+  clickUntilText,
+  newCleanPage,
+  sameDocument,
+  waitForIdle,
+  waitForPath,
+  waitForText,
+} from '../../test-utils';
 
 const projectDir = path.resolve(__dirname, '..');
 
-describe('router-csr-i18n', () => {
-  let app: unknown;
-  let page: Page;
-  let browser: Browser;
-  let appPort: number;
+describe('router-csr-i18n redirects', () => {
+  let app: Awaited<ReturnType<typeof launchApp>>;
+  let origin: string;
+
   beforeAll(async () => {
-    const appDir = projectDir;
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
-
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-    // Set default Accept-Language to English to avoid unexpected redirects
-    await page.setExtraHTTPHeaders({
-      'Accept-Language': 'en-US,en;q=0.9',
-    });
+    const port = await getPort();
+    origin = `http://localhost:${port}`;
+    app = await launchApp(projectDir, port);
   });
 
-  beforeEach(async () => {
-    await clearI18nTestState(page);
-  });
   afterAll(async () => {
-    if (browser) {
-      await browser.close();
-    }
     if (app) {
       await killApp(app);
     }
   });
 
-  test('redirect-to-en', async () => {
-    // Set cookie to en to ensure consistent language detection
-    await page.setCookie({
-      name: 'i18next',
-      value: 'en',
-      domain: 'localhost',
-      path: '/',
+  test('redirects unlocalized route paths by request language', async () => {
+    const redirect = (url: string, headers: Record<string, string> = {}) =>
+      fetch(`${origin}${url}`, { headers, redirect: 'manual' });
+
+    for (const [url, expected] of [
+      ['/', '/en'],
+      ['/about', '/en/about'],
+      ['/about/', '/en/about'],
+    ]) {
+      const response = await redirect(url);
+      expect(response.status).toBe(302);
+      expect(response.headers.get('location')).toBe(expected);
+    }
+
+    let response = await redirect('/', { cookie: 'i18next=zh' });
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe('/zh');
+
+    response = await redirect('/', {
+      'accept-language': 'zh-CN,zh;q=0.9',
     });
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe('/zh');
+
+    response = await redirect('/', {
+      cookie: 'i18next=zh',
+      'accept-language': 'en-US,en;q=0.9',
     });
-    expect(page.url()).toBe(`http://localhost:${appPort}/en`);
-    await page.goto(`http://localhost:${appPort}/`, {
-      waitUntil: ['networkidle0'],
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe('/zh');
+
+    response = await redirect('/', {
+      cookie: 'i18next=en',
+      'accept-language': 'zh-CN,zh;q=0.9',
     });
-    expect(page.url()).toBe(`http://localhost:${appPort}/en`);
-    await page.goto(`http://localhost:${appPort}/about`, {
-      waitUntil: ['networkidle0'],
-    });
-    expect(page.url()).toBe(`http://localhost:${appPort}/en/about`);
-    await page.goto(`http://localhost:${appPort}/about/`, {
-      waitUntil: ['networkidle0'],
-    });
-    expect(page.url()).toBe(`http://localhost:${appPort}/en/about`);
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe('/en');
+  });
+});
+
+describe('router-csr-i18n routes and sdk', () => {
+  let app: Awaited<ReturnType<typeof launchApp>>;
+  let browser: Browser;
+  let origin: string;
+
+  beforeAll(async () => {
+    const port = await getPort();
+    origin = `http://localhost:${port}`;
+    app = await launchApp(projectDir, port);
+    browser = await puppeteer.launch(launchOptions as any);
   });
 
-  test('redirect-based-on-cookie', async () => {
-    // Set cookie to zh before navigation
-    await page.setCookie({
-      name: 'i18next',
-      value: 'zh',
-      domain: 'localhost',
-      path: '/',
-    });
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-    // Should redirect to /zh based on cookie
-    expect(page.url()).toBe(`http://localhost:${appPort}/zh`);
-
-    // Change cookie to en
-    await page.setCookie({
-      name: 'i18next',
-      value: 'en',
-      domain: 'localhost',
-      path: '/',
-    });
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-    // Should redirect to /en based on cookie
-    expect(page.url()).toBe(`http://localhost:${appPort}/en`);
+  afterAll(async () => {
+    await browser?.close();
+    if (app) {
+      await killApp(app);
+    }
   });
 
-  test('redirect-based-on-header', async () => {
-    // Set Accept-Language header to zh
-    await page.setExtraHTTPHeaders({
-      'Accept-Language': 'zh-CN,zh;q=0.9',
-    });
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-    // Should redirect to /zh based on Accept-Language header
-    expect(page.url()).toBe(`http://localhost:${appPort}/zh`);
+  const openPage = () => newCleanPage(browser, origin);
 
-    // Clear localStorage and cookies before changing header
-    await clearI18nTestState(page);
+  test('renders localized route data and updates the URL and content when switching language', async () => {
+    const page = await openPage();
+    try {
+      await page.goto(`${origin}/zh`, { waitUntil: ['networkidle0'] });
+      await waitForText(page, '#key', '你好，世界 1');
+      expect(
+        await sameDocument(page, async () => {
+          await clickUntilText(page, '#en-button', '#key', 'Hello World 1');
+        }),
+      ).toBe(true);
+      await waitForPath(page, '/en');
+      expect(page.url()).toBe(`${origin}/en`);
 
-    // Change header to en
-    await page.setExtraHTTPHeaders({
-      'Accept-Language': 'en-US,en;q=0.9',
-    });
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-    // Should redirect to /en based on Accept-Language header
-    expect(page.url()).toBe(`http://localhost:${appPort}/en`);
-  });
+      expect(
+        await sameDocument(page, async () => {
+          await clickUntilText(page, '#zh-button', '#key', '你好，世界 1');
+        }),
+      ).toBe(true);
+      await waitForPath(page, '/zh');
+      expect(page.url()).toBe(`${origin}/zh`);
 
-  test('redirect-priority-cookie-over-header', async () => {
-    // Set both cookie and header, cookie should have higher priority
-    await page.setCookie({
-      name: 'i18next',
-      value: 'zh',
-      domain: 'localhost',
-      path: '/',
-    });
-    await page.setExtraHTTPHeaders({
-      'Accept-Language': 'en-US,en;q=0.9',
-    });
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-    // Cookie should take priority over header
-    expect(page.url()).toBe(`http://localhost:${appPort}/zh`);
-  });
-  test('page-zh', async () => {
-    await page.goto(`http://localhost:${appPort}/zh`, {
-      waitUntil: ['networkidle0'],
-    });
-    const text = await page.$('#key');
-    const targetText = await page.evaluate(el => el?.textContent, text);
-    expect(targetText?.trim()).toEqual('你好，世界 1');
-  });
-  test('page-en', async () => {
-    await page.goto(`http://localhost:${appPort}/en`, {
-      waitUntil: ['networkidle0'],
-    });
-    const text = await page.$('#key');
-    const targetText = await page.evaluate(el => el?.textContent, text);
-    expect(targetText?.trim()).toEqual('Hello World 1');
-  });
-  test('page-zh-about', async () => {
-    await page.goto(`http://localhost:${appPort}/zh/about`, {
-      waitUntil: ['networkidle0'],
-    });
-    await new Promise(resolve => setTimeout(resolve, 5000));
-    const text = await page.$('#about');
-    const targetText = await page.evaluate(el => el?.textContent, text);
-    expect(targetText?.trim()).toEqual('关于');
-    await page.click('#en-button');
-    await new Promise(resolve => setTimeout(resolve, 5000));
-    const textEn = await page.$('#about');
-    const targetTextEn = await page.evaluate(el => el?.textContent, textEn);
-    expect(targetTextEn?.trim()).toEqual('About');
-  });
-  test('page-en-about', async () => {
-    await page.goto(`http://localhost:${appPort}/en/about`, {
-      waitUntil: ['networkidle0'],
-    });
-    await new Promise(resolve => setTimeout(resolve, 5000));
-    const text = await page.$('#about');
-    const targetText = await page.evaluate(el => el?.textContent, text);
-    expect(targetText?.trim()).toEqual('About');
-    await page.click('#zh-button');
-    await new Promise(resolve => setTimeout(resolve, 5000));
-    const textZh = await page.$('#about');
-    const targetTextZh = await page.evaluate(el => el?.textContent, textZh);
-    expect(targetTextZh?.trim()).toEqual('关于');
+      await waitForIdle(page);
+      await page.goto(`${origin}/zh/about`, { waitUntil: ['networkidle0'] });
+      await waitForText(page, '#about', '关于');
+      await waitForText(page, '#key_1', '你好，世界 1');
+      expect(
+        await sameDocument(page, async () => {
+          await clickUntilText(page, '#en-button', '#about', 'About');
+        }),
+      ).toBe(true);
+      await waitForPath(page, '/en/about');
+      await waitForText(page, '#key_1', 'Hello World 1');
+      expect(page.url()).toBe(`${origin}/en/about`);
+
+      expect(
+        await sameDocument(page, async () => {
+          await clickUntilText(page, '#zh-button', '#about', '关于');
+        }),
+      ).toBe(true);
+      await waitForPath(page, '/zh/about');
+      await waitForText(page, '#key_1', '你好，世界 1');
+      expect(page.url()).toBe(`${origin}/zh/about`);
+    } finally {
+      await waitForIdle(page);
+      await page.close();
+    }
   });
 
-  test('console-log-mock-sdk-loader', async () => {
-    const consoleMessages: string[] = [];
-    page.on('console', msg => {
-      consoleMessages.push(msg.text());
-    });
-    await page.goto(`http://localhost:${appPort}/en`, {
-      waitUntil: ['networkidle0'],
-    });
-    // Wait a bit for async operations
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    expect(consoleMessages).toContain('mock sdk loader');
-  });
+  test('updates visible translations when the chained SDK backend finishes loading', async () => {
+    const page = await openPage();
+    try {
+      await page.goto(`${origin}/zh/about`, { waitUntil: ['networkidle0'] });
+      await waitForText(page, '#about', '关于');
+      await waitForText(page, '#key_1', '你好，世界 1');
 
-  test('about-page-key-1-en', async () => {
-    await page.goto(`http://localhost:${appPort}/en/about`, {
-      waitUntil: ['networkidle0'],
-    });
-    const text = await page.$('#key_1');
-    const targetText = await page.evaluate(el => el?.textContent, text);
-    expect(targetText?.trim()).toEqual('Hello World 1');
-  });
-
-  test('about-page-key-1-zh', async () => {
-    await page.goto(`http://localhost:${appPort}/zh/about`, {
-      waitUntil: ['networkidle0'],
-    });
-    const text = await page.$('#key_1');
-    const targetText = await page.evaluate(el => el?.textContent, text);
-    expect(targetText?.trim()).toEqual('你好，世界 1');
+      expect(
+        await sameDocument(page, async () => {
+          await clickUntilText(page, '#en-button', '#about', 'About');
+        }),
+      ).toBe(true);
+      await waitForPath(page, '/en/about');
+      await waitForText(page, '#key_1', 'Hello World 1');
+      expect(page.url()).toBe(`${origin}/en/about`);
+    } finally {
+      await waitForIdle(page);
+      await page.close();
+    }
   });
 });
