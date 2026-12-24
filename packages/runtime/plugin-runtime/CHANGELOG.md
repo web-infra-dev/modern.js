@@ -1,5 +1,57 @@
 # @modern-js/runtime
 
+## 3.18.0
+
+### Minor Changes
+
+- 3f36fb1: feat: add experimental staged resource loading: declare the stage of an `import()` with `stagedImport` from `@modern-js/runtime/resources`, enabled and configured by `performance.resourceStages`.
+
+  feat：新增实验性的按阶段加载，用 `@modern-js/runtime/resources` 的 `stagedImport` 声明 `import()` 在哪个阶段下载，通过 `performance.resourceStages` 开启和配置。
+
+### Patch Changes
+
+- 815f3da: fix(runtime): render the same hydration fallback on the server and client when a route loader returns undefined in non-RSC string or streaming SSR
+
+  fix(runtime): 修复非 RSC 的字符串和流式 SSR 中路由 loader 返回 undefined 时服务端首屏与浏览器水合不一致的问题
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- 7dd59cc: fix(runtime): log 404 responses thrown by SSR loaders at debug level and keep reporting other loader errors
+
+  fix(runtime): 将 SSR loader 主动抛出的 404 响应记录为调试日志，其他 loader 错误仍按错误级别记录
+
+- 005ad37: fix(runtime): resolve the loadable staged import loader in native ESM builds with string SSR
+
+  fix(runtime): 修复原生 ESM 项目使用字符串 SSR 构建时找不到 loadableStagedImport 加载器的问题
+
+- 49cf099: fix(router): include matched client route styles in the initial RSC HTML before hydration
+
+  fix(router): 在 RSC 首屏 HTML 中交付匹配的客户端路由样式，无需等待水合
+
+- 98998ea: perf(runtime): reuse the SSR route objects and static handler across requests and inject route CSS from the rendered matches
+
+  perf(runtime): SSR 在请求间复用路由对象和 static handler，并根据已渲染的匹配结果注入路由 CSS
+
+- fb8c5ab: perf(runtime): pass streaming SSR chunks after the shell through as bytes instead of decoding and re-encoding them when no deferred data script can be inserted
+
+  perf(runtime): 流式 SSR 在不会插入 deferred 数据脚本时，shell 之后的分块直接按字节透传，不再先解码成字符串再重新编码
+
+- 9186b9a: perf(runtime): skip text, attribute value and script runs at once when streaming SSR places deferred data scripts, instead of tokenizing them char by char
+
+  perf(runtime): 流式 SSR 放置 deferred 数据脚本时整段跳过文本、属性值和脚本内容，不再逐字符解析
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [3f36fb1]
+- Updated dependencies [49cf099]
+  - @modern-js/plugin@3.18.0
+  - @modern-js/plugin-data-loader@3.18.0
+  - @modern-js/render@3.18.0
+  - @modern-js/runtime-utils@3.18.0
+  - @modern-js/utils@3.18.0
+  - @modern-js/types@3.18.0
+
 ## 3.17.0
 
 ### Patch Changes
