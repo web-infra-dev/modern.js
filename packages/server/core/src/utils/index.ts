@@ -1,5 +1,4 @@
 export * from './env';
-export * from './transformStream';
 export * from './middlewareCollector';
 export * from './error';
 export * from './warmup';
