@@ -2,9 +2,9 @@ import { Outlet } from '@modern-js/runtime/router';
 
 export default function Layout() {
   return (
-    <div>
-      Root layout
+    <main>
+      <h1>Root layout</h1>
       <Outlet />
-    </div>
+    </main>
   );
 }

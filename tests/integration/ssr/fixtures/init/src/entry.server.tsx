@@ -7,7 +7,10 @@ import {
 const handleRequest: HandleRequest = async (request, ServerRoot, options) => {
   const html = await renderString(request, <ServerRoot />, options);
 
-  const newHtml = html.replace('</body>', '<div>Byte-Dance<div></body>');
+  const newHtml = html.replace(
+    '</body>',
+    '<footer>Custom response</footer></body>',
+  );
 
   return new Response(newHtml, {
     headers: {

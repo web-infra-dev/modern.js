@@ -1,0 +1,12 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "buildInRepo": true,
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/bun.test.ts",
+    "testNamePattern": "streams deferred SSR content on Bun and AOT entrypoints"
+  },
+  "control": {
+    "type": "none"
+  }
+}

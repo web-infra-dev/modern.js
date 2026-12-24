@@ -8,7 +8,7 @@ export default function Layout() {
         <Link to="/user/1" id="user-btn">
           Go User 1
         </Link>
-        <Link to="/about" id="about-btn">
+        <Link to="/about" id="about-btn" prefetch="intent">
           Go About
         </Link>
         <Link to="/error" id="error-btn">

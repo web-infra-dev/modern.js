@@ -40,3 +40,26 @@ node scripts/behavior-verifier/verify.mjs --behavior builder/clean-dist-path
 - `MUTANT_NOT_EXECUTED`：先按回执位置核对测试是否真的访问了对应路由、执行了交互或启动了相应阶段。路径没走到时，增加断言也不会命中。
 - `MUTANT_SURVIVED`：对照行为表判断这处变化是否影响用户可见结果。若影响，补上能区分前后结果的断言，否则不要为了杀死变异而锁定实现细节。
 - `IMPLICIT_SAFETY_VIOLATION`：先定位页面异常、请求错误或水合报错。Chromium 的 `pageErrors` 会为未处理的 Promise 拒绝显示原因、所在 URL，以及“随后已处理”或“截至观察结束仍未处理”。前者也会导致门禁失败，后者只描述观察期间的状态。`allowErrors` 仍匹配原始 Puppeteer 错误文本，不匹配新增的诊断说明。只有负向测试明确预期该事件时才配置最小范围的例外，不要屏蔽其他错误。
+
+## 用变异实验改进单测
+
+编写单测时，可以指定同一个包内的源码和 Rstest 测试文件，检查哪些逻辑变化能被当前断言识别。无需行为清单或额外的覆盖率插件。
+
+```bash
+node scripts/behavior-verifier/verify-unit.mjs \
+  --source packages/toolkit/utils/src/cli/path.ts \
+  --test packages/toolkit/utils/tests/removeSlash.test.ts \
+  --testNamePattern 'should remove slash$'
+```
+
+路径相对于当前工作目录。`--testNamePattern`（`-t`）使用 Rstest 的名称正则，可省略以运行整个文件。多个匹配用例共同参与验证。
+
+基线运行在源码中记录函数入口。只要一个函数被调用，就对它的完整函数体生成候选，包括未走到的分支。嵌套函数按各自的调用情况选择。模块初始化和测试准备期间的调用也会计入。支持的变异包括条件取反、替换运算符、改变返回值、移除 await、跳过调用以及移除正则中的锚点和量词。每轮只改一处，在新的临时包副本中运行。副本链接现有依赖，仍需先构建测试依赖的工作区包。绝对路径和外部服务的副作用不受副本隔离。
+
+正常完成时 stdout 输出一份 JSON，`ok: true` 表示实验运行成功。检查 `functionsEntered` 和 `summary.total`，零个候选无法判断单测是否有效。
+
+- `summary.killed` 统计执行到变异表达式并且测试失败的次数。
+- `survivedMutants` 列出执行后测试仍通过的变异。先判断行为差异是否有意义，再考虑补充输入或断言。上例移除正则的 `^` 后，原用例仍能通过。增加 `removeSlash('a/b')` 应返回 `'a/b'` 的断言可以识别这个错误。
+- `notExecutedMutants` 列出未执行的变异。检查该分支是否需要其他输入。
+
+存在存活或未执行的变异时退出码仍为 0。参数无效、没有匹配的用例、基线失败、源码未加载或运行异常时，退出码为 1，查看 `failure.message`。该命令用于辅助改进单测，不设变异得分门槛。

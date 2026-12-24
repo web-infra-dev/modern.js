@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "in normal and inline builds"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "process.env.MCP_VIEWS_FILE ?? './mcp-views.json'",
+    "to": "'./valid-entry-views.json'"
+  },
+  "matrix": [
+    {
+      "name": "flat-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

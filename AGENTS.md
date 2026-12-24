@@ -37,6 +37,7 @@
 - 默认不新增测试文件或 fixtures。先复用已有用例，或通过临时脚本、手动黑盒验证提供证据，并在 PR 中记录命令、结果及未执行项。
 - 行内例外须经维护者人工批准，agent 不得自行批准。
 - 运行 `pnpm check-test-governance` 验证变更。详细规则、命令选项、例外格式和 CI 流程见[测试治理说明](scripts/test-governance/README.md)。
+- **新增或修改 Rstest 单测来验证同包源码行为时**，除运行 Rstest 外，用 `node scripts/behavior-verifier/verify-unit.mjs --source <源码文件> --test <测试文件>` 对目标用例做[变异检查](scripts/behavior-verifier/README.md#用变异实验改进单测)。结合本次验证的行为判断存活和未执行的变异。若发现输入或断言缺口，补充后复跑。若工具不适用或未生成与目标回归对应的变异，用临时对照验证测试能否区分正确实现与回归。在 PR 中记录命令和结果，不设变异分数门槛。
 - **新增或修改 `tests/integration/` 下的 E2E 测试时，必须通过 `scripts/behavior-verifier` 验证**，不得用单跑 `rstest` 通过代替：
   1. 先运行 `node scripts/behavior-verifier/preflight.mjs --list --format md`，检查目标 E2E 是否已绑定行为 ID。
   2. **已有绑定**：先跑 `node scripts/behavior-verifier/preflight.mjs --behavior <id>`，再跑 `node scripts/behavior-verifier/verify.mjs --behavior <id>`；若需变更契约，先向用户确认。

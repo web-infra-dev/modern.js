@@ -4,6 +4,7 @@ export default applyBaseConfig({
   server: {
     ssr: {
       mode: 'string',
+      loaderFailureMode: 'errorBoundary',
       unsafeHeaders: ['Host'],
     },
   },
