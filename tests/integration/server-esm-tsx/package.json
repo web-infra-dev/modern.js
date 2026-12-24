@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "server-esm-tsx",
-  "version": "2.66.14",
+  "version": "2.66.15",
   "type": "module",
   "scripts": {
     "dev": "modern dev",
