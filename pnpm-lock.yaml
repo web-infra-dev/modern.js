@@ -2019,8 +2019,8 @@ importers:
         specifier: 7.18.8
         version: 7.18.8(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       serialize-javascript:
-        specifier: ^7.1.2
-        version: 7.1.3
+        specifier: ^7.1.6
+        version: 7.1.6
     devDependencies:
       '@modern-js/rslib':
         specifier: workspace:*
@@ -15346,12 +15346,8 @@ packages:
     resolution: {integrity: sha512-VMbMxbDeehAxpOtWJXlcUS5E8iXh6QmN+BkRX1GARS3wRaXEEgzCcB10gTQazO42tpNIya8xIyNx8fll1OFPrg==}
     engines: {node: '>= 0.8.0'}
 
-  serialize-javascript@7.1.3:
-    resolution: {integrity: sha512-kYEnegpAxWFjUw3dSYdSM9zVlTrsxDbsSkq/qd3B7VanqyJ+JdDy6qVyuqVGBhSfuD/rLZQEKuXsO5KZFCrVYQ==}
-    engines: {node: '>=20.0.0'}
-
-  serialize-javascript@7.1.4:
-    resolution: {integrity: sha512-FqlEuoTq/zRmA4Lg6aOqyH3lCHbUtCB0bmHCeFniX2GBdDqMJM3FwdvEhlE5Pim1dlt2FfBdVPmUNNiGhhKqpw==}
+  serialize-javascript@7.1.6:
+    resolution: {integrity: sha512-ig+UqQwIFgDLXrhdgJBMEvLQ7SwEDlIy7gOdt/7hhqzivcYAbh/VuAtImD0RjEr5UMO2/elTYnurrdMvZOWhRA==}
     engines: {node: '>=20.0.0'}
 
   serve-static@1.16.3:
@@ -19849,7 +19845,7 @@ snapshots:
       '@swc/helpers': 0.5.24
       lru-cache: 10.4.3
       react-router: 7.18.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
-      serialize-javascript: 7.1.4
+      serialize-javascript: 7.1.6
     optionalDependencies:
       react: 19.2.8
       react-dom: 19.2.8(react@19.2.8)
@@ -19861,7 +19857,7 @@ snapshots:
       '@swc/helpers': 0.5.24
       lru-cache: 10.4.3
       react-router: 7.18.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      serialize-javascript: 7.1.4
+      serialize-javascript: 7.1.6
     optionalDependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -24812,7 +24808,7 @@ snapshots:
       jest-worker: 30.4.1
       postcss: 8.5.35
       schema-utils: 4.5.0
-      serialize-javascript: 7.1.4
+      serialize-javascript: 7.1.6
     optionalDependencies:
       lightningcss: 1.32.0
 
@@ -24823,7 +24819,7 @@ snapshots:
       jest-worker: 30.4.1
       postcss: 8.5.35
       schema-utils: 4.5.0
-      serialize-javascript: 7.1.4
+      serialize-javascript: 7.1.6
       webpack: 5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))(cssnano@6.1.2(postcss@8.5.35))(html-minifier-terser@7.2.0)(postcss@8.5.35)
 
   css-minimizer-webpack-plugin@8.0.0(webpack@5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))(postcss@8.5.35)):
@@ -24833,7 +24829,7 @@ snapshots:
       jest-worker: 30.4.1
       postcss: 8.5.35
       schema-utils: 4.5.0
-      serialize-javascript: 7.1.4
+      serialize-javascript: 7.1.6
       webpack: 5.104.1(@swc/core@1.16.22(@swc/helpers@0.5.24))(postcss@8.5.35)
 
   css-minimizer-webpack-plugin@8.0.0(webpack@5.104.1(postcss@8.5.35)):
@@ -24843,7 +24839,7 @@ snapshots:
       jest-worker: 30.4.1
       postcss: 8.5.35
       schema-utils: 4.5.0
-      serialize-javascript: 7.1.4
+      serialize-javascript: 7.1.6
       webpack: 5.104.1(postcss@8.5.35)
 
   css-select@5.2.2:
@@ -30608,9 +30604,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  serialize-javascript@7.1.3: {}
-
-  serialize-javascript@7.1.4: {}
+  serialize-javascript@7.1.6: {}
 
   serve-static@1.16.3:
     dependencies:
