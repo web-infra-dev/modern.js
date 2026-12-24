@@ -12,6 +12,13 @@ function isTargetTest(node) {
         ? isTargetTest(node.argument)
         : node.operator === 'typeof' &&
             ['window', 'document'].includes(node.argument.name);
+    case 'LogicalExpression':
+      // A runtime flag mixed into the test cannot be resolved by file suffix.
+      return (
+        (node.operator === '&&' || node.operator === '||') &&
+        isTargetTest(node.left) &&
+        isTargetTest(node.right)
+      );
     case 'BinaryExpression':
       return (
         ['===', '!==', '==', '!='].includes(node.operator) &&
@@ -19,8 +26,9 @@ function isTargetTest(node) {
       );
     case 'CallExpression':
       return (
+        node.callee.type === 'Identifier' &&
         node.arguments.length === 0 &&
-        ['isBrowser', 'isServer', 'isNode'].includes(nameOf(node.callee))
+        ['isBrowser', 'isServer', 'isNode'].includes(node.callee.name)
       );
     case 'MemberExpression':
       // MODERN_SSR_ENV also selects edge streams for RSC on Node.
@@ -38,6 +46,10 @@ function isTargetTest(node) {
 function isImplementation(node) {
   if (!node) return false;
   switch (node.type) {
+    case 'TSAsExpression':
+    case 'TSTypeAssertion':
+    case 'TSSatisfiesExpression':
+      return isImplementation(node.expression);
     case 'ArrowFunctionExpression':
     case 'FunctionExpression':
     case 'ImportExpression':
@@ -47,7 +59,9 @@ function isImplementation(node) {
       if (name === 'then')
         return node.callee.object?.type === 'ImportExpression';
       return (
-        name === 'forwardRef' || name === 'memo' || /^create[A-Z]/.test(name)
+        (name === 'forwardRef' || name === 'memo') &&
+        (node.callee.type === 'Identifier' ||
+          node.callee.object?.name === 'React')
       );
     }
     default:

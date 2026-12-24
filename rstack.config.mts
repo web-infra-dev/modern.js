@@ -32,6 +32,8 @@ define.lint(({ js, ts }) => [
   },
   {
     files: ['packages/runtime/plugin-runtime/src/**/*.{js,jsx,mjs,ts,tsx}'],
+    // CLI code can generate both browser and server entries in one process.
+    ignores: ['packages/runtime/plugin-runtime/src/**/cli/**'],
     rules: {
       'modern/prefer-target-files': 'error',
     },
