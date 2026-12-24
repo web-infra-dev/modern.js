@@ -22,6 +22,20 @@ define.lint(({ js, ts }) => [
     },
   },
   {
+    files: ['packages/runtime/plugin-runtime/src/**/*.{js,jsx,mjs,ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'MemberExpression[object.object.name="process"][object.property.name="env"]:matches([property.name="MODERN_TARGET"][computed=false], [property.value="MODERN_TARGET"])',
+          message:
+            'Keep the browser implementation in Foo.ts(x) and put SSR in Foo.node.ts(x). Import ./Foo so Modern.js resolves the target instead of branching on process.env.MODERN_TARGET.',
+        },
+      ],
+    },
+  },
+  {
     languageOptions: {
       parserOptions: {
         // Discover package tsconfigs so rules requiring a project can run.
