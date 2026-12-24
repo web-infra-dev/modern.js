@@ -1,7 +1,16 @@
 // Configuration guide: https://rstack.rs/config
 import { execFileSync, spawnSync } from 'node:child_process';
 import { define } from 'rstack';
-import { modernLintPlugin } from './scripts/lint/no-unused-destructuring.mjs';
+import { noUnusedDestructuring } from './scripts/lint/no-unused-destructuring.mjs';
+import { preferTargetFiles } from './scripts/lint/prefer-target-files.mjs';
+
+const modernLintPlugin = {
+  meta: { name: 'modern-js-repository-lint' },
+  rules: {
+    'no-unused-destructuring': noUnusedDestructuring,
+    'prefer-target-files': preferTargetFiles,
+  },
+};
 
 const sharedIgnores = [
   // Preserve generated files.
@@ -24,15 +33,7 @@ define.lint(({ js, ts }) => [
   {
     files: ['packages/runtime/plugin-runtime/src/**/*.{js,jsx,mjs,ts,tsx}'],
     rules: {
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector:
-            'MemberExpression[object.object.name="process"][object.property.name="env"]:matches([property.name="MODERN_TARGET"][computed=false], [property.value="MODERN_TARGET"])',
-          message:
-            'Keep the browser implementation in Foo.ts(x) and put SSR in Foo.node.ts(x). Import ./Foo so Modern.js resolves the target instead of branching on process.env.MODERN_TARGET.',
-        },
-      ],
+      'modern/prefer-target-files': 'error',
     },
   },
   {

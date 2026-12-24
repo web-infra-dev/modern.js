@@ -14,3 +14,14 @@
 - 完整 `_args` 参数、数组占位和赋值解构不属于新增规则的检查范围。
 
 规则只报告问题，不自动删除字段或参数。函数的参数数量、属性读取及默认值求值都可能有实际行为，例如 loader 的参数数量会影响数据预取。
+
+## modern/prefer-target-files
+
+在 `packages/runtime/plugin-runtime/src` 中，如果浏览器和服务端各有一套实现，请把默认实现放在 `Foo.tsx`，服务端实现放在 `Foo.node.tsx`，统一导入 `./Foo`。普通模块同理使用 `.ts`。可参考 `router/runtime/DeferredDataScripts`。
+
+规则检查三元表达式、两侧都返回值的 `if/else`，以及提前返回后紧跟另一个 `return` 的写法。以下两个条件同时成立时报告错误。
+
+- 条件直接检查 `process.env.MODERN_TARGET`、`typeof window`、`typeof document`，或调用无参数的 `isBrowser()`、`isServer()`、`isNode()`。
+- 两侧都提供函数表达式、箭头函数、`forwardRef`、`memo`、`createXxx` 工厂调用或动态导入（含 `.then(...)`）之一。
+
+单侧 DOM 操作、返回普通值的分支和功能开关不触发规则。`MODERN_SSR_ENV` 还会为 Node 上的 RSC 选择 Edge 流实现，不能直接用 Worker 后缀替代。规则根据语法和调用名称判断，不追踪变量别名或推断返回类型。
