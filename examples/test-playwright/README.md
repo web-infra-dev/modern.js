@@ -34,4 +34,4 @@ Preview the production build locally:
 pnpm serve
 ```
 
-For more information, see the [Modern.js documentation](https://modernjs.dev/en).
+For more information, see the [Modern.js documentation](https://modernjs.dev).
