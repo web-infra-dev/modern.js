@@ -25,6 +25,7 @@ Options:
   -h, --help            显示命令帮助
   --web-only            仅启动 Web 服务
   --api-only            仅启动 API 接口服务
+  --allow-multiple      允许在同一项目目录中再启动一个开发服务器
 ```
 
 运行 `modern dev` 后，Modern.js 会监听源文件变化并进行模块热更新。
@@ -83,6 +84,8 @@ Options:
   -h, --help  显示命令帮助
   -w --watch  开启 watch 模式, 监听文件变更并重新构建
 ```
+
+构建与其他命令的并发保护策略见[并发命令保护](#并发命令保护)。
 
 import ServeCommand from '@site-docs/components/serve-command';
 
@@ -153,3 +156,40 @@ Inspect config succeed, open following files to view the content:
 import DeployCommand from '@site-docs/components/deploy-command';
 
 <DeployCommand />
+
+## 并发命令保护
+
+Modern.js 会在项目级锁目录（`node_modules/.cache/<metaName>/locks/v1/`）记录正在运行的 CLI 命令，用于发现并防止多个命令并发写入同一套输出目录。
+
+冲突判断基于命令的**写集合**：框架生成文件目录（[`output.tempDir`](/configure/app/output/temp-dir)，默认 `node_modules/.modern-js`）与产物目录（[`output.distPath`](/configure/app/output/dist-path)，默认 `dist`）——**任一目录相交即视为冲突**；两者完全不同的命令组合互不影响，无告警直接并行。
+
+### 三档锁模式
+
+通过 [`output.lockDistPath`](/configure/app/output/lock-dist-path) 配置，或使用环境变量 `MODERN_LOCK_MODE=warn|strict|off` 覆盖：
+
+- **`warn`（默认）**：对存量项目零破坏。正常写入锁文件并清理同主机已确认退出的死锁；命中写集合冲突时输出带固定错误码、持有者 PID/URL、心跳耗时与处置建议的告警，随后继续执行，不阻断、不排队、不改变退出码，也不阻止并发写盘互踩。
+- **`strict`**：强约束模式，在开发端口探测与目录清理之前生效。长驻冲突快速报错，可结束的同类构建自动排队。
+- **`off`**：完全跳过锁子系统，零磁盘 IO。
+
+写集合相交时的具体行为：
+
+| 已运行的命令                   | 新命令                         | `warn`（默认）                            | `strict`                            |
+| ------------------------------ | ------------------------------ | ----------------------------------------- | ----------------------------------- |
+| `dev` / `start`                | `dev` / `start`                | 输出 `[EDEV_SERVER_RUNNING]` 告警后继续   | 快速报错（`EDEV_SERVER_RUNNING`）   |
+| `dev` / `start`                | `dev --allow-multiple`         | 静默放行，不输出重复告警                  | 自动递增端口并存                    |
+| `dev` / `start`                | `build` / `deploy` / `inspect` | 输出 `[EBUILD_BLOCKED_BY_DEV]` 告警后继续 | 快速报错（`EBUILD_BLOCKED_BY_DEV`） |
+| `build` / `deploy` / `inspect` | `dev` / `start`                | 输出 `[EDEV_BLOCKED_BY_BUILD]` 告警后继续 | 快速报错（`EDEV_BLOCKED_BY_BUILD`） |
+| `build --watch`                | `build` / `deploy` / `inspect` | 输出 `[EBUILD_IN_PROGRESS]` 告警后继续    | 快速报错（`EBUILD_IN_PROGRESS`）    |
+| `build` / `deploy` / `inspect` | `build` / `deploy` / `inspect` | 输出 `[EBUILD_IN_PROGRESS]` 告警后继续    | **自动排队**，等待前一个完成后继续  |
+
+`serve`、帮助参数（`--help` / `-h`）和版本参数（`--version` / `-V`）不参与锁。`strict` 的防互踩保证仅在同工作区所有竞争命令都处于 `strict` 模式时成立；后启动的进程若以 `warn` 或 `off` 运行仍会继续执行。
+
+如果确实需要在同一项目根目录运行多个开发服务器，请使用：
+
+```bash
+modern dev --allow-multiple
+```
+
+需要真正并行构建（例如同工作区多区域并行部署）时，请为每个进程分别配置独立的 `output.tempDir` 与 `output.distPath`。
+
+遗留锁文件仅在同主机确认原进程已退出或 PID 已被复用时自动清理；被暂停的活进程、跨主机/跨容器或无法校验启动时刻的平台不会自动删锁（确需人工绕过时可使用 `MODERN_LOCK_MODE=off`）。

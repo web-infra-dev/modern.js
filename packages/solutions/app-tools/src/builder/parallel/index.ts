@@ -48,6 +48,7 @@ interface ParallelBuildPlan {
 let runOptions: RunOptions | undefined;
 let plan: ParallelBuildPlan | undefined;
 let running: Promise<void> | undefined;
+let stopWorker: (() => void) | undefined;
 let workerPayload: WorkerPayload | undefined;
 
 /**
@@ -214,6 +215,7 @@ export const startParallelBuild = (
       child.kill('SIGTERM');
     }
   };
+  stopWorker = stop;
   process.on('exit', stop);
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
@@ -228,6 +230,9 @@ export const startParallelBuild = (
     });
     child.on('error', reject);
     child.on('close', code => {
+      if (stopWorker === stop) {
+        stopWorker = undefined;
+      }
       process.off('exit', stop);
       process.off('SIGINT', stop);
       process.off('SIGTERM', stop);
@@ -258,6 +263,27 @@ export const waitForParallelBuild = async () => {
   }
   const current = running;
   running = undefined;
+  stopWorker = undefined;
   plan = undefined;
   await current;
+};
+
+/**
+ * Terminate and await any still-running worker process when the main build
+ * aborts early before `waitForParallelBuild` runs, so the build lock is not
+ * released while a worker is still writing output.
+ */
+export const abortParallelBuild = async () => {
+  if (!running) {
+    plan = undefined;
+    stopWorker = undefined;
+    return;
+  }
+  const current = running;
+  const stop = stopWorker;
+  running = undefined;
+  stopWorker = undefined;
+  plan = undefined;
+  stop?.();
+  await current.catch(() => {});
 };
