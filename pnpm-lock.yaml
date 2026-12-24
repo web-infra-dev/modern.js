@@ -933,7 +933,7 @@ importers:
         specifier: ^5
         version: 5.9.3
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
 
   packages/cli/plugin-data-loader:
@@ -1434,7 +1434,7 @@ importers:
         specifier: ^5
         version: 5.9.3
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
 
   packages/server/bff-runtime:
@@ -1961,7 +1961,7 @@ importers:
         specifier: ^5
         version: 5.7.3
       zod:
-        specifier: ^4.2.0
+        specifier: ^4.6.7
         version: 4.6.7
 
   packages/toolkit/plugin:
@@ -2694,7 +2694,7 @@ importers:
         specifier: 3.15.0
         version: 3.15.0
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
@@ -2746,7 +2746,7 @@ importers:
         specifier: 3.15.0
         version: 3.15.0
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
@@ -2801,7 +2801,7 @@ importers:
         specifier: 3.15.0
         version: 3.15.0
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
@@ -2850,7 +2850,7 @@ importers:
         specifier: 3.15.0
         version: 3.15.0
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
@@ -3040,7 +3040,7 @@ importers:
         specifier: 3.15.0
         version: 3.15.0
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
@@ -3586,7 +3586,7 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
       zod:
-        specifier: ^4.2.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
@@ -3663,7 +3663,7 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
       zod:
-        specifier: ^4.0.0
+        specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@modern-js/app-tools':
