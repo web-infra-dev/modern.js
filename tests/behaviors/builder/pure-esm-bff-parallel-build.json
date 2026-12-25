@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/pure-esm-project",
+    "testFile": "tests/integration/pure-esm-project/tests/parallel-build.test.ts",
+    "testNamePattern": "compiles the server separately and serves the pure ESM app with BFF$"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "parallelBuild: process.env.TEST_PARALLEL_BUILD === 'true'",
+    "to": "parallelBuild: false"
+  },
+  "matrix": [
+    {
+      "name": "custom-output-root",
+      "configAppend": "output: { distPath: { root: 'dist-pure-esm-parallel-matrix' } }"
+    }
+  ]
+}

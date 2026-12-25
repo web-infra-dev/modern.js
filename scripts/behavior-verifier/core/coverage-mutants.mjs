@@ -12,11 +12,15 @@ function bump(events, offset, delta) {
   events.set(offset, (events.get(offset) ?? 0) + delta);
 }
 
-export function* readScriptCoverage(dir) {
+export function* readCoverageFiles(dir) {
   for (const name of readdirSync(dir).filter(name => name.endsWith('.json'))) {
     const { result } = JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
-    yield* result;
+    yield { name, result };
   }
+}
+
+export function* readScriptCoverage(dir) {
+  for (const { result } of readCoverageFiles(dir)) yield* result;
 }
 
 // Within one V8 script the innermost range wins. Across workers/processes

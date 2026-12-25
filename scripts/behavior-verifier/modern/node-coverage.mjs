@@ -1,72 +1,186 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readScriptCoverage } from '../core/coverage-mutants.mjs';
+import { fileURLToPath } from 'node:url';
+import {
+  readCoverageFiles,
+  readScriptCoverage,
+} from '../core/coverage-mutants.mjs';
 import { realPath } from '../core/mutation-runtime.mjs';
+import { bundleScope, readBundleMap } from './node-bundle-map.mjs';
 
-function readBundle(file, insideWorkspace) {
-  try {
-    const text = readFileSync(file, 'utf8');
-    let ref;
-    for (const match of text.matchAll(
-      /^\/\/[#@]\s*sourceMappingURL=([^\s]+)\s*$/gm,
-    ))
-      ref = match[1];
-    let json;
-    let mapPath = file;
-    if (ref?.startsWith('data:')) {
-      const inline = /^data:application\/json(?:;[^;,]+)*;base64,(.+)$/i.exec(
-        ref,
-      );
-      if (!inline) return;
-      json = Buffer.from(inline[1], 'base64').toString('utf8');
-    } else {
-      const url = ref
-        ? new URL(ref, pathToFileURL(file))
-        : pathToFileURL(`${file}.map`);
-      if (url.protocol !== 'file:') return;
-      mapPath = realPath(fileURLToPath(url));
-      if (!insideWorkspace(mapPath)) return;
-      json = readFileSync(mapPath, 'utf8');
-    }
-    const map = JSON.parse(json);
-    if (
-      map?.version === 3 &&
-      Array.isArray(map.sources) &&
-      map.sources.every(
-        source => source === null || typeof source === 'string',
-      ) &&
-      typeof map.mappings === 'string'
-    )
-      return { text, map, mapPath };
-  } catch (error) {
-    // Generated scripts can be ephemeral or have missing/invalid map comments.
-    if (
-      error instanceof SyntaxError ||
-      error instanceof URIError ||
-      error.code?.startsWith('ERR_INVALID_') ||
-      ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error.code)
-    )
-      return;
-    throw error;
-  }
+const coverageRoots = ({ app, testRoot }) => [app, testRoot].map(realPath);
+const captureDir = dir => path.join(dir, 'node-bundles');
+// Rstest assigns these URLs to its own in-memory test modules, not app bundles.
+const rstestOutput = ({ testRoot }) =>
+  path.join(realPath(testRoot), 'dist', '.rstest-temp');
+
+export function prepareNodeBundleCoverage(dir, ctx) {
+  const bundleDir = captureDir(dir);
+  const capture = {
+    dir: bundleDir,
+    roots: coverageRoots(ctx),
+    testOutput: rstestOutput(ctx),
+  };
+  mkdirSync(bundleDir);
+  return {
+    env: {
+      NODE_V8_COVERAGE: dir,
+      BEHAVIOR_NODE_BUNDLE_CAPTURE: JSON.stringify(capture),
+    },
+    collect: inScope => collectCapturedBundles(dir, capture, inScope),
+  };
 }
 
-export function collectBundled(dir, { app, testRoot }, inScope) {
-  const roots = [app, testRoot].map(root => realPath(root) + path.sep);
-  const insideWorkspace = file =>
-    roots.some(root => file.startsWith(root)) &&
-    !file.split(path.sep).includes('node_modules');
+export function collectBundled(dir, ctx, inScope) {
+  const { physicalFile } = bundleScope(coverageRoots(ctx));
   const bundles = new Map();
   const entries = [];
   for (const rawScriptCoverage of readScriptCoverage(dir)) {
     if (!rawScriptCoverage.url.startsWith('file:')) continue;
-    const file = realPath(fileURLToPath(rawScriptCoverage.url));
-    if (!insideWorkspace(file) || inScope(file)) continue;
+    const file = physicalFile(fileURLToPath(rawScriptCoverage.url));
+    if (!file || inScope(file)) continue;
     if (!bundles.has(file))
-      bundles.set(file, readBundle(file, insideWorkspace));
+      bundles.set(
+        file,
+        readBundleMap(readFileSync(file, 'utf8'), file, physicalFile),
+      );
     const bundle = bundles.get(file);
-    if (bundle) entries.push({ ...bundle, rawScriptCoverage });
+    if (bundle.map) entries.push({ ...bundle, rawScriptCoverage });
   }
   return entries;
+}
+
+function collectCapturedBundles(dir, capture, inScope) {
+  const { inside } = bundleScope(capture.roots, capture.testOutput);
+  const snapshotFiles = new Set(readdirSync(capture.dir));
+  const snapshots = new Map();
+  const entries = [];
+  const gaps = new Set();
+  const unmapped = new Map();
+  for (const { name, result } of readCoverageFiles(dir)) {
+    const producer = /^coverage-(\d+)-\d+-(\d+)\.json$/.exec(name);
+    for (const rawScriptCoverage of result) {
+      const { url, scriptId, functions } = rawScriptCoverage;
+      if (!url.startsWith('file:')) continue;
+      const file = fileURLToPath(url);
+      if (!functions.some(fn => fn.ranges.some(range => range.count > 0)))
+        continue;
+      const key =
+        producer && /^\d+$/.test(scriptId)
+          ? `${producer[1]}-${producer[2]}-${scriptId}.json`
+          : null;
+      const hasSnapshot = snapshotFiles.has(key);
+      if (!inside(file) && !hasSnapshot) {
+        // Normally out of scope. If the same URL path was captured as an
+        // in-scope symlink in the other mode, this needs a coverage diagnosis.
+        unmapped.set(file, { namedFile: file, url });
+        continue;
+      }
+      if (inScope(file)) continue;
+      if (hasSnapshot && !snapshots.has(key)) {
+        let snapshot;
+        try {
+          snapshot = JSON.parse(
+            readFileSync(path.join(capture.dir, key), 'utf8'),
+          );
+        } catch {
+          // Never reread the bundle/map here: a later build can replace both.
+        }
+        snapshots.set(key, snapshot);
+      }
+      const snapshot = snapshots.get(key);
+      const matches = snapshot?.url === url;
+      if (
+        matches &&
+        (snapshot.excluded || (inside(snapshot.file) && snapshot.noMap))
+      ) {
+        unmapped.set(key, {
+          namedFile: file,
+          file: snapshot.file,
+          digest: snapshot.digest,
+          url,
+        });
+        continue;
+      }
+      if (
+        matches &&
+        inside(snapshot.file) &&
+        snapshot.map &&
+        inside(snapshot.mapFile) &&
+        typeof snapshot.text === 'string' &&
+        functions.every(fn =>
+          fn.ranges.every(range => range.endOffset <= snapshot.text.length),
+        )
+      ) {
+        entries.push({
+          text: snapshot.text,
+          map: snapshot.map,
+          mapPath: snapshot.mapPath,
+          file: snapshot.file,
+          namedFile: file,
+          digest: snapshot.digest,
+          rawScriptCoverage,
+        });
+        continue;
+      }
+      gaps.add(
+        `${url} (${key ?? name}: ${(matches && snapshot.unavailable) || 'missing or mismatched snapshot'})`,
+      );
+    }
+  }
+  return { entries, gaps: [...gaps], unmapped: [...unmapped.values()] };
+}
+
+function mapIdentity({ map, mapPath }) {
+  return JSON.stringify([
+    path.dirname(mapPath),
+    map.sourceRoot,
+    map.sources,
+    map.sourcesContent,
+    map.mappings,
+  ]);
+}
+
+export function incompleteNodeBundleCoverage(modes) {
+  const mapped = Object.values(modes).flatMap(mode => mode.entries);
+  const files = new Set(mapped.flatMap(entry => [entry.file, entry.namedFile]));
+  const digests = new Set(mapped.map(entry => entry.digest));
+  const duplicates = new Map();
+  const conflicts = new Set();
+  // Identical compiled bytes do not authenticate an external map. Refuse
+  // attribution if the same V8 URL is observed with different mappings.
+  const key = entry => `${entry.rawScriptCoverage.url}\0${entry.digest}`;
+  for (const entry of mapped) {
+    const previous = duplicates.get(key(entry));
+    if (!previous) duplicates.set(key(entry), entry);
+    else if (
+      previous.map !== entry.map &&
+      mapIdentity(previous) !== mapIdentity(entry)
+    )
+      conflicts.add(key(entry));
+  }
+  return Object.fromEntries(
+    Object.entries(modes).map(([mode, { entries, gaps, unmapped }]) => [
+      mode,
+      [
+        ...new Set([
+          ...gaps,
+          ...entries
+            .filter(entry => conflicts.has(key(entry)))
+            .map(
+              ({ rawScriptCoverage }) =>
+                `${rawScriptCoverage.url} (conflicting source maps for identical compiled bytes)`,
+            ),
+          ...unmapped
+            .filter(
+              ({ namedFile, file, digest }) =>
+                files.has(namedFile) ||
+                files.has(file) ||
+                (digest && digests.has(digest)),
+            )
+            .map(({ url }) => `${url} (no map for an observed bundle)`),
+        ]),
+      ],
+    ]),
+  );
 }

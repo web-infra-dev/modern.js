@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/pure-esm-project",
+    "testFile": "tests/integration/pure-esm-project/tests/index.test.ts",
+    "testNamePattern": "navigates to the homepage with its loader data in the same document$"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/routes/user/page.jsx",
+    "from": "<Link to=\"/?name=modernjs\" id=\"home-btn\">\n        To Home Page\n      </Link>",
+    "to": "<a href=\"/?name=modernjs\" id=\"home-btn\">\n        To Home Page\n      </a>"
+  },
+  "matrix": [
+    {
+      "name": "custom-output-root",
+      "configAppend": "output: { distPath: { root: 'dist-pure-esm-navigation-matrix' } }"
+    }
+  ]
+}

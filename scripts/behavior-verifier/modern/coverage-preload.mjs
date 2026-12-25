@@ -3,6 +3,14 @@ import path from 'node:path';
 import { stopCoverage, takeCoverage } from 'node:v8';
 
 if (process.env.NODE_V8_COVERAGE) {
+  if (process.env.BEHAVIOR_NODE_BUNDLE_CAPTURE) {
+    try {
+      const { captureNodeBundles } = await import('./node-bundle-snapshot.mjs');
+      captureNodeBundles(JSON.parse(process.env.BEHAVIOR_NODE_BUNDLE_CAPTURE));
+    } catch {
+      // The parent checks for missing capture evidence. Do not break the run.
+    }
+  }
   for (const signal of ['SIGTERM', 'SIGINT']) {
     process.on(signal, () => {
       takeCoverage();

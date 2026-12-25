@@ -9,13 +9,21 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { expect, it } from '@rstest/core';
-import { discoverMutants } from '../core/coverage-mutants.mjs';
+import { expect, it, rs } from '@rstest/core';
+import {
+  discoverMutants,
+  readScriptCoverage,
+} from '../core/coverage-mutants.mjs';
 import { readHitCount, realPath } from '../core/mutation-runtime.mjs';
-import { collectBundled } from './node-coverage.mjs';
+import { ModernHostAdapter } from './adapter.mjs';
+import {
+  incompleteNodeBundleCoverage,
+  prepareNodeBundleCoverage,
+} from './node-coverage.mjs';
 import { preflightBindings } from './preflight.mjs';
 import { runTest } from './runner.mjs';
 import { repo, resetApp, snapshotApp } from './workspace.mjs';
@@ -163,6 +171,81 @@ it.each(['cjs', 'mjs'])(
       }
     }),
 );
+it('counts executions inside a registered Node loader, including loaded-only and interrupted runs', async () =>
+  temporary(async dir => {
+    const filePath = path.join(dir, 'hook.mjs');
+    const source = `
+      export function evaluate() { return 123; }
+      export function resolve(specifier, context, nextResolve) {
+        if (!specifier.startsWith('verifier-hit:')) return nextResolve(specifier, context);
+        const count = Number(specifier.slice('verifier-hit:'.length));
+        const values = Array.from({ length: count }, () => evaluate());
+        return {
+          url: 'data:text/javascript,export default ' + encodeURIComponent(JSON.stringify(values)),
+          shortCircuit: true,
+        };
+      }
+    `;
+    writeFileSync(filePath, source);
+    const start = source.indexOf('123');
+    for (const [loaderCalls, mainCalls, terminate] of [
+      [0, 0, false],
+      [1, 0, false],
+      [1301, 0, false],
+      [21, 0, true],
+      [1301, 1301, false],
+    ]) {
+      const loadedFile = path.join(dir, `loaded-${loaderCalls}-${mainCalls}`);
+      const markerFile = path.join(dir, `hits-${loaderCalls}-${mainCalls}`);
+      const spec = {
+        filePath,
+        loadedFile,
+        markerFile,
+        before: '123',
+        after: '42',
+        start,
+        end: start + 3,
+        targetRuntime: 'node',
+      };
+      writeFileSync(
+        path.join(dir, 'main.mjs'),
+        `
+          import { register } from 'node:module';
+          register('./hook.mjs', import.meta.url);
+          const loader = ${loaderCalls} ? import('verifier-hit:${loaderCalls}') : null;
+          async function runInMain() {
+            if (!${mainCalls}) return;
+            const { evaluate } = await import('./hook.mjs');
+            for (let i = 0; i < ${mainCalls}; i++) {
+              if (i % 128 === 0) await new Promise(resolve => setImmediate(resolve));
+              if (evaluate() !== 42) throw new Error('main module not transformed');
+            }
+          }
+          const [loaded] = await Promise.all([loader, runInMain()]);
+          const values = loaded?.default ?? [];
+          if (values.length !== ${loaderCalls} || values.some(value => value !== 42)) {
+            throw new Error('loader module not transformed');
+          }
+          console.log('verified values: ' + values.length);
+          ${terminate ? wait : ''}
+        `,
+      );
+      const res = await probe(
+        dir,
+        'mutator-preload.mjs',
+        ['main.mjs'],
+        { LAYER3_MUTATION_SPEC: JSON.stringify(spec) },
+        terminate,
+      );
+      if (terminate) expect(res.signal, res.output).toBe('SIGTERM');
+      else expect(res.code, res.output).toBe(0);
+      expect(res.output).toContain(`verified values: ${loaderCalls}`);
+      expect(existsSync(loadedFile)).toBe(true);
+      expect(readHitCount(markerFile, 'loader-process-probe')).toBe(
+        loaderCalls + mainCalls,
+      );
+    }
+  }));
 it('discovers a Node-bundled branch and records execution only in the rebuilt bundle', async () =>
   temporary(async dir => {
     const file = path.join(realPath(dir), 'subject.js');
@@ -199,21 +282,35 @@ it('discovers a Node-bundled branch and records execution only in the rebuilt bu
     const bundle = 'dist/bundles/entry.js';
     const entries = {};
     const inScope = f => f === file;
-    await build('cjs/createBuilder.js', spec);
     for (const mode of ['on', 'off']) {
+      await build('cjs/createBuilder.js', spec);
       const coverage = path.join(dir, mode);
+      const bundlePath = path.join(realPath(dir), bundle);
+      expect(existsSync(`${bundlePath}.map`)).toBe(true);
+      mkdirSync(coverage);
+      const capture = prepareNodeBundleCoverage(coverage, {
+        app: dir,
+        testRoot: dir,
+      });
       const output = await run([bundle, mode], spec, {
-        NODE_V8_COVERAGE: coverage,
+        ...capture.env,
+        NODE_OPTIONS: `--import=${pathToFileURL(path.join(modern, 'coverage-preload.mjs')).href}`,
       });
       expect(output.includes('enabled')).toBe(mode === 'on');
-      entries[mode] = collectBundled(
-        coverage,
-        { app: dir, testRoot: dir },
-        inScope,
+      const scripts = readdirSync(coverage)
+        .filter(f => f.endsWith('.json'))
+        .flatMap(f => JSON.parse(read(path.join(coverage, f))).result);
+      const executed = scripts.find(
+        s => s.url === pathToFileURL(bundlePath).href,
       );
-      expect(entries[mode]).toHaveLength(1);
+      expect(executed?.functions[0].ranges[0].count).toBeGreaterThan(0);
+      rmSync(path.join(dir, 'dist'), { recursive: true });
+      expect(existsSync(bundlePath)).toBe(false);
+      expect(existsSync(`${bundlePath}.map`)).toBe(false);
+      const captured = capture.collect(inScope);
+      expect(captured.gaps).toEqual([]);
+      entries[mode] = captured.entries;
     }
-    rmSync(path.join(dir, 'dist'), { recursive: true });
     const mutants = discoverMutants(
       path.join(dir, 'on'),
       path.join(dir, 'off'),
@@ -245,6 +342,280 @@ it('discovers a Node-bundled branch and records execution only in the rebuilt bu
     expect(await run([bundle, 'on'], mutation)).not.toContain('enabled');
     expect(readHitCount(markerFile, mutant.id)).toBe(1);
   }));
+it('keeps query, reload, worker, and child source maps tied to the V8 script that ran', async () =>
+  temporary(async dir => {
+    const app = path.join(realPath(dir), 'app');
+    const coverage = path.join(dir, 'coverage');
+    mkdirSync(app);
+    mkdirSync(coverage);
+    const esm =
+      'function run() { return "A😀"; }\nexport default run();\n//# sourceMappingURL=bundle.mjs.map';
+    const cjs =
+      '#!/usr/bin/env node\nfunction run() { return "A😀"; }\nmodule.exports = run();\n//# sourceMappingURL=bundle.cjs.map';
+    const map = version =>
+      JSON.stringify({
+        version: 3,
+        sources: [`${version}.js`],
+        names: [],
+        mappings: 'AAAA',
+      });
+    writeFileSync(path.join(app, 'bundle.mjs'), esm);
+    writeFileSync(path.join(app, 'bundle.cjs'), cjs);
+    writeFileSync(path.join(app, 'bundle.mjs.map'), map('esm-first'));
+    writeFileSync(path.join(app, 'bundle.cjs.map'), map('cjs-first'));
+    writeFileSync(
+      path.join(dir, 'worker.mjs'),
+      `
+      import assert from 'node:assert/strict';
+      assert.equal((await import('./app/bundle.mjs?t=1')).default, 'A😀');
+    `,
+    );
+    writeFileSync(
+      path.join(dir, 'main.mjs'),
+      `
+      import assert from 'node:assert/strict';
+      import { spawnSync } from 'node:child_process';
+      import { writeFileSync } from 'node:fs';
+      import { createRequire } from 'node:module';
+      import { Worker } from 'node:worker_threads';
+      const require = createRequire(import.meta.url);
+      assert.equal(require('./app/bundle.cjs'), 'A😀');
+      delete require.cache[require.resolve('./app/bundle.cjs')];
+      writeFileSync('app/bundle.cjs', ${JSON.stringify(cjs.replace('A😀', 'B😀'))});
+      writeFileSync('app/bundle.cjs.map', ${JSON.stringify(map('cjs-reloaded'))});
+      assert.equal((await import('./app/bundle.cjs?reload')).default, 'B😀');
+      assert.equal((await import('./app/bundle.mjs?t=1')).default, 'A😀');
+      writeFileSync('app/bundle.mjs.map', ${JSON.stringify(map('esm-second'))});
+      assert.equal((await import('./app/bundle.mjs?t=2')).default, 'A😀');
+      const worker = () => new Promise((resolve, reject) => {
+        const child = new Worker(new URL('./worker.mjs', import.meta.url));
+        child.on('error', reject);
+        child.on('exit', code => { assert.equal(code, 0); resolve(); });
+      });
+      await worker();
+      writeFileSync('app/bundle.mjs.map', ${JSON.stringify(map('worker-two'))});
+      await worker();
+      writeFileSync('app/bundle.mjs.map', ${JSON.stringify(map('child'))});
+      const child = spawnSync(process.execPath, [...process.execArgv, 'worker.mjs'], { stdio: 'inherit' });
+      assert.equal(child.status, 0);
+      ${wait}
+    `,
+    );
+    const capture = prepareNodeBundleCoverage(coverage, { app, testRoot: app });
+    const res = await probe(
+      dir,
+      'coverage-preload.mjs',
+      ['main.mjs'],
+      {
+        ...capture.env,
+        LAYER3_MUTATION_SPEC: JSON.stringify({ targetRuntime: 'node' }),
+        NODE_OPTIONS: `--import=${pathToFileURL(path.join(modern, 'mutator-preload.mjs')).href}`,
+      },
+      true,
+    );
+    expect(res.code, res.output).toBe(0);
+    rmSync(app, { recursive: true });
+    const { entries, gaps } = capture.collect(() => false);
+    expect(gaps).toEqual([]);
+    expect(
+      entries
+        .map(({ text, map, rawScriptCoverage: { url, functions } }) => {
+          const range = functions.find(f => f.functionName === 'run')
+            ?.ranges[0];
+          expect(range?.count).toBe(1);
+          return [
+            url.slice(url.lastIndexOf('/') + 1),
+            map.sources[0],
+            text.slice(range.startOffset, range.endOffset),
+          ];
+        })
+        .sort(),
+    ).toEqual([
+      ['bundle.cjs', 'cjs-first.js', 'function run() { return "A😀"; }'],
+      ['bundle.cjs', 'cjs-reloaded.js', 'function run() { return "B😀"; }'],
+      ['bundle.mjs?t=1', 'child.js', 'function run() { return "A😀"; }'],
+      ['bundle.mjs?t=1', 'esm-first.js', 'function run() { return "A😀"; }'],
+      ['bundle.mjs?t=1', 'esm-second.js', 'function run() { return "A😀"; }'],
+      ['bundle.mjs?t=1', 'worker-two.js', 'function run() { return "A😀"; }'],
+      ['bundle.mjs?t=2', 'esm-second.js', 'function run() { return "A😀"; }'],
+    ]);
+    // The two explicitly versioned URLs can have distinct maps for identical
+    // code. Compare only the parent versions here, not the worker rebuilds.
+    const versions = entries.filter(
+      entry =>
+        entry.map.sources[0] === 'esm-first.js' ||
+        entry.rawScriptCoverage.url.endsWith('?t=2'),
+    );
+    expect(versions).toHaveLength(2);
+    const observed = { entries: versions, gaps: [], unmapped: [] };
+    expect(
+      incompleteNodeBundleCoverage({ on: observed, off: observed }),
+    ).toEqual({ on: [], off: [] });
+  }));
+
+it('does not use a later external map for a script loaded before the observer', async () =>
+  temporary(async dir => {
+    const app = path.join(dir, 'app');
+    const coverage = path.join(dir, 'coverage');
+    mkdirSync(app);
+    mkdirSync(coverage);
+    const map = version =>
+      JSON.stringify({
+        version: 3,
+        names: [],
+        sources: [`${version}.js`],
+        mappings: 'AAAA',
+      });
+    writeFileSync(
+      path.join(app, 'bundle.cjs'),
+      'module.exports = () => 123;\n//# sourceMappingURL=bundle.cjs.map',
+    );
+    writeFileSync(path.join(app, 'bundle.cjs.map'), map('first'));
+    writeFileSync(
+      path.join(dir, 'first.cjs'),
+      `
+      if (require('./app/bundle.cjs')() !== 123) throw new Error('did not run');
+      require('node:fs').writeFileSync('app/bundle.cjs.map', ${JSON.stringify(map('replacement'))});
+    `,
+    );
+    writeFileSync(path.join(dir, 'main.cjs'), '');
+    const capture = prepareNodeBundleCoverage(coverage, { app, testRoot: app });
+    const res = await probe(
+      dir,
+      'coverage-preload.mjs',
+      ['--require', './first.cjs', 'main.cjs'],
+      capture.env,
+    );
+    expect(res.code, res.output).toBe(0);
+    expect(
+      [...readScriptCoverage(coverage)].some(
+        s =>
+          s.url.endsWith('/bundle.cjs') && s.functions[0].ranges[0].count > 0,
+      ),
+    ).toBe(true);
+    const { entries, gaps } = capture.collect(() => false);
+    expect(entries).toEqual([]);
+    expect(gaps).toEqual([
+      expect.stringMatching(/bundle\.cjs.*compiled before capture/),
+    ]);
+  }));
+
+it('retains only provably local maps for the exact generated script', async () =>
+  temporary(async dir => {
+    const app = path.join(dir, 'app');
+    const coverage = path.join(dir, 'coverage');
+    mkdirSync(app);
+    mkdirSync(coverage);
+    const json = JSON.stringify({
+      version: 3,
+      names: [],
+      sources: ['real.js'],
+      mappings: 'AAAA',
+    });
+    const inline = Buffer.from(json).toString('base64');
+    const body = 'module.exports = () => 123;';
+    for (const [file, suffix] of Object.entries({
+      'inline.cjs': `\n//# sourceMappingURL=data:application/json;base64,${inline}`,
+      'sibling.cjs': '',
+      'plain.cjs': '\nconst text = `\n//# sourceMappingURL=not-a-directive\n`;',
+      'external.cjs': '\n//# sourceMappingURL=local%20map.json',
+      'embedded.cjs': ' //# sourceMappingURL=inside-link.map',
+      'stale.cjs': '\n//# sourceMappingURL=local%20map.json',
+      'symlink-map.cjs': '\n//# sourceMappingURL=linked.map',
+      'remote-map.cjs': '\n//# sourceMappingURL=https://example.invalid/map',
+    }))
+      writeFileSync(path.join(app, file), body + suffix);
+    writeFileSync(path.join(app, 'sibling.cjs.map'), json);
+    writeFileSync(path.join(app, 'local map.json'), json);
+    mkdirSync(path.join(app, 'maps'));
+    writeFileSync(path.join(app, 'maps', 'actual.map'), json);
+    symlinkSync(
+      path.join(app, 'maps', 'actual.map'),
+      path.join(app, 'inside-link.map'),
+      'file',
+    );
+    symlinkSync(
+      path.join(app, 'sibling.cjs'),
+      path.join(dir, 'alias.cjs'),
+      'file',
+    );
+    symlinkSync(
+      path.join(app, 'sibling.cjs.map'),
+      path.join(dir, 'alias.cjs.map'),
+      'file',
+    );
+    writeFileSync(
+      path.join(dir, 'outside.map'),
+      json.replace('real.js', 'outside.js'),
+    );
+    writeFileSync(
+      path.join(dir, 'outside.cjs'),
+      `${body}\n//# sourceMappingURL=data:application/json;base64,${inline}`,
+    );
+    symlinkSync(
+      path.join(dir, 'outside.map'),
+      path.join(app, 'linked.map'),
+      'file',
+    );
+    symlinkSync(
+      path.join(dir, 'outside.cjs'),
+      path.join(app, 'linked.cjs'),
+      'file',
+    );
+    writeFileSync(
+      path.join(dir, 'main.cjs'),
+      `
+      const assert = require('node:assert/strict');
+      const Module = require('node:module');
+      const compile = Module.prototype._compile;
+      Module.prototype._compile = function (text, file, ...args) {
+        return compile.call(this, file.endsWith('stale.cjs') ? text.replace('123', '456') : text, file, ...args);
+      };
+      for (const file of ['inline', 'sibling', 'plain', 'external', 'embedded', 'linked', 'symlink-map', 'remote-map']) {
+        assert.equal(require('./app/' + file + '.cjs')(), 123);
+      }
+      assert.equal(require('./alias.cjs')(), 123);
+      assert.equal(require('./app/stale.cjs')(), 456);
+    `,
+    );
+    const capture = prepareNodeBundleCoverage(coverage, { app, testRoot: app });
+    const res = await probe(
+      dir,
+      'coverage-preload.mjs',
+      ['--preserve-symlinks', 'main.cjs'],
+      capture.env,
+    );
+    expect(res.code, res.output).toBe(0);
+    const { entries, gaps } = capture.collect(() => false);
+    expect(entries.map(entry => path.basename(entry.mapPath)).sort()).toEqual([
+      'alias.cjs.map',
+      'inline.cjs',
+      'inside-link.map',
+      'local map.json',
+      'sibling.cjs.map',
+    ]);
+    const embedded = entries.find(entry =>
+      entry.rawScriptCoverage.url.endsWith('/embedded.cjs'),
+    );
+    expect(embedded?.mapPath).toBe(path.join(realPath(app), 'inside-link.map'));
+    expect(gaps).toHaveLength(3);
+    expect(gaps).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(
+          /stale\.cjs.*external map without matching generated file/,
+        ),
+        expect.stringMatching(/symlink-map\.cjs.*out-of-scope map/),
+        expect.stringMatching(/remote-map\.cjs.*non-local map/),
+      ]),
+    );
+    const snapshots = path.join(coverage, 'node-bundles');
+    const records = readdirSync(snapshots)
+      .map(name => read(path.join(snapshots, name)))
+      .join('\n');
+    expect(records).not.toContain('outside.js');
+    expect(records).not.toContain('outside.cjs');
+  }));
+
 it('restores a clean app snapshot without copying outputs or retaining custom module caches', async () =>
   temporary(dir => {
     const app = path.join(dir, 'app');
@@ -293,6 +664,152 @@ function miniSuite(dir, source, testFile = 'sample.test.js') {
   );
   writeFileSync(path.join(dir, testFile), source);
 }
+it.each(['none', 'record', 'worker', 'map', 'map-conflict'])(
+  'joins captured bundles in the Node adapter and does not substitute zero for missing %s evidence',
+  async missing =>
+    temporary(async dir => {
+      const temp = path.join(dir, 'run');
+      const testRoot = path.join(dir, 'tests');
+      const app = path.join(testRoot, 'app');
+      const snapshot = path.join(dir, 'snapshot');
+      for (const folder of [temp, testRoot, app, snapshot]) mkdirSync(folder);
+      const file = path.join(
+        repo,
+        'packages/toolkit/utils/dist/cjs/cli/ensure.js',
+      );
+      const text = read(file);
+      // Identity map on every generated column, including the one-line return.
+      const require = createRequire(path.join(repo, 'package.json'));
+      const { TraceMap, encodedMappings } = createRequire(
+        require.resolve('@babel/core'),
+      )('@jridgewell/trace-mapping');
+      const map = {
+        version: 3,
+        names: [],
+        sources: [file],
+        sourcesContent: [text],
+        mappings: text
+          .split('\n')
+          .map((line, i) =>
+            Array.from({ length: line.length }, (_, col) => [col, 0, i, col]),
+          ),
+      };
+      map.mappings = encodedMappings(new TraceMap(map));
+      const other = path.join(
+        repo,
+        'packages/toolkit/utils/dist/cjs/universal/path.js',
+      );
+      const replacementMap = JSON.stringify({
+        ...map,
+        sources: [other],
+        sourcesContent: [read(other)],
+      });
+      const replaceMapAtLoad = `
+        const { registerHooks } = require('node:module');
+        registerHooks({ load(url, context, nextLoad) {
+          const result = nextLoad(url, context);
+          if (url.endsWith('/bundle.cjs')) {
+            const fs = require('node:fs');
+            fs.writeFileSync('output/temp.map', ${JSON.stringify(replacementMap)});
+            fs.renameSync('output/temp.map', 'output/bundle.cjs.map');
+          }
+          return result;
+        } });
+      `;
+      miniSuite(
+        testRoot,
+        `
+      import { spawnSync } from 'node:child_process';
+      import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+      import path from 'node:path';
+      test('serves the same value', () => {
+        const mode = readFileSync('app/mode', 'utf8');
+        const missing = mode === 'off' && ${JSON.stringify(missing)};
+        mkdirSync('output');
+        writeFileSync('output/bundle.cjs', ${JSON.stringify(text)});
+        if (missing !== 'map') writeFileSync('output/bundle.cjs.map', ${JSON.stringify(JSON.stringify(map))});
+        const source = (missing === 'map-conflict' ? ${JSON.stringify(replaceMapAtLoad)} : '') +
+          "const {ensureArray} = require('./bundle.cjs'); console.log(JSON.stringify(ensureArray(" +
+          (missing === 'none' ? '17' : '[17]') + ')));';
+        writeFileSync('output/worker.cjs', source);
+        writeFileSync('output/main.cjs', \`new (require('node:worker_threads').Worker)('./output/worker.cjs', {
+          env: { ...process.env, BEHAVIOR_NODE_BUNDLE_CAPTURE: \${JSON.stringify(
+            missing === 'worker' ? '' : process.env.BEHAVIOR_NODE_BUNDLE_CAPTURE,
+          )} },
+        });\`);
+        const child = spawnSync(process.execPath, ['output/main.cjs'], { encoding: 'utf8' });
+        expect(child.status, child.stderr).toBe(0);
+        expect(child.stdout.trim()).toBe('[17]');
+        if (missing === 'record') {
+          const { dir } = JSON.parse(process.env.BEHAVIOR_NODE_BUNDLE_CAPTURE);
+          const records = readdirSync(dir).filter(name => name.startsWith(child.pid + '-'));
+          const bundle = records.find(name => JSON.parse(readFileSync(path.join(dir, name), 'utf8')).url.endsWith('/bundle.cjs'));
+          expect(bundle).toBeDefined();
+          rmSync(path.join(dir, bundle));
+        }
+        rmSync('output', { recursive: true });
+      });
+    `,
+      );
+      const warn = rs.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const mutants = await new ModernHostAdapter().discoverMutants(
+          { temp, testRoot, app, snapshot, target: 'sample.test.js' },
+          { modern: { testFile: 'sample.test.js' } },
+          {
+            type: 'configReplace',
+            setMode: mode => writeFileSync(path.join(app, 'mode'), mode),
+          },
+        );
+        if (missing === 'none') {
+          expect(
+            mutants.some(
+              m => m.filePath === file && m.before.startsWith('Array.isArray('),
+            ),
+          ).toBe(true);
+          expect(warn).not.toHaveBeenCalled();
+        } else {
+          const observedRanges = mode =>
+            [...readScriptCoverage(path.join(temp, mode))]
+              .find(script => script.url.endsWith('/output/bundle.cjs'))
+              ?.functions.find(fn => fn.functionName === 'ensureArray')?.ranges;
+          expect(observedRanges('on')?.[0].count).toBe(1);
+          expect(observedRanges('off')).toEqual(observedRanges('on'));
+          expect(mutants).toEqual([]);
+          expect(warn).toHaveBeenCalledWith(expect.stringContaining('OFF has'));
+          expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining('/output/bundle.cjs'),
+          );
+          if (missing === 'map-conflict')
+            expect(warn).toHaveBeenCalledWith(
+              expect.stringContaining(
+                'conflicting source maps for identical compiled bytes',
+              ),
+            );
+        }
+      } finally {
+        warn.mockRestore();
+      }
+    }),
+);
+
+it('does not inherit the Node snapshot switch in other Rstest runs', async () =>
+  temporary(async dir => {
+    miniSuite(
+      dir,
+      `test('isolated', () => expect(process.env.BEHAVIOR_NODE_BUNDLE_CAPTURE).toBeUndefined())`,
+    );
+    rs.stubEnv('BEHAVIOR_NODE_BUNDLE_CAPTURE', 'only-for-discovery');
+    try {
+      expect(await runTest(dir, 'sample.test.js')).toMatchObject({
+        passed: 1,
+        failed: 0,
+      });
+    } finally {
+      rs.unstubAllEnvs();
+    }
+  }));
+
 it('falls back to real filtered collection without executing dynamic test bodies', async () =>
   temporary(async root => {
     const tests = path.join(root, 'tests');
