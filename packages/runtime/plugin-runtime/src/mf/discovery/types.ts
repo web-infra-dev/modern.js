@@ -77,7 +77,7 @@ export interface RemoteRoute extends RouteSkeleton {
   discoverChildren: boolean;
   props?: Record<string, unknown>;
   /**
-   * Optional rendering protocol hint passed to `createModernReactRemote`.
+   * Optional rendering protocol hint passed to `createReactRemote`.
    * Required only for legacy producers (e.g. older Bridge/Vmok builds) whose
    * manifest does not emit `exposes[i].render` metadata.
    */

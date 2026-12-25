@@ -27,6 +27,7 @@ import {
   hasTraditionalSsrExposes,
   resolveSharedRequiredVersions,
   sanitizeRscSharedConfig,
+  shouldEnableAutoSharedReact,
   stripServerOnlySharedLayers,
   supportsRspackSharedIssuerLayer,
 } from './sharedConfig';
@@ -69,6 +70,10 @@ import {
   writeEarlyDiscoveryAfterInit,
 } from './discovery';
 import { attachModernRouteDataAggregators } from './routeDataAggregators';
+import {
+  resolveExportTarget,
+  resolveRuntimePackageJson,
+} from './BridgeSSRPlugin';
 
 import type { InternalModernPluginOptions } from '../types';
 import type { Rspack, RspackChain } from '@rsbuild/core';
@@ -550,8 +555,8 @@ export const moduleFederationConfigPlugin = (
       ? createNonRscPackageEntryResolver(appDirectory, resolveVersion)
       : undefined;
     csrConfig.shared = stripServerOnlySharedLayers(csrConfig.shared);
-    const autoShared = userConfig.originPluginOptions.autoShared;
-    if (autoShared) {
+    const autoShared = userConfig.originPluginOptions.autoShared ?? false;
+    if (shouldEnableAutoSharedReact(autoShared)) {
       for (const cfg of [csrConfig, ssrConfig, workerConfig]) {
         cfg.shared = applyAutoShared(
           cfg.shared,
@@ -1223,31 +1228,50 @@ export const moduleFederationConfigPlugin = (
           hasMetaRuntimeMf = false;
         }
       }
-      let fallbackModernRuntimeMf: string | undefined;
-      let fallbackModernRuntimeDataLoader: string | undefined;
+      let fallbackRuntimeAliases: Record<string, string> | undefined;
       if (!hasMetaRuntimeMf) {
-        try {
-          fallbackModernRuntimeMf = require.resolve('@modern-js/runtime/mf', {
-            paths: [appDirectory, __dirname],
-          });
-        } catch {
-          fallbackModernRuntimeMf = '@modern-js/runtime/mf';
-        }
-        const dataLoaderSpecifier = [
-          '@modern-js',
-          'runtime',
-          'data-loader',
-        ].join('/');
-        try {
-          fallbackModernRuntimeDataLoader = require.resolve(
-            dataLoaderSpecifier,
-            {
-              paths: [appDirectory, __dirname],
-            },
-          );
-        } catch {
-          fallbackModernRuntimeDataLoader = dataLoaderSpecifier;
-        }
+        const modernRuntimePkg = resolveRuntimePackageJson(
+          appDirectory,
+          'modern-js',
+        );
+        const resolveClientSubpath = (subpath: string): string => {
+          const fallbackSpecifier = `@modern-js/runtime/${subpath}`;
+          if (!modernRuntimePkg?.exports) return fallbackSpecifier;
+          try {
+            return (
+              resolveExportTarget(
+                modernRuntimePkg.packageDir,
+                modernRuntimePkg.exports[`./${subpath}`],
+                { allowNode: false },
+              ) ?? fallbackSpecifier
+            );
+          } catch {
+            return fallbackSpecifier;
+          }
+        };
+        fallbackRuntimeAliases = {
+          [`@${currentMetaName}/runtime/mf$`]: resolveClientSubpath('mf'),
+          [`@${currentMetaName}/runtime/mf/server$`]:
+            resolveClientSubpath('mf/server'),
+          [`@${currentMetaName}/runtime/mf/discovery$`]:
+            resolveClientSubpath('mf/discovery'),
+          [`@${currentMetaName}/runtime/mf/provider$`]:
+            resolveClientSubpath('mf/provider'),
+          [`@${currentMetaName}/runtime/mf/provider/server$`]:
+            resolveClientSubpath('mf/provider/server'),
+          [`@${currentMetaName}/runtime/mf/update$`]:
+            resolveClientSubpath('mf/update'),
+          [`@${currentMetaName}/runtime/internal/mf/discovery$`]:
+            resolveClientSubpath('internal/mf/discovery'),
+          [`@${currentMetaName}/runtime/internal/mf/discovery/server$`]:
+            resolveClientSubpath('internal/mf/discovery/server'),
+          [`@${currentMetaName}/runtime/internal/mf/provider$`]:
+            resolveClientSubpath('internal/mf/provider'),
+          [`@${currentMetaName}/runtime/internal/mf/provider/server$`]:
+            resolveClientSubpath('internal/mf/provider/server'),
+          [`@${currentMetaName}/runtime/data-loader$`]:
+            resolveClientSubpath('data-loader'),
+        };
       }
 
       const prefetchOpts =
@@ -1287,18 +1311,10 @@ export const moduleFederationConfigPlugin = (
         : undefined;
 
       return {
-        ...(fallbackModernRuntimeMf
+        ...(fallbackRuntimeAliases
           ? {
               resolve: {
-                alias: {
-                  [`@${currentMetaName}/runtime/mf$`]: fallbackModernRuntimeMf,
-                  ...(fallbackModernRuntimeDataLoader
-                    ? {
-                        [`@${currentMetaName}/runtime/data-loader$`]:
-                          fallbackModernRuntimeDataLoader,
-                      }
-                    : {}),
-                },
+                alias: fallbackRuntimeAliases,
               },
             }
           : {}),

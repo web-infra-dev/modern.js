@@ -1,14 +1,16 @@
 import { describe, expect, it, rs } from '@rstest/core';
 import {
-  type DiscoveredRoute,
-  type DiscoveryContext,
   DiscoveryError,
-  type RemoteRoute,
-  type SerializedDiscoveryState,
-  createDiscoveryStore,
   createSnapshotExpiredError,
   isSnapshotExpiredError,
-} from '../../src/mf';
+} from '../../src/mf/discovery/errors';
+import { createDiscoveryStore } from '../../src/mf/discovery/store';
+import type {
+  DiscoveredRoute,
+  DiscoveryContext,
+  RemoteRoute,
+  SerializedDiscoveryState,
+} from '../../src/mf/discovery/types';
 
 function createMockMFInstance() {
   const remotes: Array<{
@@ -1476,5 +1478,72 @@ describe('MF applications discovery store', () => {
     expect(store.getResolvedRouteSync('root', 'shop/*')?.versionOrUrl).toBe(
       'https://cdn.example.com/shop-2.js',
     );
+  });
+
+  it('preserves raw encoded dynamic params including %2F across nested child discovery and cached chains', async () => {
+    const instance = createMockMFInstance();
+    const seenChildCalls: Array<{ basename: string; mountId: string }> = [];
+    const store = createDiscoveryStore({
+      isBrowser: false,
+      getInstance: () => instance as any,
+      resolver: {
+        default: async ctx => {
+          if (ctx.consumer === null) {
+            return {
+              routes: [
+                makeRoute('shop/:store/*', 'shop', {
+                  discoverChildren: true,
+                }),
+              ],
+            };
+          }
+          seenChildCalls.push({
+            basename: ctx.basename,
+            mountId: ctx.mountId,
+          });
+          return {
+            routes: [
+              makeRoute('detail/*', 'detail', {
+                discoverChildren: false,
+              }),
+            ],
+          };
+        },
+      },
+    });
+
+    for (const [pathname, expectedBasename] of [
+      ['/shop/a%23b/detail/item', '/shop/a%23b'],
+      ['/shop/a%2Fb/detail/item', '/shop/a%2Fb'],
+      ['/shop/a%252Fb/detail/item', '/shop/a%252Fb'],
+    ] as const) {
+      const result = await store.discover({ pathname });
+      expect(result.contexts).toHaveLength(2);
+      expect(result.contexts[0].matchedRoute?.route).toBe('shop/:store/*');
+      expect(result.contexts[1].basename).toBe(expectedBasename);
+      expect(result.contexts[1].mountId).toBe(
+        `root::${expectedBasename}::shop::./App`,
+      );
+      expect(result.contexts[1].matchedRoute?.route).toBe('detail/*');
+
+      const cached = await store.discover({ pathname });
+      expect(cached.contexts).toHaveLength(2);
+      expect(cached.contexts[1].matchedRoute?.route).toBe('detail/*');
+    }
+
+    expect(seenChildCalls).toEqual([
+      {
+        basename: '/shop/a%23b',
+        mountId: 'root::/shop/a%23b::shop::./App',
+      },
+      {
+        basename: '/shop/a%2Fb',
+        mountId: 'root::/shop/a%2Fb::shop::./App',
+      },
+      {
+        basename: '/shop/a%252Fb',
+        mountId: 'root::/shop/a%252Fb::shop::./App',
+      },
+    ]);
   });
 });

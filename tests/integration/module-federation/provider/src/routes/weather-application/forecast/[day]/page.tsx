@@ -12,14 +12,14 @@ import {
 } from '../../../../weather-ui';
 import type { ForecastDay } from '../../../../weather-days';
 import { useWeather } from '../../state';
-import { createModernReactRemote } from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const PlainRemote = createModernReactRemote({
+const PlainRemote = createReactRemote({
   remote: () => loadRemote('library/WeatherWind'),
   loading: <p>Loading remote wind…</p>,
 });
-const NestedRemote = createModernReactRemote({
+const NestedRemote = createReactRemote({
   remote: () => loadRemote('nested/WeatherWind'),
   loading: <p>Loading nested wind…</p>,
 });

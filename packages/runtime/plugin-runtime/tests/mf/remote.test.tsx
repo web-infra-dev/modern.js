@@ -6,6 +6,7 @@ import {
   Outlet,
   RouterProvider,
 } from '@modern-js/runtime-utils/router';
+import { helpers, init } from '@module-federation/enhanced/runtime';
 import { createBridgeComponent } from '@module-federation/bridge-react/v18';
 import {
   ReactRemote as ActualCoreReactRemote,
@@ -14,16 +15,38 @@ import {
   type CreateReactRemoteOptions,
   type ReactRemoteProps,
 } from '@module-federation/bridge-react/base';
-import { ReactRemote, useRemoteBasename } from '../../src/mf';
+import * as mfPublicExports from '../../src/mf';
+import { createReactRemote } from '../../src/mf';
+import { ReactRemote, useRemoteBasename } from '../../src/mf/remote';
 
 const { spyProps } = rstest.hoisted(() => ({
-  spyProps: { last: undefined as ReactRemoteProps | undefined, intercept: false },
+  spyProps: {
+    last: undefined as ReactRemoteProps | undefined,
+    intercept: false,
+    nativeCreateCalls: [] as CreateReactRemoteOptions[],
+    nativeRenderCount: 0,
+  },
 }));
 
 rstest.mock('@module-federation/bridge-react/base', () => {
   const actual = rstest.requireActual('@module-federation/bridge-react/base');
   return {
     ...actual,
+    createReactRemote: (options: CreateReactRemoteOptions) => {
+      spyProps.nativeCreateCalls.push(options);
+      if (spyProps.intercept) {
+        return function MockNativeRemote(props: Record<string, unknown>) {
+          spyProps.nativeRenderCount += 1;
+          spyProps.last = { ...options, props } as ReactRemoteProps;
+          return React.createElement(
+            'div',
+            { 'data-testid': 'native-remote' },
+            String(props.label ?? ''),
+          );
+        };
+      }
+      return actual.createReactRemote(options);
+    },
     ReactRemote: (props: ReactRemoteProps) => {
       spyProps.last = props;
       if (spyProps.intercept) return null;
@@ -322,4 +345,210 @@ describe('Modern ReactRemote routing & provider identity', () => {
       expect(destroyed).toHaveBeenCalledTimes(2);
     },
   );
+
+  it('exports only createReactRemote as a public runtime value from @modern-js/runtime/mf', () => {
+    expect(Object.keys(mfPublicExports)).toEqual(['createReactRemote']);
+    expect(typeof mfPublicExports.createReactRemote).toBe('function');
+  });
+
+  it('auto-injects active MF instance, route basename, and BridgeNavigation by default', async () => {
+    spyProps.intercept = true;
+    spyProps.last = undefined;
+    spyProps.nativeCreateCalls.length = 0;
+    const activeInstance = init({ name: 'auto_inject_host', remotes: [] });
+    const Remote = createReactRemote<{ label: string }>({
+      remote: () => null,
+    });
+    const host = createMemoryRouter(
+      [
+        {
+          path: '/stores/:storeId/inventory/*',
+          Component: () => <Remote label="auto" />,
+        },
+      ],
+      {
+        basename: '/admin',
+        initialEntries: ['/admin/stores/100/inventory/detail/42'],
+      },
+    );
+    const view = render(<RouterProvider router={host} />);
+    try {
+      expect(spyProps.nativeCreateCalls).toHaveLength(0);
+      expect(spyProps.last?.instance).toBe(activeInstance);
+      expect(spyProps.last?.basename).toBe('/admin/stores/100/inventory');
+      expect(spyProps.last?.navigation).toBeDefined();
+      expect(spyProps.last?.navigation?.getLocation()).toBe(
+        '/admin/stores/100/inventory/detail/42',
+      );
+      expect(spyProps.last?.props).toEqual({ label: 'auto' });
+    } finally {
+      spyProps.intercept = false;
+      view.unmount();
+      host.dispose();
+      helpers.global.resetFederationGlobalInfo();
+    }
+  });
+
+  it('bypasses Modern context/router/instance wrappers completely when autoInject is false', async () => {
+    spyProps.intercept = true;
+    spyProps.last = undefined;
+    spyProps.nativeCreateCalls.length = 0;
+    spyProps.nativeRenderCount = 0;
+    init({ name: 'native_escape_host', remotes: [] });
+
+    const remoteLoader = () => null;
+    const NativeRemote = createReactRemote<{ label: string }>({
+      remote: remoteLoader,
+      autoInject: false,
+    });
+    const AllFalseRemote = createReactRemote<{ label: string }>({
+      remote: remoteLoader,
+      autoInject: { instance: false, router: false, ssr: false },
+    });
+
+    expect(spyProps.nativeCreateCalls).toHaveLength(2);
+    expect(spyProps.nativeCreateCalls[0]).toEqual({ remote: remoteLoader });
+    expect('autoInject' in spyProps.nativeCreateCalls[0]).toBe(false);
+    expect(spyProps.nativeCreateCalls[1]).toEqual({ remote: remoteLoader });
+
+    const StaticShell = React.memo(function StaticShell() {
+      return <NativeRemote label="native" />;
+    });
+    const host = createMemoryRouter(
+      [
+        {
+          path: '/',
+          Component: () => (
+            <>
+              <StaticShell />
+              <Outlet />
+            </>
+          ),
+          children: [
+            { path: 'stores/:storeId/inventory/*', element: <span>page</span> },
+          ],
+        },
+      ],
+      {
+        basename: '/admin',
+        initialEntries: ['/admin/stores/100/inventory/a'],
+      },
+    );
+    const view = render(<RouterProvider router={host} />);
+    try {
+      expect(spyProps.nativeRenderCount).toBe(1);
+      expect(spyProps.last?.instance).toBeUndefined();
+      expect(spyProps.last?.basename).toBeUndefined();
+      expect(spyProps.last?.navigation).toBeUndefined();
+      expect(view.getByTestId('native-remote').textContent).toBe('native');
+
+      // Navigating the Modern Router must NOT re-render the native remote
+      // because autoInject: false does not subscribe to Modern Router context.
+      await act(async () => {
+        await host.navigate('/stores/200/inventory/b');
+      });
+      expect(spyProps.nativeRenderCount).toBe(1);
+
+      const allFalseView = render(<AllFalseRemote label="all-false" />);
+      expect(spyProps.last?.instance).toBeUndefined();
+      expect(spyProps.last?.basename).toBeUndefined();
+      allFalseView.unmount();
+    } finally {
+      spyProps.intercept = false;
+      view.unmount();
+      host.dispose();
+      helpers.global.resetFederationGlobalInfo();
+    }
+  });
+
+  it('supports granular autoInject dimensions and always prioritizes explicit user options', () => {
+    spyProps.intercept = true;
+    spyProps.last = undefined;
+    spyProps.nativeCreateCalls.length = 0;
+    const activeInstance = init({ name: 'override_host', remotes: [] });
+    const explicitInstance = {
+      name: 'explicit-instance',
+    } as unknown as NonNullable<CreateReactRemoteOptions['instance']>;
+    const explicitNav: BridgeNavigation = {
+      getLocation: () => '/explicit-location',
+      subscribe: () => () => {},
+      navigate: rstest.fn(),
+    };
+
+    const NoRouterRemote = createReactRemote({
+      remote: () => null,
+      autoInject: { router: false },
+    });
+    const NoInstanceRemote = createReactRemote({
+      remote: () => null,
+      autoInject: { instance: false },
+    });
+    const ExplicitOverrideRemote = createReactRemote({
+      remote: () => null,
+      instance: explicitInstance,
+      basename: '/custom-base/',
+      navigation: explicitNav,
+      ssr: false,
+    });
+    const ExplicitNullInstanceRemote = createReactRemote({
+      remote: () => null,
+      instance: null,
+      memoryRoute: { entryPath: '/card' },
+    });
+
+    const renderInRouter = (element: React.ReactElement) => {
+      const host = createMemoryRouter(
+        [
+          {
+            path: '/stores/:storeId/inventory/*',
+            Component: () => element,
+          },
+        ],
+        {
+          basename: '/admin',
+          initialEntries: ['/admin/stores/100/inventory/detail'],
+        },
+      );
+      const view = render(<RouterProvider router={host} />);
+      return () => {
+        view.unmount();
+        host.dispose();
+      };
+    };
+
+    let cleanup = renderInRouter(<NoRouterRemote />);
+    try {
+      expect(spyProps.last?.instance).toBe(activeInstance);
+      expect(spyProps.last?.basename).toBeUndefined();
+      expect(spyProps.last?.navigation).toBeUndefined();
+      cleanup();
+
+      cleanup = renderInRouter(<NoInstanceRemote />);
+      expect(spyProps.last?.instance).toBeUndefined();
+      expect(spyProps.last?.basename).toBe('/admin/stores/100/inventory');
+      expect(spyProps.last?.navigation).toBeDefined();
+      cleanup();
+
+      cleanup = renderInRouter(<ExplicitOverrideRemote />);
+      expect(spyProps.last?.instance).toBe(explicitInstance);
+      expect(spyProps.last?.basename).toBe('/custom-base');
+      expect(spyProps.last?.navigation).toBe(explicitNav);
+      expect(spyProps.last?.noSSR).toBe(true);
+      expect('ssr' in (spyProps.last as Record<string, unknown>)).toBe(false);
+      expect('autoInject' in (spyProps.last as Record<string, unknown>)).toBe(
+        false,
+      );
+      cleanup();
+
+      cleanup = renderInRouter(<ExplicitNullInstanceRemote />);
+      expect(spyProps.last?.instance).toBeNull();
+      expect(spyProps.last?.basename).toBeUndefined();
+      expect(spyProps.last?.navigation).toBeUndefined();
+      expect(spyProps.last?.memoryRoute).toEqual({ entryPath: '/card' });
+    } finally {
+      spyProps.intercept = false;
+      cleanup();
+      helpers.global.resetFederationGlobalInfo();
+    }
+  });
 });

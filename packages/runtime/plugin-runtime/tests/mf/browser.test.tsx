@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import {
   Link,
+  RouterProvider,
+  createBrowserRouter,
   useLoaderData,
   useLocation,
 } from '@modern-js/runtime-utils/router';
+import { act, render as rtlRender, waitFor } from '@testing-library/react';
 import { createRuntime } from '../../src/core/plugin';
 import {
   type ScopedRootDefinition,
@@ -12,10 +15,11 @@ import {
 import { routerPlugin } from '../../src/router/internal';
 import {
   clearPrefetchedBridgeServices,
-  hydrate,
   prefetchBridgeService,
-  render,
-} from '../../src/mf';
+} from '@module-federation/bridge-react/base';
+import { helpers, init } from '@module-federation/enhanced/runtime';
+import { createReactRemote } from '../../src/mf';
+import { hydrate, render } from '../../src/mf/callbacks';
 
 const APPLICATION_SNAPSHOT_PROTOCOL = 'modern-application/2' as const;
 
@@ -317,3 +321,182 @@ it('prefetches a Service App NDJSON stream with credentials/headers and cleans u
     delete window.__MF_BRIDGE_SSR__;
   }
 });
+
+it.each([
+  { pathname: '/shop/a%23b/detail', expectedBasename: '/shop/a%23b' },
+  { pathname: '/shop/a%2Fb/detail', expectedBasename: '/shop/a%2Fb' },
+])(
+  'claims prefetched Service App streams for encoded dynamic params ($pathname) on mount with a single POST',
+  async ({ pathname, expectedBasename }) => {
+    const { default: bridgeServicePlugin } =
+      await import('@module-federation/bridge-react/service-runtime-plugin');
+    clearPrefetchedBridgeServices();
+    const originalUrl = window.location.href;
+    window.history.replaceState(null, '', pathname);
+
+    const requests: Array<{ basename?: string; url?: string }> = [];
+    const shopSnapshot = {
+      version: '1.0.0',
+      buildVersion: '1.0.0',
+      remoteEntry: 'remoteEntry.js',
+      entryGlobalName: 'shop',
+      publicPath: 'https://cdn.example/shop/',
+      serviceBaseUrl: 'https://shop.example/_modern/mf/service/',
+      modules: [
+        {
+          moduleName: 'App',
+          modulePath: './App',
+          render: 'bridge',
+          servicePath: 'App',
+          assets: {
+            js: { sync: [], async: [] },
+            css: { sync: [], async: [] },
+          },
+        },
+      ],
+    };
+    const encoder = new TextEncoder();
+    const customFetch = (async (
+      _url: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const parsed = JSON.parse(String(init?.body));
+      requests.push({
+        basename: parsed.request.basename,
+        url: parsed.request.url,
+      });
+      const frames = [
+        {
+          type: 'meta',
+          protocol: 'module-federation/bridge-ssr/producer/v1',
+          mode: 'ssr',
+          hydration: 'progressive',
+          buildVersion: '1.0.0',
+          identifierPrefix: parsed.request.identifierPrefix,
+          stylesheets: [],
+          client: {
+            name: 'shop',
+            expose: './App',
+            snapshot: shopSnapshot,
+          },
+        },
+        {
+          type: 'html',
+          seq: 1,
+          html: `<div data-testid="claimed">${expectedBasename}</div>`,
+        },
+        { type: 'ready', seq: 2, snapshot: {} },
+        { type: 'done', seq: 3 },
+      ];
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                `${frames.map(frame => JSON.stringify(frame)).join('\n')}\n`,
+              ),
+            );
+            controller.close();
+          },
+        }),
+        {
+          status: 200,
+          headers: { 'content-type': 'application/x-ndjson' },
+        },
+      );
+    }) as typeof fetch;
+
+    (globalThis as Record<string, any>).shop = {
+      init: () => {},
+      get: async () => () => ({
+        default: () => ({
+          render: () => {},
+          hydrate: () => {},
+          destroy: () => {},
+        }),
+      }),
+    };
+
+    const originalAppendChild = document.head.appendChild.bind(document.head);
+    const appendSpy = rstest
+      .spyOn(document.head, 'appendChild')
+      .mockImplementation((node: any) => {
+        if (
+          node?.tagName === 'SCRIPT' &&
+          typeof node.src === 'string' &&
+          node.src.includes('cdn.example/shop/remoteEntry.js')
+        ) {
+          queueMicrotask(() => {
+            node.onload?.(new Event('load'));
+          });
+          return node;
+        }
+        return originalAppendChild(node);
+      });
+
+    const instance = init({
+      name: 'encoded_prefetch_host',
+      remotes: [{ name: 'shop', version: '1.0.0' }],
+      plugins: [
+        bridgeServicePlugin({
+          ingressPath: '/_modern/mf/service',
+          services: {
+            shop: { fetch: customFetch },
+          },
+        }),
+      ],
+    });
+    (globalThis as Record<string, any>).__FEDERATION__ = {
+      ...(globalThis as Record<string, any>).__FEDERATION__,
+      moduleInfo: {
+        'shop:1.0.0': shopSnapshot,
+      },
+    };
+
+    const Remote = createReactRemote({
+      remote: () => instance.loadRemote('shop/App'),
+    });
+    const router = createBrowserRouter([
+      {
+        path: '/shop/:store/*',
+        Component: () => <Remote />,
+      },
+    ]);
+    let view: ReturnType<typeof rtlRender> | undefined;
+    try {
+      const handle = prefetchBridgeService({
+        url: '/_modern/mf/service/shop%2FApp',
+        moduleName: 'shop/App',
+        fetch: customFetch,
+        request: {
+          url: window.location.href,
+          basename: expectedBasename,
+        },
+      });
+      await handle.done;
+      expect(requests).toHaveLength(1);
+      expect(requests[0].basename).toBe(expectedBasename);
+
+      await act(async () => {
+        view = rtlRender(<RouterProvider router={router} />);
+      });
+      await waitFor(() => {
+        expect(view!.getByTestId('claimed').textContent).toBe(expectedBasename);
+      });
+      // Mounting default createReactRemote must claim the prefetched stream
+      // instead of firing a second POST due to basename encoding mismatch.
+      expect(requests).toHaveLength(1);
+    } finally {
+      appendSpy.mockRestore();
+      await act(async () => {
+        view?.unmount();
+      });
+      router.dispose();
+      clearPrefetchedBridgeServices();
+      delete window.__MF_BRIDGE_SSR__;
+      delete (globalThis as Record<string, any>).shop;
+      helpers.global.resetFederationGlobalInfo();
+      window.history.replaceState(null, '', originalUrl);
+    }
+  },
+);

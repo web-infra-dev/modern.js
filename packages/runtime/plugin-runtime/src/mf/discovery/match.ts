@@ -1,6 +1,11 @@
 import { type RouteObject, matchRoutes } from '@modern-js/runtime-utils/router';
 import { toRouteSkeleton as sdkToRouteSkeleton } from '@module-federation/sdk';
-import { addBasename, normalizeBasename } from '../location';
+import {
+  addBasename,
+  normalizeBasename,
+  removeBasename,
+  sliceRawPathnameBase,
+} from '../location';
 import { DiscoveryError } from './errors';
 import type {
   ApplicationRef,
@@ -272,8 +277,15 @@ export function matchDynamicRoute(
   const index = Number(leaf.route.id?.replace(/^dyn-/, ''));
   const route = routes[index];
   if (!route) return undefined;
+  const rawRel =
+    normalizedBase === '/'
+      ? pathname
+      : (removeBasename(pathname, normalizedBase) ?? pathname);
   const matchedBasename = normalizeBasename(
-    addBasename(leaf.pathnameBase || '/', normalizedBase),
+    addBasename(
+      sliceRawPathnameBase(rawRel, leaf.pathnameBase || '/'),
+      normalizedBase,
+    ),
   );
   return { route, matchedBasename };
 }

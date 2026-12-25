@@ -43,10 +43,11 @@ Add the type path mapping to `tsconfig.json` to receive automatic type hints fro
 
 ## Unified Consumer API
 
-Import `createReactRemote` or `<ReactRemote>` from `@modern-js/runtime/mf` and pair it with `loadRemote` from `@module-federation/enhanced/runtime`:
+Import `createReactRemote` from `@modern-js/runtime/mf` (or `<ReactRemote>` from `@module-federation/bridge-react`) and pair it with `loadRemote` from `@module-federation/enhanced/runtime`:
 
 ```tsx title="src/routes/remote/page.tsx"
-import { createReactRemote, ReactRemote } from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { ReactRemote } from '@module-federation/bridge-react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
 const loadButton = () =>
@@ -78,7 +79,7 @@ export default function Page() {
 
 Key usage notes:
 
-- **`remote` must be a loader function, or pass a serializable `id`**: Pass `() => loadRemote('remote/Button')` for `remote`; when rendering inside an **RSC Server Component host** (which cannot pass function props), pass the string `id` prop instead: `<ReactRemote id="remote/Button" props={{ label: 'Hi' }} />`.
+- **`remote` must be a loader function**: Pass `() => loadRemote('remote/Button')` for `remote`. In an **RSC Server Component host**, wrap `createReactRemote` inside a `'use client'` module and render the resulting Client Component from Server Components with serializable props.
 - **Keep `<ReactRemote>`'s `remote` reference stable**: Define it at module scope or wrap it in `useCallback` so parent re-renders do not reset loading state.
 - **Named exports & client-only rendering**: Pass `exportName` for named component exports; pass `noSSR: true` to skip server execution and render only in the browser.
 - **Explicit prop typing**: When `@mf-types` is not generated, annotate props directly as `createReactRemote<{ label?: string }>({ ... })`.

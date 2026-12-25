@@ -50,6 +50,10 @@ it.each(['module', 'commonjs'])(
         'react',
       ])
         await link(name, packageFile(hostRequire, name));
+      await link(
+        '@module-federation/bridge-react',
+        packageFile(runtimeRequire, '@module-federation/bridge-react'),
+      );
       for (const name of ['react', 'react-dom', 'node'])
         await link(
           `@types/${name}`,
@@ -100,27 +104,42 @@ declare module 'shop/Bridge' {
         `
 import React from 'react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
-import { createBridgeComponent, createModernBridgeComponent, createReactRemote, createModernReactRemote, ReactRemote, type CreateReactRemoteOptions } from '@modern-js/runtime/mf';
+import { createBridgeComponent, ReactRemote } from '@module-federation/bridge-react';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf/provider';
+import { createReactRemote, type CreateReactRemoteOptions } from '@modern-js/runtime/mf';
+import {
+  useDiscovery,
+  createSnapshotExpiredError,
+  isSnapshotExpiredError,
+} from '@modern-js/runtime/mf/discovery';
 import Shop, * as ShopModule from 'shop/Card';
 import Bridge from 'shop/Bridge';
 const Loaded = createReactRemote({ remote: () => loadRemote('shop/Card') });
-const Routed = createModernReactRemote({ remote: () => loadRemote('shop/Card') });
+const Routed = createReactRemote({ remote: () => loadRemote('shop/Card'), autoInject: true });
+const Native = createReactRemote({ remote: () => loadRemote('shop/Card'), autoInject: false });
+const Granular = createReactRemote({ remote: () => loadRemote('shop/Card'), autoInject: { router: false, instance: true, ssr: false }, ssr: false });
 // @ts-expect-error direct remote strings are rejected
 createReactRemote({ remote: 'shop/Card' });
-// @ts-expect-error route consumers share the function-only contract
-createModernReactRemote({ remote: 'shop/Card' });
+// @ts-expect-error native escape hatch retains the function-only contract
+createReactRemote({ remote: 'shop/Card', autoInject: false });
 // @ts-expect-error declarative consumers reject direct strings
 <ReactRemote remote="shop/Card" props={{ label: 'weather' }} />;
-const Namespace = createModernReactRemote({ remote: () => ShopModule });
+const Namespace = createReactRemote({ remote: () => ShopModule });
 const Default = createReactRemote({ remote: async () => Shop });
-const Named = createModernReactRemote({ remote: async () => ShopModule, exportName: 'Badge' });
-const App = createModernReactRemote({ remote: () => Bridge });
+const Named = createReactRemote({ remote: async () => ShopModule, exportName: 'Badge' });
+const App = createReactRemote({ remote: () => Bridge });
 const Producer = createBridgeComponent({
   rootComponent: ({ station }: { station: string }) => <p>{station}</p>,
 });
 const ModernProducer = createModernBridgeComponent({
   rootComponent: ({ station }: { station: string }) => <p>{station}</p>,
 });
+function DiscoveryConsumer() {
+  const discovery = useDiscovery();
+  const expired = createSnapshotExpiredError('expired', { expectedSid: '1', receivedSid: '2' });
+  return isSnapshotExpiredError(expired) ? <p>{discovery.getRoutesForMount('root').length}</p> : null;
+}
+<DiscoveryConsumer />;
 const ModernApp = createReactRemote({ remote: () => ModernProducer });
 const LoadedBridge = createReactRemote({ remote: () => loadRemote('shop/Bridge') });
 <ModernApp station="lakeside" />;
@@ -134,13 +153,15 @@ const LoadedBridge = createReactRemote({ remote: () => loadRemote('shop/Bridge')
 <LoadedBridge station={42} />;
 // @ts-expect-error loader Bridge inputs retain required props
 <LoadedBridge />;
-const InferredProducer = createModernReactRemote({ remote: () => Producer });
+const InferredProducer = createReactRemote({ remote: () => Producer });
 <InferredProducer station="lakeside" />;
 // @ts-expect-error Modern's producer factory must preserve business props
 <InferredProducer station={42} />;
 // @ts-expect-error Modern's producer factory must retain required props
 <ReactRemote remote={() => Producer} />;
 <Routed label="weather" count={1} />;
+<Native label="weather" count={2} />;
+<Granular label="weather" />;
 <Loaded label="weather" />;
 <Namespace label="weather" />;
 <Default label="weather" />;
@@ -151,6 +172,8 @@ const InferredProducer = createModernReactRemote({ remote: () => Producer });
 <ReactRemote remote={async () => Shop} props={{ label: 'weather' }} />;
 // @ts-expect-error Modern route wrapper must retain required props
 <Routed />;
+// @ts-expect-error native escape hatch must retain required props
+<Native />;
 // @ts-expect-error generated loadRemote return types must reach the factory
 <Loaded label={false} />;
 // @ts-expect-error namespace inference must reject wrong props
@@ -168,16 +191,16 @@ const InferredProducer = createModernReactRemote({ remote: () => Producer });
 // @ts-expect-error non-component exports cannot be selected
 createReactRemote({ remote: () => loadRemote('shop/Card'), exportName: 'metadata' });
 // @ts-expect-error unknown exports cannot fall through to a permissive overload
-createModernReactRemote({ remote: () => ShopModule, exportName: 'missing' });
+createReactRemote({ remote: () => ShopModule, exportName: 'missing' });
 // @ts-expect-error declarative named props are checked
 <ReactRemote remote={() => ShopModule} exportName="Badge" props={{ tone: 'unknown' }} />;
 declare const dynamicId: string;
 const Explicit = createReactRemote<{ label: string }>({ remote: () => loadRemote(dynamicId) });
-const ExplicitRouted = createModernReactRemote<{ label: string }>({ remote: () => loadRemote(dynamicId) });
+const ExplicitRouted = createReactRemote<{ label: string }>({ remote: () => loadRemote(dynamicId), autoInject: false });
 // @ts-expect-error explicit props do not permit string inputs
 createReactRemote<{ label: string }>({ remote: dynamicId });
-// @ts-expect-error route consumer explicit props do not permit strings
-createModernReactRemote<{ label: string }>({ remote: dynamicId });
+// @ts-expect-error native explicit props do not permit strings
+createReactRemote<{ label: string }>({ remote: dynamicId, autoInject: false });
 // @ts-expect-error declarative explicit props do not permit strings
 <ReactRemote<{ label: string }> remote={dynamicId} props={{ label: 'weather' }} />;
 <Explicit label="weather" />;
@@ -185,7 +208,7 @@ createModernReactRemote<{ label: string }>({ remote: dynamicId });
 <ReactRemote<{ label: string }> remote={() => loadRemote(dynamicId)} props={{ label: 'weather' }} />;
 // @ts-expect-error explicit business generics remain checked
 <Explicit label={false} />;
-// @ts-expect-error explicit Modern route generics remain checked
+// @ts-expect-error explicit native generics remain checked
 <ExplicitRouted label={false} />;
 
 // Match the existing Weather failure wrapper, including the wide optional exportName.
@@ -207,8 +230,9 @@ function labComponent<P extends object = Record<string, unknown>>(
         fallback: ({ error }) => <p>{error.message}</p>,
       }), [remote]);
     const RoutedCard = React.useMemo(() =>
-      createModernReactRemote<P & { labFailure?: string; labRun?: string }>({
+      createReactRemote<P & { labFailure?: string; labRun?: string }>({
         ...options,
+        autoInject: { router: false },
         remote: () => loadRemote(remote),
         dataFetchParams: {
           isDowngrade: false,

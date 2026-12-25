@@ -1,9 +1,19 @@
-import { createContext, useContext } from 'react';
+import { type Context, createContext, useContext } from 'react';
 import type { DiscoveryService } from './types';
 
-export const DiscoveryReactContext = createContext<
-  DiscoveryService | undefined
->(undefined);
+const DISCOVERY_CONTEXT_SYMBOL = Symbol.for(
+  'modern-js.mf.discovery.react-context',
+);
+
+const globalStore = globalThis as Record<
+  symbol,
+  Context<DiscoveryService | undefined> | undefined
+>;
+
+export const DiscoveryReactContext: Context<DiscoveryService | undefined> =
+  (globalStore[DISCOVERY_CONTEXT_SYMBOL] ??= createContext<
+    DiscoveryService | undefined
+  >(undefined));
 
 /** Access the current application's dynamic discovery service inside components. */
 export function useDiscovery(): DiscoveryService {

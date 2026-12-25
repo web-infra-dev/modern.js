@@ -220,7 +220,7 @@ export async function buildProductionHost({
   );
   await fs.writeFile(
     path.join(dir, 'src/routes/page.data.ts'),
-    `${formalAPI ? `import {shouldUpdateRemote,updateRemotes} from '@modern-js/runtime/mf'; globalThis.__r6FormalMF = {shouldUpdateRemote,updateRemotes};` : ''} export const loader = async ({request}) => {await globalThis.__r6Loader?.(request);return {data:'loader-ready'}}; export const action=async({request})=>{globalThis.__r6Actions=(globalThis.__r6Actions||0)+1;return {action:await request.text()}};`,
+    `${formalAPI ? `import {shouldUpdateRemote,updateRemotes} from '@modern-js/runtime/mf/update'; globalThis.__r6FormalMF = {shouldUpdateRemote,updateRemotes};` : ''} export const loader = async ({request}) => {await globalThis.__r6Loader?.(request);return {data:'loader-ready'}}; export const action=async({request})=>{globalThis.__r6Actions=(globalThis.__r6Actions||0)+1;return {action:await request.text()}};`,
   );
   await fs.mkdir(path.join(dir, 'src/routes/client'), { recursive: true });
   await fs.writeFile(

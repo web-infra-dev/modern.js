@@ -109,7 +109,7 @@ export default function Page() {
 ```tsx title="src/exports/App.tsx"
 import '@modern-js/runtime/registry/index';
 import { createRoot } from '@modern-js/runtime/react';
-import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf/provider';
 
 const ModernRoot = createRoot();
 
@@ -123,13 +123,13 @@ export default createModernBridgeComponent({
 
 ### 消费者挂载应用
 
-使用 `createModernReactRemote` 挂载到对应通配路由中——**无论消费者是否开启 `localePathRedirect`（如 `src/routes/[lang]/remote/$.tsx` 或 `src/routes/remote/$.tsx`），`createModernReactRemote` 都会自动推导包含当前语言参数的完整 `basename`（如 `/zh/remote` 或 `/remote`）**，无需手动拼接 `useParams().lang`：
+使用 `createReactRemote` 挂载到对应通配路由中——**无论消费者是否开启 `localePathRedirect`（如 `src/routes/[lang]/remote/$.tsx` 或 `src/routes/remote/$.tsx`），`createReactRemote` 都会自动推导包含当前语言参数的完整 `basename`（如 `/zh/remote` 或 `/remote`）**，无需手动拼接 `useParams().lang`：
 
 ```tsx title="src/routes/[lang]/remote/$.tsx"
-import { createModernReactRemote } from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-export default createModernReactRemote({
+export default createReactRemote({
   remote: () => loadRemote('AppRemote/App'),
   loading: <div>正在加载远程应用...</div>,
   fallback: ({ error, retry }) => (

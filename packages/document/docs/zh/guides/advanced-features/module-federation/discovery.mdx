@@ -174,7 +174,7 @@ Modern.js 默认启用 `matched-then-idle` 渐进式发现策略与仅保留同�
 在默认渐进策略下，`getRoutesForMount('root')` 返回的条目可能是尚未补全寻址信息的 `RouteSkeleton`，因此渲染导航文案时推荐优先使用 `item.title ?? item.route`，悬停预加载推荐使用 `discovery.prefetch(to)`（解析路由元信息的同时默认调用 `preloadRemote` 预热 `sync` JS/CSS 资源）：
 
 ```tsx title="src/routes/layout.tsx"
-import { useDiscovery } from '@modern-js/runtime/mf';
+import { useDiscovery } from '@modern-js/runtime/mf/discovery';
 import { Link, Outlet } from '@modern-js/runtime/router';
 
 export default function Layout() {
@@ -210,14 +210,14 @@ export default function Layout() {
 
 ## 自定义渲染位置
 
-如果希望把动态发现的远程应用渲染在抽屉、侧边栏卡片或自定义插槽中，而不是自动挂载到根 `layout.tsx` 的 `<Outlet />`，可在 `modern.config.ts` 中将 `discovery.autoRoutes` 设为 `false`，再配合 `useDiscovery()`（按需调用 `ensureRouteResolved(pathname)` 获取完整 `RemoteRoute`）与 `createModernReactRemote` 手动渲染。
+如果希望把动态发现的远程应用渲染在抽屉、侧边栏卡片或自定义插槽中，而不是自动挂载到根 `layout.tsx` 的 `<Outlet />`，可在 `modern.config.ts` 中将 `discovery.autoRoutes` 设为 `false`，再配合 `useDiscovery()`（按需调用 `ensureRouteResolved(pathname)` 获取完整 `RemoteRoute`）与 `createReactRemote` 手动渲染。
 
 ## 处理版本过期
 
 当部署平台在用户浏览过程中发布了新版本，数据源函数抛出 `SnapshotExpiredError`（可通过 `createSnapshotExpiredError` 创建，或直接透传 `@module-federation/sdk` 抛出的 `MF_DEPLOYMENT_SNAPSHOT_EXPIRED` 错误）时，框架会自动中止本次提交并回调数据源模块导出的 `onSnapshotExpired`：
 
 ```ts title="src/discovery.ts"
-import type { SnapshotExpiredEvent } from '@modern-js/runtime/mf';
+import type { SnapshotExpiredEvent } from '@modern-js/runtime/mf/discovery';
 
 export async function onSnapshotExpired(
   event: SnapshotExpiredEvent,

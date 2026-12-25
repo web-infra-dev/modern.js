@@ -19,12 +19,12 @@ import {
 } from '../../src/core/react/scope';
 import {
   type DiscoveryRuntimePluginConfig,
-  type SerializedDiscoveryState,
-  render as bridgeRender,
-  createDiscoveryStore,
   mfDiscoveryPlugin,
-  useDiscovery,
-} from '../../src/mf';
+} from '../../src/mf/discovery/plugin';
+import { useDiscovery } from '../../src/mf/discovery';
+import { createDiscoveryStore } from '../../src/mf/discovery/store';
+import type { SerializedDiscoveryState } from '../../src/mf/discovery/types';
+import { render as bridgeRender } from '../../src/mf/callbacks';
 import routerPlugin from '../../src/router/internal';
 
 const DISCOVERY_DATA_SCRIPT_ID = '__MODERN_DISCOVERY_DATA__';
@@ -884,8 +884,9 @@ describe('MF applications browser integration', () => {
   it('store.prefetch triggers Service App streaming prefetch via unified prefetch() with aligned mountId/consumer props', async () => {
     const { default: bridgeServicePlugin } =
       await import('@module-federation/bridge-react/service-runtime-plugin');
-    const { clearPrefetchedBridgeServices, ReactRemote } =
-      await import('../../src/mf');
+    const { clearPrefetchedBridgeServices } =
+      await import('@module-federation/bridge-react/base');
+    const { ReactRemote } = await import('../../src/mf/remote');
     const encoder = new TextEncoder();
     const fetchBodies: any[] = [];
     const customFetch = rs.fn(async (_url: string, init?: RequestInit) => {

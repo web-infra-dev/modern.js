@@ -1,12 +1,12 @@
 import type { RouteObject } from '@modern-js/runtime-utils/router';
 import React from 'react';
-import { createModernReactRemote, useRemoteBasename } from '../remote.node';
+import { createReactRemote, useRemoteBasename } from '../remote.node';
 import { isResolvedRemoteRoute, normalizeRoutePattern } from './match';
 import { createDynamicRouteComponent, tagDynamicRoute } from './routes.shared';
 import type { DiscoveryStore } from './store';
 import type { DiscoveredRoute } from './types';
 
-const serverRouteAdapter = { createModernReactRemote, useRemoteBasename };
+const serverRouteAdapter = { createReactRemote, useRemoteBasename };
 
 function SkeletonPlaceholderRoute() {
   return <div data-modern-mf-discovery-loading="" />;

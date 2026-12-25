@@ -159,7 +159,7 @@ describe('moduleFederation.discovery public CLI setup', () => {
       if (checkWrapperAndService) {
         const content = readFileSync(discoveryPlugin.path, 'utf8');
         expect(content).toContain('import * as resolver from');
-        expect(content).toContain('@modern-js/runtime/mf');
+        expect(content).toContain('@modern-js/runtime/internal/mf/discovery');
         expect(content).toContain('export const mfDiscoveryPlugin');
 
         const serviceServerPlugin = serverPlugins.find(item =>

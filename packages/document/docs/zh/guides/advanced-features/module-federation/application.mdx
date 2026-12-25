@@ -14,12 +14,12 @@ import ThemeDiagram from '@site/src/components/ThemeDiagram';
 
 ## 导出整个应用或指定路由
 
-在生产者中创建独立的导出文件，使用 `createRoot` 与 `@modern-js/runtime/mf` 的 `createModernBridgeComponent`：
+在生产者中创建独立的导出文件，使用 `createRoot` 与 `@modern-js/runtime/mf/provider` 的 `createModernBridgeComponent`：
 
 ```tsx title="src/exports/ProductApp.tsx"
 import '@modern-js/runtime/registry/index';
 import { createRoot } from '@modern-js/runtime/react';
-import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf/provider';
 
 // 省略 route 时导出完整应用（适用于无路由或整站导出）
 // 传入 route 时仅导出 /product 及其子路由（自动保留祖先 Layout、Loader 与 ErrorBoundary）
@@ -66,20 +66,20 @@ export default createModuleFederationConfig({
 
 如果导出的应用级模块不包含内部路由，在任意页面直接用 `createReactRemote` 或 `<ReactRemote>` 挂载即可。对于带路由的远程应用，按是否需要同步浏览器地址栏，选择 **Browser Router** 或 **Memory Router**：
 
-| 模式               | 适用场景                                     | 推荐 API                                          | 浏览器 URL           |
-| :----------------- | :------------------------------------------- | :------------------------------------------------ | :------------------- |
-| **Browser Router** | 页面级微应用，需要 URL 深链与浏览器前进/后退 | `createModernReactRemote`（配合通配路由 `$.tsx`） | 与远程子路由双向同步 |
-| **Memory Router**  | 嵌入式卡片、侧边抽屉、弹窗或多实例同屏       | 传入 `memoryRoute` 对象                           | 不修改浏览器地址栏   |
+| 模式               | 适用场景                                     | 推荐 API                                    | 浏览器 URL           |
+| :----------------- | :------------------------------------------- | :------------------------------------------ | :------------------- |
+| **Browser Router** | 页面级微应用，需要 URL 深链与浏览器前进/后退 | `createReactRemote`（配合通配路由 `$.tsx`） | 与远程子路由双向同步 |
+| **Memory Router**  | 嵌入式卡片、侧边抽屉、弹窗或多实例同屏       | 传入 `memoryRoute` 对象                     | 不修改浏览器地址栏   |
 
 ### Browser Router
 
-在承载远程应用的通配路由文件（例如 `src/routes/stores/[storeId]/inventory/$.tsx`）中使用 `createModernReactRemote`：
+在承载远程应用的通配路由文件（例如 `src/routes/stores/[storeId]/inventory/$.tsx`）中使用 `createReactRemote`：
 
 ```tsx title="src/routes/stores/[storeId]/inventory/$.tsx"
-import { createModernReactRemote } from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-export default createModernReactRemote({
+export default createReactRemote({
   remote: () => loadRemote('shop/ProductApp'),
   loading: <div>Loading...</div>,
   fallback: ({ error, retry }) => (
@@ -93,40 +93,26 @@ export default createModernReactRemote({
 });
 ```
 
-`createModernReactRemote` 会自动完成两件事：
+`createReactRemote` 默认会自动完成两件事：
 
 1. **自动推导 `basename`**：根据当前匹配路由（包含宿主 `router.basename` 与已解析的动态参数 `[storeId]`，自动排除通配尾部）计算挂载前缀。例如宿主 `router.basename` 为 `/admin`、访问 `/admin/stores/100/inventory/detail/42` 时，自动注入 `/admin/stores/100/inventory`。
-2. **双向路由同步**：宿主与远程应用的导航实时双向联动；在同一次挂载期间，更新业务 Props 或内部跳转会复用同一个应用 Root 并保留页面状态，仅当实际挂载 `basename` 发生变化时才会卸载旧实例并重新挂载。
+2. **双向路由同步**：宿主与远程应用的导航实时双向联动。在同一次挂载期间，更新业务 Props 或内部跳转会复用同一个应用 Root 并保留页面状态，仅当实际挂载 `basename` 发生变化时才会卸载旧实例并重新挂载。
 
-如果你更偏好使用声明式 `<ReactRemote>`，可通过 `useRemoteBasename()` 获取同样的挂载前缀：
+:::note 退回原生模式与显式参数覆盖
 
-```tsx title="src/routes/inventory/$.tsx"
-import { ReactRemote, useRemoteBasename } from '@modern-js/runtime/mf';
-import { loadRemote } from '@module-federation/enhanced/runtime';
-
-const loadProductApp = () => loadRemote('shop/ProductApp');
-
-export default function InventoryPage() {
-  const basename = useRemoteBasename();
-  return <ReactRemote remote={loadProductApp} basename={basename} />;
-}
-```
-
-:::note 通用消费 API 与 Modern.js 封装的区别
-
-直接从 `@modern-js/runtime/mf` 导入的通用 `createReactRemote` / `<ReactRemote>` **不会**自动推导当前路由的 `basename`。如需与 Modern.js 宿主浏览器路由联动，请使用 `createModernReactRemote`，或搭配 `useRemoteBasename()` 显式传入 `basename`。
+如需跳过 Modern.js 的自动上下文、路由与 SSR 注入，可传入 `autoInject: false`（或按维度传入 `autoInject: { instance?: boolean, router?: boolean, ssr?: boolean }`）退回 `@module-federation/bridge-react` 原生 `createReactRemote` 行为。无论开关状态如何，显式传入的 `instance`、`basename`、`navigation`、`memoryRoute` 与 `ssr` / `noSSR` 参数始终优先于自动推导值。
 
 :::
 
 ### Memory Router
 
-向 `createModernReactRemote`、`createReactRemote` 或 `<ReactRemote>` 传入 `memoryRoute` 配置对象，即可在不修改宿主浏览器地址栏的前提下挂载一个或多个独立实例：
+向 `createReactRemote` 传入 `memoryRoute` 配置对象，即可在不修改宿主浏览器地址栏的前提下挂载一个或多个独立实例：
 
 ```tsx title="src/routes/dashboard/page.tsx"
-import { createModernReactRemote } from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const ProductCard = createModernReactRemote({
+const ProductCard = createReactRemote({
   remote: () => loadRemote('shop/ProductApp'),
   memoryRoute: {
     initialEntries: [
@@ -152,7 +138,7 @@ export default function Dashboard() {
 行为特点：
 
 - 支持 `entryPath`、`initialEntries`、`initialIndex`、`initialState` 和 `basename` 五个字段，路径均为远程应用自身的局部路径。
-- 传入 `memoryRoute` 后，`createModernReactRemote` 会自动跳过宿主路由 `basename` 推导，因此可以在非路由上下文（如弹窗、全局侧边栏）中挂载，且宿主切换路由或重渲染时不会重挂载远程实例、也不会丢失其内部历史栈。
+- 传入 `memoryRoute` 后，`createReactRemote` 会自动跳过宿主路由 `basename` 推导，因此可以在非路由上下文（如弹窗、全局侧边栏）中挂载，且宿主切换路由或重渲染时不会重挂载远程实例、也不会丢失其内部历史栈。
 - 开启 Streaming SSR 后，`memoryRoute` 同样完整支持服务端首屏渲染与内部重定向落地，详见 [服务端渲染](/guides/advanced-features/module-federation/ssr/basic)。
 
 :::tip 延伸阅读

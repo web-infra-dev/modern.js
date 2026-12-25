@@ -1,15 +1,58 @@
 import React from 'react';
-import { useLoaderData } from '@modern-js/runtime-utils/router';
+import { renderToString } from 'react-dom/server';
+import {
+  createStaticHandler,
+  createStaticRouter,
+  StaticRouterProvider,
+  useLoaderData,
+} from '@modern-js/runtime-utils/router';
+import { helpers, init } from '@module-federation/enhanced/runtime';
+import type {
+  CreateReactRemoteOptions,
+  ReactRemoteProps,
+} from '@module-federation/bridge-react/base';
 import { createRuntime } from '../../src/core/plugin';
 import { createScopedRoot } from '../../src/core/react/scope.node';
 import { routerPlugin } from '../../src/router/internal';
+import * as mfNodePublicExports from '../../src/mf.node';
+import { createReactRemote } from '../../src/mf.node';
 import {
   createModernBridgeComponent,
   hydrate,
   render,
   renderStream,
-} from '../../src/mf.node';
+} from '../../src/mf/provider.node';
 import { createBridgeComponent } from '@module-federation/bridge-react/server';
+
+const { ssrSpy } = rstest.hoisted(() => ({
+  ssrSpy: {
+    last: undefined as ReactRemoteProps | undefined,
+    intercept: false,
+    nativeCreateCalls: [] as CreateReactRemoteOptions[],
+  },
+}));
+
+rstest.mock('@module-federation/bridge-react/base', () => {
+  const actual = rstest.requireActual('@module-federation/bridge-react/base');
+  return {
+    ...actual,
+    createReactRemote: (options: CreateReactRemoteOptions) => {
+      ssrSpy.nativeCreateCalls.push(options);
+      if (ssrSpy.intercept) {
+        return function MockNodeNativeRemote(props: Record<string, unknown>) {
+          ssrSpy.last = { ...options, props } as ReactRemoteProps;
+          return React.createElement('div', null, 'native-ssr');
+        };
+      }
+      return actual.createReactRemote(options);
+    },
+    ReactRemote: (props: ReactRemoteProps) => {
+      ssrSpy.last = props;
+      if (ssrSpy.intercept) return React.createElement('div', null, 'ssr');
+      return React.createElement(actual.ReactRemote, props);
+    },
+  };
+});
 
 it('runs the selected Root at the consumer basename and transports loader data without restoring the selection prefix', async () => {
   const requests: string[] = [];
@@ -282,5 +325,72 @@ it('shares @modern-js/runtime/cache SWR data across users with different cookies
     expect(userCookiesSeen).toEqual(['sid=alice', 'sid=bob']);
   } finally {
     await clearStore();
+  }
+});
+
+it('exports only createReactRemote from @modern-js/runtime/mf/server and supports autoInject & overrides on SSR', async () => {
+  expect(Object.keys(mfNodePublicExports)).toEqual(['createReactRemote']);
+  expect(typeof mfNodePublicExports.createReactRemote).toBe('function');
+
+  ssrSpy.intercept = true;
+  ssrSpy.last = undefined;
+  ssrSpy.nativeCreateCalls.length = 0;
+  const activeInstance = init({ name: 'ssr_auto_inject_host', remotes: [] });
+
+  const renderInStaticRouter = async (Component: React.ComponentType) => {
+    const routes = [
+      {
+        path: '/stores/:storeId/inventory/*',
+        Component,
+      },
+    ];
+    const handler = createStaticHandler(routes, { basename: '/admin' });
+    const context = await handler.query(
+      new Request('http://host.test/admin/stores/100/inventory/detail'),
+    );
+    if (context instanceof Response) throw new Error('Unexpected redirect');
+    const router = createStaticRouter(handler.dataRoutes, context);
+    return renderToString(
+      <StaticRouterProvider router={router} context={context} />,
+    );
+  };
+
+  try {
+    // 1. Default auto-injects instance + inferred basename on SSR
+    const DefaultRemote = createReactRemote({ remote: () => null });
+    await renderInStaticRouter(DefaultRemote);
+    expect(ssrSpy.last?.instance).toBe(activeInstance);
+    expect(ssrSpy.last?.basename).toBe('/admin/stores/100/inventory');
+
+    // 2. autoInject: { ssr: false } skips Modern SSR router context injection while keeping instance injection
+    ssrSpy.last = undefined;
+    const NoSsrAutoRemote = createReactRemote({
+      remote: () => null,
+      autoInject: { ssr: false },
+    });
+    await renderInStaticRouter(NoSsrAutoRemote);
+    expect(ssrSpy.last?.instance).toBe(activeInstance);
+    expect(ssrSpy.last?.basename).toBeUndefined();
+
+    // 3. autoInject: false delegates directly to native bridge-react createReactRemote
+    ssrSpy.last = undefined;
+    const remoteFn = () => null;
+    const NativeSsrRemote = createReactRemote({
+      remote: remoteFn,
+      autoInject: false,
+      ssr: false,
+    });
+    expect(ssrSpy.nativeCreateCalls).toHaveLength(1);
+    expect(ssrSpy.nativeCreateCalls[0]).toEqual({
+      remote: remoteFn,
+      noSSR: true,
+    });
+    await renderInStaticRouter(NativeSsrRemote);
+    expect(ssrSpy.last?.instance).toBeUndefined();
+    expect(ssrSpy.last?.basename).toBeUndefined();
+    expect(ssrSpy.last?.noSSR).toBe(true);
+  } finally {
+    ssrSpy.intercept = false;
+    helpers.global.resetFederationGlobalInfo();
   }
 });

@@ -63,7 +63,7 @@ export default function Button(props: { mfData?: ButtonData }) {
 
 ### 在消费者中渲染
 
-直接使用 `@modern-js/runtime/mf` 的 `createReactRemote` 或 `<ReactRemote>` 消费，框架会自动注入样式 `<link>`、执行 `fetchData` 并完成水合：
+直接使用 `@modern-js/runtime/mf` 的 `createReactRemote`（或从 `@module-federation/bridge-react` 导入 `<ReactRemote>`）消费，框架会自动注入样式 `<link>`、执行 `fetchData` 并完成水合：
 
 ```tsx title="src/routes/page.tsx"
 import { createReactRemote } from '@modern-js/runtime/mf';

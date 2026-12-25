@@ -174,7 +174,7 @@ Use the `useDiscovery()` Hook inside React components to inspect discovered rout
 Under progressive strategies, items returned by `getRoutesForMount('root')` may be unresolved `RouteSkeleton` entries before completion finishes. Prefer `item.title ?? item.route` for navigation labels, and call `discovery.prefetch(to)` on hover to resolve route metadata and warm `sync` JS/CSS assets via `preloadRemote`:
 
 ```tsx title="src/routes/layout.tsx"
-import { useDiscovery } from '@modern-js/runtime/mf';
+import { useDiscovery } from '@modern-js/runtime/mf/discovery';
 import { Link, Outlet } from '@modern-js/runtime/router';
 
 export default function Layout() {
@@ -210,14 +210,14 @@ export default function Layout() {
 
 ## Custom Render Placement
 
-To render discovered remotes inside a drawer, sidebar panel, or custom slot rather than automatically mounting them in the root `layout.tsx` `<Outlet />`, set `discovery.autoRoutes` to `false` in `modern.config.ts` and render manually with `useDiscovery()` (calling `ensureRouteResolved(pathname)` when resolving a skeleton route) and `createModernReactRemote`.
+To render discovered remotes inside a drawer, sidebar panel, or custom slot rather than automatically mounting them in the root `layout.tsx` `<Outlet />`, set `discovery.autoRoutes` to `false` in `modern.config.ts` and render manually with `useDiscovery()` (calling `ensureRouteResolved(pathname)` when resolving a skeleton route) and `createReactRemote`.
 
 ## Handle Expired Versions
 
 When a deployment updates mid-session and your loader throws a `SnapshotExpiredError` (created via `createSnapshotExpiredError`, or thrown directly by `@module-federation/sdk` with code `MF_DEPLOYMENT_SNAPSHOT_EXPIRED`), Modern.js discards staged state and invokes your optional `onSnapshotExpired` handler:
 
 ```ts title="src/discovery.ts"
-import type { SnapshotExpiredEvent } from '@modern-js/runtime/mf';
+import type { SnapshotExpiredEvent } from '@modern-js/runtime/mf/discovery';
 
 export async function onSnapshotExpired(
   event: SnapshotExpiredEvent,

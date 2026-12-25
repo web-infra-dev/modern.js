@@ -5,7 +5,7 @@ import {
   render,
   hydrate,
   renderStream,
-} from '@modern-js/runtime/mf';
+} from '@modern-js/runtime/internal/mf/provider';
 
 const ModernRoot = createRoot({ route: '/orders' });
 export default createBridgeComponent({

@@ -170,6 +170,32 @@ export function runEarlyServicePrefetch(
     return `/${base}`.replace(/\/\/+/g, '/').replace(/(.)\/+$/, '$1');
   };
 
+  const sliceRawPathnameBase = (
+    rawRelPathname: string,
+    matchedPathnameBase: string,
+  ): string => {
+    if (!matchedPathnameBase || matchedPathnameBase === '/') return '/';
+    const baseSegs = matchedPathnameBase
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '')
+      .split('/');
+    if (!baseSegs.length || (baseSegs.length === 1 && baseSegs[0] === '')) {
+      return '/';
+    }
+    const rawSegs = (rawRelPathname || '/').replace(/^\/+/, '').split('/');
+    const slicedSegs = rawSegs.slice(0, baseSegs.length);
+    if (slicedSegs.length === baseSegs.length && slicedSegs.every(Boolean)) {
+      const candidate = `/${slicedSegs.join('/')}`;
+      if (!/[?#\\]/.test(candidate)) {
+        return candidate;
+      }
+    }
+    return matchedPathnameBase
+      .replace(/\?/g, '%3F')
+      .replace(/#/g, '%23')
+      .replace(/\\/g, '%5C');
+  };
+
   const matchRoutesIsomorphic = <T extends { route?: unknown }>(
     items: readonly T[],
     fullPathname: string,
@@ -214,7 +240,9 @@ export function runEarlyServicePrefetch(
       if (pb !== null) {
         return {
           item: br.item,
-          pathnameBase: normalizeBase(addBase(pb || '/', hostBase)),
+          pathnameBase: normalizeBase(
+            addBase(sliceRawPathnameBase(stripped, pb || '/'), hostBase),
+          ),
         };
       }
     }
@@ -591,7 +619,7 @@ export function runEarlyServicePrefetch(
           ? undefined
           : typeof candidate.basename === 'string'
             ? normalizeBase(candidate.basename)
-            : candidate.inferBasename
+            : candidate.inferBasename !== false
               ? matched.pathnameBase
               : undefined;
       const baseProps =

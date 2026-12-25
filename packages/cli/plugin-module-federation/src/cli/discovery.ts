@@ -72,7 +72,7 @@ export function writeDiscoveryRuntimePlugin(options: {
     options.internalDirectory ||
     path.join(options.appDirectory, 'node_modules', '.modern-js');
   const filePath = path.join(dir, 'mf-discovery-plugin.mjs');
-  const mfImport = `@${options.metaName}/runtime/mf`;
+  const mfImport = `@${options.metaName}/runtime/internal/mf/discovery`;
   const normalizedResolver = options.resolverPath?.replace(/\\/g, '/');
   const content = normalizedResolver
     ? `import * as resolver from ${JSON.stringify(normalizedResolver)};\nimport { mfDiscoveryPlugin as createDiscoveryPlugin } from ${JSON.stringify(mfImport)};\n\nexport const mfDiscoveryPlugin = (config = {}) =>\n  createDiscoveryPlugin({ ...config, resolver });\n`
@@ -248,6 +248,29 @@ function __matchPath(relPath, pathname) {
   return ('/' + base).replace(/\\/\\/+/, '/').replace(/\\/\\/+/g, '/').replace(/(.)\\/+$/, '$1');
 }
 
+function __sliceRawPathnameBase(rawRelPathname, matchedPathnameBase) {
+  if (!matchedPathnameBase || matchedPathnameBase === '/') return '/';
+  const baseSegs = String(matchedPathnameBase)
+    .replace(/^\\/+/, '')
+    .replace(/\\/+$/, '')
+    .split('/');
+  if (!baseSegs.length || (baseSegs.length === 1 && baseSegs[0] === '')) {
+    return '/';
+  }
+  const rawSegs = String(rawRelPathname || '/').replace(/^\\/+/, '').split('/');
+  const slicedSegs = rawSegs.slice(0, baseSegs.length);
+  if (slicedSegs.length === baseSegs.length && slicedSegs.every(Boolean)) {
+    const candidate = '/' + slicedSegs.join('/');
+    if (!/[?#\\\\]/.test(candidate)) {
+      return candidate;
+    }
+  }
+  return String(matchedPathnameBase)
+    .replace(/\\?/g, '%3F')
+    .replace(/#/g, '%23')
+    .replace(/\\\\/g, '%5C');
+}
+
 function __matchRoute(routes, pathname, rootBasename) {
   if (!Array.isArray(routes) || !routes.length) return undefined;
   const base = __normBase(rootBasename);
@@ -276,7 +299,9 @@ function __matchRoute(routes, pathname, rootBasename) {
       if (!br.route.moduleName || !br.route.expose || !br.route.versionOrUrl) {
         return undefined;
       }
-      const matchedBasename = __normBase(__addBase(pb || '/', base));
+      const matchedBasename = __normBase(
+        __addBase(__sliceRawPathnameBase(rawRel, pb || '/'), base),
+      );
       return { route: br.route, matchedBasename };
     }
   }

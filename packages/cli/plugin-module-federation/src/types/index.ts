@@ -33,10 +33,10 @@ export interface ServicePrefetchRouteConfig {
   module: string;
   /**
    * Explicit router basename sent to the Service Producer (`false` omits basename).
-   * When omitted, `basename` stays `undefined` unless `inferBasename: true` is set.
+   * When omitted, `basename` is inferred from the matched route prefix unless `inferBasename: false` is set.
    */
   basename?: string | false;
-  /** Infer `basename` from the matched route prefix (matching `createModernReactRemote` / Discovery routes). @default false */
+  /** Infer `basename` from the matched route prefix (matching `createReactRemote` / Discovery routes). @default true */
   inferBasename?: boolean;
   /** Optional JSON-serializable initial business props. */
   props?: Record<string, unknown>;
@@ -112,6 +112,7 @@ export interface AutoSharedOptions {
   /**
    * Share `react`, `react-dom`, and `react-dom/client` as singletons with
    * unified `requiredVersion` resolved from the project's `package.json`.
+   * Applies when `autoShared` is configured as an object.
    * @default true
    */
   react?: boolean;
@@ -152,6 +153,7 @@ export interface PluginOptions {
   /**
    * Opt-in preset to automatically share React runtime packages (`react`,
    * `react-dom`, `react-dom/client`) as singletons.
+   * Disabled by default (`false`) when omitted.
    * @default false
    */
   autoShared?: boolean | AutoSharedOptions;

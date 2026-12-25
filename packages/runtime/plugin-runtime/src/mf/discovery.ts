@@ -1,0 +1,42 @@
+export { useDiscovery } from './discovery/context';
+export {
+  DiscoveryError,
+  SNAPSHOT_EXPIRED_CODE,
+  SnapshotExpiredError,
+  createSnapshotExpiredError,
+  isSnapshotExpiredError,
+  type DiscoveryErrorCode,
+  type DiscoveryErrorDetails,
+  type SnapshotExpiredErrorOptions,
+} from './discovery/errors';
+export type {
+  DiscoveryStore,
+  DynamicServiceRemoteRecord,
+} from './discovery/store';
+export type {
+  ApplicationRef,
+  DiscoverOptions,
+  DiscoverResult,
+  DiscoveredContext,
+  DiscoveredRoute,
+  DiscoveryContext,
+  DiscoveryDiagnostic,
+  DiscoveryLifecycle,
+  DiscoveryLoadFn,
+  DiscoveryLoadResult,
+  DiscoveryPhase,
+  DiscoveryPriority,
+  DiscoveryResolverModule,
+  DiscoveryService,
+  DiscoverySnapshotAssetsMode,
+  DiscoverySnapshotOptions,
+  DiscoveryStoreOptions,
+  DiscoveryStrategy,
+  GlobalModuleInfo,
+  OnSnapshotExpired,
+  PrefetchOptions,
+  RemoteRoute,
+  RouteSkeleton,
+  SerializedDiscoveryState,
+  SnapshotExpiredEvent,
+} from './discovery/types';
