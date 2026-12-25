@@ -13,9 +13,10 @@ export const getBridgeSSRRuntimePlugin = (cliDirectory: string) => ({
   config: {},
 });
 
-const resolveExportTarget = (
+export const resolveExportTarget = (
   packageDir: string,
   entry: unknown,
+  options?: { allowNode?: boolean },
 ): string | undefined => {
   if (!entry) return undefined;
   if (typeof entry === 'string') {
@@ -23,12 +24,16 @@ const resolveExportTarget = (
   }
   if (typeof entry === 'object') {
     const obj = entry as Record<string, unknown>;
+    const allowNode = options?.allowNode !== false;
     const candidate =
+      obj.browser ??
       obj.default ??
       (obj.import as Record<string, unknown> | undefined)?.default ??
       obj.import ??
-      (obj.node as Record<string, unknown> | undefined)?.default ??
-      obj.node;
+      (allowNode
+        ? ((obj.node as Record<string, unknown> | undefined)?.default ??
+          obj.node)
+        : undefined);
     if (typeof candidate === 'string') {
       return require.resolve(path.resolve(packageDir, candidate));
     }
@@ -36,7 +41,7 @@ const resolveExportTarget = (
   return undefined;
 };
 
-const resolveRuntimePackageJson = (
+export const resolveRuntimePackageJson = (
   appDirectory: string,
   metaName: string,
 ): { packageDir: string; exports?: Record<string, any> } | undefined => {
@@ -133,9 +138,9 @@ export class BridgeSSRPlugin {
     const runtimeDiscoveryServerModule = resolveRuntimeSubpath(
       './internal/mf/discovery/server',
     );
-    const runtimeProviderServerModule = resolveRuntimeSubpath(
-      './internal/mf/provider/server',
-    );
+    const runtimeProviderServerModule =
+      resolveRuntimeSubpath('./mf/provider/server') ??
+      resolveRuntimeSubpath('./internal/mf/provider/server');
     const runtimeRouteScopeServerModule = resolveRuntimeSubpath(
       './internal/route-scope/server',
     );
@@ -207,12 +212,14 @@ export class BridgeSSRPlugin {
             runtimeDiscoveryServerModule ??
             `@${this.metaName}/runtime/internal/mf/discovery/server`;
         } else if (
+          data.request === `@${this.metaName}/runtime/mf/provider` ||
+          data.request === '@modern-js/runtime/mf/provider' ||
           data.request === `@${this.metaName}/runtime/internal/mf/provider` ||
           data.request === '@modern-js/runtime/internal/mf/provider'
         ) {
           data.request =
             runtimeProviderServerModule ??
-            `@${this.metaName}/runtime/internal/mf/provider/server`;
+            `@${this.metaName}/runtime/mf/provider/server`;
         } else if (
           data.request === `@${this.metaName}/runtime/internal/route-scope` ||
           data.request === '@modern-js/runtime/internal/route-scope'

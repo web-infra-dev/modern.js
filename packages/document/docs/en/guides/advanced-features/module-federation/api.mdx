@@ -1,12 +1,12 @@
 # API
 
-This page lists the runtime APIs exported from `@modern-js/runtime/mf` and the lightweight server entrypoint `@modern-js/runtime/mf/update`.
+This page lists the runtime APIs exported from `@modern-js/runtime/mf` and its dedicated subpaths (`@modern-js/runtime/mf/provider`, `@modern-js/runtime/mf/discovery`, and `@modern-js/runtime/mf/update`).
 
 ## Producer
 
 ### createModernBridgeComponent
 
-Imported from `@modern-js/runtime/mf`, wraps a Modern.js application or route branch as a standard React Bridge producer (automatically wiring Modern.js's `render`, `hydrate`, and `renderStream` lifecycles):
+Imported from `@modern-js/runtime/mf/provider`, wraps a Modern.js application or route branch as a standard React Bridge producer (automatically wiring Modern.js's `render`, `hydrate`, and `renderStream` lifecycles):
 
 ```ts
 function createModernBridgeComponent<Props = Record<string, unknown>>(
@@ -60,7 +60,7 @@ Regardless of `autoInject`, explicit `instance`, `basename`, `navigation`, `memo
 
 ### prefetchBridgeService and clearPrefetchedBridgeServices
 
-Imported from `@modern-js/runtime/mf`, fires a streaming Service App `POST` and buffers frames ahead of `<ReactRemote>` mount (for example in `source.preEntry` or before client route transitions):
+Imported from `@module-federation/bridge-react`, fires a streaming Service App `POST` and buffers frames ahead of `createReactRemote` or `<ReactRemote>` mount (for example in `source.preEntry` or before client route transitions):
 
 ```ts
 function prefetchBridgeService(
@@ -76,7 +76,7 @@ Common options: `url` (same-origin ingress or producer endpoint), `moduleName` (
 
 ### useDiscovery
 
-Imported from `@modern-js/runtime/mf`, returns the active discovery service inside React components (accessible via `context.discovery` inside route Data Loaders):
+Imported from `@modern-js/runtime/mf/discovery`, returns the active discovery service inside React components (accessible via `context.discovery` inside route Data Loaders):
 
 ```ts
 function useDiscovery(): DiscoveryService;
@@ -94,7 +94,7 @@ function useDiscovery(): DiscoveryService;
 
 ### createSnapshotExpiredError and isSnapshotExpiredError
 
-Imported from `@modern-js/runtime/mf`, creates or detects a version-expiration error in custom data sources to trigger `onSnapshotExpired`:
+Imported from `@modern-js/runtime/mf/discovery`, creates or detects a version-expiration error in custom data sources to trigger `onSnapshotExpired`:
 
 ```ts
 function createSnapshotExpiredError(

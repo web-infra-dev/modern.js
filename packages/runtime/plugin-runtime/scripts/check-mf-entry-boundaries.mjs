@@ -137,4 +137,38 @@ for (const [format, extension] of [
   console.log(
     `${format}/data-loader.${extension}: pure data-loader boundary passed (${dataLoaderGraph.files.size} local modules)`,
   );
+
+  // The public mf/discovery subpath must stay lightweight with zero Node builtins or DOM renderers.
+  const discoveryGraph = await graph(output, `mf/discovery.${extension}`);
+  assert(
+    ![...discoveryGraph.imports].some(
+      name =>
+        name.startsWith('node:') ||
+        name.startsWith('react-dom') ||
+        name.startsWith('@module-federation/bridge-react'),
+    ),
+    `${format}/mf/discovery.${extension} must not import Node builtins, react-dom, or bridge-react: ${[...discoveryGraph.imports].join(', ')}`,
+  );
+  console.log(
+    `${format}/mf/discovery.${extension}: discovery boundary passed (${discoveryGraph.files.size} local modules)`,
+  );
+
+  // The mf/provider browser and server entries must stay isolated from the opposite runtime.
+  const providerBrowserGraph = await graph(output, `mf/provider.${extension}`);
+  assert(
+    ![...providerBrowserGraph.imports].some(name =>
+      /^(node:|@module-federation\/bridge-react\/(server|ssr-node)$)/.test(
+        name,
+      ),
+    ),
+    `${format}/mf/provider.${extension} imported Node rendering`,
+  );
+  const providerServerGraph = await graph(
+    output,
+    `mf/provider.node.${extension}`,
+  );
+  assert(
+    !providerServerGraph.imports.has('react-dom/client'),
+    `${format}/mf/provider.node.${extension} imported a DOM renderer`,
+  );
 }

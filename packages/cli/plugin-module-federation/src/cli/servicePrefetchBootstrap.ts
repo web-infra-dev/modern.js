@@ -591,7 +591,7 @@ export function runEarlyServicePrefetch(
           ? undefined
           : typeof candidate.basename === 'string'
             ? normalizeBase(candidate.basename)
-            : candidate.inferBasename
+            : candidate.inferBasename !== false
               ? matched.pathnameBase
               : undefined;
       const baseProps =

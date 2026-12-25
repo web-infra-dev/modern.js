@@ -18,7 +18,7 @@ import {
   type DiscoveryRuntimePluginConfig,
   mfDiscoveryPlugin,
 } from '../../src/mf/discovery/plugin.node';
-import { useDiscovery } from '../../src/mf/discovery/context';
+import { useDiscovery } from '../../src/mf/discovery';
 import routerPlugin from '../../src/router/internal';
 
 const DISCOVERY_DATA_SCRIPT_ID = '__MODERN_DISCOVERY_DATA__';

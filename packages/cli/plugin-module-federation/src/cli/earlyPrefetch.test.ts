@@ -1651,4 +1651,73 @@ export default createRoot();
       expect(bootResult).toEqual(tc.expected);
     }
   });
+
+  it('infers basename by default for explicit servicePrefetch.routes (matching default createReactRemote) and respects inferBasename: false / basename: false', () => {
+    const runExplicit = (
+      routeConfig: {
+        route: string;
+        module: string;
+        inferBasename?: boolean;
+        basename?: string | false;
+      },
+      pathname = '/weather/forecast/42',
+    ) => {
+      const requests: Array<{ basename?: string; moduleName?: string }> = [];
+      const win: any = {
+        location: {
+          origin: 'https://host.example',
+          href: `https://host.example${pathname}`,
+          pathname,
+          search: '',
+        },
+        document: {
+          readyState: 'interactive',
+          getElementById: () => null,
+          querySelector: () => null,
+        },
+        fetch: async (_url: string, init: RequestInit) => {
+          requests.push(JSON.parse(String(init.body)).request);
+          return new Response('', { status: 200 });
+        },
+      };
+      runEarlyServicePrefetch(win, {
+        ingressPath: '/_modern/mf/service',
+        remotes: [{ name: 'weather' }],
+        services: {},
+        routes: [routeConfig],
+      });
+      const records = [...(win.__MF_BRIDGE_PREFETCH__ || [])];
+      for (const r of records) clearTimeout(r.timer);
+      return { requests, records };
+    };
+
+    // Omitting inferBasename defaults to true so the prefetched basename matches default createReactRemote('/weather').
+    const defaultRun = runExplicit({
+      route: '/weather/*',
+      module: 'weather/App',
+    });
+    expect(defaultRun.requests).toHaveLength(1);
+    expect(defaultRun.requests[0].basename).toBe('/weather');
+    expect(defaultRun.records[0].request.basename).toBe('/weather');
+
+    // Explicit inferBasename: false omits basename (matching autoInject: false / memoryRoute mounts).
+    const disabledRun = runExplicit({
+      route: '/weather/*',
+      module: 'weather/App',
+      inferBasename: false,
+    });
+    expect(disabledRun.requests).toHaveLength(1);
+    expect(disabledRun.requests[0].basename).toBeUndefined();
+    expect(disabledRun.records[0].request.basename).toBeUndefined();
+
+    // Explicit basename: false also omits basename.
+    const explicitFalseRun = runExplicit({
+      route: '/weather/*',
+      module: 'weather/App',
+      basename: false,
+    });
+    expect(explicitFalseRun.requests).toHaveLength(1);
+    expect(explicitFalseRun.requests[0].basename).toBeUndefined();
+    expect(explicitFalseRun.records[0].request.basename).toBeUndefined();
+  });
 });

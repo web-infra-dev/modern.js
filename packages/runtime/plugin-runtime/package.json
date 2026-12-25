@@ -165,6 +165,21 @@
       "types": "./dist/types/mf.node.d.ts",
       "default": "./dist/esm/mf.node.mjs"
     },
+    "./mf/discovery": {
+      "types": "./dist/types/mf/discovery.d.ts",
+      "import": "./dist/esm/mf/discovery.mjs",
+      "require": "./dist/cjs/mf/discovery.js",
+      "default": "./dist/esm/mf/discovery.mjs"
+    },
+    "./mf/provider": {
+      "types": "./dist/types/mf/provider.d.ts",
+      "node": "./dist/esm/mf/provider.node.mjs",
+      "default": "./dist/esm/mf/provider.mjs"
+    },
+    "./mf/provider/server": {
+      "types": "./dist/types/mf/provider.node.d.ts",
+      "default": "./dist/esm/mf/provider.node.mjs"
+    },
     "./mf/update": {
       "types": "./dist/types/mf/update.d.ts",
       "import": "./dist/esm/mf/update.mjs",
@@ -267,6 +282,15 @@
       ],
       "mf/server": [
         "./dist/types/mf.node.d.ts"
+      ],
+      "mf/discovery": [
+        "./dist/types/mf/discovery.d.ts"
+      ],
+      "mf/provider": [
+        "./dist/types/mf/provider.d.ts"
+      ],
+      "mf/provider/server": [
+        "./dist/types/mf/provider.node.d.ts"
       ],
       "mf/update": [
         "./dist/types/mf/update.d.ts"

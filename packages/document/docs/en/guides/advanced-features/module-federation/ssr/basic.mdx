@@ -63,7 +63,7 @@ export default function Button(props: { mfData?: ButtonData }) {
 
 ### Render in the Consumer
 
-Use `createReactRemote` or `<ReactRemote>` from `@modern-js/runtime/mf` directly — Modern.js automatically injects style `<link>` tags, executes `fetchData`, and hydrates the component:
+Use `createReactRemote` from `@modern-js/runtime/mf` (or `<ReactRemote>` from `@module-federation/bridge-react`) directly — Modern.js automatically injects style `<link>` tags, executes `fetchData`, and hydrates the component:
 
 ```tsx title="src/routes/page.tsx"
 import { createReactRemote } from '@modern-js/runtime/mf';

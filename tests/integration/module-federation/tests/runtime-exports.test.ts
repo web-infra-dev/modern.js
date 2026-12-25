@@ -5,6 +5,45 @@ import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
+it('exposes only createReactRemote from @modern-js/runtime/mf and loads public @modern-js/runtime/mf/discovery in ESM & CJS', async () => {
+  const cwd = path.resolve(__dirname, '../host');
+  await promisify(execFile)(
+    process.execPath,
+    [
+      '--input-type',
+      'module',
+      '--eval',
+      `import assert from 'node:assert/strict';
+      import * as mf from '@modern-js/runtime/mf';
+      import * as discovery from '@modern-js/runtime/mf/discovery';
+      assert.deepEqual(Object.keys(mf), ['createReactRemote']);
+      assert.equal(typeof mf.createReactRemote, 'function');
+      assert.equal(typeof discovery.useDiscovery, 'function');
+      assert.equal(typeof discovery.createSnapshotExpiredError, 'function');
+      assert.equal(typeof discovery.isSnapshotExpiredError, 'function');
+      const expired = discovery.createSnapshotExpiredError('expired', { expectedSid: 'a', receivedSid: 'b' });
+      assert.equal(discovery.isSnapshotExpiredError(expired), true);`,
+    ],
+    { cwd },
+  );
+  await promisify(execFile)(
+    process.execPath,
+    [
+      '--input-type',
+      'commonjs',
+      '--eval',
+      `const assert = require('node:assert/strict');
+      const discovery = require('@modern-js/runtime/mf/discovery');
+      assert.equal(typeof discovery.useDiscovery, 'function');
+      assert.equal(typeof discovery.createSnapshotExpiredError, 'function');
+      assert.equal(typeof discovery.isSnapshotExpiredError, 'function');
+      const expired = discovery.createSnapshotExpiredError('expired');
+      assert.equal(discovery.isSnapshotExpiredError(expired), true);`,
+    ],
+    { cwd },
+  );
+});
+
 it('loads the public update APIs in native Node ESM and CommonJS without UI rendering modules', async () => {
   const cwd = path.resolve(__dirname, '../host');
   for (const mode of ['module', 'commonjs']) {
@@ -47,7 +86,7 @@ it('renders a registry scope through built Node callbacks and the existing route
   const importTarget = (entry: { import?: string; default: string }) =>
     entry.import || entry.default;
   const scope = importTarget(manifest.exports['./internal/route-scope/server']);
-  const mf = importTarget(manifest.exports['./internal/mf/provider/server']);
+  const mf = importTarget(manifest.exports['./mf/provider/server']);
   const plugin = manifest.exports['./plugin'].default;
   const router = manifest.exports['./router'].default;
   // The router build alias already selects the Node implementation in this

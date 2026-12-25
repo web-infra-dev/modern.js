@@ -23,7 +23,7 @@ import ThemeDiagram from '@site/src/components/ThemeDiagram';
 ```tsx title="src/exports/WeatherApp.tsx"
 import '@modern-js/runtime/registry/index';
 import { createRoot } from '@modern-js/runtime/react';
-import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf/provider';
 
 const WeatherRoot = createRoot({ route: '/weather' });
 
@@ -110,16 +110,14 @@ export default defineConfig({
   server: { ssr: false },
   moduleFederation: {
     servicePrefetch: {
-      // 可选：显式声明路由与 Service App 映射；配合动态应用发现时也会自动识别注入的路由数据
-      routes: [
-        { route: '/weather/*', module: 'weather/App', inferBasename: true },
-      ],
+      // 可选：显式声明路由与 Service App 映射（inferBasename 默认为 true，与 createReactRemote 一致）
+      routes: [{ route: '/weather/*', module: 'weather/App' }],
     },
   },
 });
 ```
 
-在 `source.preEntry` 或客户端路由切换前，也可以直接调用 `@modern-js/runtime/mf` 导出的 `prefetchBridgeService` 手动预拉取目标 Service App 流（详见 [API](/guides/advanced-features/module-federation/api#prefetchbridgeservice-与-clearprefetchedbridgeservices)）。
+在 `source.preEntry` 或客户端路由切换前，也可以直接调用 `@module-federation/bridge-react` 导出的 `prefetchBridgeService` 手动预拉取目标 Service App 流（详见 [API](/guides/advanced-features/module-federation/api#prefetchbridgeservice-与-clearprefetchedbridgeservices)）。
 
 ## 消费 Service App
 

@@ -114,23 +114,31 @@ Key compile-time guarantees:
 
 ## Consume in Any Host
 
-`<ReactRemote>` from `@modern-js/runtime/mf` is marked `'use client'` and accepts a serializable `id` prop, so **both RSC hosts and classic non-RSC hosts can consume RSC Service Apps** — and render them side-by-side with classic Service Apps:
+`createReactRemote` from `@modern-js/runtime/mf` produces a Client Component (`'use client'`), so **both RSC hosts and classic non-RSC hosts can consume RSC Service Apps** — and render them side-by-side with classic Service Apps:
 
 <Tabs>
 <Tab label="RSC Server Component Host">
 
-Because Server Components cannot pass function props (`remote={() => loadRemote(...)}`) across the RSC boundary, pass the serializable string `id` prop instead:
+Because Server Components cannot pass function props (`remote={() => loadRemote(...)}`) across the RSC boundary, create the remote wrapper in a `'use client'` module and render it with serializable props from your Server Component:
+
+```tsx title="src/components/ProductListRemote.tsx"
+'use client';
+
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+export const ProductListRemote = createReactRemote<{ category: string }>({
+  remote: () => loadRemote('rsc_products/ProductList'),
+});
+```
 
 ```tsx title="src/routes/page.tsx"
-import { ReactRemote } from '@modern-js/runtime/mf';
+import { ProductListRemote } from '../components/ProductListRemote';
 
 export default async function HomePage() {
   return (
     <main>
-      <ReactRemote
-        id="rsc_products/ProductList"
-        props={{ category: 'featured' }}
-      />
+      <ProductListRemote category="featured" />
     </main>
   );
 }
@@ -139,11 +147,17 @@ export default async function HomePage() {
 </Tab>
 <Tab label="Classic SSR / CSR Host">
 
-Classic non-RSC hosts can use either `<ReactRemote id="..." />` or `createReactRemote`:
+Classic non-RSC hosts can create and render the remote component directly with `createReactRemote`:
 
 ```tsx title="src/routes/page.tsx"
 import { useState } from 'react';
-import { ReactRemote } from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const ProductListRemote = createReactRemote<{ category: string }>({
+  remote: () => loadRemote('rsc_products/ProductList'),
+  loading: <p>Loading...</p>,
+});
 
 export default function CatalogPage() {
   const [category, setCategory] = useState('featured');
@@ -153,11 +167,7 @@ export default function CatalogPage() {
       <button type="button" onClick={() => setCategory('new')}>
         Switch Category
       </button>
-      <ReactRemote
-        id="rsc_products/ProductList"
-        loading={<p>Loading...</p>}
-        props={{ category }}
-      />
+      <ProductListRemote category={category} />
     </div>
   );
 }

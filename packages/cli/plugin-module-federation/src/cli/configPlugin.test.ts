@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, rs } from '@rstest/core';
@@ -268,9 +268,26 @@ describe('moduleFederationConfigPlugin setup & output paths', () => {
       originPluginOptions: { config: { name: 'host' } },
       appContext: { metaName: 'custom', appDirectory: os.tmpdir() },
     });
-    expect(
-      custom.configCallbacks[0]().resolve.alias['@custom/runtime/mf$'],
-    ).toContain('runtime');
+    const customAliases = custom.configCallbacks[0]().resolve.alias;
+    for (const key of [
+      '@custom/runtime/mf$',
+      '@custom/runtime/mf/discovery$',
+      '@custom/runtime/mf/provider$',
+      '@custom/runtime/internal/mf/discovery$',
+      '@custom/runtime/internal/mf/provider$',
+      '@custom/runtime/data-loader$',
+    ]) {
+      const target = customAliases[key];
+      expect(target).toContain('runtime');
+      expect(target).not.toMatch(/\.node\.(?:m?js|cjs)$/);
+    }
+    const discoveryAliasTarget =
+      customAliases['@custom/runtime/internal/mf/discovery$'];
+    if (path.isAbsolute(discoveryAliasTarget)) {
+      const discoverySource = await readFile(discoveryAliasTarget, 'utf8');
+      expect(discoverySource).not.toContain('registry.node');
+      expect(discoverySource).not.toContain('node:async_hooks');
+    }
 
     const producer = await runConfigPluginSetup({
       originPluginOptions: {
@@ -763,7 +780,6 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
             {
               route: '/orders/*',
               module: 'orders/App',
-              inferBasename: true,
               props: { unsafe: '</script><script>evil()</script>' },
             },
           ],

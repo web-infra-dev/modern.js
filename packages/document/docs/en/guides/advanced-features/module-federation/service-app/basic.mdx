@@ -23,7 +23,7 @@ Add `isService: true` in your export module (omit `route` to export the full app
 ```tsx title="src/exports/WeatherApp.tsx"
 import '@modern-js/runtime/registry/index';
 import { createRoot } from '@modern-js/runtime/react';
-import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf/provider';
 
 const WeatherRoot = createRoot({ route: '/weather' });
 
@@ -110,16 +110,14 @@ export default defineConfig({
   server: { ssr: false },
   moduleFederation: {
     servicePrefetch: {
-      // Optional explicit route mappings; also auto-discovers injected discovery routes when present
-      routes: [
-        { route: '/weather/*', module: 'weather/App', inferBasename: true },
-      ],
+      // Optional explicit route mappings (inferBasename defaults to true, matching createReactRemote)
+      routes: [{ route: '/weather/*', module: 'weather/App' }],
     },
   },
 });
 ```
 
-You can also call `prefetchBridgeService` from `@modern-js/runtime/mf` inside `source.preEntry` or before client route transitions (see [API](/guides/advanced-features/module-federation/api#prefetchbridgeservice-and-clearprefetchedbridgeservices)).
+You can also call `prefetchBridgeService` from `@module-federation/bridge-react` inside `source.preEntry` or before client route transitions (see [API](/guides/advanced-features/module-federation/api#prefetchbridgeservice-and-clearprefetchedbridgeservices)).
 
 ## Consume Service Apps
 

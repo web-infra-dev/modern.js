@@ -43,10 +43,11 @@ export default createModuleFederationConfig({
 
 ## 使用统一消费 API
 
-推荐从 `@modern-js/runtime/mf` 导入 `createReactRemote` 或 `<ReactRemote>`，搭配 `@module-federation/enhanced/runtime` 的 `loadRemote` 使用：
+推荐从 `@modern-js/runtime/mf` 导入 `createReactRemote`（或从 `@module-federation/bridge-react` 导入 `<ReactRemote>`），搭配 `@module-federation/enhanced/runtime` 的 `loadRemote` 使用：
 
 ```tsx title="src/routes/remote/page.tsx"
-import { createReactRemote, ReactRemote } from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { ReactRemote } from '@module-federation/bridge-react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
 const loadButton = () =>
@@ -78,7 +79,7 @@ export default function Page() {
 
 使用要点：
 
-- **`remote` 必须传函数，或使用可序列化 `id`**：使用 `remote` 时需传加载函数如 `() => loadRemote('remote/Button')`；若在 **RSC Server Component 宿主**中直接渲染（无法传递函数 Prop），可改传字符串 `id`，例如 `<ReactRemote id="remote/Button" props={{ label: 'Hi' }} />`。
+- **`remote` 必须传函数**：使用 `remote` 时需传加载函数如 `() => loadRemote('remote/Button')`。若在 **RSC Server Component 宿主**中渲染，可在 `'use client'` 模块中使用 `createReactRemote` 创建客户端组件，再由 Server Component 传入可序列化 Props 渲染。
 - **保持 `<ReactRemote>` 的 `remote` 引用稳定**：定义在模块作用域或用 `useCallback` 包裹，避免父组件重渲染时被识别为新远程源而重置加载态。
 - **具名导出与跳过 SSR**：普通组件可通过 `exportName` 选择具名导出；设置 `noSSR: true` 可跳过服务端渲染，仅在浏览器端加载。
 - **手动声明 Props 类型**：未生成 `@mf-types` 时可直接写 `createReactRemote<{ label?: string }>({ ... })`。

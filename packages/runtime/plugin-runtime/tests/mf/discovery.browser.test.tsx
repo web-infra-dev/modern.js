@@ -21,7 +21,7 @@ import {
   type DiscoveryRuntimePluginConfig,
   mfDiscoveryPlugin,
 } from '../../src/mf/discovery/plugin';
-import { useDiscovery } from '../../src/mf/discovery/context';
+import { useDiscovery } from '../../src/mf/discovery';
 import { createDiscoveryStore } from '../../src/mf/discovery/store';
 import type { SerializedDiscoveryState } from '../../src/mf/discovery/types';
 import { render as bridgeRender } from '../../src/mf/callbacks';

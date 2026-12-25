@@ -14,12 +14,12 @@ import ThemeDiagram from '@site/src/components/ThemeDiagram';
 
 ## 导出整个应用或指定路由
 
-在生产者中创建独立的导出文件，使用 `createRoot` 与 `@modern-js/runtime/mf` 的 `createModernBridgeComponent`：
+在生产者中创建独立的导出文件，使用 `createRoot` 与 `@modern-js/runtime/mf/provider` 的 `createModernBridgeComponent`：
 
 ```tsx title="src/exports/ProductApp.tsx"
 import '@modern-js/runtime/registry/index';
 import { createRoot } from '@modern-js/runtime/react';
-import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf/provider';
 
 // 省略 route 时导出完整应用（适用于无路由或整站导出）
 // 传入 route 时仅导出 /product 及其子路由（自动保留祖先 Layout、Loader 与 ErrorBoundary）

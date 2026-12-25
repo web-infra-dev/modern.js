@@ -944,12 +944,22 @@ describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => 
       fs.mkdirSync(path.join(edenxRuntimeDir, 'dist'), { recursive: true });
       const mfClientFile = path.join(edenxRuntimeDir, 'dist', 'mf.mjs');
       const mfServerFile = path.join(edenxRuntimeDir, 'dist', 'mf.node.mjs');
+      const providerServerFile = path.join(
+        edenxRuntimeDir,
+        'dist',
+        'provider.node.mjs',
+      );
       const scopeServerFile = path.join(
         edenxRuntimeDir,
         'dist',
         'scope.node.mjs',
       );
-      for (const f of [mfClientFile, mfServerFile, scopeServerFile]) {
+      for (const f of [
+        mfClientFile,
+        mfServerFile,
+        providerServerFile,
+        scopeServerFile,
+      ]) {
         fs.writeFileSync(f, 'export {};\n');
       }
       fs.writeFileSync(
@@ -959,6 +969,7 @@ describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => 
           exports: {
             './mf': { default: './dist/mf.mjs' },
             './mf/server': { default: './dist/mf.node.mjs' },
+            './mf/provider/server': { default: './dist/provider.node.mjs' },
             './internal/route-scope/server': {
               default: './dist/scope.node.mjs',
             },
@@ -1001,6 +1012,15 @@ describe('sharedConfig, activation & BridgeSSRPlugin metaName contracts', () => 
       beforeResolve(rscData);
       expect(fs.realpathSync(rscData.request)).toBe(
         fs.realpathSync(mfClientFile),
+      );
+
+      const providerData = {
+        request: '@edenx/runtime/mf/provider',
+        context: tmpDir,
+      };
+      beforeResolve(providerData);
+      expect(fs.realpathSync(providerData.request)).toBe(
+        fs.realpathSync(providerServerFile),
       );
 
       const scopeData = {

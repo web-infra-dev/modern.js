@@ -105,8 +105,13 @@ declare module 'shop/Bridge' {
 import React from 'react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 import { createBridgeComponent, ReactRemote } from '@module-federation/bridge-react';
-import { createModernBridgeComponent } from '@modern-js/runtime/internal/mf/provider';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf/provider';
 import { createReactRemote, type CreateReactRemoteOptions } from '@modern-js/runtime/mf';
+import {
+  useDiscovery,
+  createSnapshotExpiredError,
+  isSnapshotExpiredError,
+} from '@modern-js/runtime/mf/discovery';
 import Shop, * as ShopModule from 'shop/Card';
 import Bridge from 'shop/Bridge';
 const Loaded = createReactRemote({ remote: () => loadRemote('shop/Card') });
@@ -129,6 +134,12 @@ const Producer = createBridgeComponent({
 const ModernProducer = createModernBridgeComponent({
   rootComponent: ({ station }: { station: string }) => <p>{station}</p>,
 });
+function DiscoveryConsumer() {
+  const discovery = useDiscovery();
+  const expired = createSnapshotExpiredError('expired', { expectedSid: '1', receivedSid: '2' });
+  return isSnapshotExpiredError(expired) ? <p>{discovery.getRoutesForMount('root').length}</p> : null;
+}
+<DiscoveryConsumer />;
 const ModernApp = createReactRemote({ remote: () => ModernProducer });
 const LoadedBridge = createReactRemote({ remote: () => loadRemote('shop/Bridge') });
 <ModernApp station="lakeside" />;

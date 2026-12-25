@@ -33,10 +33,10 @@ export interface ServicePrefetchRouteConfig {
   module: string;
   /**
    * Explicit router basename sent to the Service Producer (`false` omits basename).
-   * When omitted, `basename` stays `undefined` unless `inferBasename: true` is set.
+   * When omitted, `basename` is inferred from the matched route prefix unless `inferBasename: false` is set.
    */
   basename?: string | false;
-  /** Infer `basename` from the matched route prefix (matching `createReactRemote` / Discovery routes). @default false */
+  /** Infer `basename` from the matched route prefix (matching `createReactRemote` / Discovery routes). @default true */
   inferBasename?: boolean;
   /** Optional JSON-serializable initial business props. */
   props?: Record<string, unknown>;

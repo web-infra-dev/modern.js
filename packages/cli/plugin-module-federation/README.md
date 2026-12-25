@@ -49,9 +49,12 @@ MF_LAB_MODE=dev pnpm --filter mf-lab-tests test tests/data-fetch.test.ts -t pref
 
 Select an existing Chrome installation with PUPPETEER_EXECUTABLE_PATH if required. Build outputs, dependencies and writable caches belong to the task worktree. Keep errors strict outside explicitly asserted fault scenarios.
 
-Applications use createBridgeComponent, createReactRemote and ReactRemote from
-@modern-js/runtime/mf. Modern supplies Bridge, while applications install Enhanced.
-Direct Bridge imports remain supported for existing integrations.
+Applications use `createReactRemote` from `@modern-js/runtime/mf`,
+`createModernBridgeComponent` from `@modern-js/runtime/mf/provider`, and
+`useDiscovery` from `@modern-js/runtime/mf/discovery`. Modern supplies Bridge,
+while applications install Enhanced. Direct Bridge imports (`ReactRemote`,
+`createBridgeComponent`, `prefetchBridgeService`) from
+`@module-federation/bridge-react` remain supported for existing integrations.
 
 The package exports root CLI registration, config-plugin, ssr-plugin, data-fetch-server-plugin, Service HTTP middleware through service, configuration types and package metadata. Injected server and runtime files resolve within the adapter. Runtime aliases use the app context metaName.
 The framework MF entry also provides Modern application renderer callbacks and a provider helper.
@@ -67,14 +70,14 @@ loader snapshots and independent hydration with the shared Bridge implementation
 ```tsx
 import '@modern-js/runtime/registry';
 import { createRoot } from '@modern-js/runtime/react';
-import { createModernBridgeComponent } from '@modern-js/runtime/mf';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf/provider';
 
 const Root = createRoot({ route: '/product' });
 export default createModernBridgeComponent({ rootComponent: Root });
 ```
 
 The existing `createBridgeComponent` remains available. An explicit equivalent
-passes `render`, `hydrate` and `renderStream` from `@modern-js/runtime/mf` to it.
+passes `render`, `hydrate` and `renderStream` from `@modern-js/runtime/mf/provider` to it.
 Generic CSR providers do not need these callbacks. The Node build selects the
 server callbacks while the browser uses the existing Browser Router, or the
 configured Hash Router. Only an explicit `memoryRoute` selects independent memory

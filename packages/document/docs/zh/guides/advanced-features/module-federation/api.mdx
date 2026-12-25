@@ -1,12 +1,12 @@
 # API
 
-本页列出 `@modern-js/runtime/mf` 与轻量服务端入口 `@modern-js/runtime/mf/update` 导出的全部运行时 API。
+本页列出 `@modern-js/runtime/mf` 及其专用子路径入口（`@modern-js/runtime/mf/provider`、`@modern-js/runtime/mf/discovery` 与轻量服务端入口 `@modern-js/runtime/mf/update`）导出的全部运行时 API。
 
 ## 生产者
 
 ### createModernBridgeComponent
 
-从 `@modern-js/runtime/mf` 导入，将 Modern.js 应用或指定路由分支包装为标准 React Bridge 生产者（自动绑定 Modern.js 的 `render`、`hydrate` 与 `renderStream` 生命周期）：
+从 `@modern-js/runtime/mf/provider` 导入，将 Modern.js 应用或指定路由分支包装为标准 React Bridge 生产者（自动绑定 Modern.js 的 `render`、`hydrate` 与 `renderStream` 生命周期）：
 
 ```ts
 function createModernBridgeComponent<Props = Record<string, unknown>>(
@@ -60,7 +60,7 @@ function createReactRemote<Props = Record<string, unknown>>(
 
 ### prefetchBridgeService 与 clearPrefetchedBridgeServices
 
-从 `@modern-js/runtime/mf` 导入，用于在 CSR 宿主的 `source.preEntry` 或路由切换前提前发起 Service App 流式 `POST` 并缓冲首屏帧，待 `<ReactRemote>` 挂载时直接认领：
+从 `@module-federation/bridge-react` 导入，用于在 CSR 宿主的 `source.preEntry` 或路由切换前提前发起 Service App 流式 `POST` 并缓冲首屏帧，待 `createReactRemote` 或 `<ReactRemote>` 挂载时直接认领：
 
 ```ts
 function prefetchBridgeService(
@@ -76,7 +76,7 @@ function clearPrefetchedBridgeServices(reason?: unknown): void;
 
 ### useDiscovery
 
-从 `@modern-js/runtime/mf` 导入，在组件中读取运行时动态发现服务实例（在路由 Data Loader 中可通过 `context.discovery` 访问同一实例）：
+从 `@modern-js/runtime/mf/discovery` 导入，在组件中读取运行时动态发现服务实例（在路由 Data Loader 中可通过 `context.discovery` 访问同一实例）：
 
 ```ts
 function useDiscovery(): DiscoveryService;
@@ -94,7 +94,7 @@ function useDiscovery(): DiscoveryService;
 
 ### createSnapshotExpiredError 与 isSnapshotExpiredError
 
-从 `@modern-js/runtime/mf` 导入，用于在自定义数据源函数中构造或识别版本过期错误，触发框架的 `onSnapshotExpired` 恢复流程：
+从 `@modern-js/runtime/mf/discovery` 导入，用于在自定义数据源函数中构造或识别版本过期错误，触发框架的 `onSnapshotExpired` 恢复流程：
 
 ```ts
 function createSnapshotExpiredError(

@@ -114,23 +114,31 @@ export default defineConfig({
 
 ## 在宿主中消费
 
-`@modern-js/runtime/mf` 导出的 `<ReactRemote>` 已标记为 `'use client'` 并支持可序列化的 `id` 属性，因此**无论宿主是否开启 RSC，都可以直接消费 RSC Service App**，且支持与普通非 RSC Service App 同页并排渲染：
+`@modern-js/runtime/mf` 导出的 `createReactRemote` 已内置 `'use client'` 客户端边界，因此**无论宿主是否开启 RSC，都可以直接消费 RSC Service App**，且支持与普通非 RSC Service App 同页并排渲染：
 
 <Tabs>
 <Tab label="RSC Server Component 宿主">
 
-Server Component 无法向 Client Component 传递函数 Prop（如 `remote={() => loadRemote(...)}`），直接使用字符串 `id` 即可：
+Server Component 无法向 Client Component 传递函数 Prop（如 `remote={() => loadRemote(...)}`），在 `'use client'` 模块中使用 `createReactRemote` 创建客户端组件后，即可在 Server Component 中传入可序列化 Props 直接渲染：
+
+```tsx title="src/components/ProductListRemote.tsx"
+'use client';
+
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+export const ProductListRemote = createReactRemote<{ category: string }>({
+  remote: () => loadRemote('rsc_products/ProductList'),
+});
+```
 
 ```tsx title="src/routes/page.tsx"
-import { ReactRemote } from '@modern-js/runtime/mf';
+import { ProductListRemote } from '../components/ProductListRemote';
 
 export default async function HomePage() {
   return (
     <main>
-      <ReactRemote
-        id="rsc_products/ProductList"
-        props={{ category: 'featured' }}
-      />
+      <ProductListRemote category="featured" />
     </main>
   );
 }
@@ -139,11 +147,17 @@ export default async function HomePage() {
 </Tab>
 <Tab label="经典 SSR / CSR 宿主">
 
-经典非 RSC 宿主既可以使用 `<ReactRemote id="..." />`，也可以继续使用函数式 `createReactRemote`：
+经典非 RSC 宿主可以直接使用 `createReactRemote` 渲染远程组件：
 
 ```tsx title="src/routes/page.tsx"
 import { useState } from 'react';
-import { ReactRemote } from '@modern-js/runtime/mf';
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+const ProductListRemote = createReactRemote<{ category: string }>({
+  remote: () => loadRemote('rsc_products/ProductList'),
+  loading: <p>加载中...</p>,
+});
 
 export default function CatalogPage() {
   const [category, setCategory] = useState('featured');
@@ -153,11 +167,7 @@ export default function CatalogPage() {
       <button type="button" onClick={() => setCategory('new')}>
         切换分类
       </button>
-      <ReactRemote
-        id="rsc_products/ProductList"
-        loading={<p>加载中...</p>}
-        props={{ category }}
-      />
+      <ProductListRemote category={category} />
     </div>
   );
 }
