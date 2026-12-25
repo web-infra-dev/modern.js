@@ -101,3 +101,4 @@ export default defineConfig({
 - The tsconfig `"ts-node"` section keeps working: its `compilerOptions` override the file, and modules in `require` are loaded before the server code.
 - Without `typescript` installed, the server code still compiles, but the type check is skipped with a notice.
 - Projects that do not want the new layout can extend `@modern-js/tsconfig/legacy` (the previous `commonjs` + `node` config) instead, but TypeScript 6 reports those options as deprecated.
+- The custom server entries (`server/<meta>.server.ts|js` and `server/cache.ts|js`) are always added to the compile program and emitted together with the files they import, even when the tsconfig `include`/`files` does not cover them or the config only type-checks (`noEmit` / `emitDeclarationOnly`). JavaScript entries are compiled with `allowJs` enabled. If a required entry still has no emitted JavaScript after a successful compile, the build fails with the expected and source paths.
