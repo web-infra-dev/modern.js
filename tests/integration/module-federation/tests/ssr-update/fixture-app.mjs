@@ -17,6 +17,9 @@ const linkedPackages = () => ({
   '@module-federation/enhanced': resolvePackageRoot(
     '@module-federation/enhanced',
   ),
+  '@module-federation/bridge-react': resolvePackageRoot(
+    '@module-federation/bridge-react',
+  ),
   react,
   'react-dom': reactDOM,
 });

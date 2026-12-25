@@ -1557,7 +1557,31 @@ export default createRoot();
           { route: '*', name: 'fallback' },
         ],
         pathname: '/billing/a%2Fb',
+        expected: { id: 'billing/App', basename: '/billing/a%2Fb' },
+      },
+      {
+        routes: [
+          { route: '/billing/:id', name: 'billing' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/billing/a%252Fb',
         expected: { id: 'billing/App', basename: '/billing/a%252Fb' },
+      },
+      {
+        routes: [
+          { route: '/shop/:store/*', name: 'shop' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/shop/a%2Fb/detail',
+        expected: { id: 'shop/App', basename: '/shop/a%2Fb' },
+      },
+      {
+        routes: [
+          { route: '/shop/:store/*', name: 'shop' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/shop/%61/detail',
+        expected: { id: 'shop/App', basename: '/shop/%61' },
       },
       {
         routes: [

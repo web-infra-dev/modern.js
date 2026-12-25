@@ -1,6 +1,11 @@
 import { type RouteObject, matchRoutes } from '@modern-js/runtime-utils/router';
 import { toRouteSkeleton as sdkToRouteSkeleton } from '@module-federation/sdk';
-import { addBasename, normalizeBasename } from '../location';
+import {
+  addBasename,
+  normalizeBasename,
+  removeBasename,
+  sliceRawPathnameBase,
+} from '../location';
 import { DiscoveryError } from './errors';
 import type {
   ApplicationRef,
@@ -247,21 +252,6 @@ export interface DynamicRouteMatch {
   matchedBasename: string;
 }
 
-function encodeMatchedPathnameBase(value: string): string {
-  const preEncoded = (value || '/')
-    .replace(/%/g, '%25')
-    .replace(/\?/g, '%3F')
-    .replace(/#/g, '%23')
-    .replace(/ $/, '%20');
-  try {
-    const base = 'http://localhost';
-    const href = /^\/\//.test(preEncoded) ? `${base}${preEncoded}` : preEncoded;
-    return new URL(href, base).pathname;
-  } catch {
-    return preEncoded;
-  }
-}
-
 /**
  * Match target pathname against candidate routes using React Router's real
  * route matching semantics (never prefix `startsWith`).
@@ -287,9 +277,13 @@ export function matchDynamicRoute(
   const index = Number(leaf.route.id?.replace(/^dyn-/, ''));
   const route = routes[index];
   if (!route) return undefined;
+  const rawRel =
+    normalizedBase === '/'
+      ? pathname
+      : (removeBasename(pathname, normalizedBase) ?? pathname);
   const matchedBasename = normalizeBasename(
     addBasename(
-      encodeMatchedPathnameBase(leaf.pathnameBase || '/'),
+      sliceRawPathnameBase(rawRel, leaf.pathnameBase || '/'),
       normalizedBase,
     ),
   );

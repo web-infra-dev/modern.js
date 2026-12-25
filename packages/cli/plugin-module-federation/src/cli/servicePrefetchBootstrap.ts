@@ -170,22 +170,30 @@ export function runEarlyServicePrefetch(
     return `/${base}`.replace(/\/\/+/g, '/').replace(/(.)\/+$/, '$1');
   };
 
-  const encodeMatchedPathnameBase = (value: string): string => {
-    const pre = (value || '/')
-      .replace(/%/g, '%25')
+  const sliceRawPathnameBase = (
+    rawRelPathname: string,
+    matchedPathnameBase: string,
+  ): string => {
+    if (!matchedPathnameBase || matchedPathnameBase === '/') return '/';
+    const baseSegs = matchedPathnameBase
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '')
+      .split('/');
+    if (!baseSegs.length || (baseSegs.length === 1 && baseSegs[0] === '')) {
+      return '/';
+    }
+    const rawSegs = (rawRelPathname || '/').replace(/^\/+/, '').split('/');
+    const slicedSegs = rawSegs.slice(0, baseSegs.length);
+    if (slicedSegs.length === baseSegs.length && slicedSegs.every(Boolean)) {
+      const candidate = `/${slicedSegs.join('/')}`;
+      if (!/[?#\\]/.test(candidate)) {
+        return candidate;
+      }
+    }
+    return matchedPathnameBase
       .replace(/\?/g, '%3F')
       .replace(/#/g, '%23')
-      .replace(/ $/, '%20');
-    try {
-      const origin =
-        win.location.origin && win.location.origin !== 'null'
-          ? win.location.origin
-          : 'http://localhost';
-      const href = /^\/\//.test(pre) ? `${origin}${pre}` : pre;
-      return new URL(href, origin).pathname;
-    } catch {
-      return pre;
-    }
+      .replace(/\\/g, '%5C');
   };
 
   const matchRoutesIsomorphic = <T extends { route?: unknown }>(
@@ -233,7 +241,7 @@ export function runEarlyServicePrefetch(
         return {
           item: br.item,
           pathnameBase: normalizeBase(
-            addBase(encodeMatchedPathnameBase(pb || '/'), hostBase),
+            addBase(sliceRawPathnameBase(stripped, pb || '/'), hostBase),
           ),
         };
       }

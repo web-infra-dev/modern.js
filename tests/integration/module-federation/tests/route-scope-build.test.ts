@@ -55,6 +55,7 @@ async function build(
     '@modern-js/runtime',
     '@modern-js/app-tools',
     '@module-federation/enhanced',
+    '@module-federation/bridge-react',
     'react',
     'react-dom',
     'typescript',

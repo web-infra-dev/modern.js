@@ -24,3 +24,40 @@ export function addBasename(url: string, basename: string) {
   if (base === '/') return url;
   return `${base}${url === '/' ? '' : /^\/[?#]/.test(url) ? url.slice(1) : url}`;
 }
+
+/**
+ * Preserve the raw URL pathname segments matching a resolved `pathnameBase`.
+ *
+ * React Router's `matchRoutes` decodes percent-encoded segments (`%23` -> `#`)
+ * while `useRoutesImpl` re-encodes `%` to `%25` (turning `%2F` into `%252F`).
+ * Slicing the corresponding segment prefix from the original pathname keeps
+ * `basename` aligned with `location.pathname` so nested `stripBasename`, child
+ * routers, and Service App prefetch claiming agree for all encoded params.
+ */
+export function sliceRawPathnameBase(
+  rawRelPathname: string | undefined,
+  matchedPathnameBase: string,
+): string {
+  if (!matchedPathnameBase || matchedPathnameBase === '/') return '/';
+  const baseSegs = matchedPathnameBase
+    .replace(/^\/+/, '')
+    .replace(/\/+$/, '')
+    .split('/');
+  if (!baseSegs.length || (baseSegs.length === 1 && baseSegs[0] === '')) {
+    return '/';
+  }
+  if (typeof rawRelPathname === 'string' && rawRelPathname) {
+    const rawSegs = rawRelPathname.replace(/^\/+/, '').split('/');
+    const slicedSegs = rawSegs.slice(0, baseSegs.length);
+    if (slicedSegs.length === baseSegs.length && slicedSegs.every(Boolean)) {
+      const candidate = `/${slicedSegs.join('/')}`;
+      if (!/[?#\\]/.test(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return matchedPathnameBase
+    .replace(/\?/g, '%3F')
+    .replace(/#/g, '%23')
+    .replace(/\\/g, '%5C');
+}

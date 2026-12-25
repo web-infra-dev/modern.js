@@ -1,4 +1,5 @@
 import {
+  UNSAFE_LocationContext,
   UNSAFE_NavigationContext,
   UNSAFE_RouteContext,
 } from '@modern-js/runtime-utils/router';
@@ -13,7 +14,11 @@ import {
 } from '@module-federation/bridge-react/base';
 import { getInstance, loadRemote } from '@module-federation/enhanced/runtime';
 import React, { useContext, useMemo } from 'react';
-import { addBasename, normalizeBasename } from './location';
+import {
+  addBasename,
+  normalizeBasename,
+  sliceRawPathnameBase,
+} from './location';
 
 export interface ModernReactRemoteAutoInjectOptions {
   /**
@@ -202,6 +207,7 @@ export function useResolvedModernRemoteProps(
 /** Infer the local route boundary rather than the deepest match or splat. */
 export function useMountBasename(explicit: string | undefined, infer: boolean) {
   const navigation = useContext(UNSAFE_NavigationContext);
+  const locationContext = useContext(UNSAFE_LocationContext);
   const { matches } = useContext(UNSAFE_RouteContext);
   if (explicit !== undefined) return normalizeBasename(explicit);
   if (!infer) return undefined;
@@ -209,7 +215,10 @@ export function useMountBasename(explicit: string | undefined, infer: boolean) {
     throw new Error(
       'useRemoteBasename requires a Modern route context. Pass basename to createReactRemote outside a Modern route.',
     );
-  const local = matches[matches.length - 1].pathnameBase;
+  const local = sliceRawPathnameBase(
+    locationContext?.location?.pathname,
+    matches[matches.length - 1].pathnameBase,
+  );
   return normalizeBasename(addBasename(local, navigation.basename));
 }
 
@@ -224,11 +233,15 @@ export function useInferredMountBasename(
   hasMemoryRoute: boolean,
 ): string | undefined {
   const navigation = useContext(UNSAFE_NavigationContext);
+  const locationContext = useContext(UNSAFE_LocationContext);
   const { matches } = useContext(UNSAFE_RouteContext);
   if (explicit !== undefined) return normalizeBasename(explicit);
   if (!infer || hasMemoryRoute) return undefined;
   if (!navigation || !matches.length) return undefined;
-  const local = matches[matches.length - 1].pathnameBase;
+  const local = sliceRawPathnameBase(
+    locationContext?.location?.pathname,
+    matches[matches.length - 1].pathnameBase,
+  );
   return normalizeBasename(addBasename(local, navigation.basename));
 }
 

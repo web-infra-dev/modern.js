@@ -248,25 +248,27 @@ function __matchPath(relPath, pathname) {
   return ('/' + base).replace(/\\/\\/+/, '/').replace(/\\/\\/+/g, '/').replace(/(.)\\/+$/, '$1');
 }
 
-function __encodeMatchedPathnameBase(value) {
-  const pre = String(value || '/')
-    .replace(/%/g, '%25')
+function __sliceRawPathnameBase(rawRelPathname, matchedPathnameBase) {
+  if (!matchedPathnameBase || matchedPathnameBase === '/') return '/';
+  const baseSegs = String(matchedPathnameBase)
+    .replace(/^\\/+/, '')
+    .replace(/\\/+$/, '')
+    .split('/');
+  if (!baseSegs.length || (baseSegs.length === 1 && baseSegs[0] === '')) {
+    return '/';
+  }
+  const rawSegs = String(rawRelPathname || '/').replace(/^\\/+/, '').split('/');
+  const slicedSegs = rawSegs.slice(0, baseSegs.length);
+  if (slicedSegs.length === baseSegs.length && slicedSegs.every(Boolean)) {
+    const candidate = '/' + slicedSegs.join('/');
+    if (!/[?#\\\\]/.test(candidate)) {
+      return candidate;
+    }
+  }
+  return String(matchedPathnameBase)
     .replace(/\\?/g, '%3F')
     .replace(/#/g, '%23')
-    .replace(/ $/, '%20');
-  try {
-    const origin =
-      typeof window !== 'undefined' &&
-      window.location &&
-      window.location.origin &&
-      window.location.origin !== 'null'
-        ? window.location.origin
-        : 'http://localhost';
-    const href = /^\\/\\//.test(pre) ? origin + pre : pre;
-    return new URL(href, origin).pathname;
-  } catch {
-    return pre;
-  }
+    .replace(/\\\\/g, '%5C');
 }
 
 function __matchRoute(routes, pathname, rootBasename) {
@@ -298,7 +300,7 @@ function __matchRoute(routes, pathname, rootBasename) {
         return undefined;
       }
       const matchedBasename = __normBase(
-        __addBase(__encodeMatchedPathnameBase(pb || '/'), base),
+        __addBase(__sliceRawPathnameBase(rawRel, pb || '/'), base),
       );
       return { route: br.route, matchedBasename };
     }
