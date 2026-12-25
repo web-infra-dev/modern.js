@@ -60,20 +60,6 @@ export default defineConfig({
           },
         }
       : {}),
-    ...(['service', 'all'].includes(process.env.MF_LAB_UPDATES || '') ||
-    process.env.MF_LAB_SERVICE_NESTED
-      ? {
-          services: {
-            'provider/ServiceWeatherApplication': {
-              timeoutMs: 15000,
-              forwardHeaders: ['accept-language', 'x-lab-update-policy'],
-              serviceHeaders: {
-                'x-weather-service-key': 'local-service-test-key',
-              },
-            },
-          },
-        }
-      : {}),
   },
   plugins: [appTools()],
 });

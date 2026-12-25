@@ -2180,4 +2180,32 @@ describe('ssrHydrationSnapshot & ssrConsumedTracker', () => {
 
     helpers.global.resetFederationGlobalInfo();
   });
+
+  it('ignores throwing CURRENT_SSR_REQUEST_SYMBOL getters when loadRemote runs outside SSR request context', () => {
+    const prevGetter = (globalThis as Record<symbol, unknown>)[
+      CURRENT_SSR_REQUEST_SYMBOL
+    ];
+    (globalThis as Record<symbol, unknown>)[CURRENT_SSR_REQUEST_SYMBOL] =
+      () => {
+        throw new Error("Can't call useContext out of scope");
+      };
+    try {
+      expect(() =>
+        recordConsumedSSRRemote({
+          origin: { options: { name: 'service_provider' } },
+          remote: { name: 'provider', entry: 'https://cdn.example.com/a.json' },
+          options: { from: 'runtime' },
+        }),
+      ).not.toThrow();
+    } finally {
+      if (prevGetter === undefined) {
+        delete (globalThis as Record<symbol, unknown>)[
+          CURRENT_SSR_REQUEST_SYMBOL
+        ];
+      } else {
+        (globalThis as Record<symbol, unknown>)[CURRENT_SSR_REQUEST_SYMBOL] =
+          prevGetter;
+      }
+    }
+  });
 });

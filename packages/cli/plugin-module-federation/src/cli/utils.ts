@@ -120,9 +120,9 @@ export function resolveInternalPlugin(relativePath: string): string {
   try {
     return require.resolve(candidate);
   } catch (error) {
-    const tsCandidate = path.resolve(__dirname, `${relativePath}.ts`);
-    if (fs.existsSync(tsCandidate)) {
-      return tsCandidate;
+    for (const ext of ['.ts', '.tsx']) {
+      const source = path.resolve(__dirname, relativePath + ext);
+      if (fs.existsSync(source)) return source;
     }
     throw error;
   }

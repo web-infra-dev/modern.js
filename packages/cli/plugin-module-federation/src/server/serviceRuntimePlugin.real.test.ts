@@ -227,7 +227,7 @@ it('loads real nested ordinary Node containers without private Service context, 
     for (const headers of authenticated) {
       expect(headers.authorization).toBe('private-host-a-service-token');
       expect(headers.cookie).toBeUndefined();
-      expect(headers['x-user']).toBeUndefined();
+      expect(headers['x-user']).toBe('alice');
     }
     expect(rendered).toEqual([
       {

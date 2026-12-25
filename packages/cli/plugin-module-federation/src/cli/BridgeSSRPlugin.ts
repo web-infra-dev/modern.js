@@ -110,6 +110,7 @@ export class BridgeSSRPlugin {
   constructor(
     private readonly metaName = 'modern-js',
     private readonly contextModule?: string,
+    private readonly edgeBridgeStreamPluginPath?: string,
   ) {}
 
   apply(compiler: Rspack.Compiler) {
@@ -233,7 +234,9 @@ export class BridgeSSRPlugin {
           )
         ) {
           const variant = isWorker ? 'worker' : 'node';
-          data.request = data.request.replace(/\.(mjs|js)$/, `.${variant}.$1`);
+          data.request =
+            (isWorker && this.edgeBridgeStreamPluginPath) ||
+            data.request.replace(/\.(mjs|js)$/, `.${variant}.$1`);
         }
       });
     });

@@ -63,9 +63,7 @@ for (const [format, extension] of [
     if (entryName === 'mf.mjs') {
       assert(
         ![...imports].some(name =>
-          /^(node:|@module-federation\/bridge-react\/(server|ssr-node)$)/.test(
-            name,
-          ),
+          /^(node:|@module-federation\/bridge-react\/(server|ssr)$)/.test(name),
         ),
         'Browser MF entry imported Node rendering',
       );

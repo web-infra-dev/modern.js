@@ -13,7 +13,7 @@ This guide covers exporting React Server Components (RSC) directly as remote Ser
 
 ## Export a Server Component
 
-With `server.rsc: true` and `moduleFederation.serviceProvider` (or Edge Worker SSR) enabled, expose a React Server Component file directly in `exposes` — **no manual Bridge wrapper boilerplate required**:
+With `server.rsc: true` and `moduleFederation.service` (or Edge Worker SSR) enabled, expose a React Server Component file directly in `exposes` — **no manual Bridge wrapper boilerplate required**:
 
 ```tsx title="src/exports/ProductList.tsx"
 import { AddToCartButton } from '../components/AddToCartButton'; // 'use client'
@@ -42,7 +42,7 @@ export default async function ProductList({
 }
 ```
 
-Enable RSC, the `autoShared` preset, and `serviceProvider` in `modern.config.ts`:
+Enable RSC, the `autoShared` preset, and `service` in `modern.config.ts`:
 
 <Tabs>
 <Tab label="Node Server">
@@ -63,7 +63,7 @@ export default defineConfig({
         './ProductList': './src/exports/ProductList.tsx',
       },
     },
-    serviceProvider: {
+    service: {
       origin: 'https://products.example.com',
     },
   },
@@ -95,7 +95,7 @@ export default defineConfig({
         './ProductList': './src/exports/ProductList.tsx',
       },
     },
-    serviceProvider: {
+    service: {
       origin: 'https://products.example.com',
     },
   },
@@ -109,7 +109,7 @@ export default defineConfig({
 Key compile-time guarantees:
 
 - **Zero server code leaks**: Modern.js splits each expose into a server RSC Service entry and a client bridge shell that uses `import type` only — server implementations and credentials never enter browser bundles.
-- **Automatic opt-in with per-expose overrides**: When `serviceProvider` or `deploy.worker.ssr: true` is configured, exposes in an RSC project default to RSC Service Apps. Opt out an individual expose via `{ import: './src/components/Button.tsx', isService: false }`.
+- **Automatic opt-in with per-expose overrides**: When `service` or `deploy.worker.ssr: true` is configured, exposes in an RSC project default to RSC Service Apps. Opt out an individual expose via `{ import: './src/components/Button.tsx', isService: false }`.
 - If you set `layer` on an expose, the generated browser and server wrappers keep that layer. This requires a bundler with per-expose layer support.
 
 ## Consume in Any Host
@@ -193,5 +193,5 @@ export default function CatalogPage() {
 - [Running on Edge Workers](/guides/advanced-features/module-federation/service-app/edge): Wire Cloudflare Worker entrypoints and Service Bindings.
 - [Edge RSC Service App Demo (`2heal1/mf-rsc-service-demo`)](https://github.com/2heal1/mf-rsc-service-demo): Live Cloudflare Workers workspace showcasing pure Edge RSC producers consumed by both RSC and classic non-RSC hosts.
 - [MCP Apps × RSC Service App Demo (`2heal1/mf-mcp-apps-rsc-demo`)](https://github.com/2heal1/mf-mcp-apps-rsc-demo): End-to-end example streaming a remote RSC Service App inside SEP-1865 MCP Apps sandboxes (Doubao Desktop, ChatGPT, Claude Desktop).
-- [Configuration](/guides/advanced-features/module-federation/configuration): View all `autoShared`, `serviceProvider`, and `services` options.
+- [Configuration](/guides/advanced-features/module-federation/configuration): View all `autoShared`, `service`, and `mfService` options.
 - [API](/guides/advanced-features/module-federation/api): Check `<ReactRemote>` `id` props and TypeScript definitions.

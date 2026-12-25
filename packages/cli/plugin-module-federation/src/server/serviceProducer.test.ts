@@ -21,7 +21,6 @@ import {
 } from '@module-federation/sdk';
 import { resolveServiceExposeStylesheets } from './edgeService';
 import {
-  MF_SERVICE_CACHE_SCOPE_KEY,
   createBridgeServiceMiddleware,
   createEdgeBridgeServiceIngressMiddleware,
   createStaticBridgeServiceProvider,
@@ -2225,7 +2224,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
     }
   });
 
-  it('isolates serviceProvider.cache entries across differing forwarded outer headers (zero cross-user cache poisoning)', async () => {
+  it('isolates mfService.provider.cache entries across differing forwarded outer headers (zero cross-user cache poisoning)', async () => {
     const fixture = await createLocalHeaderTestFixture({
       forwardHeaders: ['cookie', 'x-tt-env', 'x-gw-*'],
       cache: { maxAgeMs: 60_000 },
@@ -2468,7 +2467,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
     expect(renders).toBe(2);
   });
 
-  it('supports server/modern.server.ts pre-auth middleware + mfServiceCacheScope + cache.varyHeaders on Node serviceProviderPlugin and Edge provider', async () => {
+  it('supports server/modern.server.ts mfService.provider.authorize + cacheScope + cache.varyHeaders on Node serviceProviderPlugin and Edge provider', async () => {
     const distDir = await mkdtemp(path.join(os.tmpdir(), 'mf-auth-scope-'));
     tempDirs.push(distDir);
     const bundlesDir = path.join(distDir, 'bundles');
@@ -2563,10 +2562,6 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
       manifestFileName: 'mf-manifest.json',
       basePaths: ['/'],
       forwardHeaders: ['cookie', 'accept-language'],
-      cache: {
-        maxAgeMs: 60_000,
-        varyHeaders: ['accept-language'],
-      },
     });
     let onPrepareCb: (() => void) | undefined;
     plugin.setup({
@@ -2574,6 +2569,24 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
         onPrepareCb = cb;
       },
       getServerContext: () => serverContext,
+      getServerConfig: () => ({
+        mfService: {
+          provider: {
+            cache: {
+              maxAgeMs: 60_000,
+              varyHeaders: ['accept-language'],
+            },
+            authorize(request: Request) {
+              const cookie = request.headers.get('cookie') || '';
+              if (!cookie.includes('sid=')) {
+                return new Response('Unauthorized', { status: 401 });
+              }
+              const match = cookie.match(/scope=([^;]+)/);
+              return match ? { cacheScope: match[1] } : {};
+            },
+          },
+        },
+      }),
       updateServerContext(patch: Record<string, unknown>) {
         Object.assign(serverContext, patch);
       },
@@ -2581,18 +2594,6 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
     onPrepareCb!();
 
     const app = new Hono<ServerEnv>();
-    // Simulate server/modern.server.ts pre-auth middleware running before mf-service-provider
-    app.use('/_modern/mf/service/*', async (c, next) => {
-      const cookie = c.req.raw.headers.get('cookie') || '';
-      if (!cookie.includes('sid=')) {
-        return new Response('Unauthorized', { status: 401 });
-      }
-      const match = cookie.match(/scope=([^;]+)/);
-      if (match) {
-        c.set(MF_SERVICE_CACHE_SCOPE_KEY, match[1]);
-      }
-      await next();
-    });
     for (const mw of middlewares) {
       app.use('*', mw.handler);
     }
@@ -2660,12 +2661,16 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
       expect(await adminZh.text()).toContain('render-3|zh-CN');
       expect((globalThis as Record<string, unknown>)[counterKey]).toBe(3);
 
-      // 6. Edge static provider middleware also bridges mfServiceCacheScope & varyHeaders.
+      // 6. Edge static provider middleware also bridges authorize cacheScope & varyHeaders.
       let edgeRenders = 0;
       const edgeProvider = createStaticBridgeServiceProvider({
         manifest,
         forwardHeaders: ['cookie', 'accept-language'],
         cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
+        authorize(request: Request) {
+          const scope = request.headers.get('x-test-scope');
+          return scope ? { cacheScope: scope } : {};
+        },
         providers: {
           './App': () => ({
             render() {},
@@ -2691,11 +2696,6 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
         },
       });
       const edgeApp = new Hono<ServerEnv>();
-      edgeApp.use('/_modern/mf/service/*', async (c, next) => {
-        const scope = c.req.raw.headers.get('x-test-scope');
-        if (scope) c.set(MF_SERVICE_CACHE_SCOPE_KEY, scope);
-        await next();
-      });
       edgeApp.use('*', edgeProvider.middleware);
       const sendEdge = (headers: Record<string, string>) =>
         edgeApp.request(
@@ -2929,7 +2929,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
     }
   });
 
-  it('supports CORS-safe mfServiceAuthorize via ServerContext for direct cross-origin OPTIONS preflight, 401 CORS headers, and cacheScope hits', async () => {
+  it('supports CORS-safe modern.server.ts authorize for direct cross-origin OPTIONS preflight, 401 CORS headers, and cacheScope hits', async () => {
     const distDir = await mkdtemp(path.join(os.tmpdir(), 'mf-cors-auth-'));
     tempDirs.push(distDir);
     const bundlesDir = path.join(distDir, 'bundles');
@@ -3014,7 +3014,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
     );
 
     const authCalls: string[] = [];
-    const mfServiceAuthorize = (request: Request) => {
+    const providerAuthorize = (request: Request) => {
       authCalls.push(request.method);
       const cookie = request.headers.get('cookie') || '';
       if (!cookie.includes('sid=')) {
@@ -3034,12 +3034,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
     const plugin = serviceProviderPlugin({
       manifestFileName: 'mf-manifest.json',
       basePaths: ['/'],
-      cors: ['https://host.example'],
       forwardHeaders: ['cookie', 'accept-language'],
-      cache: {
-        maxAgeMs: 60_000,
-        varyHeaders: ['accept-language'],
-      },
     });
     let onPrepareCb: (() => void) | undefined;
     plugin.setup({
@@ -3047,13 +3042,20 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
         onPrepareCb = cb;
       },
       getServerContext: () => serverContext,
+      getServerConfig: () => ({
+        mfService: {
+          provider: {
+            cors: ['https://host.example'],
+            authorize: providerAuthorize,
+            cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
+          },
+        },
+      }),
       updateServerContext(patch: Record<string, unknown>) {
         Object.assign(serverContext, patch);
       },
     } as any);
     onPrepareCb!();
-    // Register mfServiceAuthorize AFTER serviceProviderPlugin.onPrepare to prove plugin-order independence.
-    serverContext.mfServiceAuthorize = mfServiceAuthorize;
 
     const app = new Hono<ServerEnv>();
     for (const mw of middlewares) {
@@ -3153,13 +3155,11 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
       );
       expect(unauth2.headers.get('x-mf-bridge-cache')).toBeNull();
 
-      // 6. Edge static provider plugin also honors ServerContext.mfServiceAuthorize with CORS.
+      // 6. Edge static provider plugin also honors mfService.provider.authorize with CORS.
       let edgeRenders = 0;
       const edgeProvider = createStaticBridgeServiceProvider({
         manifest,
-        cors: ['https://host.example'],
         forwardHeaders: ['cookie', 'accept-language'],
-        cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
         providers: {
           './App': () => ({
             render() {},
@@ -3187,7 +3187,6 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
       const edgeMiddlewares: Array<{ name: string; handler: any }> = [];
       const edgeServerContext: any = {
         middlewares: edgeMiddlewares,
-        mfServiceAuthorize,
       };
       let edgePrepare: (() => void) | undefined;
       edgeProvider.plugin.setup({
@@ -3195,6 +3194,15 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
           edgePrepare = cb;
         },
         getServerContext: () => edgeServerContext,
+        getServerConfig: () => ({
+          mfService: {
+            provider: {
+              cors: ['https://host.example'],
+              authorize: providerAuthorize,
+              cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
+            },
+          },
+        }),
       } as any);
       edgePrepare!();
       const edgeApp = new Hono<ServerEnv>();
@@ -3610,5 +3618,308 @@ describe('resolveServiceExposeStylesheets', () => {
     expect(
       'ssrPublicPath' in snapshot ? snapshot.ssrPublicPath : undefined,
     ).toBe('https://internal-ssr.example.com/bundles/');
+  });
+
+  it('enforces single mfService.provider.authorize with rejection short-circuit, single invocation, and cacheScope isolation on both Node and Edge', async () => {
+    const tmpDir = await mkdtemp(
+      path.join(os.tmpdir(), 'modern-service-auth-single-'),
+    );
+    const distDir = path.join(tmpDir, 'dist');
+    const bundlesDir = path.join(distDir, 'bundles');
+    await mkdir(bundlesDir, { recursive: true });
+    const name = `auth_single_${randomUUID().replaceAll('-', '')}`;
+    const counterKey = `__TEST_AUTH_SINGLE_${name}__`;
+    (globalThis as Record<string, unknown>)[counterKey] = 0;
+
+    try {
+      await writeFile(
+        path.join(bundlesDir, 'remote-entry.js'),
+        `
+const key = ${JSON.stringify(counterKey)};
+module.exports = {
+  init() {},
+  get(expose) {
+    return () => ({
+      default: () => ({
+        render() {},
+        destroy() {},
+        async renderStream() {
+          globalThis[key] = (globalThis[key] || 0) + 1;
+          const count = globalThis[key];
+          return {
+            stream: new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('<div>render-' + count + '</div>'));
+                controller.close();
+              },
+            }),
+            snapshot: Promise.resolve({ count }),
+            abort() {},
+          };
+        },
+      }),
+    });
+  },
+};
+`,
+        'utf8',
+      );
+      const manifest: Manifest = {
+        id: name,
+        name,
+        metaData: {
+          name,
+          globalName: name,
+          type: 'app',
+          buildInfo: { buildVersion: 'auth-single-v1', buildName: name },
+          remoteEntry: { name: 'remote-entry.js', path: '', type: 'global' },
+          ssrRemoteEntry: {
+            name: 'remote-entry.js',
+            path: '',
+            type: 'commonjs-module',
+          },
+          publicPath: 'https://service.example.com/',
+          ssrPublicPath: 'https://service.example.com/bundles/',
+          serviceBaseUrl: 'https://service.example.com/',
+        },
+        exposes: [
+          {
+            id: `${name}:App`,
+            name: 'App',
+            path: './App',
+            render: 'bridge',
+            servicePath: '_modern/mf/service/App',
+            assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+          },
+        ],
+        shared: [],
+        remotes: [],
+      };
+      await writeFile(
+        path.join(distDir, 'mf-manifest.json'),
+        JSON.stringify(manifest),
+        'utf8',
+      );
+
+      const postService = (
+        app: Hono<ServerEnv>,
+        headers: Record<string, string>,
+      ) =>
+        app.request(
+          new Request('https://service.example.com/_modern/mf/service/App', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...headers },
+            body: JSON.stringify({
+              protocol,
+              request: {
+                instanceId: 'auth-single-inst',
+                identifierPrefix: 'auth-single-',
+                moduleName: `${name}/App`,
+                url: 'https://host.example/app',
+                props: {},
+              },
+            }),
+          }),
+        );
+
+      // 1. Node serviceProviderPlugin: sole mfService.provider.authorize
+      const policyAuth = rs.fn((req: Request) => {
+        const tenant = req.headers.get('x-tenant');
+        const role = req.headers.get('x-role');
+        if (!tenant) return new Response('Missing tenant', { status: 401 });
+        if (!role) return new Response('Missing role', { status: 403 });
+        return { cacheScope: `${tenant}:${role}` };
+      });
+
+      const nodeMiddlewares: Array<{ name: string; handler: any }> = [];
+      const nodeParticipants: Array<{ dispose?: () => Promise<void> }> = [];
+      const nodeServerContext: any = {
+        distDirectory: distDir,
+        middlewares: nodeMiddlewares,
+        ssrUpdateParticipants: nodeParticipants,
+      };
+      const nodePlugin = serviceProviderPlugin({
+        manifestFileName: 'mf-manifest.json',
+        basePaths: ['/'],
+      });
+      let nodePrepare!: () => void;
+      nodePlugin.setup({
+        onPrepare(cb: () => void) {
+          nodePrepare = cb;
+        },
+        getServerContext: () => nodeServerContext,
+        getServerConfig: () => ({
+          mfService: {
+            provider: {
+              authorize: policyAuth,
+              cache: { maxAgeMs: 60_000 },
+            },
+          },
+        }),
+        updateServerContext(patch: Record<string, unknown>) {
+          Object.assign(nodeServerContext, patch);
+        },
+      } as any);
+      nodePrepare();
+      const nodeApp = new Hono<ServerEnv>();
+      for (const mw of nodeMiddlewares) nodeApp.use('*', mw.handler);
+
+      try {
+        // 1a. Rejects before render/cache lookup.
+        const r1 = await postService(nodeApp, { 'x-role': 'admin' });
+        expect(r1.status).toBe(401);
+        expect(policyAuth).toHaveBeenCalledTimes(1);
+        expect((globalThis as Record<string, unknown>)[counterKey]).toBe(0);
+
+        policyAuth.mockClear();
+        const r2 = await postService(nodeApp, { 'x-tenant': 'acme' });
+        expect(r2.status).toBe(403);
+        expect(policyAuth).toHaveBeenCalledTimes(1);
+        expect((globalThis as Record<string, unknown>)[counterKey]).toBe(0);
+
+        // 1b. Passes once per request; cache partitioned by cacheScope.
+        policyAuth.mockClear();
+        const r3 = await postService(nodeApp, {
+          'x-tenant': 'acme',
+          'x-role': 'admin',
+        });
+        expect(r3.status).toBe(200);
+        expect(r3.headers.get('x-mf-bridge-cache')).toBe('miss');
+        expect(await r3.text()).toContain('render-1');
+        expect(policyAuth).toHaveBeenCalledTimes(1);
+
+        // Different cacheScope -> cache miss (no cross-role leak).
+        policyAuth.mockClear();
+        const r4 = await postService(nodeApp, {
+          'x-tenant': 'acme',
+          'x-role': 'viewer',
+        });
+        expect(r4.status).toBe(200);
+        expect(r4.headers.get('x-mf-bridge-cache')).toBe('miss');
+        expect(await r4.text()).toContain('render-2');
+        expect(policyAuth).toHaveBeenCalledTimes(1);
+
+        // Same cacheScope -> cache hit (still runs authorize once before cache lookup).
+        policyAuth.mockClear();
+        const r5 = await postService(nodeApp, {
+          'x-tenant': 'acme',
+          'x-role': 'admin',
+        });
+        expect(r5.status).toBe(200);
+        expect(r5.headers.get('x-mf-bridge-cache')).toBe('hit');
+        expect(await r5.text()).toContain('render-1');
+        expect(policyAuth).toHaveBeenCalledTimes(1);
+      } finally {
+        for (const p of nodeParticipants) await p.dispose?.();
+      }
+
+      // 2. Edge static provider: generated entry spreads `...governance` with provider.authorize
+      // AND plugin onPrepare reads the same mfService.provider.authorize -> strictly 1 call per request.
+      let edgeRenderCount = 0;
+      const edgePolicyAuth = rs.fn((req: Request) => {
+        const tenant = req.headers.get('x-tenant');
+        const role = req.headers.get('x-role');
+        if (!tenant) return new Response('Edge no tenant', { status: 401 });
+        if (!role) return new Response('Edge no role', { status: 403 });
+        return { cacheScope: `edge:${tenant}:${role}` };
+      });
+      const edgeProvider = createStaticBridgeServiceProvider({
+        manifest,
+        // Simulates generated edgeServiceEntry.ts spreading `...governance` with provider.authorize.
+        authorize: edgePolicyAuth,
+        cache: { maxAgeMs: 60_000 },
+        providers: {
+          './App': () => ({
+            render() {},
+            destroy() {},
+            async renderStream() {
+              edgeRenderCount += 1;
+              return {
+                stream: new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(
+                      new TextEncoder().encode(
+                        `<div>edge-single-${edgeRenderCount}</div>`,
+                      ),
+                    );
+                    controller.close();
+                  },
+                }),
+                snapshot: Promise.resolve({ edgeRenderCount }),
+                abort() {},
+              };
+            },
+          }),
+        },
+      });
+      const edgeMiddlewares: Array<{ name: string; handler: any }> = [];
+      const edgeServerContext: any = {
+        middlewares: edgeMiddlewares,
+      };
+      let edgePrepare!: () => void;
+      edgeProvider.plugin.setup({
+        onPrepare(cb: () => void) {
+          edgePrepare = cb;
+        },
+        getServerContext: () => edgeServerContext,
+        getServerConfig: () => ({
+          mfService: {
+            provider: {
+              authorize: edgePolicyAuth,
+              cache: { maxAgeMs: 60_000 },
+            },
+          },
+        }),
+      } as any);
+      edgePrepare();
+      const edgeApp = new Hono<ServerEnv>();
+      for (const mw of edgeMiddlewares) edgeApp.use('*', mw.handler);
+
+      // 2a. Rejection short-circuits with strictly 1 call despite being passed to both entry & plugin.
+      const e1 = await postService(edgeApp, { 'x-role': 'admin' });
+      expect(e1.status).toBe(401);
+      expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
+      expect(edgeRenderCount).toBe(0);
+
+      edgePolicyAuth.mockClear();
+      const e2 = await postService(edgeApp, { 'x-tenant': 'acme' });
+      expect(e2.status).toBe(403);
+      expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
+      expect(edgeRenderCount).toBe(0);
+
+      // 2b. Cache partitioning by cacheScope, strictly 1 authorize call per request.
+      edgePolicyAuth.mockClear();
+      const e3 = await postService(edgeApp, {
+        'x-tenant': 'acme',
+        'x-role': 'admin',
+      });
+      expect(e3.status).toBe(200);
+      expect(e3.headers.get('x-mf-bridge-cache')).toBe('miss');
+      expect(await e3.text()).toContain('edge-single-1');
+      expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
+
+      edgePolicyAuth.mockClear();
+      const e4 = await postService(edgeApp, {
+        'x-tenant': 'acme',
+        'x-role': 'viewer',
+      });
+      expect(e4.status).toBe(200);
+      expect(e4.headers.get('x-mf-bridge-cache')).toBe('miss');
+      expect(await e4.text()).toContain('edge-single-2');
+      expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
+
+      edgePolicyAuth.mockClear();
+      const e5 = await postService(edgeApp, {
+        'x-tenant': 'acme',
+        'x-role': 'admin',
+      });
+      expect(e5.status).toBe(200);
+      expect(e5.headers.get('x-mf-bridge-cache')).toBe('hit');
+      expect(await e5.text()).toContain('edge-single-1');
+      expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (globalThis as Record<string, unknown>)[counterKey];
+      await rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

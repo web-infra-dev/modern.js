@@ -1,11 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Manifest, moduleFederationPlugin } from '@module-federation/sdk';
-import type { BridgeServiceCacheOptions } from '@module-federation/bridge-react/service-node';
-import {
-  normalizeServiceProviderCacheOptions,
-  type ServiceProviderForwardHeaderPatterns,
-} from '../serviceProvider';
+import { CONFIG_FILE_EXTENSIONS, SERVER_DIR, getMeta } from '@modern-js/utils';
+import { resolveUniversalInternalPlugin } from './utils';
 
 export const EDGE_SERVICE_MANIFEST_SENTINEL =
   '__MODERN_MF_EDGE_MANIFEST_JSON__';
@@ -71,6 +68,59 @@ function resolveEdgeServiceRuntimeModule(cliDirectory: string): string {
   return '@modern-js/plugin-module-federation/service';
 }
 
+export function getEdgeServiceServerConfig(
+  appDirectory: string,
+  metaName?: string,
+) {
+  return CONFIG_FILE_EXTENSIONS.map(ext =>
+    path.resolve(appDirectory, SERVER_DIR, `${getMeta(metaName)}.server${ext}`),
+  ).find(file => fs.existsSync(file));
+}
+
+export function writeEdgeServiceRuntimePlugin(options: {
+  internalDirectory?: string;
+  appDirectory: string;
+  serverConfig: string;
+}) {
+  const directory =
+    options.internalDirectory ||
+    path.join(options.appDirectory, 'node_modules', '.modern-js');
+  fs.mkdirSync(directory, { recursive: true });
+  const file = path.join(directory, 'mf-edge-service-runtime.ts');
+  const source = `import config from ${JSON.stringify(options.serverConfig)};
+import plugin from ${JSON.stringify(resolveUniversalInternalPlugin('../server/edgeServiceRuntimePlugin'))};
+export default (options) => plugin(options, config.mfService?.consumer);
+`;
+  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== source)
+    fs.writeFileSync(file, source);
+  return file;
+}
+
+export function writeEdgeBridgeStreamPlugin(options: {
+  internalDirectory?: string;
+  appDirectory: string;
+  name?: string;
+  serverConfig?: string;
+  remotes: import('../serviceRemotes').ServiceRemote[];
+  allowDynamicRemotes: boolean;
+}) {
+  const directory =
+    options.internalDirectory ||
+    path.join(options.appDirectory, 'node_modules', '.modern-js');
+  fs.mkdirSync(directory, { recursive: true });
+  const file = path.join(directory, 'mf-edge-bridge-stream.ts');
+  const module = resolveUniversalInternalPlugin(
+    '../ssr-runtime/bridgeStreamPlugin.worker',
+  );
+  const source = `${options.serverConfig ? `import config from ${JSON.stringify(options.serverConfig)};` : ''}
+import { bridgeStreamPlugin as worker } from ${JSON.stringify(module)};
+export const bridgeStreamPlugin = () => worker(${JSON.stringify({ name: options.name, remotes: options.remotes, allowDynamicRemotes: options.allowDynamicRemotes })}, ${options.serverConfig ? 'config.mfService?.consumer' : 'undefined'});
+`;
+  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== source)
+    fs.writeFileSync(file, source);
+  return file;
+}
+
 export function writeEdgeServiceProviderEntry(options: {
   appDirectory: string;
   internalDirectory?: string;
@@ -78,9 +128,7 @@ export function writeEdgeServiceProviderEntry(options: {
   exposes: moduleFederationPlugin.Exposes;
   basePaths: string[];
   manifestFileName?: string;
-  cache?: BridgeServiceCacheOptions;
-  cors?: boolean | string | string[];
-  forwardHeaders?: ServiceProviderForwardHeaderPatterns;
+  metaName?: string;
 }): string | undefined {
   const exposeEntries = normalizeExposesEntries(options.exposes);
   if (!exposeEntries.length) return undefined;
@@ -109,7 +157,12 @@ export function writeEdgeServiceProviderEntry(options: {
   });
 
   const manifestFileName = options.manifestFileName || 'mf-manifest.json';
-  const normalizedCache = normalizeServiceProviderCacheOptions(options.cache);
+  const serverConfig = getEdgeServiceServerConfig(
+    options.appDirectory,
+    options.metaName,
+  );
+  if (serverConfig)
+    imports.push(`import config from ${JSON.stringify(serverConfig)};`);
 
   const source = `${imports.join('\n')}
 
@@ -119,18 +172,14 @@ const providers = {
 ${providerLines.join('\n')}
 };
 const basePaths = ${JSON.stringify(options.basePaths)};
-const cache = ${normalizedCache ? JSON.stringify(normalizedCache) : 'undefined'};
-const cors = ${options.cors !== undefined ? JSON.stringify(options.cors) : 'undefined'};
-const forwardHeaders = ${options.forwardHeaders !== undefined ? JSON.stringify(options.forwardHeaders) : 'undefined'};
+const governance = ${serverConfig ? 'config.mfService?.provider' : 'undefined'};
 
 export const serviceProvider = createStaticBridgeServiceProvider({
   manifest,
   manifestFileName,
   providers,
   basePaths,
-  cache,
-  cors,
-  forwardHeaders,
+  ...governance,
 });
 
 export const handleServiceRequest = serviceProvider.handle;

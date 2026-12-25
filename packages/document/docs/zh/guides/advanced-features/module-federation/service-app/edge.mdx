@@ -23,6 +23,8 @@ import { Tab, Tabs } from '@theme';
 
 :::
 
+Modern Worker SSR 请求处理器默认提供同源 Service 代理。可在 `server/modern.server.ts` 中配置 `mfService.provider` 和 `mfService.consumer`；此文件只会打包到 Worker，不会进入浏览器产物。需要使用每次请求的 `env` 绑定时，请参照以下 Worker 入口适配方式。
+
 ## Worker 入口分发示例
 
 在 Cloudflare Workers 等边缘运行时中，应用自身页面继续走原生 `dist/worker/<entry>.js`（导出 `requestHandler`），Producer 额外静态产出独立的 `dist/worker/mf-service-provider.js`（零 `node:fs`、零 `eval`/`vm`、构建期注入最终 Manifest 快照），按角色在 Worker `fetch(request, env, ctx)` 中分发请求：

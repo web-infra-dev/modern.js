@@ -1,3 +1,4 @@
+import { loadDiscoveryPlugins } from './serviceDiscoveryPlugins';
 import {
   ModuleFederation,
   helpers,
@@ -6,37 +7,44 @@ import {
 import {
   generateSnapshotFromManifest,
   getResourceUrl,
-  getServiceUrl,
   type Manifest,
   type ModuleInfo,
 } from '@module-federation/sdk';
 import {
   createBridgeServiceHandler,
-  fetchBridgeService,
   type BridgeServiceAuthorizeOutcome,
   type BridgeServiceAuthorizeResult,
   type BridgeServiceCacheOptions,
   type BridgeServiceClient,
   type BridgeServiceHandlerOptions,
-  type BridgeServicePolicy,
   type BridgeServiceRequestContext,
   type BridgeServices,
 } from '@module-federation/bridge-react/service-edge';
-import type { BridgeProviderInstance } from '@module-federation/bridge-react/ssr';
-import { normalizeBridgeSSR } from '@module-federation/bridge-react/ssr-edge';
+import {
+  normalizeBridgeSSR,
+  type BridgeProviderInstance,
+} from '@module-federation/bridge-react/ssr';
+import { createBridgeServiceProxyHandler } from '@module-federation/bridge-react/service';
+import { normalizeServiceProviderCacheOptions } from '../serviceProvider';
+import {
+  mergeBridgeServices,
+  mergeServiceServerRemotes,
+  servicePolicies,
+  type ServiceConsumerServerOptions,
+} from './serviceServerConfig';
 import type {
   MiddlewareHandler,
   ServerPlugin,
 } from '@modern-js/server-runtime';
-import { SERVICE_INGRESS_PREFIX, serviceIngressPath } from '../servicePath';
+import { SERVICE_INGRESS_PREFIX } from '../servicePath';
 import {
-  MF_SERVICE_CACHE_SCOPE_KEY,
   serviceProviderRoutes,
   type ServiceProviderForwardHeaders,
 } from '../serviceProvider';
 import type { ServiceRemote } from '../serviceRemotes';
 import {
   getServiceConfig,
+  getServiceRemotes,
   hasServiceConfig,
   registerServiceConfig,
   unregisterServiceConfig,
@@ -47,7 +55,6 @@ import {
 } from './ssrRuntimeGraph';
 
 export {
-  MF_SERVICE_CACHE_SCOPE_KEY,
   getServiceConfig,
   hasServiceConfig,
   registerServiceConfig,
@@ -387,26 +394,31 @@ function createId(): string {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function resolveBridgeServicePolicy(
-  services: BridgeServices,
-  id: string,
-  remote: { name: string; alias?: string },
-): BridgeServicePolicy {
-  const prefix =
-    id === remote.name || id.startsWith(`${remote.name}/`)
-      ? remote.name
-      : remote.alias || remote.name;
-  const expose = id.slice(prefix.length);
-  const canonical = remote.name + expose;
-  const alias = (remote.alias || remote.name) + expose;
-  return {
-    ...services['*'],
-    ...services[remote.name],
-    ...(remote.alias ? services[remote.alias] : undefined),
-    ...services[canonical],
-    ...services[alias],
-    ...services[id],
-  };
+/**
+ * Shared Edge/Worker consumer policy source combining static `mfService.consumer`
+ * config with dynamic `registerServiceConfig()` registrations (such as Service Bindings).
+ */
+export function resolveEdgeServicePolicies(
+  name: string | undefined,
+  consumer?: ServiceConsumerServerOptions,
+): BridgeServices {
+  const base = servicePolicies(consumer);
+  if (!name || !hasServiceConfig(name)) return base;
+  return mergeBridgeServices(base, getServiceConfig(name));
+}
+
+export function resolveEdgeServiceRemotes(
+  name: string | undefined,
+  defaults: ServiceRemote[] = [],
+  staticOverrides?: ServiceRemote[],
+): ServiceRemote[] {
+  const withStatic = staticOverrides?.length
+    ? mergeServiceServerRemotes(defaults, staticOverrides)
+    : defaults;
+  const dynamicOverrides = name ? getServiceRemotes(name) : undefined;
+  return dynamicOverrides?.length
+    ? mergeServiceServerRemotes(withStatic, dynamicOverrides)
+    : withStatic;
 }
 
 /**
@@ -419,29 +431,17 @@ export function createStaticBridgeServiceProvider(
 ) {
   const { manifest, providers, basePaths = ['/'] } = options;
   const routes = serviceProviderRoutes(manifest, basePaths);
-  const handlers = new Map<
+  let handlers = new Map<
     string,
     ReturnType<typeof createBridgeServiceHandler>
   >();
-  let serverContextAuthorize: BridgeServiceHandlerOptions['authorize'];
-  const combinedAuthorize: BridgeServiceHandlerOptions['authorize'] =
-    async request => {
-      const primary = await options.authorize?.(request);
-      if (primary instanceof Response) return primary;
-      const secondary = await serverContextAuthorize?.(request);
-      if (secondary instanceof Response) return secondary;
-      if (primary && secondary) {
-        const scopeA = primary.cacheScope;
-        const scopeB = secondary.cacheScope;
-        if (scopeA !== undefined && scopeB !== undefined) {
-          return { cacheScope: JSON.stringify([scopeA, scopeB]) };
-        }
-        return { cacheScope: scopeA ?? scopeB };
-      }
-      return primary ?? secondary;
-    };
 
-  if (routes.length) {
+  let cors = options.cors;
+  const configure = (policy = options) => {
+    const authorize = policy.authorize ?? options.authorize;
+    cors = policy.cors;
+    handlers = new Map();
+    if (!routes.length) return;
     const baseUrl = manifest.metaData.serviceBaseUrl;
     if (!baseUrl) {
       throw new Error(
@@ -477,8 +477,11 @@ export function createStaticBridgeServiceProvider(
       throw new Error('Service manifest has no build identity.');
     }
 
-    const edgeCache = options.cache
-      ? { runtime: 'edge' as const, ...options.cache }
+    const edgeCache = policy.cache
+      ? {
+          runtime: 'edge' as const,
+          ...normalizeServiceProviderCacheOptions(policy.cache)!,
+        }
       : undefined;
 
     const resolveProducerRuntimes = (): ModuleFederation[] => {
@@ -542,9 +545,10 @@ export function createStaticBridgeServiceProvider(
       const handler = createBridgeServiceHandler({
         buildVersion,
         cache: edgeCache,
-        cors: options.cors,
-        forwardHeaders: options.forwardHeaders,
-        authorize: combinedAuthorize,
+        cors,
+        forwardHeaders:
+          options.forwardHeaders ?? manifest.metaData.serviceForwardHeaders,
+        authorize,
         onError: options.onError || console.error,
         async render(info) {
           info.signal.throwIfAborted();
@@ -576,16 +580,14 @@ export function createStaticBridgeServiceProvider(
       });
       handlers.set(route.path, handler);
     }
-  }
+  };
+  configure();
 
   const handle = async (
     request: Request,
     context?: BridgeServiceRequestContext,
   ): Promise<Response | undefined> => {
-    if (
-      request.method !== 'POST' &&
-      !(options.cors && request.method === 'OPTIONS')
-    )
+    if (request.method !== 'POST' && !(cors && request.method === 'OPTIONS'))
       return undefined;
     const pathname = new URL(request.url).pathname;
     const handler = handlers.get(pathname);
@@ -602,11 +604,8 @@ export function createStaticBridgeServiceProvider(
   };
 
   const middleware: MiddlewareHandler = async (context, next) => {
-    const cacheScope = context.get(MF_SERVICE_CACHE_SCOPE_KEY as never) as
-      string | undefined;
     const response = await handle(context.req.raw, {
       work: context.get('ssrWork' as never),
-      ...(cacheScope !== undefined ? { cacheScope } : {}),
     });
     if (response) return response;
     return next();
@@ -616,8 +615,8 @@ export function createStaticBridgeServiceProvider(
     name: '@modern-js/module-federation/edge-service-provider',
     setup(api) {
       api.onPrepare(() => {
-        serverContextAuthorize = request =>
-          api.getServerContext().mfServiceAuthorize?.(request);
+        const policy = api.getServerConfig?.().mfService?.provider;
+        if (policy) configure({ ...options, ...policy });
         api.getServerContext().middlewares.push({
           name: 'mf-edge-service-provider',
           handler: middleware,
@@ -675,162 +674,76 @@ export function mergeEffectiveServiceRemotes(
   return [...merged.values()];
 }
 
-export function parseServiceIngressOrigin(origin?: string): URL | undefined {
-  if (!origin) return undefined;
-  const publicOrigin = new URL(origin);
-  if (
-    !['http:', 'https:'].includes(publicOrigin.protocol) ||
-    publicOrigin.origin !== origin
-  ) {
-    throw new Error('Service ingress origin must be an HTTP or HTTPS origin.');
-  }
-  return publicOrigin;
-}
-
-export interface ResolvedServiceDeployment {
-  url: string;
-  buildVersion: string;
-  expose: string;
-}
-
-export function extractResolvedServiceDeployment(
-  id: string,
-  match: { expose: string; remoteSnapshot?: ModuleInfo },
-): ResolvedServiceDeployment {
-  const snapshot = match.remoteSnapshot;
-  if (!snapshot || !('modules' in snapshot)) {
-    throw new Error(`Service '${id}' has no module Snapshot.`);
-  }
-  const metadata = snapshot.modules.find(
-    item =>
-      item.modulePath === match.expose ||
-      item.moduleName === match.expose.replace(/^\.\//, ''),
-  );
-  if (
-    !metadata ||
-    !('servicePath' in metadata) ||
-    metadata.render !== 'bridge'
-  ) {
-    throw new Error(`Module '${id}' is not a Service Bridge application.`);
-  }
-  if (!snapshot.buildVersion) {
-    throw new Error(`Service '${id}' has no build identity.`);
-  }
-  return {
-    url: getServiceUrl(snapshot.serviceBaseUrl, metadata.servicePath!),
-    buildVersion: snapshot.buildVersion,
-    expose: match.expose,
-  };
-}
-
-export async function dispatchBridgeServiceIngressRequest(options: {
-  request: Request;
-  work?: BridgeServiceRequestContext['work'];
-  next: () => Promise<void>;
-  publicOrigin?: URL;
-  effectiveRemotes: () => ServiceRemote[];
-  servicesOrGetter: BridgeServices | (() => BridgeServices);
-  resolveDeployment: (id: string) => Promise<ResolvedServiceDeployment>;
-  createHandler: typeof createBridgeServiceHandler;
-  fetchService: typeof fetchBridgeService;
-}): Promise<Response | undefined> {
-  const {
-    request,
-    work,
-    next,
-    publicOrigin,
-    effectiveRemotes,
-    servicesOrGetter,
-    resolveDeployment,
-    createHandler,
-    fetchService,
-  } = options;
-  const url = new URL(request.url);
-  if (!url.pathname.startsWith(SERVICE_INGRESS_PREFIX)) {
-    await next();
-    return undefined;
-  }
-  let id: string;
-  try {
-    id = decodeURIComponent(url.pathname.slice(SERVICE_INGRESS_PREFIX.length));
-    if (serviceIngressPath(id) !== url.pathname) {
-      throw new Error('Invalid module encoding');
-    }
-  } catch {
-    return new Response('Invalid Service module', { status: 400 });
-  }
-  const expectedOrigin = publicOrigin?.origin || url.origin;
-  if (
-    request.headers.get('origin') !== expectedOrigin ||
-    request.headers.get('sec-fetch-site') === 'cross-site'
-  ) {
-    return new Response('Invalid Service request origin', { status: 403 });
-  }
-  const remote = effectiveRemotes().find(
-    item =>
-      id === item.name ||
-      id.startsWith(`${item.name}/`) ||
-      (item.alias && (id === item.alias || id.startsWith(`${item.alias}/`))),
-  );
-  if (!remote) {
-    return new Response('Unconfigured Service remote', { status: 400 });
-  }
-  const services =
-    typeof servicesOrGetter === 'function'
-      ? servicesOrGetter()
-      : servicesOrGetter;
-  const policy = resolveBridgeServicePolicy(services, id, remote);
-  let deployment: ResolvedServiceDeployment;
-  const proxy = createHandler({
-    forwardHttpErrors: true,
-    async buildVersion() {
-      deployment = await resolveDeployment(id);
-      return deployment.buildVersion;
-    },
-    validate(info) {
-      if (
-        info.moduleName !== id ||
-        new URL(info.url).origin !== expectedOrigin
-      ) {
-        return new Response('Invalid Service module or page URL', {
-          status: 400,
-        });
-      }
-    },
-    async render(info) {
-      const headers: Record<string, string> = {};
-      for (const name of policy.forwardHeaders || []) {
-        const value = request.headers.get(name);
-        if (value !== null) headers[name.toLowerCase()] = value;
-      }
-      const requestInfo = { ...info, headers };
-      const customFetch =
-        (await policy.resolveFetch?.({
-          id,
-          remoteName: remote.name,
-          expose: deployment.expose,
-          url: deployment.url,
-          request: requestInfo,
-        })) ?? policy.fetch;
-      return fetchService(requestInfo, {
-        ...policy,
-        ...deployment,
-        ...(customFetch ? { fetch: customFetch } : {}),
-      });
-    },
+/** Modern owns response work for SSR resource updates; Core owns proxy policy. */
+export async function trackServiceIngressResponse(
+  response: Response,
+  work?: BridgeServiceRequestContext['work'],
+): Promise<Response> {
+  if (!work || !response.body) return response;
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const transfer = work.track(response.body.pipeTo(writable));
+  void transfer.catch(() => {});
+  return new Response(readable, {
+    status: response.status,
+    headers: response.headers,
   });
-  return proxy(request, { work });
 }
 
-export interface EdgeBridgeServiceIngressOptions {
+export interface EdgeBridgeServiceIngressOptions extends Omit<
+  ServiceConsumerServerOptions,
+  'remotes' | 'services'
+> {
   origin?: string;
   name?: string;
-  remotes?: ServiceRemote[];
+  remotes?: ServiceRemote[] | (() => ServiceRemote[]);
   /** Allow dynamically discovered Service remotes (via discovery plugin). */
   allowDynamicRemotes?: boolean;
   plugins?:
     | ModuleFederationRuntimePlugin[]
     | (() => Promise<ModuleFederationRuntimePlugin[]>);
+}
+
+function shouldRebuildEdgeDiscoveryRuntime(
+  currentRemotes: readonly { name: string; alias?: string }[],
+  nextRemotes: readonly ServiceRemote[],
+): boolean {
+  const nextByName = new Map(nextRemotes.map(item => [item.name, item]));
+  const currentAliasOwner = new Map<string, string>();
+  for (const item of currentRemotes) {
+    if (!nextByName.has(item.name)) {
+      return true;
+    }
+    if (item.alias) {
+      currentAliasOwner.set(item.alias, item.name);
+    }
+  }
+  const currentByName = new Map(currentRemotes.map(item => [item.name, item]));
+  const nextAliasOwner = new Map<string, string>();
+  for (const item of nextRemotes) {
+    const existing = currentByName.get(item.name);
+    if (
+      existing &&
+      (existing.alias ?? undefined) !== (item.alias ?? undefined)
+    ) {
+      return true;
+    }
+    if (item.alias) {
+      const prevOwner = currentAliasOwner.get(item.alias);
+      if (prevOwner && prevOwner !== item.name) {
+        return true;
+      }
+      if (currentByName.has(item.alias) && item.alias !== item.name) {
+        return true;
+      }
+      nextAliasOwner.set(item.alias, item.name);
+    }
+  }
+  for (const [alias, prevOwner] of currentAliasOwner) {
+    if (nextAliasOwner.get(alias) !== prevOwner) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -842,47 +755,200 @@ export function createEdgeBridgeServiceIngressMiddleware(
   servicesOrGetter: BridgeServices | (() => BridgeServices),
   options: EdgeBridgeServiceIngressOptions = {},
 ) {
-  const publicOrigin = parseServiceIngressOrigin(options.origin);
   const consumerId = `edge-service:${createId()}`;
   const effectiveRemotes = () =>
-    mergeEffectiveServiceRemotes(options.remotes, options.allowDynamicRemotes);
+    mergeEffectiveServiceRemotes(
+      typeof options.remotes === 'function'
+        ? options.remotes()
+        : options.remotes,
+      options.allowDynamicRemotes,
+    );
 
-  let runtime: ModuleFederation | undefined;
-  const getRuntime = async () => {
-    if (!runtime) {
-      const plugins =
-        typeof options.plugins === 'function'
-          ? await options.plugins()
-          : options.plugins;
-      runtime = new ModuleFederation({
-        id: `${consumerId}:${createId()}`,
-        name: `${options.name || 'modern'}_edge_service_ingress_${consumerId}`,
-        remotes: effectiveRemotes(),
-        plugins: plugins || [],
-        shared: {},
-        shareStrategy: 'loaded-first',
-      });
-    } else if (options.allowDynamicRemotes) {
-      const currentNames = new Set(
-        runtime.options.remotes.map(item => item.name),
+  type EdgeDiscoveryScope = {
+    runtime: ModuleFederation;
+    plugins: ModuleFederationRuntimePlugin[] | undefined;
+    abortController: AbortController;
+  };
+
+  let scope: EdgeDiscoveryScope | undefined;
+  let selections: Promise<unknown> = Promise.resolve();
+  let generation = new AbortController();
+
+  const disposeEdgeScope = async (target: EdgeDiscoveryScope) => {
+    if (!target.abortController.signal.aborted) {
+      target.abortController.abort(
+        new Error('Edge service discovery scope disposed'),
       );
-      const missing = effectiveRemotes().filter(
-        item => !currentNames.has(item.name),
-      );
-      if (missing.length) {
-        runtime.registerRemotes(missing);
-      }
     }
-    return runtime;
+    const instance = target.runtime;
+    await helpers.dispose.notifyDispose(instance);
+    const shareScopes = helpers.share.getGlobalShareScope();
+    for (const [id, shares] of Object.entries(shareScopes)) {
+      if (shares === instance.shareScopeMap) delete shareScopes[id];
+    }
+    delete helpers.global.getGlobalSnapshot()[instance.name];
+    instance.moduleCache.clear();
+    instance.remoteHandler.idToRemoteMap = {};
+    instance.snapshotHandler.manifestCache?.clear();
+    instance.snapshotHandler.loadingHostSnapshot = null;
+    instance.sharedHandler.initTokens = {};
+    instance.shareScopeMap = instance.sharedHandler.shareScopeMap = {};
+    instance.options.remotes = [];
+    instance.options.shared = {};
+    instance.options.plugins = [];
+    for (const system of [
+      instance.hooks,
+      instance.remoteHandler.hooks,
+      instance.sharedHandler.hooks,
+      instance.snapshotHandler.hooks,
+      instance.loaderHook,
+      instance.bridgeHook,
+    ]) {
+      for (const hook of Object.values(system.lifecycle)) hook.removeAll();
+      system.registerPlugins = {};
+    }
   };
 
-  const resolveDeployment = async (id: string) => {
-    const instance = await getRuntime();
-    const { remoteMatchInfo: match } =
-      await instance.remoteHandler.getRemoteModuleAndOptions({ id });
-    return extractResolvedServiceDeployment(id, match);
+  const createEdgeScope = (
+    remotes: ServiceRemote[],
+    plugins: ModuleFederationRuntimePlugin[] | undefined,
+  ): EdgeDiscoveryScope => {
+    const abortController = new AbortController();
+    const generationId = `${consumerId}:${createId()}`;
+    const runtime = new ModuleFederation({
+      id: generationId,
+      name: `${options.name || 'modern'}_edge_service_ingress_${generationId}`,
+      remotes: remotes.map(item => ({ ...item })),
+      plugins: [...(plugins || [])],
+      shared: {},
+      shareStrategy: 'loaded-first',
+    });
+    return {
+      runtime,
+      plugins,
+      abortController,
+    };
   };
 
+  const resolveDeployment = async (
+    id: string,
+    _remote?: { name: string; alias?: string },
+    context?: { signal?: AbortSignal },
+  ) => {
+    const requestSignal = context?.signal;
+    const generationSignal = generation.signal;
+    const signal = requestSignal
+      ? AbortSignal.any([requestSignal, generationSignal])
+      : generationSignal;
+    const plugins = await loadDiscoveryPlugins(options.plugins, signal);
+    signal.throwIfAborted();
+    const selected = selections.then(async () => {
+      signal.throwIfAborted();
+      const nextRemotes = effectiveRemotes();
+      if (!scope || plugins !== scope.plugins) {
+        const previous = scope;
+        scope = createEdgeScope(nextRemotes, plugins);
+        if (previous) {
+          await disposeEdgeScope(previous).catch(() => {});
+        }
+      } else if (
+        options.allowDynamicRemotes ||
+        typeof options.remotes === 'function'
+      ) {
+        if (
+          shouldRebuildEdgeDiscoveryRuntime(
+            scope.runtime.options.remotes,
+            nextRemotes,
+          )
+        ) {
+          const previous = scope;
+          scope = createEdgeScope(nextRemotes, plugins);
+          await disposeEdgeScope(previous).catch(() => {});
+        } else {
+          const currentByName = new Map(
+            scope.runtime.options.remotes.map(item => [item.name, item]),
+          );
+          const added: ServiceRemote[] = [];
+          const changed: ServiceRemote[] = [];
+          for (const item of nextRemotes) {
+            const existing = currentByName.get(item.name);
+            if (!existing) {
+              added.push({ ...item });
+              continue;
+            }
+            const prevEntry = 'entry' in existing ? existing.entry : undefined;
+            const nextEntry = 'entry' in item ? item.entry : undefined;
+            const prevVersion =
+              'version' in existing ? existing.version : undefined;
+            const nextVersion = 'version' in item ? item.version : undefined;
+            if (
+              (prevEntry ?? undefined) !== (nextEntry ?? undefined) ||
+              (prevVersion ?? undefined) !== (nextVersion ?? undefined) ||
+              (existing.alias ?? undefined) !== (item.alias ?? undefined) ||
+              (existing.entryGlobalName ?? undefined) !==
+                (item.entryGlobalName ?? undefined) ||
+              (item.type !== undefined && existing.type !== item.type) ||
+              (item.shareScope !== undefined &&
+                existing.shareScope !== item.shareScope)
+            ) {
+              changed.push({ ...item });
+            }
+          }
+          if (added.length) {
+            scope.runtime.registerRemotes(added);
+          }
+          if (changed.length) {
+            scope.runtime.registerRemotes(changed, { force: true });
+          }
+        }
+      }
+      signal.throwIfAborted();
+      const { runtime, abortController } = scope;
+      const discoverySignal = AbortSignal.any([signal, abortController.signal]);
+      discoverySignal.throwIfAborted();
+      // Resolve against this request's registration. Only Core may coalesce
+      // manifest loads; sharing the whole match can cross deployment changes.
+      const discovery = new Promise<
+        Awaited<
+          ReturnType<
+            ModuleFederation['remoteHandler']['getRemoteModuleAndOptions']
+          >
+        >
+      >((resolve, reject) => {
+        const onAbort = () => reject(discoverySignal.reason);
+        discoverySignal.addEventListener('abort', onAbort, { once: true });
+        runtime.remoteHandler
+          .getRemoteModuleAndOptions({ id, signal: discoverySignal })
+          .then(
+            match => {
+              discoverySignal.removeEventListener('abort', onAbort);
+              resolve(match);
+            },
+            error => {
+              discoverySignal.removeEventListener('abort', onAbort);
+              reject(error);
+            },
+          );
+      });
+      // Release the selection queue without waiting on discovery hooks or I/O.
+      return { discovery };
+    });
+    selections = selected.then(
+      () => {},
+      () => {},
+    );
+    const { discovery } = await selected;
+    return (await discovery).remoteMatchInfo;
+  };
+
+  const proxy = createBridgeServiceProxyHandler({
+    ...options,
+    basePath: SERVICE_INGRESS_PREFIX,
+    publicOrigin: options.publicOrigin ?? options.origin,
+    remotes: effectiveRemotes,
+    services: servicesOrGetter,
+    resolveSnapshot: resolveDeployment,
+  });
   const middleware = async (
     context: {
       req: { raw: Request };
@@ -890,26 +956,31 @@ export function createEdgeBridgeServiceIngressMiddleware(
     },
     next: () => Promise<void>,
   ) =>
-    dispatchBridgeServiceIngressRequest({
-      request: context.req.raw,
-      work: context.get('ssrWork'),
-      next,
-      publicOrigin,
-      effectiveRemotes,
-      servicesOrGetter,
-      resolveDeployment,
-      createHandler: createBridgeServiceHandler,
-      fetchService: fetchBridgeService,
-    });
+    new URL(context.req.raw.url).pathname.startsWith(SERVICE_INGRESS_PREFIX)
+      ? trackServiceIngressResponse(
+          await proxy(context.req.raw),
+          context.get('ssrWork'),
+        )
+      : next();
 
   return Object.assign(middleware, {
-    async dispose() {
-      if (!runtime) return;
-      const instance = runtime;
-      runtime = undefined;
-      await helpers.dispose.notifyDispose(instance);
-      delete helpers.global.getGlobalSnapshot()[instance.name];
-      instance.moduleCache.clear();
+    dispose() {
+      const previousGeneration = generation;
+      generation = new AbortController();
+      previousGeneration.abort(
+        new Error('Edge service discovery scope disposed'),
+      );
+      const release = selections.then(async () => {
+        if (!scope) return;
+        const target = scope;
+        scope = undefined;
+        await disposeEdgeScope(target);
+      });
+      selections = release.then(
+        () => {},
+        () => {},
+      );
+      return release;
     },
   });
 }

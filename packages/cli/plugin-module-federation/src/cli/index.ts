@@ -38,6 +38,10 @@ export default builtinModuleFederationPlugin;
 export type {
   ModuleFederationConfig,
   PluginOptions,
+  ServiceOptions,
+  ServiceServerOptions,
+  ServiceProducerServerOptions,
+  ServiceConsumerServerOptions,
   ServicePrefetchOptions,
   ServicePrefetchRouteConfig,
 } from '../types';

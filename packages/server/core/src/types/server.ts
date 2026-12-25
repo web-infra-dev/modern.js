@@ -75,7 +75,6 @@ export type ServerManifest = {
 type ServerVariables = {
   ssrWork?: SSRRequestWork;
   ssrCacheNamespace?: string;
-  mfServiceCacheScope?: string;
   ssrRender?: import('./render').Render;
   /** @deprecated */
   logger: Logger;

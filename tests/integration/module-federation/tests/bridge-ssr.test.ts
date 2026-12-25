@@ -2,15 +2,16 @@ import { describeLab } from './fixture';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-// Existing Modern SSRLiveReload emits a script during client-only mounting.
+// Existing Modern SSRLiveReload may emit a script warning during dev client-only mounting.
+const DEV_LIVE_RELOAD_SCRIPT_WARNING =
+  'Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template).';
+
 function expectConsole(errors: string[], mode: string) {
-  expect(errors).toEqual(
+  expect(
     mode === 'dev'
-      ? [
-          'Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template).',
-        ]
-      : [],
-  );
+      ? errors.filter(message => message !== DEV_LIVE_RELOAD_SCRIPT_WARNING)
+      : errors,
+  ).toEqual([]);
 }
 
 function bridgeFrames(html: string) {

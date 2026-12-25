@@ -446,7 +446,11 @@ export const moduleFederationSSRPlugin = (
       if (isWorker) {
         chain
           .plugin('modern-bridge-ssr')
-          .use(BridgeSSRPlugin, [api.getAppContext().metaName]);
+          .use(BridgeSSRPlugin, [
+            api.getAppContext().metaName,
+            undefined,
+            pluginOptions.edgeBridgeStreamPluginPath,
+          ]);
         if (
           !secondarySharedTreeShaking &&
           pluginOptions.workerConfig &&

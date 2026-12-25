@@ -4,7 +4,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, rs } from '@rstest/core';
 import { logger } from '@modern-js/utils';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { Readable } from 'node:stream';
 import { createInstance } from '@module-federation/enhanced/runtime';
+import { createBridgeServiceHandler } from '@module-federation/bridge-react/service-node';
+import {
+  hasServiceConfig,
+  registerServiceConfig,
+  unregisterServiceConfig,
+} from '@modern-js/plugin-module-federation/service';
+import { createEdgeBridgeServiceIngressMiddleware } from '../server/edgeService';
 import {
   cloneConfig,
   getMFConfig,
@@ -422,7 +432,7 @@ describe('moduleFederationConfigPlugin setup & output paths', () => {
           shareStrategy: 'version-first',
           remotes: { weather: 'producer@https://assets.test/mf-manifest.json' },
         },
-        services: privateServices,
+        serviceBrowser: privateServices,
       },
     });
     const browserPlugins = JSON.stringify(
@@ -437,8 +447,8 @@ describe('moduleFederationConfigPlugin setup & output paths', () => {
     expect(browserPlugins).not.toContain('cookie');
     expect(withPolicy.state.ssrConfig.shareStrategy).toBe('version-first');
     expect(
-      withPolicy.serverPlugins[0]({ plugins: [] }).plugins[0].options.services,
-    ).toEqual(privateServices);
+      JSON.stringify(withPolicy.serverPlugins[0]({ plugins: [] })),
+    ).not.toContain('private-test-value');
 
     const noRemotes = await runConfigPluginSetup({
       originPluginOptions: {
@@ -580,10 +590,8 @@ describe('Edge / webworker Service mode & Bridge metadata options', () => {
               exposes: { './App': './src/ServiceApp.tsx' },
               manifest: { filePath: 'custom', fileName: 'my-manifest.json' },
             },
-            serviceProvider: {
+            service: {
               origin: 'https://edge.example.com',
-              cache: { maxAgeMs: 5000 },
-              cors: ['https://static-csr.example.com'],
             },
           },
           userConfig: { ssr: true },
@@ -608,9 +616,7 @@ describe('Edge / webworker Service mode & Bridge metadata options', () => {
       expect(outputValues.get('asyncChunks')).toBe(false);
       const generated = fs.readFileSync(state.edgeServiceEntryPath, 'utf8');
       expect(generated).toContain('custom/my-manifest.json');
-      expect(generated).toContain(
-        'const cors = ["https://static-csr.example.com"];',
-      );
+      expect(generated).toContain('const governance = undefined;');
 
       const additionalData = state.csrConfig.manifest.additionalData;
       await expect(
@@ -697,7 +703,7 @@ describe('Edge / webworker Service mode & Bridge metadata options', () => {
             exposes: { './Util': './src/u.ts' },
             manifest: { collectBridgeMetadata: false },
           },
-          services: {
+          serviceBrowser: {
             '*': {
               direct: true,
               timeoutMs: 12000,
@@ -763,7 +769,7 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
             orders: 'vmok_orders@https://cdn.test/orders/vmok-manifest.json',
           },
         },
-        services: {
+        serviceBrowser: {
           '*': {
             headers: { 'x-app': 'csr-shell' },
             serviceHeaders: { authorization: 'server-private-secret' },
@@ -945,262 +951,1101 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
     clearTimeout(deferredWin.__MF_BRIDGE_PREFETCH__[0].timer);
   });
 
-  it('validates and serializes serviceProvider.forwardHeaders and localBundles into Node serviceProviderPlugin and Edge entry', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-sp-headers-'));
-    try {
-      const distDir = path.join(tmpDir, 'dist');
-      const internalDir = path.join(tmpDir, '.modern-js');
-      const { serverPlugins } = await runConfigPluginSetup({
-        originPluginOptions: {
-          config: {
-            name: 'node_producer',
-            exposes: { './App': './src/ServiceApp.tsx' },
-          },
-          serviceProvider: {
-            origin: 'https://service.example.com',
-            forwardHeaders: ['Cookie', 'Accept-Language', 'X-GW-*', 'cookie'],
-            localBundles: true,
-          },
+  it('publishes the Service contract in manifest metadata, not generated server policy', async () => {
+    const run = await runConfigPluginSetup({
+      originPluginOptions: {
+        service: {
+          origin: 'https://service.example.com',
+          paths: { './App': 'render/App' },
+          forwardHeaders: ['Cookie', 'Accept-Language', 'x-gw-*', 'cookie'],
         },
-        modernConfig: {
-          server: { ssr: { mode: 'stream' }, baseUrl: '/app' },
-          output: { distPath: { server: 'custom-bundles' } },
+        config: {
+          name: 'producer',
+          exposes: { './App': './src/ServiceApp.tsx' },
         },
-        appContext: {
-          appDirectory: tmpDir,
-          distDirectory: distDir,
-          internalDirectory: internalDir,
-        },
-      });
+      },
+      modernConfig: { server: { ssr: true } },
+    });
+    const { chain } = createMockChain('node', {
+      path: '/tmp/mf-service-build',
+    });
+    run.chainCallbacks[0](chain);
+    const stats = await run.state.csrConfig.manifest.additionalData({
+      stats: {
+        metaData: {},
+        exposes: [{ name: 'App', path: './App', render: 'bridge' }],
+      },
+    });
+    expect(stats.metaData).toEqual({
+      serviceBaseUrl: 'https://service.example.com/',
+      serviceForwardHeaders: ['cookie', 'accept-language', 'x-gw-*'],
+    });
+    expect(stats.exposes[0].servicePath).toBe('render/App');
+    const plugins = run.serverPlugins[0]({ plugins: [] }).plugins;
+    expect(plugins[0].options).not.toHaveProperty('forwardHeaders');
+    expect(plugins[0].options).not.toHaveProperty('cache');
+  });
 
-      expect(serverPlugins).toHaveLength(2);
-      const registered: any[] = [];
-      serverPlugins[0]({ plugins: registered });
-      expect(registered).toHaveLength(1);
-      expect(registered[0].options).toMatchObject({
-        basePaths: ['/app/'],
-        serverBundleDir: 'custom-bundles',
-        localBundles: true,
-        forwardHeaders: ['cookie', 'accept-language', 'x-gw-*'],
-      });
-      // Must be 100% JSON-serializable for generated server bootstrap code.
-      expect(JSON.parse(JSON.stringify(registered[0].options))).toEqual(
-        registered[0].options,
-      );
-
-      // Edge Worker entry also receives serialized forwardHeaders.
-      const edgeRun = await runConfigPluginSetup({
-        originPluginOptions: {
-          config: {
-            name: 'edge_headers_producer',
-            exposes: { './App': './src/ServiceApp.tsx' },
-          },
-          serviceProvider: {
-            origin: 'https://edge.example.com',
-            forwardHeaders: ['Cookie', 'x-tt-env', 'x-gw-*'],
-          },
-        },
-        userConfig: { ssr: true },
-        distOutputDir: distDir,
-        modernConfig: {
-          server: { ssr: { mode: 'stream' } },
-          deploy: { worker: { ssr: true } },
-        },
-        appContext: {
-          appDirectory: tmpDir,
-          distDirectory: distDir,
-          internalDirectory: internalDir,
-        },
-      });
-      const { chain } = createMockChain('web-worker');
-      edgeRun.chainCallbacks[0](chain);
-      const generated = fs.readFileSync(
-        edgeRun.state.edgeServiceEntryPath,
-        'utf8',
-      );
-      expect(generated).toContain(
-        'const forwardHeaders = ["cookie","x-tt-env","x-gw-*"];',
-      );
-
-      // Reject non-serializable functions and invalid wildcard patterns in CLI config.
-      for (const invalid of [
-        (() => true) as any,
-        ['*'],
-        ['x-*-bad'],
-        ['   '],
-        [123 as any],
-      ]) {
-        await expect(
-          runConfigPluginSetup({
-            originPluginOptions: {
-              config: {
-                name: 'bad_producer',
-                exposes: { './App': './src/ServiceApp.tsx' },
-              },
-              serviceProvider: {
-                origin: 'https://service.example.com',
-                forwardHeaders: invalid,
-              },
-            },
-            modernConfig: { server: { ssr: { mode: 'stream' } } },
-          }),
-        ).rejects.toThrow(/forwardHeaders/);
-      }
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+  it('accepts service: true and rejects server-only or invalid contract fields', async () => {
+    const config = {
+      name: 'producer',
+      exposes: { './App': './src/ServiceApp.tsx' },
+    };
+    const run = await runConfigPluginSetup({
+      originPluginOptions: { config, service: true },
+    });
+    expect(run.serverPlugins).toHaveLength(1);
+    for (const invalid of [
+      { forwardHeaders: ['*'] },
+      { forwardHeaders: () => true },
+      { cors: true },
+      { cache: {} },
+      { localBundles: true },
+      { paths: 123 },
+    ]) {
+      await expect(
+        runConfigPluginSetup({
+          originPluginOptions: { config, service: invalid },
+        }),
+      ).rejects.toThrow();
     }
   });
 
-  it('validates and serializes serviceProvider.cache.varyHeaders into Node serviceProviderPlugin and Edge entry', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-sp-vary-'));
+  it('statically imports modern.server.ts into Edge service producer and SSR runtime entries', async () => {
+    const appDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'mf-worker-policy-'),
+    );
     try {
-      const distDir = path.join(tmpDir, 'dist');
-      const internalDir = path.join(tmpDir, '.modern-js');
-      const { serverPlugins } = await runConfigPluginSetup({
+      const serverDirectory = path.join(appDirectory, 'server');
+      fs.mkdirSync(serverDirectory);
+      const serverConfig = path.join(serverDirectory, 'modern.server.ts');
+      fs.writeFileSync(
+        serverConfig,
+        'export default { mfService: { provider: { cors: true } } };',
+      );
+      const run = await runConfigPluginSetup({
         originPluginOptions: {
           config: {
-            name: 'node_vary_producer',
+            name: 'producer',
             exposes: { './App': './src/ServiceApp.tsx' },
           },
-          serviceProvider: {
-            origin: 'https://service.example.com',
-            forwardHeaders: ['cookie', 'accept-language', 'x-region-*'],
-            cache: {
-              maxAgeMs: 30_000,
-              varyHeaders: [
-                ' Accept-Language ',
-                'X-Region-*',
-                'accept-language',
+          service: true,
+        },
+        userConfig: { ssr: true },
+        modernConfig: { deploy: { worker: { ssr: true } } },
+        appContext: { appDirectory },
+      });
+      run.chainCallbacks[0](createMockChain('web-worker').chain);
+      expect(fs.readFileSync(run.state.edgeServiceEntryPath, 'utf8')).toContain(
+        'config.mfService?.provider',
+      );
+      const wrapper = path.join(
+        appDirectory,
+        'node_modules/.modern-js/mf-edge-service-runtime.ts',
+      );
+      expect(fs.readFileSync(wrapper, 'utf8')).toContain(
+        'config.mfService?.consumer',
+      );
+    } finally {
+      fs.rmSync(appDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('mounts Node servicePlugin when there are 0 build-time remotes and modern.server.ts configures mfService.consumer.remotes (while staying a no-op without consumer config)', async () => {
+    const appDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'mf-node-server-only-remotes-'),
+    );
+    const serverDir = path.join(appDirectory, 'server');
+    fs.mkdirSync(serverDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(serverDir, 'modern.server.ts'),
+      'export default { mfService: { consumer: { remotes: [] } } };',
+    );
+
+    const seenHeaders: Array<Record<string, string>> = [];
+    const serviceHandler = createBridgeServiceHandler({
+      buildVersion: 'server-only-v1',
+      async render(info) {
+        seenHeaders.push(info.headers || {});
+        return {
+          protocol: 'module-federation/bridge-ssr/producer/v1',
+          hydration: 'progressive',
+          abort() {},
+          messages: new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: 'html', html: '<p>from-server-remote</p>' });
+              controller.enqueue({ type: 'ready', snapshot: {} });
+              controller.enqueue({ type: 'done' });
+              controller.close();
+            },
+          }),
+        };
+      },
+    });
+    let origin = '';
+    const upstreamServer = createServer(async (req, res) => {
+      if (req.url === '/mf-manifest.json') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            id: 'srv_weather',
+            name: 'srv_weather',
+            metaData: {
+              name: 'srv_weather',
+              globalName: 'srv_weather',
+              type: 'app',
+              buildInfo: { buildVersion: 'server-only-v1', buildName: 'srv_weather' },
+              remoteEntry: { name: 'entry.js', path: '', type: 'global' },
+              publicPath: `${origin}/assets/`,
+              serviceBaseUrl: `${origin}/svc/`,
+              serviceForwardHeaders: ['cookie', 'x-tt-env'],
+            },
+            exposes: [
+              {
+                id: 'srv_weather:App',
+                name: 'App',
+                path: './App',
+                render: 'bridge',
+                servicePath: 'App',
+                assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+              },
+            ],
+            remotes: [],
+            shared: [],
+          }),
+        );
+        return;
+      }
+      if (req.url === '/svc/App') {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(Buffer.from(chunk));
+        const response = await serviceHandler(
+          new Request(`${origin}${req.url}`, {
+            method: 'POST',
+            headers: req.headers as Record<string, string>,
+            body: Buffer.concat(chunks),
+          }),
+        );
+        res.writeHead(response.status, Object.fromEntries(response.headers));
+        Readable.fromWeb(response.body as any).pipe(res);
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    upstreamServer.listen(0, '127.0.0.1');
+    await once(upstreamServer, 'listening');
+    origin = `http://127.0.0.1:${(upstreamServer.address() as { port: number }).port}`;
+
+    const hostName = 'zero_build_remotes_host';
+    const participants: Array<{ dispose?: () => Promise<void> }> = [];
+    try {
+      const run = await runConfigPluginSetup({
+        originPluginOptions: { config: { name: hostName } },
+        appContext: { appDirectory, distDirectory: path.join(appDirectory, 'dist') },
+      });
+      expect(run.serverPlugins).toHaveLength(1);
+      const registered = run.serverPlugins[0]({ plugins: [] }).plugins[0];
+      expect(registered.options.remotes).toEqual([]);
+      expect(registered.options.name).toBe(hostName);
+
+      const { createJiti } = require('jiti');
+      const jiti = createJiti(__filename, {
+        interopDefault: true,
+        moduleCache: false,
+        jsx: true,
+      });
+      const unwrap = (mod: any) =>
+        mod && typeof mod === 'object' && 'default' in mod ? mod.default : mod;
+      const servicePluginFactory = unwrap(await jiti.import(registered.name));
+
+      // 1. Without mfService.consumer config -> zero-overhead no-op (no middleware, no config registered).
+      const noopMiddlewares: unknown[] = [];
+      let noopPrepare!: () => void;
+      servicePluginFactory(registered.options).setup({
+        onPrepare(cb: () => void) {
+          noopPrepare = cb;
+        },
+        getServerContext: () => ({
+          distDirectory: path.join(appDirectory, 'dist'),
+          middlewares: noopMiddlewares,
+        }),
+        getServerConfig: () => ({}),
+        updateServerContext: () => {},
+      });
+      noopPrepare();
+      expect(noopMiddlewares).toHaveLength(0);
+      expect(hasServiceConfig(hostName)).toBe(false);
+
+      // 2. With mfService.consumer.remotes only in modern.server.ts -> proxy & SSR both work.
+      const activeMiddlewares: Array<{ name: string; handler: any }> = [];
+      const activeContext: any = {
+        distDirectory: path.join(appDirectory, 'dist'),
+        middlewares: activeMiddlewares,
+        ssrUpdateParticipants: participants,
+      };
+      let activePrepare!: () => void;
+      servicePluginFactory(registered.options).setup({
+        onPrepare(cb: () => void) {
+          activePrepare = cb;
+        },
+        getServerContext: () => activeContext,
+        getServerConfig: () => ({
+          mfService: {
+            consumer: {
+              remotes: [
+                {
+                  name: 'srv_weather',
+                  alias: 'weather',
+                  entry: `${origin}/mf-manifest.json`,
+                },
               ],
+              allowForwardHeaders: ['cookie'],
+              services: {
+                weather: { allowForwardHeaders: [] },
+              },
             },
           },
-        },
-        modernConfig: {
-          server: { ssr: { mode: 'stream' } },
-        },
-        appContext: {
-          appDirectory: tmpDir,
-          distDirectory: distDir,
-          internalDirectory: internalDir,
+        }),
+        updateServerContext(patch: Record<string, unknown>) {
+          Object.assign(activeContext, patch);
         },
       });
-
-      const registered: any[] = [];
-      serverPlugins[0]({ plugins: registered });
-      expect(registered[0].options.cache).toEqual({
-        maxAgeMs: 30_000,
-        varyHeaders: ['accept-language', 'x-region-*'],
-      });
-      expect(JSON.parse(JSON.stringify(registered[0].options))).toEqual(
-        registered[0].options,
+      activePrepare();
+      expect(hasServiceConfig(hostName)).toBe(true);
+      expect(activeMiddlewares.some(mw => mw.name === 'mf-service-ingress')).toBe(
+        true,
       );
 
-      // Edge Worker entry receives normalized cache.varyHeaders (including empty array []).
-      const edgeRun = await runConfigPluginSetup({
+      // Same-origin proxy handles /_modern/mf/service/weather%2FApp and respects allowForwardHeaders: [].
+      const ingress = activeMiddlewares.find(
+        mw => mw.name === 'mf-service-ingress',
+      )!.handler;
+      const proxyRes = await ingress(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request(
+              'https://host.test/_modern/mf/service/weather%2FApp',
+              {
+                method: 'POST',
+                headers: {
+                  origin: 'https://host.test',
+                  cookie: 'sid=blocked',
+                  'x-tt-env': 'canary',
+                },
+                body: JSON.stringify({
+                  protocol: 'module-federation/bridge-ssr/producer/v1',
+                  request: {
+                    instanceId: 'i1',
+                    identifierPrefix: 'p1-',
+                    moduleName: 'weather/App',
+                    url: 'https://host.test/page',
+                    props: {},
+                  },
+                }),
+              },
+            ),
+          },
+        },
+        async () => {},
+      );
+      expect(proxyRes.status).toBe(200);
+      expect(await proxyRes.text()).toContain('from-server-remote');
+      expect(seenHeaders.at(-1)).toEqual({ 'x-tt-env': 'canary' });
+
+      // SSR serviceRuntimePlugin merges modern.server.ts remotes & services too.
+      const ssrPluginEntry = run.state.ssrConfig.runtimePlugins.find(
+        (item: unknown) =>
+          Array.isArray(item) && String(item[0]).includes('serviceRuntimePlugin'),
+      );
+      expect(ssrPluginEntry).toBeDefined();
+      const ssrRuntimePlugin = unwrap(await jiti.import(ssrPluginEntry[0]));
+      const ssrInstance = createInstance({
+        name: hostName,
+        shareStrategy: 'loaded-first',
+        remotes: [],
+        plugins: [ssrRuntimePlugin(ssrPluginEntry[1])],
+      });
+      const loaded = await ssrInstance.loadRemote<{
+        default: () => {
+          renderStream: (info: any) => Promise<{ messages: ReadableStream }>;
+        };
+      }>('weather/App');
+      const rendered = await loaded!.default().renderStream({
+        moduleName: 'weather/App',
+        instanceId: 'ssr-i1',
+        identifierPrefix: 'ssr-p1-',
+        url: 'https://host.test/page',
+        props: {},
+        headers: { cookie: 'sid=blocked', 'x-tt-env': 'canary' },
+        signal: new AbortController().signal,
+      });
+      const reader = rendered.messages.getReader();
+      while (!(await reader.read()).done) {}
+      reader.releaseLock();
+      expect(seenHeaders.at(-1)).toEqual({ 'x-tt-env': 'canary' });
+    } finally {
+      for (const p of participants) await p.dispose?.();
+      unregisterServiceConfig(hostName);
+      upstreamServer.closeAllConnections();
+      await new Promise<void>(resolve => upstreamServer.close(() => resolve()));
+      fs.rmSync(appDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('shares registerServiceConfig dynamic Service Binding policy between Worker SSR runtime and built-in Worker same-origin proxy', async () => {
+    const appDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'mf-worker-binding-shared-'),
+    );
+    const hostName = 'worker_binding_host';
+    const manifestUrl = 'https://cdn.worker.test/mf-manifest.json';
+    const serviceUrl = 'https://weather.worker.test/svc/App';
+    const manifestJson = JSON.stringify({
+      id: 'worker_weather',
+      name: 'worker_weather',
+      metaData: {
+        name: 'worker_weather',
+        globalName: 'worker_weather',
+        type: 'app',
+        buildInfo: { buildVersion: 'worker-v1', buildName: 'worker_weather' },
+        remoteEntry: { name: 'entry.js', path: '', type: 'global' },
+        publicPath: 'https://cdn.worker.test/assets/',
+        serviceBaseUrl: 'https://weather.worker.test/svc/',
+        serviceForwardHeaders: ['cookie', 'x-tt-env'],
+      },
+      exposes: [
+        {
+          id: 'worker_weather:App',
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: 'App',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      remotes: [],
+      shared: [],
+    });
+
+    const serverDir = path.join(appDirectory, 'server');
+    fs.mkdirSync(serverDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(serverDir, 'modern.server.ts'),
+      `export default {
+  mfService: {
+    consumer: {
+      allowForwardHeaders: ['cookie'],
+      services: {
+        weather: {
+          serviceHeaders: { 'x-static-policy': 'from-modern-server' },
+        },
+      },
+    },
+  },
+};
+`,
+    );
+
+    const bindingCalls: Array<{
+      url: string;
+      staticHeader: string | null;
+      bodyHeaders: Record<string, string>;
+    }> = [];
+    const bindingFetch = rs.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const parsed = JSON.parse(String(init?.body));
+      bindingCalls.push({
+        url: String(input),
+        staticHeader: headers.get('x-static-policy'),
+        bodyHeaders: parsed.request.headers,
+      });
+      const frames = [
+        {
+          type: 'meta',
+          protocol: 'module-federation/bridge-ssr/producer/v1',
+          buildVersion: 'worker-v1',
+          identifierPrefix: parsed.request.identifierPrefix,
+          hydration: 'progressive',
+        },
+        { type: 'html', html: '<p>via-service-binding</p>' },
+        { type: 'ready', snapshot: {} },
+        { type: 'done' },
+      ];
+      return new Response(
+        frames.map(f => `${JSON.stringify(f)}\n`).join(''),
+        { headers: { 'content-type': 'application/x-ndjson' } },
+      );
+    });
+
+    const originalFetch = globalThis.fetch;
+    const globalFetchSpy = rs.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === manifestUrl) {
+        return new Response(manifestJson, {
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(
+        `Unexpected public fetch fallback for Service call: ${String(input)}`,
+      );
+    });
+    globalThis.fetch = globalFetchSpy as typeof fetch;
+
+    let disposeWorkerPlugin: (() => Promise<void> | void) | undefined;
+    try {
+      const run = await runConfigPluginSetup({
         originPluginOptions: {
           config: {
-            name: 'edge_vary_producer',
-            exposes: { './App': './src/ServiceApp.tsx' },
-          },
-          serviceProvider: {
-            origin: 'https://edge.example.com',
-            forwardHeaders: ['cookie', 'accept-language'],
-            cache: {
-              maxAgeMs: 60_000,
-              varyHeaders: ['Accept-Language'],
-            },
+            name: hostName,
+            remotes: { weather: `worker_weather@${manifestUrl}` },
           },
         },
         userConfig: { ssr: true },
-        distOutputDir: distDir,
-        modernConfig: {
-          server: { ssr: { mode: 'stream' } },
-          deploy: { worker: { ssr: true } },
-        },
+        modernConfig: { deploy: { worker: { ssr: true } } },
         appContext: {
-          appDirectory: tmpDir,
-          distDirectory: distDir,
-          internalDirectory: internalDir,
+          appDirectory,
+          internalDirectory: path.join(appDirectory, '.modern-js'),
         },
       });
-      const { chain } = createMockChain('web-worker');
-      edgeRun.chainCallbacks[0](chain);
-      const generated = fs.readFileSync(
-        edgeRun.state.edgeServiceEntryPath,
-        'utf8',
-      );
-      expect(generated).toContain(
-        'const cache = {"maxAgeMs":60000,"varyHeaders":["accept-language"]};',
-      );
+      run.chainCallbacks[0](createMockChain('web-worker').chain);
 
-      // Reject non-serializable or invalid varyHeaders patterns at CLI config time.
-      for (const invalid of [
-        (() => true) as any,
-        ['*'],
-        ['bad header'],
-        ['x-*-y'],
-        [''],
-      ]) {
-        await expect(
-          runConfigPluginSetup({
-            originPluginOptions: {
-              config: {
-                name: 'bad_vary_producer',
-                exposes: { './App': './src/ServiceApp.tsx' },
-              },
-              serviceProvider: {
-                origin: 'https://service.example.com',
-                cache: {
-                  maxAgeMs: 60_000,
-                  varyHeaders: invalid,
-                },
-              },
-            },
-            modernConfig: { server: { ssr: { mode: 'stream' } } },
-          }),
-        ).rejects.toThrow(/varyHeaders/);
-      }
+      // Register per-request/env Cloudflare Service Binding via registerServiceConfig().
+      registerServiceConfig(hostName, {
+        weather: { fetch: bindingFetch as unknown as typeof fetch },
+      });
 
-      // Reject invalid serviceProvider.cache shape, numeric limits, runtime, or non-serializable fields at CLI config time.
-      for (const [invalidCache, expectedPattern] of [
-        [null, /plain configuration object/],
-        [[], /plain configuration object/],
-        ['60000', /plain configuration object/],
-        [{}, /maxAgeMs/],
-        [{ maxAgeMs: 0 }, /maxAgeMs/],
-        [{ maxAgeMs: -1 }, /maxAgeMs/],
-        [{ maxAgeMs: 1.5 }, /maxAgeMs/],
-        [{ maxAgeMs: Number.NaN }, /maxAgeMs/],
-        [{ maxAgeMs: Number.POSITIVE_INFINITY }, /maxAgeMs/],
-        [{ maxAgeMs: Number.MAX_SAFE_INTEGER + 1 }, /maxAgeMs/],
-        [{ maxAgeMs: 1000, maxEntries: 0 }, /maxEntries/],
-        [{ maxAgeMs: 1000, maxBytes: -10 }, /maxBytes/],
-        [{ maxAgeMs: 1000, maxEntryBytes: 1.5 }, /maxEntryBytes/],
-        [
-          { maxAgeMs: 1000, maxBytes: 100, maxEntryBytes: 101 },
-          /maxEntryBytes must not exceed maxBytes/,
+      const { createJiti } = require('jiti');
+      const jiti = createJiti(__filename, {
+        interopDefault: true,
+        moduleCache: false,
+        jsx: true,
+      });
+      const unwrap = (mod: any) =>
+        mod && typeof mod === 'object' && 'default' in mod ? mod.default : mod;
+
+      // 1. Worker SSR runtime plugin hits the dynamic Service Binding AND merges static modern.server.ts policy.
+      const workerPluginEntry = run.state.workerConfig.runtimePlugins.find(
+        (entry: unknown): entry is [string, Record<string, unknown>] =>
+          Array.isArray(entry),
+      );
+      expect(workerPluginEntry).toBeDefined();
+      const edgeRuntimePlugin = unwrap(await jiti.import(workerPluginEntry![0]));
+      const workerRuntime = createInstance({
+        name: hostName,
+        shareStrategy: 'loaded-first',
+        remotes: [
+          { name: 'worker_weather', alias: 'weather', entry: manifestUrl },
         ],
-        [{ maxAgeMs: 1000, runtime: 'deno' }, /runtime/],
-        [{ maxAgeMs: 1000, customFn: () => true }, /JSON-serializable/],
-      ] as Array<[any, RegExp]>) {
-        await expect(
-          runConfigPluginSetup({
-            originPluginOptions: {
-              config: {
-                name: 'bad_cache_producer',
-                exposes: { './App': './src/ServiceApp.tsx' },
-              },
-              serviceProvider: {
-                origin: 'https://service.example.com',
-                cache: invalidCache,
-              },
+        plugins: [edgeRuntimePlugin(workerPluginEntry![1])],
+      });
+      const mod = await workerRuntime.loadRemote<{
+        default: () => {
+          renderStream: (info: any) => Promise<{ messages: ReadableStream }>;
+        };
+      }>('weather/App');
+      const ssrRes = await mod!.default().renderStream({
+        moduleName: 'weather/App',
+        instanceId: 'worker-ssr',
+        identifierPrefix: 'worker-ssr-',
+        url: 'https://host.worker.test/page',
+        props: {},
+        headers: { cookie: 'sid=worker', 'x-tt-env': 'edge_canary' },
+        signal: new AbortController().signal,
+      });
+      const reader = ssrRes.messages.getReader();
+      while (!(await reader.read()).done) {}
+      reader.releaseLock();
+
+      // 2. Worker built-in same-origin proxy (bridgeStreamPlugin.worker) hits the EXACT SAME Service Binding & merged static policy.
+      const bridgeStreamMod = await jiti.import(
+        run.state.edgeBridgeStreamPluginPath,
+        { default: false },
+      );
+      const plugin = bridgeStreamMod.bridgeStreamPlugin();
+      let beforeRender!: (ctx: any, interrupt: (res: Response) => Response) => Promise<Response | undefined>;
+      plugin.setup({
+        onDispose(cb: () => Promise<void> | void) {
+          disposeWorkerPlugin = cb;
+        },
+        onBeforeRender(cb: any) {
+          beforeRender = cb;
+        },
+        extendStreamSSR() {},
+      });
+      const proxyRes = await beforeRender(
+        {
+          ssrContext: {
+            request: {
+              raw: new Request(
+                'https://host.worker.test/_modern/mf/service/weather%2FApp',
+                {
+                  method: 'POST',
+                  headers: {
+                    origin: 'https://host.worker.test',
+                    cookie: 'sid=worker',
+                    'x-tt-env': 'edge_canary',
+                  },
+                  body: JSON.stringify({
+                    protocol: 'module-federation/bridge-ssr/producer/v1',
+                    request: {
+                      instanceId: 'worker-csr',
+                      identifierPrefix: 'worker-csr-',
+                      moduleName: 'weather/App',
+                      url: 'https://host.worker.test/page',
+                      props: {},
+                    },
+                  }),
+                },
+              ),
             },
-            modernConfig: { server: { ssr: { mode: 'stream' } } },
-          }),
-        ).rejects.toThrow(expectedPattern);
-      }
+          },
+        },
+        res => res,
+      );
+      expect(proxyRes?.status).toBe(200);
+      expect(await proxyRes!.text()).toContain('via-service-binding');
+
+      expect(bindingFetch).toHaveBeenCalledTimes(2);
+      expect(bindingCalls).toEqual([
+        {
+          url: serviceUrl,
+          staticHeader: 'from-modern-server',
+          bodyHeaders: { cookie: 'sid=worker', 'x-tt-env': 'edge_canary' },
+        },
+        {
+          url: serviceUrl,
+          staticHeader: 'from-modern-server',
+          bodyHeaders: { cookie: 'sid=worker', 'x-tt-env': 'edge_canary' },
+        },
+      ]);
+      // Global fetch was only used for manifest discovery, never for Service POST.
+      expect(
+        globalFetchSpy.mock.calls.every(call => String(call[0]) === manifestUrl),
+      ).toBe(true);
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      await disposeWorkerPlugin?.();
+      unregisterServiceConfig(hostName);
+      globalThis.fetch = originalFetch;
+      fs.rmSync(appDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps private runtime plugin artifact access denied when Node has runtimePluginsFile but no mfService.consumer', async () => {
+    const appDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'mf-node-private-runtime-deny-'),
+    );
+    const serverDir = path.join(appDirectory, 'server');
+    fs.mkdirSync(serverDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(serverDir, 'modern.server.ts'),
+      'export default { mfService: { provider: { cors: true } } };',
+    );
+    const pluginStub = path.join(appDirectory, 'custom-runtime-plugin.js');
+    fs.writeFileSync(pluginStub, 'export default () => ({ name: "stub" });');
+
+    const hostName = 'private_artifact_no_consumer_host';
+    try {
+      const state: any = {
+        originPluginOptions: {
+          config: {
+            name: hostName,
+            runtimePlugins: [pluginStub],
+          },
+        },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: '',
+      };
+      const serverPlugins: Array<(input: { plugins: unknown[] }) => any> = [];
+      await moduleFederationConfigPlugin(state).setup!({
+        getConfig: () => ({}),
+        getAppContext: () => ({
+          appDirectory,
+          distDirectory: path.join(appDirectory, 'dist'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        onAfterBuild: rs.fn(),
+        onDevCompileDone: rs.fn(),
+        _internalRuntimePlugins: rs.fn(),
+        _internalServerPlugins: (cb: any) => serverPlugins.push(cb),
+      } as any);
+
+      const registeredPlugins: any[] = [];
+      for (const cb of serverPlugins) {
+        const res = await cb({ plugins: registeredPlugins });
+        if (res?.plugins && res.plugins !== registeredPlugins) {
+          registeredPlugins.splice(0, registeredPlugins.length, ...res.plugins);
+        }
+      }
+      const servicePluginEntry = registeredPlugins.find(p =>
+        String(p.name).includes('servicePlugin'),
+      );
+      expect(servicePluginEntry).toBeDefined();
+      expect(servicePluginEntry.options.runtimePluginsFile).toBe(
+        'server/mf-service-runtime/runtime.cjs',
+      );
+      expect(servicePluginEntry.options.remotes).toEqual([]);
+
+      const { createJiti } = require('jiti');
+      const jiti = createJiti(__filename, {
+        interopDefault: true,
+        moduleCache: false,
+        jsx: true,
+      });
+      const unwrap = (mod: any) =>
+        mod && typeof mod === 'object' && 'default' in mod ? mod.default : mod;
+      const servicePluginFactory = unwrap(
+        await jiti.import(servicePluginEntry.name),
+      );
+
+      const middlewares: Array<{ name: string; order?: string; handler: any }> =
+        [];
+      let prepareCb!: () => void;
+      servicePluginFactory(servicePluginEntry.options).setup({
+        onPrepare(cb: () => void) {
+          prepareCb = cb;
+        },
+        getServerContext: () => ({
+          distDirectory: path.join(appDirectory, 'dist'),
+          middlewares,
+        }),
+        getServerConfig: () => ({}),
+        updateServerContext: () => {},
+      });
+      prepareCb();
+
+      // 1. Consumer ingress is NOT mounted and no service config is registered.
+      expect(middlewares.some(mw => mw.name === 'mf-service-ingress')).toBe(
+        false,
+      );
+      expect(hasServiceConfig(hostName)).toBe(false);
+
+      // 2. Private runtime artifact deny middleware IS installed with order: 'pre'.
+      const denyMw = middlewares.find(
+        mw => mw.name === 'mf-service-private-runtime',
+      );
+      expect(denyMw).toBeDefined();
+      expect(denyMw!.order).toBe('pre');
+
+      // Direct and encoded attempts to read the private artifact are rejected with 404.
+      for (const url of [
+        'https://host.test/server/mf-service-runtime/runtime.cjs',
+        'https://host.test/assets/..%2Fserver%2Fmf-service-runtime%2Fruntime.cjs',
+      ]) {
+        const next = rs.fn(async () => new Response('leaked', { status: 200 }));
+        const res = await denyMw!.handler(
+          { req: { raw: new Request(url) } },
+          next,
+        );
+        expect(res.status).toBe(404);
+        expect(next).not.toHaveBeenCalled();
+      }
+
+      // Non-private paths (including /_modern/mf/service/...) pass through because ingress is absent.
+      const next = rs.fn(async () => new Response('fallthrough', { status: 404 }));
+      const passRes = await denyMw!.handler(
+        {
+          req: {
+            raw: new Request(
+              'https://host.test/_modern/mf/service/weather%2FApp',
+              { method: 'POST' },
+            ),
+          },
+        },
+        next,
+      );
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(await passRes.text()).toBe('fallthrough');
+    } finally {
+      unregisterServiceConfig(hostName);
+      fs.rmSync(appDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('hot-switches Worker ingress remote registrations between version and entry while old discovery is still in flight', async () => {
+    const makeManifest = (serviceBaseUrl: string, buildVersion: string) => ({
+      id: 'switch_weather',
+      name: 'switch_weather',
+      metaData: {
+        name: 'switch_weather',
+        globalName: 'switch_weather',
+        type: 'app',
+        buildInfo: { buildVersion, buildName: 'switch_weather' },
+        remoteEntry: { name: 'entry.js', path: '', type: 'global' },
+        publicPath: `${serviceBaseUrl}assets/`,
+        serviceBaseUrl,
+      },
+      exposes: [
+        {
+          id: 'switch_weather:App',
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: 'App',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      remotes: [],
+      shared: [],
+    });
+
+    const entryManifestUrl = 'https://entry-target.test/mf-manifest.json';
+    const hits: string[] = [];
+    const customFetch = rs.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      hits.push(url);
+      const parsed = JSON.parse(String(init?.body));
+      const frames = [
+        {
+          type: 'meta',
+          protocol: 'module-federation/bridge-ssr/producer/v1',
+          buildVersion: 'v1',
+          identifierPrefix: parsed.request.identifierPrefix,
+          hydration: 'progressive',
+        },
+        { type: 'html', html: `<p>hit:${url}</p>` },
+        { type: 'ready', snapshot: {} },
+        { type: 'done' },
+      ];
+      return new Response(
+        frames.map(f => `${JSON.stringify(f)}\n`).join(''),
+        { headers: { 'content-type': 'application/x-ndjson' } },
+      );
+    });
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input) === entryManifestUrl) {
+        return new Response(
+          JSON.stringify(makeManifest('https://entry-target.test/svc/', 'entry-v2')),
+          { headers: { 'content-type': 'application/json' } },
+        );
+      }
+      throw new Error(`Unexpected manifest fetch: ${String(input)}`);
+    }) as typeof fetch;
+
+    const versionSnapshots: Record<string, any> = {
+      '1.0.0': {
+        buildVersion: 'ver-v1',
+        remoteEntry: 'entry.js',
+        publicPath: 'https://v1-target.test/assets/',
+        serviceBaseUrl: 'https://v1-target.test/svc/',
+        modules: [
+          {
+            moduleName: 'App',
+            modulePath: './App',
+            render: 'bridge',
+            servicePath: 'App',
+          },
+        ],
+      },
+      '2.0.0': {
+        buildVersion: 'ver-v3',
+        remoteEntry: 'entry.js',
+        publicPath: 'https://v2-target.test/assets/',
+        serviceBaseUrl: 'https://v2-target.test/svc/',
+        modules: [
+          {
+            moduleName: 'App',
+            modulePath: './App',
+            render: 'bridge',
+            servicePath: 'App',
+          },
+        ],
+      },
+    };
+
+    let markV1Entered!: () => void;
+    const v1Entered = new Promise<void>(resolve => {
+      markV1Entered = resolve;
+    });
+    let releaseV1!: () => void;
+    const v1Gate = new Promise<void>(resolve => {
+      releaseV1 = resolve;
+    });
+
+    let currentRemotes: any[] = [
+      { name: 'switch_weather', alias: 'weather', version: '1.0.0' },
+    ];
+    const ingress = createEdgeBridgeServiceIngressMiddleware(
+      () => ({ weather: { fetch: customFetch as unknown as typeof fetch } }),
+      {
+        name: 'worker_switch_host',
+        timeoutMs: 500,
+        remotes: () => currentRemotes,
+        plugins: [
+          {
+            name: 'version-snapshot-resolver',
+            async loadSnapshot(args) {
+              if (
+                args.moduleInfo.name === 'switch_weather' &&
+                'version' in args.moduleInfo &&
+                args.moduleInfo.version &&
+                versionSnapshots[args.moduleInfo.version]
+              ) {
+                if (args.moduleInfo.version === '1.0.0') {
+                  markV1Entered();
+                  await v1Gate;
+                }
+                return {
+                  ...args,
+                  remoteSnapshot: versionSnapshots[args.moduleInfo.version],
+                };
+              }
+              return args;
+            },
+          },
+        ],
+      },
+    );
+
+    const invoke = () =>
+      ingress(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request(
+              'https://host.worker.test/_modern/mf/service/weather%2FApp',
+              {
+                method: 'POST',
+                headers: { origin: 'https://host.worker.test' },
+                body: JSON.stringify({
+                  protocol: 'module-federation/bridge-ssr/producer/v1',
+                  request: {
+                    instanceId: 'sw-1',
+                    identifierPrefix: 'sw-',
+                    moduleName: 'weather/App',
+                    url: 'https://host.worker.test/page',
+                    props: {},
+                  },
+                }),
+              },
+            ),
+          },
+        },
+        async () => {
+          throw new Error('Unexpected fallthrough');
+        },
+      );
+
+    try {
+      // Hold the old discovery open while the same module switches deployment.
+      const pendingV1 = invoke();
+      await v1Entered;
+
+      // Switch the same name and alias to an explicit entry before releasing v1.
+      currentRemotes = [
+        { name: 'switch_weather', alias: 'weather', entry: entryManifestUrl },
+      ];
+      const r2 = await invoke();
+      expect(r2?.status).toBe(200);
+      expect(await r2!.text()).toContain('https://entry-target.test/svc/App');
+      expect(hits).toEqual(['https://entry-target.test/svc/App']);
+
+      releaseV1();
+      const r1 = await pendingV1;
+      expect(r1?.status).toBe(200);
+      expect(await r1!.text()).toContain('https://v1-target.test/svc/App');
+
+      // Switch back to a version after both overlapping requests complete.
+      currentRemotes = [
+        { name: 'switch_weather', alias: 'weather', version: '2.0.0' },
+      ];
+      const r3 = await invoke();
+      expect(r3?.status).toBe(200);
+      expect(await r3!.text()).toContain('https://v2-target.test/svc/App');
+
+      expect(hits).toEqual([
+        'https://entry-target.test/svc/App',
+        'https://v1-target.test/svc/App',
+        'https://v2-target.test/svc/App',
+      ]);
+    } finally {
+      releaseV1();
+      await ingress.dispose();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('rebuilds clean Worker ingress discovery runtime when an alias switches container name and evicts removed remotes without 502', async () => {
+    const makeManifest = (
+      name: string,
+      serviceBaseUrl: string,
+      buildVersion: string,
+    ) => ({
+      id: name,
+      name,
+      metaData: {
+        name,
+        globalName: name,
+        type: 'app',
+        buildInfo: { buildVersion, buildName: name },
+        remoteEntry: { name: 'entry.js', path: '', type: 'global' },
+        publicPath: `${serviceBaseUrl}assets/`,
+        serviceBaseUrl,
+      },
+      exposes: [
+        {
+          id: `${name}:App`,
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: 'App',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      remotes: [],
+      shared: [],
+    });
+
+    const manifests: Record<string, ReturnType<typeof makeManifest>> = {
+      'https://old-app.test/mf-manifest.json': makeManifest(
+        'old_app',
+        'https://old-app.test/svc/',
+        'old-v1',
+      ),
+      'https://new-app.test/mf-manifest.json': makeManifest(
+        'new_app',
+        'https://new-app.test/svc/',
+        'new-v1',
+      ),
+      'https://legacy-app.test/mf-manifest.json': makeManifest(
+        'legacy_app',
+        'https://legacy-app.test/svc/',
+        'legacy-v1',
+      ),
+    };
+
+    const hits: string[] = [];
+    const customFetch = rs.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        hits.push(url);
+        const parsed = JSON.parse(String(init?.body));
+        const frames = [
+          {
+            type: 'meta',
+            protocol: 'module-federation/bridge-ssr/producer/v1',
+            buildVersion: 'v1',
+            identifierPrefix: parsed.request.identifierPrefix,
+            hydration: 'progressive',
+          },
+          { type: 'html', html: `<p>hit:${url}</p>` },
+          { type: 'ready', snapshot: {} },
+          { type: 'done' },
+        ];
+        return new Response(
+          frames.map(f => `${JSON.stringify(f)}\n`).join(''),
+          { headers: { 'content-type': 'application/x-ndjson' } },
+        );
+      },
+    );
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (manifests[url]) {
+        return new Response(JSON.stringify(manifests[url]), {
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected manifest fetch: ${url}`);
+    }) as typeof fetch;
+
+    let currentRemotes: any[] = [
+      {
+        name: 'old_app',
+        alias: 'weather',
+        entry: 'https://old-app.test/mf-manifest.json',
+      },
+      {
+        name: 'legacy_app',
+        alias: 'legacy',
+        entry: 'https://legacy-app.test/mf-manifest.json',
+      },
+    ];
+
+    const ingress = createEdgeBridgeServiceIngressMiddleware(
+      () => ({
+        '*': { fetch: customFetch as unknown as typeof fetch },
+      }),
+      {
+        name: 'worker_alias_container_swap_host',
+        remotes: () => currentRemotes,
+      },
+    );
+
+    const invoke = (moduleId: string) =>
+      ingress(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request(
+              `https://host.worker.test/_modern/mf/service/${encodeURIComponent(moduleId)}`,
+              {
+                method: 'POST',
+                headers: { origin: 'https://host.worker.test' },
+                body: JSON.stringify({
+                  protocol: 'module-federation/bridge-ssr/producer/v1',
+                  request: {
+                    instanceId: 'swap-1',
+                    identifierPrefix: 'swap-',
+                    moduleName: moduleId,
+                    url: 'https://host.worker.test/page',
+                    props: {},
+                  },
+                }),
+              },
+            ),
+          },
+        },
+        async () => {
+          throw new Error('Unexpected fallthrough');
+        },
+      );
+
+    try {
+      // 1. Initial requests hit old_app via alias 'weather' and legacy_app via alias 'legacy'.
+      const r1 = await invoke('weather/App');
+      expect(r1?.status).toBe(200);
+      expect(await r1!.text()).toContain('https://old-app.test/svc/App');
+
+      const rLegacy = await invoke('legacy/App');
+      expect(rLegacy?.status).toBe(200);
+      expect(await rLegacy!.text()).toContain('https://legacy-app.test/svc/App');
+
+      // 2. Hot-update: keep alias 'weather' but switch container name old_app -> new_app, and drop legacy_app.
+      currentRemotes = [
+        {
+          name: 'new_app',
+          alias: 'weather',
+          entry: 'https://new-app.test/mf-manifest.json',
+        },
+      ];
+
+      // 3. Same ingress instance routes 'weather/App' directly to new_app with 200 (never 502).
+      const r2 = await invoke('weather/App');
+      expect(r2?.status).toBe(200);
+      expect(await r2!.text()).toContain('https://new-app.test/svc/App');
+
+      // 4. Removed containers (old_app, legacy_app / legacy alias) are no longer accessible.
+      const rOld = await invoke('old_app/App');
+      expect(rOld?.status).toBe(400);
+      const rRemovedAlias = await invoke('legacy/App');
+      expect(rRemovedAlias?.status).toBe(400);
+      const rRemovedName = await invoke('legacy_app/App');
+      expect(rRemovedName?.status).toBe(400);
+
+      expect(hits).toEqual([
+        'https://old-app.test/svc/App',
+        'https://legacy-app.test/svc/App',
+        'https://new-app.test/svc/App',
+      ]);
+    } finally {
+      await ingress.dispose();
+      globalThis.fetch = originalFetch;
     }
   });
 });

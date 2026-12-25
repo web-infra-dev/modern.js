@@ -2,7 +2,7 @@ import type { moduleFederationPlugin } from '@module-federation/sdk';
 import {
   addServiceProviderMetadata,
   normalizeServiceProviderForwardHeaders,
-  type ServiceProviderOptions,
+  type ServiceOptions,
 } from '../serviceProvider';
 
 function exposeDisplayKey(expose: { path?: string; name: string }): string {
@@ -11,7 +11,7 @@ function exposeDisplayKey(expose: { path?: string; name: string }): string {
 
 export function configureServiceProvider(
   config: moduleFederationPlugin.ModuleFederationPluginOptions,
-  options: ServiceProviderOptions | undefined,
+  options: ServiceOptions | undefined,
   baseUrl: string | string[] | undefined,
   developmentOrigin: () => string | undefined,
   hasServerBuild: () => boolean = () => true,
@@ -31,6 +31,14 @@ export function configureServiceProvider(
     ...manifest,
     collectBridgeMetadata: manifest.collectBridgeMetadata ?? true,
     async additionalData(args) {
+      // Explicit Service exports support mixed Service/in-process containers.
+      // Only infer Bridge exposes when the app opted in without marking any.
+      if (options && !args.stats.exposes.some(expose => expose.isService)) {
+        for (const expose of args.stats.exposes) {
+          if (expose.render === 'bridge' && expose.isService !== false)
+            expose.isService = true;
+        }
+      }
       if (hasWorkerBuild()) {
         const nonService = args.stats.exposes.find(
           expose =>

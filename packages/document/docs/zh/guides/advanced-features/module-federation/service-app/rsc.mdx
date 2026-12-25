@@ -13,7 +13,7 @@ import ThemeDiagram from '@site/src/components/ThemeDiagram';
 
 ## 生产者导出 Server Component
 
-开启 `server.rsc: true` 并配置 `moduleFederation.serviceProvider`（或开启 Edge Worker SSR）后，可以直接在 `exposes` 中暴露一个 React Server Component 文件，**无需手写 Bridge 包装工厂**：
+开启 `server.rsc: true` 并配置 `moduleFederation.service`（或开启 Edge Worker SSR）后，可以直接在 `exposes` 中暴露一个 React Server Component 文件，**无需手写 Bridge 包装工厂**：
 
 ```tsx title="src/exports/ProductList.tsx"
 import { AddToCartButton } from '../components/AddToCartButton'; // 'use client'
@@ -63,7 +63,7 @@ export default defineConfig({
         './ProductList': './src/exports/ProductList.tsx',
       },
     },
-    serviceProvider: {
+    service: {
       origin: 'https://products.example.com',
     },
   },
@@ -95,7 +95,7 @@ export default defineConfig({
         './ProductList': './src/exports/ProductList.tsx',
       },
     },
-    serviceProvider: {
+    service: {
       origin: 'https://products.example.com',
     },
   },
@@ -109,7 +109,7 @@ export default defineConfig({
 编译期自动处理的关键机制：
 
 - **零服务端代码泄漏**：框架在编译期将同一个 expose 拆分为服务端 RSC Service 入口与客户端桥接壳——客户端壳文件仅对目标模块执行 `import type`，不打包任何 Server Component 实现或服务端依赖。
-- **自动识别与按项覆盖**：配置了 `serviceProvider` 或 `deploy.worker.ssr: true` 时，RSC 项目的 `exposes` 默认按 RSC Service App 导出；如需显式排除某一项，可写对象形式 `{ import: './src/components/Button.tsx', isService: false }`。
+- **自动识别与按项覆盖**：配置了 `service` 或 `deploy.worker.ssr: true` 时，RSC 项目的 `exposes` 默认按 RSC Service App 导出；如需显式排除某一项，可写对象形式 `{ import: './src/components/Button.tsx', isService: false }`。
 - 如果为暴露模块设置了 `layer`，生成的浏览器端和服务端包装模块都会保留该配置。此功能需要打包工具支持为每个暴露模块单独设置层。
 
 ## 在宿主中消费
@@ -193,5 +193,5 @@ export default function CatalogPage() {
 - [在 Edge Worker 中运行](/guides/advanced-features/module-federation/service-app/edge)：了解 Cloudflare Workers 的 Worker 入口分发与 Service Binding 接入。
 - [Edge RSC Service App 示例仓库（`2heal1/mf-rsc-service-demo`）](https://github.com/2heal1/mf-rsc-service-demo)：部署在 Cloudflare Workers 上的纯 Edge RSC 生产者、RSC 宿主与经典非 RSC 宿主完整示例。
 - [MCP Apps × RSC Service App 示例仓库（`2heal1/mf-mcp-apps-rsc-demo`）](https://github.com/2heal1/mf-mcp-apps-rsc-demo)：在豆包桌面端、ChatGPT 与沙箱 iframe 中流式加载远程 RSC Service App 的完整示例。
-- [配置](/guides/advanced-features/module-federation/configuration)：查看 `autoShared`、`serviceProvider` 与 `services` 完整选项。
+- [配置](/guides/advanced-features/module-federation/configuration)：查看 `autoShared`、`service` 与 `mfService` 完整选项。
 - [API](/guides/advanced-features/module-federation/api)：查看 `<ReactRemote>` 的 `id` 属性与类型定义。
