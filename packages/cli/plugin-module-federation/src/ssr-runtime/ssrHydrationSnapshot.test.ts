@@ -1893,4 +1893,188 @@ describe('ssrHydrationSnapshot & ssrConsumedTracker', () => {
 
     clearCompiledConsumedHost(hostV1);
   });
+
+  it('preserves host hydration pointer correction for real unversioned createInstance hosts (ignores runtime package version)', () => {
+    helpers.global.resetFederationGlobalInfo();
+    let activeReq: Record<string | symbol, any> | undefined;
+    (globalThis as any)[CURRENT_SSR_REQUEST_SYMBOL] = () => activeReq;
+
+    const realHost = createInstance({ name: 'host', remotes: [] });
+    // Real runtime-core instances set `instance.version = __VERSION__` (package version),
+    // which must NOT be treated as an application version key.
+    expect(typeof realHost.version).toBe('string');
+    expect(realHost.version.length).toBeGreaterThan(0);
+
+    (globalThis as any).__FEDERATION__.moduleInfo = {
+      host: {
+        remotesInfo: {
+          shop: { matchedVersion: '2' }, // drifted from actual '1'
+        },
+      },
+      'shop:1': {
+        name: 'shop',
+        version: '1',
+        remoteEntry: 'one.js',
+        remotesInfo: {},
+      },
+      'shop:2': {
+        name: 'shop',
+        version: '2',
+        remoteEntry: 'two.js',
+        remotesInfo: {},
+      },
+    };
+
+    const req: Record<string | symbol, any> = {};
+    activeReq = req;
+    ensureRequestConsumedState(req);
+    recordConsumedSSRRemote({
+      origin: realHost,
+      remote: { name: 'shop', version: '1' },
+      options: { from: 'runtime' },
+    });
+
+    const script = buildNextConsumedSnapshotScript({ request: req });
+    const parsed = JSON.parse(
+      script.slice(script.indexOf('>') + 1, script.lastIndexOf('</script>')),
+    ).moduleInfo;
+
+    expect(parsed['shop:1']).toMatchObject({ remoteEntry: 'one.js' });
+    expect(parsed['shop:2']).toBeUndefined();
+    expect(parsed.host).toBeDefined();
+    expect(parsed.host.remotesInfo).toEqual({
+      shop: { matchedVersion: '1' },
+    });
+
+    helpers.global.resetFederationGlobalInfo();
+  });
+
+  it('retains nested transitive container instances when scoping a versioned root host for SDK cache lookup', () => {
+    let activeReq: Record<string | symbol, any> | undefined;
+    (globalThis as any)[CURRENT_SSR_REQUEST_SYMBOL] = () => activeReq;
+
+    const hostV1 = {
+      name: 'host',
+      options: { name: 'host', version: '1', remotes: [] },
+      moduleCache: new Map([
+        [
+          'cart',
+          {
+            remoteInfo: {
+              name: 'cart',
+              version: '1',
+              entry: 'https://cdn.example.com/cart1.js',
+            },
+          },
+        ],
+      ]),
+    };
+    const hostV2 = {
+      name: 'host',
+      options: { name: 'host', version: '2', remotes: [] },
+      moduleCache: new Map([
+        [
+          'cart',
+          {
+            remoteInfo: {
+              name: 'cart',
+              version: '2',
+              entry: 'https://cdn.example.com/cart2.js',
+            },
+          },
+        ],
+      ]),
+    };
+    const cartV1 = {
+      name: 'cart',
+      options: { name: 'cart', version: '1', remotes: [] },
+      moduleCache: new Map([
+        [
+          'shop',
+          {
+            remoteInfo: {
+              name: 'shop',
+              version: '1',
+              entry: 'https://cdn.example.com/one.js',
+            },
+          },
+        ],
+      ]),
+    };
+
+    (globalThis as any).__FEDERATION__ = {
+      __INSTANCES__: [hostV1, hostV2, cartV1],
+      moduleInfo: {
+        'host:1': {
+          name: 'host',
+          version: '1',
+          remotesInfo: {
+            cart: { matchedVersion: '1' },
+          },
+        },
+        'host:2': {
+          name: 'host',
+          version: '2',
+          remotesInfo: {
+            cart: { matchedVersion: '2' },
+          },
+        },
+        'cart:1': {
+          name: 'cart',
+          version: '1',
+          remoteEntry: 'https://cdn.example.com/cart1.js',
+          remotesInfo: {
+            // Static pointer drifted to '2', while cartV1.moduleCache actually loaded '1'
+            shop: { matchedVersion: '2' },
+          },
+        },
+        'cart:2': {
+          name: 'cart',
+          version: '2',
+          remoteEntry: 'https://cdn.example.com/cart2.js',
+          remotesInfo: {},
+        },
+        'shop:1': {
+          name: 'shop',
+          version: '1',
+          remoteEntry: 'https://cdn.example.com/one.js',
+          remotesInfo: {},
+        },
+        'shop:2': {
+          name: 'shop',
+          version: '2',
+          remoteEntry: 'https://cdn.example.com/two.js',
+          remotesInfo: {},
+        },
+      },
+    };
+
+    const req: Record<string | symbol, any> = {};
+    activeReq = req;
+    ensureRequestConsumedState(req);
+    // Unanchored direct record forces SDK `getLoadedGlobalModuleInfo` lookup.
+    recordConsumedSSRRemote({
+      origin: hostV1,
+      remote: { name: 'cart' },
+      options: { from: 'runtime' },
+    });
+
+    const script = buildNextConsumedSnapshotScript({ request: req });
+    const parsed = JSON.parse(
+      script.slice(script.indexOf('>') + 1, script.lastIndexOf('</script>')),
+    ).moduleInfo;
+
+    expect(parsed['host:1'].remotesInfo).toEqual({
+      cart: { matchedVersion: '1' },
+    });
+    expect(parsed['host:2']).toBeUndefined();
+    expect(parsed['cart:2']).toBeUndefined();
+    expect(parsed['cart:1'].remotesInfo).toEqual({
+      shop: { matchedVersion: '1' },
+    });
+    expect(parsed['shop:1']).toMatchObject({
+      remoteEntry: 'https://cdn.example.com/one.js',
+    });
+    expect(parsed['shop:2']).toBeUndefined();
+  });
 });

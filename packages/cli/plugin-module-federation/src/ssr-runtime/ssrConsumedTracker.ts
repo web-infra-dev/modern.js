@@ -180,10 +180,11 @@ function extractHostIdentity(origin: Record<string, any> | undefined): {
     return {};
   }
   let hostVersion: string | undefined;
+  // Note: `origin.version` on a real ModuleFederation instance is the runtime-core
+  // package version (`__VERSION__`), NOT the application version. Only read explicit
+  // `options.version` or a `${hostName}:`-prefixed `options.id`.
   if (typeof origin?.options?.version === 'string' && origin.options.version) {
     hostVersion = origin.options.version;
-  } else if (typeof origin?.version === 'string' && origin.version) {
-    hostVersion = origin.version;
   } else if (
     typeof origin?.options?.id === 'string' &&
     origin.options.id.startsWith(`${hostName}:`)

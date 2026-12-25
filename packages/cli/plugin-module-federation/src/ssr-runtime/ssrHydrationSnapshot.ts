@@ -47,13 +47,10 @@ function instanceMatchesHostKey(
   if (!parsed.hasVersion || !parsed.version) {
     return true;
   }
-  const instVersion =
-    inst.options?.version ||
-    (typeof (inst as { version?: unknown }).version === 'string'
-      ? (inst as { version?: string }).version
-      : undefined);
-  if (instVersion) {
-    return instVersion === parsed.version;
+  // Note: `inst.version` on a real ModuleFederation instance is the runtime-core
+  // package version (`__VERSION__`), NOT the application version.
+  if (inst.options?.version) {
+    return inst.options.version === parsed.version;
   }
   if (
     typeof inst.options?.id === 'string' &&
@@ -895,37 +892,58 @@ export function selectConsumedGlobalSnapshot(options: {
         });
         groupInstanceNames = [parsedGroup.name];
         if (parsedGroup.hasVersion) {
-          groupInstances = activeInstances.filter(inst =>
+          const hasMatchingRoot = activeInstances.some(inst =>
             instanceMatchesHostKey(inst, groupHost),
           );
-          if (groupInstances.length === 0) {
+          if (!hasMatchingRoot) {
             continue;
           }
+          // Only exclude other versions of the same root host name; keep all non-root
+          // instances (e.g. nested containers like `cart:1`) so SDK BFS can inspect
+          // their `moduleCache` when resolving transitive dependencies.
+          groupInstances = activeInstances.filter(inst => {
+            const instRawName = inst.options?.name || inst.name;
+            const instBareName = instRawName
+              ? stripTypePrefix(instRawName)
+              : '';
+            if (instBareName !== parsedGroup.name) {
+              return true;
+            }
+            return instanceMatchesHostKey(inst, groupHost);
+          });
         }
       } else if (rootInstanceHosts.size > 0) {
-        const hasVersionedRoot = [...rootInstanceHosts].some(
-          hk =>
-            parseModuleInfoKey(hk, { typePrefixes: SNAPSHOT_TYPE_PREFIXES })
-              .hasVersion,
+        const parsedRoots = [...rootInstanceHosts].map(hk => ({
+          raw: hk,
+          parsed: parseModuleInfoKey(hk, {
+            typePrefixes: SNAPSHOT_TYPE_PREFIXES,
+          }),
+        }));
+        const rootNames = new Set(parsedRoots.map(r => r.parsed.name));
+        const versionedRootNames = new Set(
+          parsedRoots
+            .filter(r => r.parsed.hasVersion)
+            .map(r => r.parsed.name),
         );
-        if (hasVersionedRoot) {
-          groupInstances = activeInstances.filter(inst =>
-            [...rootInstanceHosts].some(hk => instanceMatchesHostKey(inst, hk)),
+        if (versionedRootNames.size > 0) {
+          const hasMatchingRoot = activeInstances.some(inst =>
+            parsedRoots.some(r => instanceMatchesHostKey(inst, r.raw)),
           );
-          if (groupInstances.length === 0) {
+          if (!hasMatchingRoot) {
             continue;
           }
+          groupInstances = activeInstances.filter(inst => {
+            const instRawName = inst.options?.name || inst.name;
+            const instBareName = instRawName
+              ? stripTypePrefix(instRawName)
+              : '';
+            if (!versionedRootNames.has(instBareName)) {
+              return true;
+            }
+            return parsedRoots.some(r => instanceMatchesHostKey(inst, r.raw));
+          });
         }
-        groupInstanceNames = [
-          ...new Set(
-            [...rootInstanceHosts].map(
-              hk =>
-                parseModuleInfoKey(hk, {
-                  typePrefixes: SNAPSHOT_TYPE_PREFIXES,
-                }).name,
-            ),
-          ),
-        ];
+        groupInstanceNames = [...rootNames];
       }
       const sdkSlice = getLoadedGlobalModuleInfo({
         federationGlobal: {
