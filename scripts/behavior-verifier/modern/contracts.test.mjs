@@ -357,6 +357,41 @@ it.each([
     key === 'safety' ? /Omit safety/ : key === 'unknown' ? /Unknown/ : /Legacy/,
   );
 });
+it.each([
+  [{ file: 'packages/../outside.mjs' }, /mutation.file/],
+  [{ file: 'tests/app/index.mjs' }, /mutation.file/],
+  [{ spread: 'getConfig().tools' }, /mutation.spread/],
+  [{ expectedAssertion: '' }, /mutation.expectedAssertion/],
+  [{ replacement: 'arbitrary code' }, /Unknown mutation key/],
+])(
+  'rejects invalid explicit mutation binding fields: %j',
+  (overrides, message) => {
+    const binding = {
+      modern: { appDir: 'tests/app', testFile: 'tests/app/test.js' },
+      control: { type: 'removeFile', file: 'feature.js' },
+      mutation: {
+        type: 'omitProperty',
+        file: 'packages/tool/dist/index.mjs',
+        spread: 'config.tools',
+        property: 'feature',
+        expectedAssertion: 'observable change',
+      },
+    };
+    expect(() => validateBinding(binding)).not.toThrow();
+    expect(() => validateBinding({ ...binding, runtime: 'browser' })).toThrow(
+      /Node runtime/,
+    );
+    expect(() =>
+      validateBinding({ ...binding, control: { type: 'none' } }),
+    ).toThrow(/OFF control/);
+    expect(() =>
+      validateBinding({
+        ...binding,
+        mutation: { ...binding.mutation, ...overrides },
+      }),
+    ).toThrow(message);
+  },
+);
 it('snapshots local bundle maps once per mode, using the last comment or a sibling map', () =>
   temporary(root => {
     const app = path.join(root, 'app');

@@ -6,6 +6,9 @@ import { targetsBuilder, instrumentBuilder } from './builder-hook.mjs';
 const spec = JSON.parse(process.env.LAYER3_MUTATION_SPEC ?? 'null');
 const target = spec?.filePath && realPath(spec.filePath);
 const targetsFile = file => target && realPath(file) === target;
+// A declared build-time omission must not also change the generated bundle's loader or cache.
+const instrumentsBuilder = file =>
+  spec?.operator !== 'omitProperty' && targetsBuilder(file);
 
 // Also called by the browser loader. Compilation proves load, not execution.
 export function mutate(source, file) {
@@ -18,7 +21,7 @@ export function mutate(source, file) {
 export function transformModule(source, file) {
   if (spec?.targetRuntime !== 'browser' && targetsFile(file))
     return mutate(source, file);
-  return targetsBuilder(file) ? instrumentBuilder(source, file) : source;
+  return instrumentsBuilder(file) ? instrumentBuilder(source, file) : source;
 }
 
 export async function load(url, context, nextLoad) {
@@ -26,7 +29,7 @@ export async function load(url, context, nextLoad) {
   if (result.format !== 'module' || !url.startsWith('file:')) return result;
   const file = fileURLToPath(url);
   if (
-    !targetsBuilder(file) &&
+    !instrumentsBuilder(file) &&
     !(spec?.targetRuntime !== 'browser' && targetsFile(file))
   )
     return result;

@@ -41,6 +41,27 @@ node scripts/behavior-verifier/verify.mjs --behavior builder/clean-dist-path
 - `MUTANT_SURVIVED`：对照行为表判断这处变化是否影响用户可见结果。若影响，补上能区分前后结果的断言，否则不要为了杀死变异而锁定实现细节。
 - `IMPLICIT_SAFETY_VIOLATION`：先定位页面异常、请求错误或水合报错。Chromium 的 `pageErrors` 会为未处理的 Promise 拒绝显示原因、所在 URL，以及“随后已处理”或“截至观察结束仍未处理”。前者也会导致门禁失败，后者只描述观察期间的状态。`allowErrors` 仍匹配原始 Puppeteer 错误文本，不匹配新增的诊断说明。只有负向测试明确预期该事件时才配置最小范围的例外，不要屏蔽其他错误。
 
+## 验证同一条转交路径是否漏传配置字段
+
+有的功能开关只改变配置对象里的字段，不改变 Modern.js 经过的代码路径。此时可用可选的 `mutation` 声明补充 Gate 4 的自动发现，例如：
+
+```json
+{
+  "mutation": {
+    "type": "omitProperty",
+    "file": "packages/example/dist/index.mjs",
+    "spread": "resolved.tools",
+    "property": "feature",
+    "expectedAssertion": "configured style is applied"
+  }
+}
+```
+
+- `file` 是实际加载的工作区 JavaScript 模块，路径相对于仓库根目录。先构建目标包。`spread` 是模块内唯一一个对象展开的参数，例如 `{ ...resolved.tools }`。只支持标识符或点分成员链。文件移动或展开变更后需更新绑定，不按行号或模糊匹配回退。
+- 每条行为最多声明一项，只支持 `runtime: node` 和 `configReplace` 或 `removeFile` 对照。Node 构建期变异仍可用浏览器断言。候选只改隔离 ON 运行中内存里的模块，复制原展开对象，仅省略指定字段，不改用户配置或磁盘产物。只有实际从副本移除自有可枚举字段才计一次命中。
+- `expectedAssertion` 必须是绑定测试文件内一处直接写在 `test` 或 `it` 回调中的 `expect(value, 'label').matcher(...)` 字面量标签。用 Rstest 的结构化错误与栈位置确认失败来自该断言，不把构建、导航、其他断言或清理失败算作检出。Rstest 的报告早于全局清理，故显式变异仅支持无 `globalSetup` 的单一 Rstest 配置。
+- 声明后，此候选必须命中且被指定断言检出。其他自动候选的结果不能代替它。未声明 `mutation` 时，仍按原自动变异规则判断。
+
 ## 用变异实验改进单测
 
 编写单测时，可以指定同一个包内的源码和 Rstest 测试文件，检查哪些逻辑变化能被当前断言识别。无需行为清单或额外的覆盖率插件。

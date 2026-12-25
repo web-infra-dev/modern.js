@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url';
 import { expect, it } from '@rstest/core';
 import { discoverMutants } from '../core/coverage-mutants.mjs';
 import { readHitCount, realPath } from '../core/mutation-runtime.mjs';
+import { attributeFailure, findAssertion } from './assertion-evidence.mjs';
 import { collectBundled } from './node-coverage.mjs';
 import { preflightBindings } from './preflight.mjs';
 import { runTest } from './runner.mjs';
@@ -114,6 +115,36 @@ it.each(['build', 'dev'])(
       expect(text).toContain('Compile error: probe');
       if (cmd === 'build')
         expect(text).toContain('modern build exited with code 2');
+    }),
+);
+it.each([
+  ['omitProperty', false],
+  ['FlipCondition', true],
+])(
+  'applies only the requested compiler instrumentation for %s',
+  async (operator, instrumented) =>
+    temporary(async dir => {
+      const loader = pathToFileURL(
+        path.join(modern, 'mutator-loader.mjs'),
+      ).href;
+      const builder = path.join(
+        repo,
+        'packages/cli/builder/dist/esm-node/createBuilder.mjs',
+      );
+      writeFileSync(
+        path.join(dir, 'probe.mjs'),
+        `import { transformModule } from ${JSON.stringify(loader)};
+         const source = 'const plugins = [...rsbuildConfig.plugins || []];';
+         process.stdout.write(String(transformModule(source, ${JSON.stringify(builder)}) !== source));`,
+      );
+      const result = await probe(dir, 'mutator-preload.mjs', ['probe.mjs'], {
+        LAYER3_MUTATION_SPEC: JSON.stringify({
+          operator,
+          targetRuntime: 'node',
+        }),
+      });
+      expect(result.code, result.output).toBe(0);
+      expect(result.output).toBe(String(instrumented));
     }),
 );
 it.each(['cjs', 'mjs'])(
@@ -358,6 +389,76 @@ it.each([
       await expect(runTest(dir, 'sample.test.js', {}, pattern)).rejects.toThrow(
         message,
       );
+    }),
+);
+
+it.each([
+  [
+    'target assertion',
+    '',
+    "expect('old', 'configured style').toBe('new');",
+    true,
+  ],
+  [
+    'earlier assertion',
+    '',
+    "expect(false, 'plain style').toBe(true); expect('old', 'configured style').toBe('new');",
+    false,
+  ],
+  [
+    'same label in hook',
+    "beforeEach(() => expect('old', 'configured style').toBe('new'));",
+    "expect('new', 'configured style').toBe('new');",
+    false,
+  ],
+  [
+    'same label in nested assertion',
+    '',
+    "expect((() => { expect('old', 'configured style').toBe('new'); return 'new'; })(), 'configured style').toBe('new');",
+    false,
+  ],
+  [
+    'cleanup in test',
+    '',
+    "try { expect('old', 'configured style').toBe('new'); } finally { throw Error('cleanup'); }",
+    false,
+  ],
+  [
+    'afterEach',
+    "afterEach(() => { throw Error('cleanup'); });",
+    "expect('old', 'configured style').toBe('new');",
+    false,
+  ],
+  [
+    'afterAll',
+    "afterAll(() => { throw Error('cleanup'); });",
+    "expect('old', 'configured style').toBe('new');",
+    false,
+  ],
+])(
+  'attributes real Rstest evidence for %s',
+  async (_name, hook, body, expected) =>
+    temporary(async dir => {
+      const source = `${hook}\ntest('uses the style', () => {\n${body}\n});`;
+      const label = 'configured style';
+      miniSuite(dir, source);
+      const test = 'sample.test.js';
+      const result = await runTest(dir, test, {
+        BEHAVIOR_RSTEST_FAILURE_DETAILS: '1',
+      });
+      const evidence = attributeFailure(
+        result.failureDetails,
+        path.join(dir, test),
+        label,
+        findAssertion(source, label),
+      );
+      expect(result.failed).toBe(1);
+      if (expected)
+        expect(evidence).toMatchObject({
+          assertion: label,
+          test: 'uses the style',
+        });
+      else expect(evidence).toHaveProperty('reason');
     }),
 );
 

@@ -15,8 +15,13 @@ import {
   discoverBrowserMutants,
   discoverMutants,
 } from './coverage-mutants.mjs';
-import { readHitCount, wrapMutation } from './mutation-runtime.mjs';
+import {
+  readHitCount,
+  recordHitKey,
+  wrapMutation,
+} from './mutation-runtime.mjs';
 import { verifyBehavior } from './pipeline.mjs';
+import { createOmitPropertyMutant } from './property-mutant.mjs';
 import { formatJsonReport, formatTextReport } from './report.mjs';
 
 const doc =
@@ -343,6 +348,53 @@ it.each([
     expect(await runInNewContext(result)).toBe(value);
   },
 );
+const omission = {
+  file: 'packages/example/dist/index.mjs',
+  spread: 'config.tools',
+  property: 'ignored',
+  expectedAssertion: 'observable change',
+};
+
+it('omits only the specified own enumerable property and counts actual removals', () => {
+  const source = '({ before: 0, ...config.tools, after: 3 })';
+  const mutant = createOmitPropertyMutant(source, omission.file, omission);
+  const key = Symbol('retained');
+  let reads = 0;
+  let hits = 0;
+  const original = { ignored: true, keep: 2, [key]: 4 };
+  const config = {
+    get tools() {
+      reads++;
+      return original;
+    },
+  };
+  const run = toolsConfig =>
+    runInNewContext(wrapMutation(source, mutant), {
+      config: toolsConfig,
+      [Symbol.for(recordHitKey)]: () => hits++,
+    });
+  const changed = run(config);
+  expect({ ...changed }).toEqual({ before: 0, keep: 2, after: 3, [key]: 4 });
+  expect(original.ignored).toBe(true);
+  expect(reads).toBe(1);
+  expect(hits).toBe(1);
+  expect({ ...run({ tools: null }) }).toEqual({ before: 0, after: 3 });
+  expect({ ...run({ tools: Object.create({ ignored: true }) }) }).toEqual({
+    before: 0,
+    after: 3,
+  });
+  expect(hits).toBe(1);
+});
+
+it.each([
+  ['[...config.tools]; const { ...rest } = config.tools;', 0],
+  ['({...config.tools}); ({...config.tools});', 2],
+])('rejects a non-unique object spread in %s', (source, count) => {
+  expect(() =>
+    createOmitPropertyMutant(source, omission.file, omission),
+  ).toThrow(`found ${count}`);
+});
+
 it('sums partial hit batches and rejects malformed evidence', () =>
   temporary(root => {
     const file = path.join(root, 'hits');
@@ -427,6 +479,33 @@ it('runs six gates, preserves discovery order across workers, and reports execut
   });
   expect(formatTextReport(result)).toContain('1/3 killed');
 });
+it.each([
+  [0, 0, undefined, 'not_executed'],
+  [1, 0, undefined, 'survived'],
+  [1, 1, { reason: 'An unrelated assertion failed' }, 'invalid'],
+  [1, 1, undefined, 'invalid'],
+  [1, 1, { assertion: 'observable change' }, 'killed'],
+])(
+  'requires the declared mutation even when an automatic candidate is killed',
+  async (hitCount, failed, evidence, status) => {
+    const required = { ...mutants[0], id: 'explicit', required: true };
+    const result = await run({
+      discoverMutants: () => [required, mutants[1]],
+      runMutant: (_slot, _binding, mutant) =>
+        mutant.required
+          ? { loaded: true, hitCount, failed, evidence }
+          : { loaded: true, hitCount: 1, failed: 1 },
+    });
+    expect(result.mutants.map(m => m.status)).toEqual([status, 'killed']);
+    expect(result.mutants[0].evidence).toEqual(evidence);
+    if (status === 'killed') expect(result.ok).toBe(true);
+    else
+      expect(result.failure).toMatchObject({
+        code: 'REQUIRED_MUTANT_NOT_KILLED',
+        evidence: { mutantId: 'explicit', status },
+      });
+  },
+);
 it.each([
   ['none', 'SKIP'],
   ['routeDiff', 'PASS'],

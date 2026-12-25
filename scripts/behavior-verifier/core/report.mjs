@@ -2,6 +2,9 @@ export function formatTextReport(result, safetyNote = '') {
   const lines = [];
   for (const m of result.mutants) {
     lines.push(`${m.mutantId} — hitCount=${m.hitCount}, ${m.status}`);
+    if (m.required && m.evidence?.assertion) {
+      lines.push(`  ${m.evidence.test}: ${m.evidence.message}`);
+    }
     if (m.status !== 'killed') {
       lines.push(
         `  ${m.status} at ${m.targetFile}:${m.line} [${m.operator}]: ${m.before} => ${m.after}`,
