@@ -247,6 +247,21 @@ export interface DynamicRouteMatch {
   matchedBasename: string;
 }
 
+function encodeMatchedPathnameBase(value: string): string {
+  const preEncoded = (value || '/')
+    .replace(/%/g, '%25')
+    .replace(/\?/g, '%3F')
+    .replace(/#/g, '%23')
+    .replace(/ $/, '%20');
+  try {
+    const base = 'http://localhost';
+    const href = /^\/\//.test(preEncoded) ? `${base}${preEncoded}` : preEncoded;
+    return new URL(href, base).pathname;
+  } catch {
+    return preEncoded;
+  }
+}
+
 /**
  * Match target pathname against candidate routes using React Router's real
  * route matching semantics (never prefix `startsWith`).
@@ -273,7 +288,10 @@ export function matchDynamicRoute(
   const route = routes[index];
   if (!route) return undefined;
   const matchedBasename = normalizeBasename(
-    addBasename(leaf.pathnameBase || '/', normalizedBase),
+    addBasename(
+      encodeMatchedPathnameBase(leaf.pathnameBase || '/'),
+      normalizedBase,
+    ),
   );
   return { route, matchedBasename };
 }

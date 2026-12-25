@@ -1479,4 +1479,40 @@ describe('MF applications discovery store', () => {
       'https://cdn.example.com/shop-2.js',
     );
   });
+
+  it('re-encodes matched dynamic params when deriving child basename and mountId', async () => {
+    const instance = createMockMFInstance();
+    const seenChildCalls: Array<{ basename: string; mountId: string }> = [];
+    const store = createDiscoveryStore({
+      isBrowser: false,
+      getInstance: () => instance as any,
+      resolver: {
+        default: async ctx => {
+          if (ctx.consumer === null) {
+            return {
+              routes: [
+                makeRoute('shop/:store/*', 'shop', {
+                  discoverChildren: true,
+                }),
+              ],
+            };
+          }
+          seenChildCalls.push({
+            basename: ctx.basename,
+            mountId: ctx.mountId,
+          });
+          return { routes: [] };
+        },
+      },
+    });
+
+    const result = await store.discover({ pathname: '/shop/a%23b/detail' });
+    expect(result.contexts[0].matchedRoute?.route).toBe('shop/:store/*');
+    expect(seenChildCalls).toEqual([
+      {
+        basename: '/shop/a%23b',
+        mountId: 'root::/shop/a%23b::shop::./App',
+      },
+    ]);
+  });
 });

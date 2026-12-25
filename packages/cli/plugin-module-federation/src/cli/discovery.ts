@@ -248,6 +248,27 @@ function __matchPath(relPath, pathname) {
   return ('/' + base).replace(/\\/\\/+/, '/').replace(/\\/\\/+/g, '/').replace(/(.)\\/+$/, '$1');
 }
 
+function __encodeMatchedPathnameBase(value) {
+  const pre = String(value || '/')
+    .replace(/%/g, '%25')
+    .replace(/\\?/g, '%3F')
+    .replace(/#/g, '%23')
+    .replace(/ $/, '%20');
+  try {
+    const origin =
+      typeof window !== 'undefined' &&
+      window.location &&
+      window.location.origin &&
+      window.location.origin !== 'null'
+        ? window.location.origin
+        : 'http://localhost';
+    const href = /^\\/\\//.test(pre) ? origin + pre : pre;
+    return new URL(href, origin).pathname;
+  } catch {
+    return pre;
+  }
+}
+
 function __matchRoute(routes, pathname, rootBasename) {
   if (!Array.isArray(routes) || !routes.length) return undefined;
   const base = __normBase(rootBasename);
@@ -276,7 +297,9 @@ function __matchRoute(routes, pathname, rootBasename) {
       if (!br.route.moduleName || !br.route.expose || !br.route.versionOrUrl) {
         return undefined;
       }
-      const matchedBasename = __normBase(__addBase(pb || '/', base));
+      const matchedBasename = __normBase(
+        __addBase(__encodeMatchedPathnameBase(pb || '/'), base),
+      );
       return { route: br.route, matchedBasename };
     }
   }

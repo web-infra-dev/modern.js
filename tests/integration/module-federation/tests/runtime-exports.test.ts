@@ -42,6 +42,70 @@ it('exposes only createReactRemote from @modern-js/runtime/mf and loads public @
     ],
     { cwd },
   );
+  // ESM server discovery provider must share the same React Context identity
+  // with CJS consumers calling require('@modern-js/runtime/mf/discovery').useDiscovery().
+  await promisify(execFile)(
+    process.execPath,
+    [
+      '--input-type',
+      'module',
+      '--eval',
+      `import assert from 'node:assert/strict';
+      import path from 'node:path';
+      import { createRequire } from 'node:module';
+      import React from 'react';
+      import { renderToStaticMarkup } from 'react-dom/server';
+      import { mfDiscoveryPlugin } from '@modern-js/runtime/internal/mf/discovery/server';
+
+      const require = createRequire(path.join(process.cwd(), 'package.json'));
+      const cjsDiscovery = require('@modern-js/runtime/mf/discovery');
+      const esmDiscovery = await import('@modern-js/runtime/mf/discovery');
+      assert.notEqual(cjsDiscovery, esmDiscovery);
+
+      const plugin = mfDiscoveryPlugin({
+        resolver: {
+          load: async () => ({
+            routes: [
+              {
+                route: '/shop/*',
+                moduleName: 'shop',
+                expose: './App',
+                versionOrUrl: 'https://shop.example/mf-manifest.json',
+                discoverChildren: false,
+              },
+            ],
+          }),
+        },
+      });
+      let wrapRootFn;
+      let onBeforeRenderFn;
+      let onDisposeFn;
+      plugin.setup({
+        modifyRoutes() {},
+        wrapRoot(fn) { wrapRootFn = fn; },
+        onBeforeRender(fn) { onBeforeRenderFn = fn; },
+        onDispose(fn) { onDisposeFn = fn; },
+      });
+      await onBeforeRenderFn({
+        ssrContext: {
+          request: { raw: new Request('https://host.example/shop/1') },
+        },
+      });
+      function CjsConsumer() {
+        const service = cjsDiscovery.useDiscovery();
+        return React.createElement(
+          'p',
+          null,
+          service.getRoutesForMount('root').map(item => item.route).join(','),
+        );
+      }
+      const Wrapped = wrapRootFn(CjsConsumer);
+      const html = renderToStaticMarkup(React.createElement(Wrapped));
+      assert.equal(html, '<p>/shop/*</p>');
+      onDisposeFn?.();`,
+    ],
+    { cwd },
+  );
 });
 
 it('loads the public update APIs in native Node ESM and CommonJS without UI rendering modules', async () => {

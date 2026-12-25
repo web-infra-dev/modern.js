@@ -170,6 +170,24 @@ export function runEarlyServicePrefetch(
     return `/${base}`.replace(/\/\/+/g, '/').replace(/(.)\/+$/, '$1');
   };
 
+  const encodeMatchedPathnameBase = (value: string): string => {
+    const pre = (value || '/')
+      .replace(/%/g, '%25')
+      .replace(/\?/g, '%3F')
+      .replace(/#/g, '%23')
+      .replace(/ $/, '%20');
+    try {
+      const origin =
+        win.location.origin && win.location.origin !== 'null'
+          ? win.location.origin
+          : 'http://localhost';
+      const href = /^\/\//.test(pre) ? `${origin}${pre}` : pre;
+      return new URL(href, origin).pathname;
+    } catch {
+      return pre;
+    }
+  };
+
   const matchRoutesIsomorphic = <T extends { route?: unknown }>(
     items: readonly T[],
     fullPathname: string,
@@ -214,7 +232,9 @@ export function runEarlyServicePrefetch(
       if (pb !== null) {
         return {
           item: br.item,
-          pathnameBase: normalizeBase(addBase(pb || '/', hostBase)),
+          pathnameBase: normalizeBase(
+            addBase(encodeMatchedPathnameBase(pb || '/'), hostBase),
+          ),
         };
       }
     }

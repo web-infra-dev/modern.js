@@ -1549,7 +1549,7 @@ export default createRoot();
           { route: '*', name: 'fallback' },
         ],
         pathname: '/billing/a%20b',
-        expected: { id: 'billing/App', basename: '/billing/a b' },
+        expected: { id: 'billing/App', basename: '/billing/a%20b' },
       },
       {
         routes: [
@@ -1557,7 +1557,39 @@ export default createRoot();
           { route: '*', name: 'fallback' },
         ],
         pathname: '/billing/a%2Fb',
-        expected: { id: 'billing/App', basename: '/billing/a%2Fb' },
+        expected: { id: 'billing/App', basename: '/billing/a%252Fb' },
+      },
+      {
+        routes: [
+          { route: '/shop/:store/*', name: 'shop' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/shop/a%23b/detail',
+        expected: { id: 'shop/App', basename: '/shop/a%23b' },
+      },
+      {
+        routes: [
+          { route: '/shop/:store/*', name: 'shop' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/shop/a%3Fb/detail',
+        expected: { id: 'shop/App', basename: '/shop/a%3Fb' },
+      },
+      {
+        routes: [
+          { route: '/shop/:store/*', name: 'shop' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/shop/%E4%B8%AD%E6%96%87/detail',
+        expected: { id: 'shop/App', basename: '/shop/%E4%B8%AD%E6%96%87' },
+      },
+      {
+        routes: [
+          { route: '/shop/:store/*', name: 'shop' },
+          { route: '*', name: 'fallback' },
+        ],
+        pathname: '/shop/a%20/detail',
+        expected: { id: 'shop/App', basename: '/shop/a%20' },
       },
       {
         routes: [
@@ -1699,6 +1731,19 @@ export default createRoot();
     expect(defaultRun.requests).toHaveLength(1);
     expect(defaultRun.requests[0].basename).toBe('/weather');
     expect(defaultRun.records[0].request.basename).toBe('/weather');
+
+    // Encoded dynamic params preserve React Router's encodeLocation basename
+    // so default createReactRemote mounts can claim the prefetched stream.
+    const encodedRun = runExplicit(
+      {
+        route: '/shop/:store/*',
+        module: 'shop/App',
+      },
+      '/shop/a%23b/detail',
+    );
+    expect(encodedRun.requests).toHaveLength(1);
+    expect(encodedRun.requests[0].basename).toBe('/shop/a%23b');
+    expect(encodedRun.records[0].request.basename).toBe('/shop/a%23b');
 
     // Explicit inferBasename: false omits basename (matching autoInject: false / memoryRoute mounts).
     const disabledRun = runExplicit({
