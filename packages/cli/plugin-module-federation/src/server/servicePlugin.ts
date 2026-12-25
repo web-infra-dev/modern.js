@@ -81,8 +81,8 @@ export default (options: {
           unregisterServiceConfig(ownerId || options.name);
         },
         async invalidate() {
-          await ingress.dispose();
           plugins = undefined;
+          await ingress.dispose();
         },
         prepare: async () => {
           await preparePlugins?.();

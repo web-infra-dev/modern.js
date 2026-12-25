@@ -7,8 +7,9 @@ import {
 } from '@module-federation/enhanced/runtime';
 import { getNodeInstanceLifecycle } from '@module-federation/node/lifecycle';
 import { createBridgeServiceIngressMiddleware } from './service';
+import { createEdgeBridgeServiceIngressMiddleware } from './edgeService';
 
-const scopes: ReturnType<typeof createBridgeServiceIngressMiddleware>[] = [];
+const scopes: { dispose(): Promise<void> }[] = [];
 const providers: ModuleFederation[] = [];
 beforeEach(() => {
   rs.spyOn(globalThis, 'fetch').mockImplementation(
@@ -33,7 +34,9 @@ afterEach(async () => {
 });
 
 function invoke(
-  ingress: ReturnType<typeof createBridgeServiceIngressMiddleware>,
+  ingress:
+    | ReturnType<typeof createBridgeServiceIngressMiddleware>
+    | ReturnType<typeof createEdgeBridgeServiceIngressMiddleware>,
 ) {
   return ingress(
     {
@@ -362,7 +365,128 @@ it('detaches hung discovery after timeout (504) or client abort so dispose and h
   expect(await reloadedRes2!.text()).toContain('reloaded-ok');
 });
 
-it('keeps shared slow manifest discovery alive when one concurrent waiter aborts, and aborts it once the last waiter leaves', async () => {
+it.each([
+  ['Node', createBridgeServiceIngressMiddleware],
+  ['Edge', createEdgeBridgeServiceIngressMiddleware],
+] as const)(
+  '%s plugin loading cannot block disposal or replace a newer scope when it finishes late',
+  async (_name, createIngress) => {
+    const entered: (() => void)[] = [];
+    const entries = [0, 1].map(
+      index =>
+        new Promise<void>(resolve => {
+          entered[index] = resolve;
+        }),
+    );
+    let unstick!: (plugins: ModuleFederationRuntimePlugin[]) => void;
+    const blocked = new Promise<ModuleFederationRuntimePlugin[]>(resolve => {
+      unstick = resolve;
+    });
+    const staleApply = rs.fn();
+    const freshApply = rs.fn();
+    const fresh = [snapshotPlugin('fresh-plugins', { apply: freshApply })];
+    const stale = [snapshotPlugin('stale-plugins', { apply: staleApply })];
+    let attempts = 0;
+    const middleware = createIngress(
+      {},
+      {
+        timeoutMs: 100,
+        remotes: [
+          { name: 'catalog', entry: 'https://producer.test/manifest.json' },
+        ],
+        plugins: async () => {
+          attempts++;
+          if (attempts <= 2) {
+            entered[attempts - 1]();
+            return blocked;
+          }
+          return fresh;
+        },
+      },
+    );
+    scopes.push(middleware);
+    try {
+      const timedOut = invoke(middleware);
+      await entries[0];
+      expect((await timedOut)?.status).toBe(504);
+
+      // A second preparation is still live when dispose invalidates its generation.
+      const pending = invoke(middleware);
+      await entries[1];
+      expect((await invoke(middleware))?.status).toBe(409);
+      await middleware.dispose();
+      expect((await pending)?.status).toBe(502);
+      expect((await invoke(middleware))?.status).toBe(409);
+      unstick(stale);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect((await invoke(middleware))?.status).toBe(409);
+      expect(staleApply).not.toHaveBeenCalled();
+      expect(freshApply).toHaveBeenCalledTimes(2);
+    } finally {
+      unstick(stale);
+    }
+  },
+);
+
+it('stops waiting for a hung Worker discovery hook when its scope is disposed', async () => {
+  let markEntered!: () => void;
+  const entered = new Promise<void>(resolve => {
+    markEntered = resolve;
+  });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let block = true;
+  const snapshot = snapshotPlugin('worker-snapshot');
+  const middleware = createEdgeBridgeServiceIngressMiddleware(
+    {},
+    {
+      timeoutMs: 1000,
+      remotes: [
+        { name: 'catalog', entry: 'https://producer.test/manifest.json' },
+      ],
+      plugins: [
+        {
+          ...snapshot,
+          async loadSnapshot(args) {
+            if (block) {
+              markEntered();
+              await gate;
+            }
+            return snapshot.loadSnapshot!(args);
+          },
+        },
+      ],
+    },
+  );
+  scopes.push(middleware);
+  try {
+    const pending = invoke(middleware);
+    await entered;
+    await middleware.dispose();
+    // Scope cancellation, not the proxy timeout, ends the pending request.
+    expect((await pending)?.status).toBe(502);
+    block = false;
+    expect((await invoke(middleware))?.status).toBe(409);
+  } finally {
+    release();
+  }
+});
+
+it.each([
+  'same ingress',
+  'disconnect across ingresses',
+  'dispose across ingresses',
+] as const)(
+  'keeps shared manifest discovery alive for the remaining waiter (%s)',
+  verifySharedManifestDiscovery,
+);
+
+async function verifySharedManifestDiscovery(
+  mode:
+    'same ingress' | 'disconnect across ingresses' | 'dispose across ingresses',
+) {
   const makeManifest = (name: string) => ({
     id: name,
     name,
@@ -393,6 +517,7 @@ it('keeps shared slow manifest discovery alive when one concurrent waiter aborts
   const soleRemoteName = `catalog_sole_${Math.random().toString(36).slice(2, 8)}`;
 
   let manifestFetches = 0;
+  let manifestInit: RequestInit | undefined;
   let manifestSignal: AbortSignal | undefined;
   let markManifestEntered!: () => void;
   let manifestEntered = new Promise<void>(resolve => {
@@ -410,6 +535,7 @@ it('keeps shared slow manifest discovery alive when one concurrent waiter aborts
         ? soleRemoteName
         : sharedRemoteName;
       manifestFetches++;
+      manifestInit = init;
       manifestSignal = init?.signal ?? undefined;
       markManifestEntered();
       await new Promise<void>((resolve, reject) => {
@@ -438,7 +564,10 @@ it('keeps shared slow manifest discovery alive when one concurrent waiter aborts
           identifierPrefix: 'app-',
           hydration: 'progressive',
         }),
-        JSON.stringify({ type: 'html', html: '<div>shared-discovery-ok</div>' }),
+        JSON.stringify({
+          type: 'html',
+          html: '<div>shared-discovery-ok</div>',
+        }),
         JSON.stringify({ type: 'ready', snapshot: {} }),
         JSON.stringify({ type: 'done' }),
       ].join('\n') + '\n',
@@ -498,20 +627,53 @@ it('keeps shared slow manifest discovery alive when one concurrent waiter aborts
   );
   scopes.push(middleware);
 
-  // 1. Concurrent Request A & Request B share one manifest fetch; aborting A must NOT kill B's shared discovery.
+  let markBMatched!: () => void;
+  const bMatched = new Promise<void>(resolve => {
+    markBMatched = resolve;
+  });
+  const second =
+    mode === 'same ingress'
+      ? middleware
+      : createBridgeServiceIngressMiddleware(
+          {},
+          {
+            name: 'second-discovery-consumer',
+            remotes: [
+              {
+                name: sharedRemoteName,
+                entry: `https://producer.test/${sharedRemoteName}/manifest.json`,
+              },
+            ],
+            plugins: [
+              {
+                name: 'observe-second-ingress',
+                afterMatchRemote: () => {
+                  markBMatched();
+                },
+              },
+            ],
+          },
+        );
+  if (second !== middleware) scopes.push(second);
   const abortA = new AbortController();
   const reqA = sendTo(middleware, sharedRemoteName, abortA.signal);
-  const reqB = sendTo(middleware, sharedRemoteName);
   await manifestEntered;
-  // Allow Request B to finish reading its request envelope and attach to the shared discovery task.
-  await new Promise(resolve => setTimeout(resolve, 10));
+  const reqB = sendTo(second, sharedRemoteName);
+  if (second !== middleware) await bMatched;
+  else await new Promise(resolve => setTimeout(resolve, 10));
+  // Drain the match/snapshot hook microtasks so B has subscribed before A leaves.
+  await new Promise<void>(resolve => setImmediate(resolve));
   expect(manifestFetches).toBe(1);
-  expect(manifestSignal).toBeDefined();
-  expect(manifestSignal!.aborted).toBe(false);
+  expect(manifestSignal?.aborted).toBe(false);
 
-  abortA.abort(new Error('request-a-cancelled'));
-  await expect(reqA).rejects.toThrow('request-a-cancelled');
-  expect(manifestSignal!.aborted).toBe(false);
+  if (mode === 'dispose across ingresses') {
+    await middleware.dispose();
+    expect((await reqA)?.status).toBe(502);
+  } else {
+    abortA.abort(new Error('request-a-cancelled'));
+    await expect(reqA).rejects.toThrow('request-a-cancelled');
+  }
+  expect(manifestSignal?.aborted).toBe(false);
 
   releaseManifest();
   const resB = await reqB;
@@ -519,12 +681,16 @@ it('keeps shared slow manifest discovery alive when one concurrent waiter aborts
   expect(await resB!.text()).toContain('shared-discovery-ok');
   expect(manifestFetches).toBe(1);
 
-  // 2. When the sole waiter aborts on an uncached remote, the underlying manifest fetch signal IS cascade-aborted.
+  if (mode !== 'same ingress') return;
+
+  // A declining user hook must pass the shared signal through to default fetch.
+  const declineFetch = rs.fn((_url: string, _init?: RequestInit) => undefined);
   const soleMiddleware = createBridgeServiceIngressMiddleware(
     {},
     {
       name: 'sole-discovery-consumer',
       timeoutMs: 5000,
+      plugins: [{ name: 'decline-fetch', fetch: declineFetch }],
       remotes: [
         {
           name: soleRemoteName,
@@ -548,7 +714,8 @@ it('keeps shared slow manifest discovery alive when one concurrent waiter aborts
   expect(manifestSignal).toBeDefined();
   expect(manifestSignal!.aborted).toBe(false);
 
+  expect(declineFetch.mock.calls[0]?.[1]).toBe(manifestInit);
   abortC.abort(new Error('sole-waiter-cancelled'));
   await expect(reqC).rejects.toThrow('sole-waiter-cancelled');
   expect(manifestSignal!.aborted).toBe(true);
-});
+}

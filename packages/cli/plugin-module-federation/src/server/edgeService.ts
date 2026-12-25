@@ -1,3 +1,4 @@
+import { loadDiscoveryPlugins } from './serviceDiscoveryPlugins';
 import {
   ModuleFederation,
   helpers,
@@ -763,30 +764,15 @@ export function createEdgeBridgeServiceIngressMiddleware(
       options.allowDynamicRemotes,
     );
 
-  type ResolvedEdgeMatch = Awaited<
-    ReturnType<ModuleFederation['remoteHandler']['getRemoteModuleAndOptions']>
-  >['remoteMatchInfo'];
-  type EdgeSharedDiscoveryTask = {
-    waiters: Set<symbol>;
-    promise: Promise<ResolvedEdgeMatch>;
-    settled: boolean;
-    detached: boolean;
-    detach: () => void;
-  };
-  type EdgeRemoteDiscoveryState = {
-    controller: AbortController;
-    waiters: Set<symbol>;
-    tasks: Map<string, EdgeSharedDiscoveryTask>;
-  };
   type EdgeDiscoveryScope = {
     runtime: ModuleFederation;
     plugins: ModuleFederationRuntimePlugin[] | undefined;
     abortController: AbortController;
-    remoteDiscoveries: Map<string, EdgeRemoteDiscoveryState>;
   };
 
   let scope: EdgeDiscoveryScope | undefined;
   let selections: Promise<unknown> = Promise.resolve();
+  let generation = new AbortController();
 
   const disposeEdgeScope = async (target: EdgeDiscoveryScope) => {
     if (!target.abortController.signal.aborted) {
@@ -794,17 +780,6 @@ export function createEdgeBridgeServiceIngressMiddleware(
         new Error('Edge service discovery scope disposed'),
       );
     }
-    for (const remoteState of [...target.remoteDiscoveries.values()]) {
-      if (!remoteState.controller.signal.aborted) {
-        remoteState.controller.abort(target.abortController.signal.reason);
-      }
-      for (const task of [...remoteState.tasks.values()]) {
-        task.detach();
-      }
-      remoteState.tasks.clear();
-      remoteState.waiters.clear();
-    }
-    target.remoteDiscoveries.clear();
     const instance = target.runtime;
     await helpers.dispose.notifyDispose(instance);
     const shareScopes = helpers.share.getGlobalShareScope();
@@ -839,36 +814,12 @@ export function createEdgeBridgeServiceIngressMiddleware(
     plugins: ModuleFederationRuntimePlugin[] | undefined,
   ): EdgeDiscoveryScope => {
     const abortController = new AbortController();
-    const remoteDiscoveries = new Map<string, EdgeRemoteDiscoveryState>();
-    const hasUserFetchPlugin = (plugins || []).some(
-      plugin => typeof plugin.fetch === 'function',
-    );
     const generationId = `${consumerId}:${createId()}`;
-    const abortPlugin: ModuleFederationRuntimePlugin = {
-      name: 'modern-edge-service-discovery-abort',
-      fetch(url, config, remoteInfo) {
-        const signal =
-          (remoteInfo?.name
-            ? remoteDiscoveries.get(remoteInfo.name)?.controller.signal
-            : undefined) ?? abortController.signal;
-        const init: RequestInit = config ? { ...config } : {};
-        if (!init.signal) {
-          init.signal = signal;
-          if (config && !config.signal) {
-            config.signal = signal;
-          }
-        }
-        if (!hasUserFetchPlugin) {
-          return fetch(url, init);
-        }
-        return undefined;
-      },
-    };
     const runtime = new ModuleFederation({
       id: generationId,
       name: `${options.name || 'modern'}_edge_service_ingress_${generationId}`,
       remotes: remotes.map(item => ({ ...item })),
-      plugins: [abortPlugin, ...(plugins || [])],
+      plugins: [...(plugins || [])],
       shared: {},
       shareStrategy: 'loaded-first',
     });
@@ -876,22 +827,23 @@ export function createEdgeBridgeServiceIngressMiddleware(
       runtime,
       plugins,
       abortController,
-      remoteDiscoveries,
     };
   };
 
-  const acquireEdgeDiscovery = (
+  const resolveDeployment = async (
     id: string,
-    remoteKey: string,
-    requestSignal?: AbortSignal,
+    _remote?: { name: string; alias?: string },
+    context?: { signal?: AbortSignal },
   ) => {
+    const requestSignal = context?.signal;
+    const generationSignal = generation.signal;
+    const signal = requestSignal
+      ? AbortSignal.any([requestSignal, generationSignal])
+      : generationSignal;
+    const plugins = await loadDiscoveryPlugins(options.plugins, signal);
+    signal.throwIfAborted();
     const selected = selections.then(async () => {
-      requestSignal?.throwIfAborted();
-      const plugins =
-        typeof options.plugins === 'function'
-          ? await options.plugins()
-          : options.plugins;
-      requestSignal?.throwIfAborted();
+      signal.throwIfAborted();
       const nextRemotes = effectiveRemotes();
       if (!scope || plugins !== scope.plugins) {
         const previous = scope;
@@ -950,159 +902,43 @@ export function createEdgeBridgeServiceIngressMiddleware(
           }
         }
       }
-      requestSignal?.throwIfAborted();
-      const current = scope;
-      let remoteState = current.remoteDiscoveries.get(remoteKey);
-      if (!remoteState || remoteState.controller.signal.aborted) {
-        remoteState = {
-          controller: new AbortController(),
-          waiters: new Set(),
-          tasks: new Map(),
-        };
-        current.remoteDiscoveries.set(remoteKey, remoteState);
-      }
-      const token = Symbol(id);
-      remoteState.waiters.add(token);
-
-      let task = remoteState.tasks.get(id);
-      if (!task || task.detached) {
-        const activeRemoteState = remoteState;
-        const createdTask: EdgeSharedDiscoveryTask = {
-          waiters: new Set(),
-          promise: undefined as unknown as Promise<ResolvedEdgeMatch>,
-          settled: false,
-          detached: false,
-          detach() {
-            if (createdTask.detached) return;
-            createdTask.detached = true;
-            if (activeRemoteState.tasks.get(id) === createdTask) {
-              activeRemoteState.tasks.delete(id);
-            }
-          },
-        };
-        createdTask.promise = current.runtime.remoteHandler
-          .getRemoteModuleAndOptions({ id })
+      signal.throwIfAborted();
+      const { runtime, abortController } = scope;
+      const discoverySignal = AbortSignal.any([signal, abortController.signal]);
+      discoverySignal.throwIfAborted();
+      // Resolve against this request's registration. Only Core may coalesce
+      // manifest loads; sharing the whole match can cross deployment changes.
+      const discovery = new Promise<
+        Awaited<
+          ReturnType<
+            ModuleFederation['remoteHandler']['getRemoteModuleAndOptions']
+          >
+        >
+      >((resolve, reject) => {
+        const onAbort = () => reject(discoverySignal.reason);
+        discoverySignal.addEventListener('abort', onAbort, { once: true });
+        runtime.remoteHandler
+          .getRemoteModuleAndOptions({ id, signal: discoverySignal })
           .then(
-            ({ remoteMatchInfo: match }) => {
-              createdTask.settled = true;
-              createdTask.detach();
-              return match;
+            match => {
+              discoverySignal.removeEventListener('abort', onAbort);
+              resolve(match);
             },
             error => {
-              createdTask.settled = true;
-              createdTask.detach();
-              throw error;
+              discoverySignal.removeEventListener('abort', onAbort);
+              reject(error);
             },
           );
-        void createdTask.promise.catch(() => {});
-        activeRemoteState.tasks.set(id, createdTask);
-        task = createdTask;
-      }
-      task.waiters.add(token);
-      return {
-        scope: current,
-        remoteState,
-        task,
-        token,
-      };
+      });
+      // Release the selection queue without waiting on discovery hooks or I/O.
+      return { discovery };
     });
     selections = selected.then(
       () => {},
       () => {},
     );
-    return selected;
-  };
-
-  const resolveDeployment = async (
-    id: string,
-    remote?: { name: string; alias?: string },
-    context?: { signal?: AbortSignal },
-  ) => {
-    const requestSignal = context?.signal;
-    requestSignal?.throwIfAborted();
-    const remoteKey = remote?.name || id;
-    const {
-      scope: current,
-      remoteState,
-      task,
-      token,
-    } = await acquireEdgeDiscovery(id, remoteKey, requestSignal);
-
-    let released = false;
-    const releaseWaiter = (abortReason?: { value: unknown }) => {
-      if (released) return;
-      released = true;
-      task.waiters.delete(token);
-      remoteState.waiters.delete(token);
-      if (task.waiters.size === 0 && !task.settled) {
-        task.detach();
-      }
-      if (remoteState.waiters.size === 0) {
-        if (current.remoteDiscoveries.get(remoteKey) === remoteState) {
-          current.remoteDiscoveries.delete(remoteKey);
-        }
-        if (abortReason && !remoteState.controller.signal.aborted) {
-          remoteState.controller.abort(abortReason.value);
-        }
-      }
-    };
-
-    if (requestSignal?.aborted) {
-      releaseWaiter({ value: requestSignal.reason });
-      throw requestSignal.reason;
-    }
-    if (current.abortController.signal.aborted) {
-      releaseWaiter({ value: current.abortController.signal.reason });
-      throw current.abortController.signal.reason;
-    }
-
-    return new Promise<ResolvedEdgeMatch>((resolveMatch, rejectMatch) => {
-      let done = false;
-      const cleanupListeners = () => {
-        requestSignal?.removeEventListener('abort', onRequestAbort);
-        current.abortController.signal.removeEventListener(
-          'abort',
-          onScopeAbort,
-        );
-      };
-      const onRequestAbort = () => {
-        if (done) return;
-        done = true;
-        cleanupListeners();
-        const reason = requestSignal!.reason;
-        releaseWaiter({ value: reason });
-        rejectMatch(reason);
-      };
-      const onScopeAbort = () => {
-        if (done) return;
-        done = true;
-        cleanupListeners();
-        const reason = current.abortController.signal.reason;
-        releaseWaiter({ value: reason });
-        rejectMatch(reason);
-      };
-      requestSignal?.addEventListener('abort', onRequestAbort, { once: true });
-      current.abortController.signal.addEventListener('abort', onScopeAbort, {
-        once: true,
-      });
-
-      task.promise.then(
-        match => {
-          if (done) return;
-          done = true;
-          cleanupListeners();
-          releaseWaiter();
-          resolveMatch(match);
-        },
-        error => {
-          if (done) return;
-          done = true;
-          cleanupListeners();
-          releaseWaiter();
-          rejectMatch(error);
-        },
-      );
-    });
+    const { discovery } = await selected;
+    return (await discovery).remoteMatchInfo;
   };
 
   const proxy = createBridgeServiceProxyHandler({
@@ -1129,6 +965,11 @@ export function createEdgeBridgeServiceIngressMiddleware(
 
   return Object.assign(middleware, {
     dispose() {
+      const previousGeneration = generation;
+      generation = new AbortController();
+      previousGeneration.abort(
+        new Error('Edge service discovery scope disposed'),
+      );
       const release = selections.then(async () => {
         if (!scope) return;
         const target = scope;

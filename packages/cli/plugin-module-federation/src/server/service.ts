@@ -1,3 +1,4 @@
+import { loadDiscoveryPlugins } from './serviceDiscoveryPlugins';
 import {
   collectSSRRuntimeGraph,
   isSSRRuntimeReferenced,
@@ -54,31 +55,6 @@ import { createLocalBundlesRuntimePlugin } from './localBundles';
 const RUNTIME_ASYNC_LOCAL_STORAGE_SYMBOL = Symbol.for(
   'modern-js.runtime-utils.async-local-storage',
 );
-const discoveryAbortStorage = new AsyncLocalStorage<AbortSignal>();
-
-function createDiscoveryAbortPlugin(
-  getSignal: (remoteName?: string) => AbortSignal | undefined,
-  hasUserFetchPlugin: boolean,
-): ModuleFederationRuntimePlugin {
-  return {
-    name: 'modern-service-discovery-abort',
-    fetch(url, config, remoteInfo) {
-      const signal = getSignal(remoteInfo?.name);
-      if (!signal) return undefined;
-      const init: RequestInit = config ? { ...config } : {};
-      if (!init.signal) {
-        init.signal = signal;
-        if (config && !config.signal) {
-          config.signal = signal;
-        }
-      }
-      if (!hasUserFetchPlugin) {
-        return fetch(url, init);
-      }
-      return undefined;
-    },
-  };
-}
 
 function getServiceRequestAsyncStorage(): AsyncLocalStorage<
   Record<string, unknown>
@@ -465,6 +441,7 @@ export function createBridgeServiceIngressMiddleware(
   };
   let scope: DiscoveryScope | undefined;
   let selections: Promise<unknown> = Promise.resolve();
+  let generation = new AbortController();
   let disposal: Promise<void> | undefined;
   let lastResolvedVersions: Map<string, string> | undefined;
   const abortScopeDiscoveries = (current: DiscoveryScope, reason: unknown) => {
@@ -483,18 +460,9 @@ export function createBridgeServiceIngressMiddleware(
     }
     current.remoteDiscoveries.clear();
   };
-  const releaseScope = async (
-    current: DiscoveryScope,
-    releaseOptions?: { abortPending?: boolean },
-  ) => {
+  const releaseScope = async (current: DiscoveryScope) => {
     lastResolvedVersions?.clear();
     current.closing = true;
-    if (releaseOptions?.abortPending) {
-      abortScopeDiscoveries(
-        current,
-        new Error('Service discovery scope disposed'),
-      );
-    }
     await Promise.allSettled([...current.pending]);
     const instance = current.runtime;
     // Discovery owns only local metadata and plugin resources. It must never
@@ -528,29 +496,27 @@ export function createBridgeServiceIngressMiddleware(
   };
   const effectiveRemotes = () =>
     mergeEffectiveServiceRemotes(options.remotes, options.allowDynamicRemotes);
-  const acquireDiscovery = (
+  const acquireDiscovery = async (
     id: string,
     remoteKey: string,
     requestSignal?: AbortSignal,
   ) => {
+    const generationSignal = generation.signal;
+    const signal = requestSignal
+      ? AbortSignal.any([requestSignal, generationSignal])
+      : generationSignal;
+    const plugins = await loadDiscoveryPlugins(options.plugins, signal);
+    signal.throwIfAborted();
     const selected = selections.then(async () => {
-      requestSignal?.throwIfAborted();
-      const plugins =
-        typeof options.plugins === 'function'
-          ? await options.plugins()
-          : options.plugins;
-      requestSignal?.throwIfAborted();
+      signal.throwIfAborted();
       if (!scope || scope.closing || plugins !== scope.plugins) {
         if (scope) {
           await releaseScope(scope);
           scope = undefined;
         }
-        requestSignal?.throwIfAborted();
+        signal.throwIfAborted();
         const abortController = new AbortController();
         const remoteDiscoveries = new Map<string, RemoteDiscoveryState>();
-        const hasUserFetchPlugin = (plugins || []).some(
-          plugin => typeof plugin.fetch === 'function',
-        );
         // Scoped discovery never enters the global instance registry.
         scope = {
           runtime: new ModuleFederation({
@@ -558,15 +524,6 @@ export function createBridgeServiceIngressMiddleware(
             name: `${options.name || 'modern'}_service_ingress_${consumerId}`,
             remotes: effectiveRemotes(),
             plugins: [
-              createDiscoveryAbortPlugin(
-                remoteName =>
-                  (remoteName
-                    ? remoteDiscoveries.get(remoteName)?.controller.signal
-                    : undefined) ??
-                  discoveryAbortStorage.getStore() ??
-                  abortController.signal,
-                hasUserFetchPlugin,
-              ),
               ...(plugins || []),
               createSSRUpdateSnapshotPlugin(
                 () => options.ownerId || getSSRUpdateOwner()?.id,
@@ -592,7 +549,7 @@ export function createBridgeServiceIngressMiddleware(
           scope.runtime.registerRemotes(missing);
         }
       }
-      requestSignal?.throwIfAborted();
+      signal.throwIfAborted();
       const current = scope;
       let remoteState = current.remoteDiscoveries.get(remoteKey);
       if (!remoteState || remoteState.controller.signal.aborted) {
@@ -629,10 +586,11 @@ export function createBridgeServiceIngressMiddleware(
             finishPending();
           },
         };
-        const rawPromise = discoveryAbortStorage.run(
-          activeRemoteState.controller.signal,
-          () => current.runtime.remoteHandler.getRemoteModuleAndOptions({ id }),
-        );
+        const rawPromise =
+          current.runtime.remoteHandler.getRemoteModuleAndOptions({
+            id,
+            signal: activeRemoteState.controller.signal,
+          });
         createdTask.promise = rawPromise.then(
           ({ remoteMatchInfo: match }) => {
             createdTask.settled = true;
@@ -792,8 +750,14 @@ export function createBridgeServiceIngressMiddleware(
       lastResolvedVersions?.clear();
       // Updates release the current discovery generation but keep the HTTP
       // middleware. Later requests queue behind cleanup and create a new scope.
+      const previousGeneration = generation;
+      generation = new AbortController();
+      const reason = new Error('Service discovery scope disposed');
+      previousGeneration.abort(reason);
+      // Unblock a queued replacement that is draining this same scope.
+      if (scope) abortScopeDiscoveries(scope, reason);
       const release = selections.then(async () => {
-        if (scope) await releaseScope(scope, { abortPending: true });
+        if (scope) await releaseScope(scope);
         scope = undefined;
       });
       selections = release.then(

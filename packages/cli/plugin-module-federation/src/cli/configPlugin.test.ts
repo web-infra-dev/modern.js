@@ -10,11 +10,11 @@ import { Readable } from 'node:stream';
 import { createInstance } from '@module-federation/enhanced/runtime';
 import { createBridgeServiceHandler } from '@module-federation/bridge-react/service-node';
 import {
-  createEdgeBridgeServiceIngressMiddleware,
   hasServiceConfig,
   registerServiceConfig,
   unregisterServiceConfig,
 } from '@modern-js/plugin-module-federation/service';
+import { createEdgeBridgeServiceIngressMiddleware } from '../server/edgeService';
 import {
   cloneConfig,
   getMFConfig,
@@ -1660,7 +1660,7 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
     }
   });
 
-  it('hot-switches Worker ingress remote registrations between version and entry on the same runtime instance', async () => {
+  it('hot-switches Worker ingress remote registrations between version and entry while old discovery is still in flight', async () => {
     const makeManifest = (serviceBaseUrl: string, buildVersion: string) => ({
       id: 'switch_weather',
       name: 'switch_weather',
@@ -1753,6 +1753,15 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
       },
     };
 
+    let markV1Entered!: () => void;
+    const v1Entered = new Promise<void>(resolve => {
+      markV1Entered = resolve;
+    });
+    let releaseV1!: () => void;
+    const v1Gate = new Promise<void>(resolve => {
+      releaseV1 = resolve;
+    });
+
     let currentRemotes: any[] = [
       { name: 'switch_weather', alias: 'weather', version: '1.0.0' },
     ];
@@ -1760,17 +1769,22 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
       () => ({ weather: { fetch: customFetch as unknown as typeof fetch } }),
       {
         name: 'worker_switch_host',
+        timeoutMs: 500,
         remotes: () => currentRemotes,
         plugins: [
           {
             name: 'version-snapshot-resolver',
-            loadSnapshot(args) {
+            async loadSnapshot(args) {
               if (
                 args.moduleInfo.name === 'switch_weather' &&
                 'version' in args.moduleInfo &&
                 args.moduleInfo.version &&
                 versionSnapshots[args.moduleInfo.version]
               ) {
+                if (args.moduleInfo.version === '1.0.0') {
+                  markV1Entered();
+                  await v1Gate;
+                }
                 return {
                   ...args,
                   remoteSnapshot: versionSnapshots[args.moduleInfo.version],
@@ -1813,20 +1827,25 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
       );
 
     try {
-      // 1. Initial request hits version 1.0.0 target.
-      const r1 = await invoke();
-      expect(r1?.status).toBe(200);
-      expect(await r1!.text()).toContain('https://v1-target.test/svc/App');
+      // Hold the old discovery open while the same module switches deployment.
+      const pendingV1 = invoke();
+      await v1Entered;
 
-      // 2. Hot-switch SAME name & alias from `version` -> `entry` on the SAME runtime instance.
+      // Switch the same name and alias to an explicit entry before releasing v1.
       currentRemotes = [
         { name: 'switch_weather', alias: 'weather', entry: entryManifestUrl },
       ];
       const r2 = await invoke();
       expect(r2?.status).toBe(200);
       expect(await r2!.text()).toContain('https://entry-target.test/svc/App');
+      expect(hits).toEqual(['https://entry-target.test/svc/App']);
 
-      // 3. Hot-switch back from `entry` -> `version` on the SAME runtime instance.
+      releaseV1();
+      const r1 = await pendingV1;
+      expect(r1?.status).toBe(200);
+      expect(await r1!.text()).toContain('https://v1-target.test/svc/App');
+
+      // Switch back to a version after both overlapping requests complete.
       currentRemotes = [
         { name: 'switch_weather', alias: 'weather', version: '2.0.0' },
       ];
@@ -1835,11 +1854,12 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
       expect(await r3!.text()).toContain('https://v2-target.test/svc/App');
 
       expect(hits).toEqual([
-        'https://v1-target.test/svc/App',
         'https://entry-target.test/svc/App',
+        'https://v1-target.test/svc/App',
         'https://v2-target.test/svc/App',
       ]);
     } finally {
+      releaseV1();
       await ingress.dispose();
       globalThis.fetch = originalFetch;
     }
