@@ -37,6 +37,17 @@ function omitFrameworkPerformanceOptions(
   return rest;
 }
 
+// `lockDistPath` is handled by the framework CLI lock and is not a builder option.
+function omitLockDistPath(
+  output: AppNormalizedConfig['output'],
+): AppNormalizedConfig['output'] {
+  if (!output || !('lockDistPath' in output)) {
+    return output;
+  }
+  const { lockDistPath: _lockDistPath, ...rest } = output;
+  return rest;
+}
+
 export function createBuilderProviderConfig(
   resolveConfig: AppNormalizedConfig,
   appContext: AppToolsContext,
@@ -77,7 +88,7 @@ export function createBuilderProviderConfig(
     html: htmlConfig,
     performance: omitFrameworkPerformanceOptions(resolveConfig.performance),
     output: {
-      ...resolveConfig.output,
+      ...omitLockDistPath(resolveConfig.output),
       // We need to do this in the app-tools prepare hook because some files will be generated into the dist directory in the analyze process
       cleanDistPath: false,
     },

@@ -2,10 +2,22 @@ import type { BuilderConfig } from '@modern-js/builder';
 import type { SSGConfig, SSGMultiEntryOptions } from '@modern-js/types';
 import type { UnwrapBuilderConfig } from '../utils';
 
+export type LockDistPathMode = 'warn' | 'strict' | 'off';
+
 export interface OutputUserConfig extends UnwrapBuilderConfig<
   BuilderConfig,
   'output'
 > {
+  /**
+   * Concurrency lock policy when CLI commands (`dev`, `start`, `build`,
+   * `deploy`, `inspect`) write to `output.distPath` and `output.tempDir`.
+   * - `'warn'` (default): log a structured warning on conflict without
+   *   blocking or queueing.
+   * - `'strict'`: fail fast on persistent conflicts and queue finite builds.
+   * - `'off'`: disable the lock subsystem completely (zero disk IO).
+   * @default 'warn'
+   */
+  lockDistPath?: LockDistPathMode;
   /**
    * Enable SSG for self-controlled routing or conventional routing.
    * @default false

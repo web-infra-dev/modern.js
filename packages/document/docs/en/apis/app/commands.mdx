@@ -25,6 +25,7 @@ Options:
   -h, --help            show command help
   --web-only            only start web service
   --api-only            only start API service
+  --allow-multiple      allow running another dev server alongside an existing one in the same project
 ```
 
 After running `modern dev`, Modern.js will watch source file changes and apply hot module replacement.
@@ -83,6 +84,8 @@ Options:
   -h, --help            show command help
   -w --watch            turn on watch mode, watch for changes and rebuild
 ```
+
+See [Concurrent Command Protection](#concurrent-command-protection) for how concurrent `dev`, `build`, `deploy`, and `inspect` commands interact.
 
 import ServeCommand from '@site-docs-en/components/serve-command';
 
@@ -153,3 +156,40 @@ Inspect config succeed, open following files to view the content:
 import DeployCommand from '@site-docs-en/components/deploy-command';
 
 <DeployCommand />
+
+## Concurrent Command Protection
+
+Modern.js tracks running CLI commands in a per-project lock directory (`node_modules/.cache/<metaName>/locks/v1/`) to surface and prevent concurrent writes to the same output directories.
+
+Conflict detection is based on each command's **write set**: the framework generated-files directory ([`output.tempDir`](/configure/app/output/temp-dir), default `node_modules/.modern-js`) and the build output directory ([`output.distPath`](/configure/app/output/dist-path), default `dist`). **Sharing either directory is a conflict**; commands whose `output.tempDir` and `output.distPath` are both distinct run in parallel without warning or queueing.
+
+### Lock Modes
+
+Configure [`output.lockDistPath`](/configure/app/output/lock-dist-path) (or override via `MODERN_LOCK_MODE=warn|strict|off`):
+
+- **`warn` (default)**: Non-breaking for existing workflows. Writes the lock file and cleans confirmed-dead same-host locks; on write-set conflict, logs a structured warning with the error code, holder PID/URL, heartbeat age, and actionable hints, then continues without blocking, queueing, or changing the exit code. Does not prevent concurrent overwrites.
+- **`strict`**: Enforces conflict handling before probing the dev port or cleaning output directories. Persistent conflicts fail fast; conflicting finite builds queue automatically.
+- **`off`**: Skips the lock subsystem completely (zero disk IO).
+
+When commands share either write-set directory:
+
+| Running command                | New command                    | `warn` (default)                                     | `strict`                                      |
+| ------------------------------ | ------------------------------ | ---------------------------------------------------- | --------------------------------------------- |
+| `dev` / `start`                | `dev` / `start`                | Logs `[EDEV_SERVER_RUNNING]` warning and continues   | Fails fast (`EDEV_SERVER_RUNNING`)            |
+| `dev` / `start`                | `dev --allow-multiple`         | Runs silently without warning                        | Coexists on an incremented port               |
+| `dev` / `start`                | `build` / `deploy` / `inspect` | Logs `[EBUILD_BLOCKED_BY_DEV]` warning and continues | Fails fast (`EBUILD_BLOCKED_BY_DEV`)          |
+| `build` / `deploy` / `inspect` | `dev` / `start`                | Logs `[EDEV_BLOCKED_BY_BUILD]` warning and continues | Fails fast (`EDEV_BLOCKED_BY_BUILD`)          |
+| `build --watch`                | `build` / `deploy` / `inspect` | Logs `[EBUILD_IN_PROGRESS]` warning and continues    | Fails fast (`EBUILD_IN_PROGRESS`)             |
+| `build` / `deploy` / `inspect` | `build` / `deploy` / `inspect` | Logs `[EBUILD_IN_PROGRESS]` warning and continues    | **Queues** until the running command finishes |
+
+`serve`, help flags (`--help` / `-h`), and version flags (`--version` / `-V`) do not take locks. `strict` protection holds when all competing commands in the same workspace run in `strict` mode; a newcomer started with `warn` or `off` will still proceed.
+
+If you intentionally need multiple development servers for one project root, pass:
+
+```bash
+modern dev --allow-multiple
+```
+
+For true parallel builds (such as multi-region deploys in one workspace), configure distinct `output.tempDir` and `output.distPath` values per process.
+
+Stale lock files are automatically cleaned only when Modern.js can verify on the same host that the owning process has exited or its PID was reused. Locks from paused live processes, different hosts/containers, or platforms without process start-time verification are preserved fail-safe (use `MODERN_LOCK_MODE=off` to bypass manually if needed).

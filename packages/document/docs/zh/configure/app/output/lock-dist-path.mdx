@@ -1,0 +1,32 @@
+---
+title: lockDistPath
+---
+
+# output.lockDistPath
+
+- **类型：** `'warn' | 'strict' | 'off'`
+- **默认值：** `'warn'`
+
+控制 Modern.js CLI 命令（`dev`、`start`、`build`、`deploy`、`inspect`）写入项目输出目录（[`output.distPath`](/configure/app/output/dist-path) 与 [`output.tempDir`](/configure/app/output/temp-dir)）时的并发锁策略。与 [`output.cleanDistPath`](/configure/app/output/clean-dist-path) 类似，该配置不改变编译产物内容，只控制命令启动写入前的目录保护行为。
+
+### 可选值
+
+- `'warn'`（默认）：正常写入锁文件；当其他活进程与当前命令的 `output.distPath` 或 `output.tempDir` 相交时，输出包含错误码、持有者 PID/URL、心跳耗时与处理建议的告警并继续执行，不阻断、不排队。
+- `'strict'`：强约束模式，在开发端口探测和目录清理之前生效——遇到长驻冲突（`dev`、`build --watch` 或未带 `--allow-multiple` 的重复 `dev`）快速报错；遇到同类可结束的 `build` / `deploy` / `inspect` 自动排队等待。
+- `'off'`：完全关闭锁子系统，零磁盘 IO。
+
+### 用法
+
+```ts
+import { defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  output: {
+    lockDistPath: 'strict',
+  },
+});
+```
+
+可通过环境变量 `MODERN_LOCK_MODE`（`strict` / `warn` / `off`）按次覆盖，优先级高于 `output.lockDistPath`。
+
+完整冲突矩阵与多目录并行隔离配方见[并发命令保护](/apis/app/commands#并发命令保护)。

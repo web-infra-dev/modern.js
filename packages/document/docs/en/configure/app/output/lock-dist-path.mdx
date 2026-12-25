@@ -1,0 +1,32 @@
+---
+title: lockDistPath
+---
+
+# output.lockDistPath
+
+- **Type:** `'warn' | 'strict' | 'off'`
+- **Default:** `'warn'`
+
+Controls the concurrency lock policy when Modern.js CLI commands (`dev`, `start`, `build`, `deploy`, `inspect`) write to the project's output directories ([`output.distPath`](/configure/app/output/dist-path) and [`output.tempDir`](/configure/app/output/temp-dir)). Like [`output.cleanDistPath`](/configure/app/output/clean-dist-path), this option controls directory protection behavior at command startup without changing build output contents.
+
+### Modes
+
+- `'warn'` (default): Writes the lock file and logs a structured warning (with error code, holder PID/URL, heartbeat age, and suggestions) when another live command writes to an overlapping `output.distPath` or `output.tempDir`, then continues without blocking or queueing.
+- `'strict'`: Enforces strict protection before dev port probing and directory cleanup — fails fast on persistent conflicts (`dev`, `build --watch`, or duplicate `dev` without `--allow-multiple`) and queues conflicting finite `build` / `deploy` / `inspect` runs.
+- `'off'`: Disables the lock subsystem completely (zero disk IO).
+
+### Usage
+
+```ts
+import { defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  output: {
+    lockDistPath: 'strict',
+  },
+});
+```
+
+You can override this option per invocation with the `MODERN_LOCK_MODE` environment variable (`MODERN_LOCK_MODE=strict`, `warn`, or `off`), which takes precedence over `output.lockDistPath`.
+
+See [Concurrent Command Protection](/apis/app/commands#concurrent-command-protection) for the full conflict matrix and parallel isolation recipe.

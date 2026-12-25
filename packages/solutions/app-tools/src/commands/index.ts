@@ -2,6 +2,7 @@ import type { CLIPluginAPI } from '@modern-js/plugin';
 import type { Command } from '@modern-js/utils';
 import { i18n, localeKeys } from '../locale';
 import type { AppTools } from '../types';
+import { releaseCommandLock } from '../utils/devLock';
 import type {
   BuildOptions,
   DeployOptions,
@@ -24,6 +25,10 @@ export const devCommand = async (
     .option('--analyze', i18n.t(localeKeys.command.shared.analyze))
     .option('--api-only', i18n.t(localeKeys.command.dev.apiOnly))
     .option('--web-only', i18n.t(localeKeys.command.dev.webOnly))
+    // Consumed by the dev-lock plugin in `onPrepare` (before this action
+    // runs); registered here so it shows up in `--help` and passes
+    // Commander's unknown-option check.
+    .option('--allow-multiple', i18n.t(localeKeys.command.dev.allowMultiple))
     .action(async (options: DevOptions) => {
       const { dev } = await import('./dev.js');
       await dev(api, options);
@@ -74,13 +79,18 @@ export const deployCommand = (
     .option('-s --skip-build', i18n.t(localeKeys.command.shared.skipBuild))
     .description(i18n.t(localeKeys.command.deploy.describe))
     .action(async (options: DeployOptions) => {
-      if (!options.skipBuild) {
-        const { build } = await import('./build.js');
-        await build(api);
-      }
+      const { appDirectory, metaName } = api.getAppContext();
+      try {
+        if (!options.skipBuild) {
+          const { build } = await import('./build.js');
+          await build(api);
+        }
 
-      const { deploy } = await import('./deploy.js');
-      await deploy(api, options);
+        const { deploy } = await import('./deploy.js');
+        await deploy(api, options);
+      } finally {
+        releaseCommandLock(appDirectory, metaName, 'deploy');
+      }
       process.exit(0);
     });
 };
@@ -106,7 +116,7 @@ export const inspectCommand = (
     .option('-c --config <config>', i18n.t(localeKeys.command.shared.config))
     .action(async (options: InspectOptions) => {
       const { inspect } = await import('./inspect.js');
-      inspect(api, options);
+      await inspect(api, options);
     });
 };
 

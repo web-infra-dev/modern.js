@@ -57,14 +57,24 @@ export const parseModule = async ({
 };
 
 /**
- * `build --help` and `dev -h` only print help, so they are not a build and
- * must not clean or generate any output.
+ * Detects CLI invocations that only print help (`--help` / `-h`, including
+ * compound flags such as `dev --config foo.ts --help`) or root version
+ * (`--version` / `-V`). Stops scanning at `--`.
+ *
+ * Shared by the command lock plugin and both directory cleanups so help/version
+ * invocations never take locks or wipe output directories.
  */
 export const isHelpOnlyCommand = () => {
-  const [, ...options] = getArgv();
-  return (
-    options.length === 1 && (options[0] === '--help' || options[0] === '-h')
-  );
+  const argv = getArgv();
+  const doubleDashIndex = argv.indexOf('--');
+  const args = doubleDashIndex === -1 ? argv : argv.slice(0, doubleDashIndex);
+  if (args.length === 0) {
+    return false;
+  }
+  if (args[0] === '--version' || args[0] === '-V') {
+    return true;
+  }
+  return args.some(arg => arg === '--help' || arg === '-h');
 };
 
 export const checkIsBuildCommands = () => {

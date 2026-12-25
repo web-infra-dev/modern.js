@@ -24,6 +24,7 @@ import { i18n } from './locale';
 import analyzePlugin from './plugins/analyze';
 import { isHelpOnlyCommand } from './plugins/analyze/utils';
 import deployPlugin from './plugins/deploy';
+import devLockPlugin from './plugins/devLock';
 import initializePlugin from './plugins/initialize';
 import serverBuildPlugin from './plugins/serverBuild';
 import type { AppTools, CliPlugin } from './types';
@@ -57,6 +58,7 @@ export * from './defineConfig';
 export const appTools = (): CliPlugin<AppTools> => ({
   name: '@modern-js/app-tools',
   usePlugins: [
+    devLockPlugin(),
     compatPlugin(),
     initializePlugin(),
     analyzePlugin(),

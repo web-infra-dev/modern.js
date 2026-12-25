@@ -4,6 +4,7 @@ import {
   isDev,
   isDevCommand,
 } from '@modern-js/utils';
+import { getBuildWorkerPayload } from '../../builder/parallel';
 import {
   createDefaultConfig,
   isLazyCompilationSafeByDefault,
@@ -14,11 +15,13 @@ import type {
   AppUserConfig,
   CliPlugin,
 } from '../../types';
+import { isHelpOnlyCommand } from '../analyze/utils';
 
 export default (): CliPlugin<AppTools> => ({
   name: '@modern-js/plugin-initialize',
 
   post: [
+    '@modern-js/plugin-analyze',
     '@modern-js/plugin-ssr',
     '@modern-js/plugin-document',
     '@modern-js/plugin-router',
@@ -50,7 +53,10 @@ export default (): CliPlugin<AppTools> => ({
     api.modifyResolvedConfig(async resolved => {
       let appContext = api.getAppContext();
       const userConfig = api.getConfig();
-      const port = await getServerPort(resolved);
+      // Keep port resolution side-effect-free during config resolution; actual
+      // dev port probing runs in `onPrepare` after the command lock check so
+      // a rejected dev process never logs "Port X is in use, using port Y".
+      const port = getConfiguredPort(resolved);
 
       appContext = {
         ...appContext,
@@ -89,6 +95,28 @@ export default (): CliPlugin<AppTools> => ({
 
       return resolved;
     });
+
+    api.onPrepare(async () => {
+      if (getBuildWorkerPayload() || isHelpOnlyCommand()) {
+        return;
+      }
+      if (!isDev() || !isDevCommand()) {
+        return;
+      }
+      const resolved = api.getNormalizedConfig();
+      const appContext = api.getAppContext();
+      const targetPort =
+        Number(process.env.PORT) ||
+        resolved.server?.port ||
+        appContext.port ||
+        8080;
+      const port = await getPort(targetPort);
+
+      api.updateAppContext({ port });
+      if (resolved.server) {
+        resolved.server.port = port;
+      }
+    });
   },
 });
 
@@ -102,12 +130,6 @@ function stabilizeConfig<C extends Record<string, any>>(
   });
 }
 
-async function getServerPort(config: AppToolsNormalizedConfig) {
-  const prodPort = Number(process.env.PORT) || config.server.port || 8080;
-
-  if (isDev() && isDevCommand()) {
-    return getPort(Number(process.env.PORT) || prodPort);
-  }
-
-  return prodPort;
+function getConfiguredPort(config: AppToolsNormalizedConfig) {
+  return Number(process.env.PORT) || config.server?.port || 8080;
 }
