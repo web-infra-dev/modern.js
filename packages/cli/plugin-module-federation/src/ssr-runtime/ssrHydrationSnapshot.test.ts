@@ -2077,4 +2077,107 @@ describe('ssrHydrationSnapshot & ssrConsumedTracker', () => {
     });
     expect(parsed['shop:2']).toBeUndefined();
   });
+
+  it('does not include or rewrite an inactive versioned host:2 when an unversioned host coexists and consumes shop:1', () => {
+    helpers.global.resetFederationGlobalInfo();
+    let activeReq: Record<string | symbol, any> | undefined;
+    (globalThis as any)[CURRENT_SSR_REQUEST_SYMBOL] = () => activeReq;
+
+    const bareHost = createInstance({ name: 'host', remotes: [] });
+    const versionedHost = createInstance({
+      name: 'host',
+      version: '2',
+      remotes: [],
+    });
+
+    (globalThis as any).__FEDERATION__.moduleInfo = {
+      host: {
+        remotesInfo: {
+          shop: { matchedVersion: '2' }, // drifted from actual '1'
+        },
+      },
+      'host:2': {
+        name: 'host',
+        version: '2',
+        remotesInfo: {
+          shop: { matchedVersion: '2' },
+        },
+      },
+      'shop:1': {
+        name: 'shop',
+        version: '1',
+        remoteEntry: 'one.js',
+        remotesInfo: {},
+      },
+      'shop:2': {
+        name: 'shop',
+        version: '2',
+        remoteEntry: 'two.js',
+        remotesInfo: {},
+      },
+    };
+
+    // Subcase A: Anchored consumption by unversioned `host` only; `host:2` must NOT be emitted.
+    const reqAnchored: Record<string | symbol, any> = {};
+    activeReq = reqAnchored;
+    ensureRequestConsumedState(reqAnchored);
+    recordConsumedSSRRemote({
+      origin: bareHost,
+      remote: { name: 'shop', version: '1' },
+      options: { from: 'runtime' },
+    });
+
+    const scriptAnchored = buildNextConsumedSnapshotScript({
+      request: reqAnchored,
+    });
+    expect(scriptAnchored).not.toContain('"host:2"');
+    const parsedAnchored = JSON.parse(
+      scriptAnchored.slice(
+        scriptAnchored.indexOf('>') + 1,
+        scriptAnchored.lastIndexOf('</script>'),
+      ),
+    ).moduleInfo;
+    expect(parsedAnchored['shop:1']).toMatchObject({ remoteEntry: 'one.js' });
+    expect(parsedAnchored['shop:2']).toBeUndefined();
+    expect(parsedAnchored.host.remotesInfo).toEqual({
+      shop: { matchedVersion: '1' },
+    });
+    expect(parsedAnchored['host:2']).toBeUndefined();
+
+    // Subcase B: Unanchored consumption by unversioned `host` when both `host` and `host:2`
+    // have entries in moduleCache — only `host`'s `shop:1` must be selected, never `host:2` or `shop:2`.
+    (bareHost.moduleCache as Map<string, any>).set('shop', {
+      remoteInfo: { name: 'shop', version: '1', entry: 'one.js' },
+    });
+    (versionedHost.moduleCache as Map<string, any>).set('shop', {
+      remoteInfo: { name: 'shop', version: '2', entry: 'two.js' },
+    });
+    const reqUnanchored: Record<string | symbol, any> = {};
+    activeReq = reqUnanchored;
+    ensureRequestConsumedState(reqUnanchored);
+    recordConsumedSSRRemote({
+      origin: bareHost,
+      remote: { name: 'shop' },
+      options: { from: 'runtime' },
+    });
+
+    const scriptUnanchored = buildNextConsumedSnapshotScript({
+      request: reqUnanchored,
+    });
+    expect(scriptUnanchored).not.toContain('"host:2"');
+    const parsedUnanchored = JSON.parse(
+      scriptUnanchored.slice(
+        scriptUnanchored.indexOf('>') + 1,
+        scriptUnanchored.lastIndexOf('</script>'),
+      ),
+    ).moduleInfo;
+    expect(parsedUnanchored['shop:1']).toMatchObject({ remoteEntry: 'one.js' });
+    expect(parsedUnanchored['shop:2']).toBeUndefined();
+    expect(parsedUnanchored.host.remotesInfo).toEqual({
+      shop: { matchedVersion: '1' },
+    });
+    expect(parsedUnanchored['host:2']).toBeUndefined();
+
+    helpers.global.resetFederationGlobalInfo();
+  });
 });

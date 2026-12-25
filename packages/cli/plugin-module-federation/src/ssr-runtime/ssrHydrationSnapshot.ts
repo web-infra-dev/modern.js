@@ -29,9 +29,32 @@ function getRecordHostKey(record: ConsumedRemoteRecord): string | undefined {
   return bareName;
 }
 
+function getInstanceExplicitVersion(
+  inst: FederationInstanceLike,
+): string | undefined {
+  // Note: `inst.version` on a real ModuleFederation instance is the runtime-core
+  // package version (`__VERSION__`), NOT the application version.
+  if (inst.options?.version) {
+    return inst.options.version;
+  }
+  const instRawName = inst.options?.name || inst.name;
+  if (
+    instRawName &&
+    typeof inst.options?.id === 'string' &&
+    inst.options.id.startsWith(`${instRawName}:`)
+  ) {
+    const suffix = inst.options.id.slice(instRawName.length + 1);
+    if (suffix) {
+      return suffix;
+    }
+  }
+  return undefined;
+}
+
 function instanceMatchesHostKey(
   inst: FederationInstanceLike,
   hostKey: string,
+  exactUnversioned = false,
 ): boolean {
   const parsed = parseModuleInfoKey(hostKey, {
     typePrefixes: SNAPSHOT_TYPE_PREFIXES,
@@ -44,21 +67,11 @@ function instanceMatchesHostKey(
   if (instBareName !== parsed.name) {
     return false;
   }
+  const explicitVersion = getInstanceExplicitVersion(inst);
   if (!parsed.hasVersion || !parsed.version) {
-    return true;
+    return exactUnversioned ? !explicitVersion : true;
   }
-  // Note: `inst.version` on a real ModuleFederation instance is the runtime-core
-  // package version (`__VERSION__`), NOT the application version.
-  if (inst.options?.version) {
-    return inst.options.version === parsed.version;
-  }
-  if (
-    typeof inst.options?.id === 'string' &&
-    inst.options.id.startsWith(`${instRawName}:`)
-  ) {
-    return inst.options.id.slice(instRawName.length + 1) === parsed.version;
-  }
-  return false;
+  return explicitVersion === parsed.version;
 }
 
 const SERVER_ONLY_SNAPSHOT_FIELDS = [
@@ -490,6 +503,24 @@ export function selectConsumedGlobalSnapshot(options: {
       }
     }
   }
+  const globalEntryCountByModName = new Map<string, number>();
+  for (const [key, val] of globalEntries) {
+    const modName = extractEntryModuleName(key, val);
+    if (modName) {
+      globalEntryCountByModName.set(
+        modName,
+        (globalEntryCountByModName.get(modName) ?? 0) + 1,
+      );
+    }
+  }
+  const isUniqueVersionedFallback = (
+    entryKey: string,
+    modName: string,
+  ): boolean =>
+    entryKey !== modName &&
+    !normalizedGlobal[modName] &&
+    globalEntryCountByModName.get(modName) === 1;
+
   const hasKnownHosts = knownHostKeys.size > 0 || knownHostNames.size > 0;
   const matchesKnownHost = (
     entryKey: string,
@@ -497,7 +528,9 @@ export function selectConsumedGlobalSnapshot(options: {
     modName: string,
   ): boolean => {
     if (knownHostNames.has(modName)) {
-      return true;
+      if (entryKey === modName || isUniqueVersionedFallback(entryKey, modName)) {
+        return true;
+      }
     }
     if (knownHostKeys.has(entryKey)) {
       return true;
@@ -911,6 +944,25 @@ export function selectConsumedGlobalSnapshot(options: {
             }
             return instanceMatchesHostKey(inst, groupHost);
           });
+        } else {
+          // If an unversioned root host coexists with versioned hosts of the same name
+          // (e.g. `host` alongside `host:2`), keep only the unversioned `host` as root
+          // while preserving all non-root transitive container instances.
+          const hasExactUnversionedRoot = activeInstances.some(inst =>
+            instanceMatchesHostKey(inst, groupHost, true),
+          );
+          if (hasExactUnversionedRoot) {
+            groupInstances = activeInstances.filter(inst => {
+              const instRawName = inst.options?.name || inst.name;
+              const instBareName = instRawName
+                ? stripTypePrefix(instRawName)
+                : '';
+              if (instBareName !== parsedGroup.name) {
+                return true;
+              }
+              return instanceMatchesHostKey(inst, groupHost, true);
+            });
+          }
         }
       } else if (rootInstanceHosts.size > 0) {
         const parsedRoots = [...rootInstanceHosts].map(hk => ({
@@ -920,15 +972,34 @@ export function selectConsumedGlobalSnapshot(options: {
           }),
         }));
         const rootNames = new Set(parsedRoots.map(r => r.parsed.name));
-        const versionedRootNames = new Set(
-          parsedRoots
+        const exactUnversionedRootNames = new Set<string>();
+        for (const r of parsedRoots) {
+          if (
+            !r.parsed.hasVersion &&
+            activeInstances.some(inst =>
+              instanceMatchesHostKey(inst, r.raw, true),
+            )
+          ) {
+            exactUnversionedRootNames.add(r.parsed.name);
+          }
+        }
+        const scopedRootNames = new Set([
+          ...parsedRoots
             .filter(r => r.parsed.hasVersion)
             .map(r => r.parsed.name),
-        );
-        if (versionedRootNames.size > 0) {
-          const hasMatchingRoot = activeInstances.some(inst =>
-            parsedRoots.some(r => instanceMatchesHostKey(inst, r.raw)),
-          );
+          ...exactUnversionedRootNames,
+        ]);
+        if (scopedRootNames.size > 0) {
+          const matchesAnyRoot = (inst: FederationInstanceLike) =>
+            parsedRoots.some(r =>
+              instanceMatchesHostKey(
+                inst,
+                r.raw,
+                !r.parsed.hasVersion &&
+                  exactUnversionedRootNames.has(r.parsed.name),
+              ),
+            );
+          const hasMatchingRoot = activeInstances.some(matchesAnyRoot);
           if (!hasMatchingRoot) {
             continue;
           }
@@ -937,10 +1008,10 @@ export function selectConsumedGlobalSnapshot(options: {
             const instBareName = instRawName
               ? stripTypePrefix(instRawName)
               : '';
-            if (!versionedRootNames.has(instBareName)) {
+            if (!scopedRootNames.has(instBareName)) {
               return true;
             }
-            return parsedRoots.some(r => instanceMatchesHostKey(inst, r.raw));
+            return matchesAnyRoot(inst);
           });
         }
         groupInstanceNames = [...rootNames];
@@ -1169,12 +1240,15 @@ export function selectConsumedGlobalSnapshot(options: {
       cVal.version
         ? `${cModName}:${cVal.version}`
         : undefined;
+    const allowBareNameFallback = Boolean(
+      cModName && isUniqueVersionedFallback(cKey, cModName),
+    );
     const hostDirectModules =
       directModulesByHost.get(cKey) ??
       (cVersionedFallbackKey
         ? directModulesByHost.get(cVersionedFallbackKey)
         : undefined) ??
-      (cModName && cKey !== cModName
+      (allowBareNameFallback && cModName
         ? directModulesByHost.get(cModName)
         : undefined);
     const hostResolvedVersions =
@@ -1182,7 +1256,7 @@ export function selectConsumedGlobalSnapshot(options: {
       (cVersionedFallbackKey
         ? resolvedVersionByHost.get(cVersionedFallbackKey)
         : undefined) ??
-      (cModName && cKey !== cModName
+      (allowBareNameFallback && cModName
         ? resolvedVersionByHost.get(cModName)
         : undefined);
     const sdkRemotesForHost = sdkHostRemotesByKey.get(cKey);
