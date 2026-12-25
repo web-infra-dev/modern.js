@@ -1,9 +1,11 @@
 {
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
   extends: ['config:recommended'],
-  baseBranchPatterns: ['main', 'v2'],
+  baseBranchPatterns: ['main'],
   rangeStrategy: 'bump',
-  schedule: ['every weekend'],
+  // Default cadence for non-core dependencies: once a month (1st day of the month).
+  // Core toolchain packages override this to weekly below.
+  schedule: ['* * 1 * *'],
   ignorePaths: [
     '**/node_modules/**',
     'packages/toolkit/utils/tests/fixtures/plugin',
@@ -31,33 +33,34 @@
       matchUpdateTypes: ['major'],
       enabled: false,
     },
+    // Core build/toolchain ecosystem: group into a single PR so cross-package
+    // compatibility issues are caught together in one CI run, updated weekly.
     {
-      matchPackageNames: ['@rspress/**', 'rspress'],
-      groupName: 'rspress monorepo',
-      groupSlug: 'rspress',
-    },
-    {
-      matchPackageNames: ['@rstest/**'],
-      groupName: 'rstest monorepo',
-      groupSlug: 'rstest',
-    },
-    {
-      matchPackageNames: ['@rsbuild/**'],
+      matchPackageNames: [
+        'rstack',
+        '@rsbuild/**',
+        'rsbuild-plugin-**',
+        'storybook-builder-rsbuild',
+        'storybook-react-rsbuild',
+        '@rspack/**',
+        'rspack-manifest-plugin',
+        'react-server-dom-rspack',
+        '@rslib/**',
+        '@rstest/**',
+        '@rspress/**',
+        'rspress',
+        '@rsdoctor/**',
+        '@swc/**',
+      ],
       matchUpdateTypes: ['minor', 'patch'],
-      groupName: 'rsbuild monorepo',
-      groupSlug: 'rsbuild',
-      schedule: ['at any time'],
-    },
-    {
-      matchPackageNames: ['@rsdoctor/**'],
-      groupName: 'rsdoctor monorepo',
-      groupSlug: 'rsdoctor',
+      groupName: 'rstack and swc toolchain',
+      groupSlug: 'rstack-swc-toolchain',
+      schedule: ['every weekend'],
     },
     {
       matchPackageNames: ['@modern-js/codesmith', '@modern-js/codesmith-**'],
       groupName: 'codesmith monorepo',
       groupSlug: 'codesmith',
-      schedule: ['at any time'],
     },
     {
       matchPackageNames: ['@remix-run/**'],
@@ -90,39 +93,17 @@
       groupName: 'modern',
       groupSlug: 'modern',
     },
-    // v2 is a maintenance branch: it exists so teams that cannot move to the
-    // current major yet still get bugfixes. Those users chose v2 for stability,
-    // so a routine dependency bump is risk without benefit for them -- the same
-    // reason Node.js and Angular keep their LTS lines to security and critical
-    // fixes only. Over the last year half of v2's commits (115 of 228) were
-    // dependency bumps, against a single-digit number of actual bugfixes.
-    //
-    // Routine updates are not dropped, only made opt-in: they stay listed on the
-    // Dependency Dashboard and a maintainer can tick one to have Renovate open
-    // the PR. Security updates are unaffected -- `vulnerabilityAlerts` overrides
-    // packageRules, which is why major security PRs (koa 2->3, ts-deepmerge
-    // 7->8) are raised even though the rule above disables major updates.
-    {
-      matchBaseBranches: ['v2'],
-      dependencyDashboardApproval: true,
-    },
   ],
   vulnerabilityAlerts: {
     enabled: true,
   },
-  // One PR per dependency is intentional. Bound the number of open Renovate
-  // branches instead: every open branch has to be rebased (lockfile regenerated,
-  // about a minute each on the hosted runner) whenever main changes, and the
-  // hosted job is killed after 30 minutes.
+  // One PR per non-core dependency is intentional. Bound the number of open
+  // Renovate branches instead: every open branch has to be rebased (lockfile
+  // regenerated, about a minute each on the hosted runner) whenever main
+  // changes, and the hosted job is killed after 30 minutes.
   prConcurrentLimit: 12,
   branchConcurrentLimit: 12,
   ignoreDeps: [
-    // vue is only used by legacy builder and module test fixtures on v2.
-    // They pin the same range, so ignoring vue cannot create a version mismatch.
-    // This file is read from the default branch and applies to v2 as well.
-    // The framework does not ship Vue support, so those fixtures do not need
-    // to track Vue releases.
-    'vue',
     // manually update some packages
     'pnpm',
     'esbuild',
