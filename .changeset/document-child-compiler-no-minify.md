@@ -2,6 +2,6 @@
 '@modern-js/runtime': patch
 ---
 
-fix(document): compile Document without the minimizer and source map plugins inherited from the parent compiler
+fix(document): render HTML from the unminified Document bundle to preserve component names and avoid duplicate minification
 
-fix(document): Document 编译不再沿用父编译器的压缩与 source map 插件
+fix(document): 使用压缩前的 Document 代码渲染 HTML，保留组件函数名并避免重复压缩

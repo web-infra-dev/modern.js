@@ -283,46 +283,10 @@ const configureChildCompiler = (
   child.options.module = compiler.options.module;
   child.options.externalsPresets = { node: true };
   child.options.devtool = false;
-  if (
-    child.options.optimization &&
-    typeof child.options.optimization === 'object'
-  ) {
-    child.options.optimization.minimize = false;
-  } else {
-    child.options.optimization = { minimize: false };
-  }
-  removeInheritedOutputPlugins(child);
-};
-
-/**
- * Minimizer and source map plugins the child compiler inherits from the parent.
- * Rspack registers them when the parent compiler is created and copies them
- * into every child compiler, so setting `optimization.minimize` and `devtool`
- * on the child alone does not turn them off.
- */
-const INHERITED_OUTPUT_PLUGINS = new Set([
-  'SwcJsMinimizerRspackPlugin',
-  'LightningCssMinimizerRspackPlugin',
-  'SourceMapDevToolPlugin',
-  'EvalSourceMapDevToolPlugin',
-  'EvalDevToolModulePlugin',
-]);
-
-const removeInheritedOutputPlugins = (child: Compiler) => {
-  // The child owns this array; removing entries does not affect the parent.
-  const builtinPlugins = (
-    child as unknown as {
-      __internal__builtinPlugins?: Array<{ name?: string }>;
-    }
-  ).__internal__builtinPlugins;
-  if (!Array.isArray(builtinPlugins)) {
-    return;
-  }
-  for (let i = builtinPlugins.length - 1; i >= 0; i--) {
-    if (INHERITED_OUTPUT_PLUGINS.has(String(builtinPlugins[i]?.name))) {
-      builtinPlugins.splice(i, 1);
-    }
-  }
+  child.options.optimization = {
+    ...child.options.optimization,
+    minimize: false,
+  };
 };
 
 const applyExternalsPlugin = (child: Compiler, compiler: Compiler) => {
@@ -376,8 +340,9 @@ const processChildCompilation = async (
       `${CONSTANTS.HTML_OUTPUT_PREFIX}${entryName}${CONSTANTS.HTML_OUTPUT_SUFFIX}`,
     );
 
+    const compilerName = `${CONSTANTS.CHILD_COMPILER_PREFIX}${entryName}`;
     const child = compilation.createChildCompiler(
-      `${CONSTANTS.CHILD_COMPILER_PREFIX}${entryName}`,
+      compilerName,
       {
         filename: outFile,
         library: { type: 'commonjs2' },
@@ -386,6 +351,30 @@ const processChildCompilation = async (
     );
 
     configureChildCompiler(child, compiler, appDirectory);
+    // The child inherits the parent's minimizer and source map plugins.
+    // Hand the renderer to the parent before those stages so only the final
+    // output is optimized, not the code we execute to render HTML.
+    let code: string | undefined;
+    child.hooks.thisCompilation.tap(compilerName, childCompilation => {
+      childCompilation.hooks.processAssets.tap(
+        {
+          name: compilerName,
+          stage: compiler.rspack.Compilation.PROCESS_ASSETS_STAGE_OPTIMIZE,
+        },
+        () => {
+          const asset = childCompilation.getAsset(outFile);
+          if (!asset) return;
+          code = asset.source.source().toString();
+          // Do not forward the child's source map to the parent.
+          compilation.emitAsset(
+            outFile,
+            new compiler.rspack.sources.RawSource(code),
+            asset.info,
+          );
+          childCompilation.deleteAsset(outFile);
+        },
+      );
+    });
     // external react related dependencies
     applyExternalsPlugin(child, compiler);
 
@@ -406,7 +395,7 @@ const processChildCompilation = async (
         }
 
         new EntryPlugin(compiler.context, tempEntry, {
-          name: `${CONSTANTS.CHILD_COMPILER_PREFIX}${entryName}`,
+          name: compilerName,
         }).apply(child);
 
         child.runAsChild(
@@ -425,16 +414,6 @@ const processChildCompilation = async (
               if (!childCompilation) {
                 throw new Error('Child compilation is undefined');
               }
-              const asset =
-                childCompilation.assets[outFile] ||
-                childCompilation.getAsset?.(outFile)?.source;
-              const code: string =
-                typeof asset?.source === 'function'
-                  ? asset.source().toString()
-                  : typeof asset === 'string'
-                    ? asset
-                    : asset?.buffer?.().toString?.() || '';
-
               if (!code) {
                 const errorMsg = `Document child compiler produced empty output for entry "${entryName}". Please check your Document component for syntax errors.`;
                 logger.error(errorMsg);
