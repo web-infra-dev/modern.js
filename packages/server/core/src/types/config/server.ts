@@ -19,6 +19,25 @@ export type SSR =
       inlineScript?: boolean;
       unsafeHeaders?: string[];
       loaderFailureMode?: 'clientRender' | 'errorBoundary';
+      /**
+       * String SSR only. After all loaders return, the server waits up to this many
+       * additional milliseconds for deferred promises before rendering. This is not a
+       * total SSR time budget. Loader execution time is excluded, and this option does
+       * not limit or cancel loader execution.
+       *
+       * Timing: all loaders return -> deferred-data wait (up to this timeout) -> render
+       * and send HTML. TTFB can therefore include up to this timeout on top of loader,
+       * rendering, and other server time.
+       *
+       * Loaders may return an object whose values are promises (deferred data). Values
+       * that resolve in time are rendered and serialized as usual. Values still pending
+       * or rejected are fetched again by the browser for their route, so only the
+       * `<Await>` regions that use them render later.
+       *
+       * When omitted (or not a non-negative number) the server does not wait and keeps
+       * the previous string SSR behavior. A development warning points at the option.
+       */
+      deferredDataTimeout?: number;
     };
 
 export type SSRByEntries = Record<string, SSR>;
