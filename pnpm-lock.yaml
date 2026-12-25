@@ -12,7 +12,7 @@ overrides:
   tar: '>=7.5.24'
   diff: '>=4.0.4'
   debug: '>=4.4.3'
-  cross-spawn: '>=6.0.10'
+  cross-spawn: '>=6.0.6'
   lodash-es: '>=4.18.1'
   esbuild: '>=0.25.0'
   tmp: '>=0.2.7'
@@ -2544,8 +2544,8 @@ importers:
         specifier: ^20
         version: 20.19.27
       cross-spawn:
-        specifier: '>=6.0.10'
-        version: 7.1.1
+        specifier: '>=6.0.6'
+        version: 7.0.6
       enhanced-resolve:
         specifier: 5.27.3
         version: 5.27.3
@@ -10510,8 +10510,8 @@ packages:
     engines: {node: '>=10.14', npm: '>=6', yarn: '>=1'}
     hasBin: true
 
-  cross-spawn@7.1.1:
-    resolution: {integrity: sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==}
+  cross-spawn@7.0.6:
+    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
     engines: {node: '>= 8'}
 
   crossws@0.3.5:
@@ -18632,7 +18632,7 @@ snapshots:
   '@modelcontextprotocol/client@2.3.1':
     dependencies:
       '@modelcontextprotocol/core': 2.3.1
-      cross-spawn: 7.1.1
+      cross-spawn: 7.0.6
       eventsource: 3.0.7
       eventsource-parser: 3.1.0
       jose: 6.2.13
@@ -24773,9 +24773,9 @@ snapshots:
 
   cross-env@7.0.3:
     dependencies:
-      cross-spawn: 7.1.1
+      cross-spawn: 7.0.6
 
-  cross-spawn@7.1.1:
+  cross-spawn@7.0.6:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -25693,7 +25693,7 @@ snapshots:
       '@types/estree': 1.0.10
       ajv: 6.15.0
       chalk: 4.1.2
-      cross-spawn: 7.1.1
+      cross-spawn: 7.0.6
       debug: 4.4.3(supports-color@5.5.0)
       escape-string-regexp: 4.0.0
       eslint-scope: 8.4.0
@@ -25815,7 +25815,7 @@ snapshots:
 
   execa@5.1.1:
     dependencies:
-      cross-spawn: 7.1.1
+      cross-spawn: 7.0.6
       get-stream: 6.0.1
       human-signals: 2.1.0
       is-stream: 2.0.1
@@ -25828,7 +25828,7 @@ snapshots:
   execa@9.6.1:
     dependencies:
       '@sindresorhus/merge-streams': 4.0.0
-      cross-spawn: 7.1.1
+      cross-spawn: 7.0.6
       figures: 6.1.0
       get-stream: 9.0.1
       human-signals: 8.0.1
@@ -26088,7 +26088,7 @@ snapshots:
 
   foreground-child@3.3.1:
     dependencies:
-      cross-spawn: 7.1.1
+      cross-spawn: 7.0.6
       signal-exit: 4.1.0
 
   form-data@4.0.5:
@@ -28730,7 +28730,7 @@ snapshots:
   password-prompt@1.1.3:
     dependencies:
       ansi-escapes: 4.3.2
-      cross-spawn: 7.1.1
+      cross-spawn: 7.0.6
 
   path-browserify@1.0.1: {}
 
@@ -30878,7 +30878,7 @@ snapshots:
 
   spawndamnit@3.0.1:
     dependencies:
-      cross-spawn: 7.1.1
+      cross-spawn: 7.0.6
       signal-exit: 4.1.0
 
   spdx-licenses@1.0.0:
