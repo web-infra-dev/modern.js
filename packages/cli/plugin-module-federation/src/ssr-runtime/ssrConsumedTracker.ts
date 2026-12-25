@@ -55,7 +55,16 @@ function resolveCurrentRequest(): object | undefined {
   const getter = (
     globalThis as Record<symbol, (() => object | undefined) | undefined>
   )[CURRENT_SSR_REQUEST_SYMBOL];
-  return typeof getter === 'function' ? getter() : undefined;
+  if (typeof getter !== 'function') {
+    return undefined;
+  }
+  try {
+    return getter();
+  } catch {
+    // Service Provider middleware and background loaders may invoke loadRemote
+    // outside a Modern.js SSR page request AsyncLocalStorage context.
+    return undefined;
+  }
 }
 
 export function ensureRequestConsumedState(

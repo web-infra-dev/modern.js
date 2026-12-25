@@ -182,7 +182,7 @@ describeLab(
       }
     });
 
-    it('reports a failed application stream in the response and recovers through a real CSR document', async () => {
+    it('reports a failed application stream in the response and recovers in place via CSR', async () => {
       const { lab, page } = getContext();
       const route = '/bridge-failure';
       const response = await fetch(`${lab.url}${route}`);
@@ -215,9 +215,6 @@ describeLab(
         .catch(error => {
           if (!String(error).includes('net::ERR_ABORTED')) throw error;
         });
-      await page.waitForFunction(
-        () => new URL(location.href).searchParams.get('csr') === '1',
-      );
       const app = '[data-testid="bridge-recovered-app"]';
       const counter = `${app} [data-testid="scope-count"]`;
       await page.waitForSelector(`${app} [data-testid="scope-product-list"]`);
@@ -231,7 +228,8 @@ describeLab(
       );
       expect(
         documents.map(url => new URL(url).searchParams.get('csr')),
-      ).toEqual([null, '1']);
+      ).toEqual([null]);
+      expect(new URL(page.url()).searchParams.has('csr')).toBe(false);
       expect(await page.$('#mf-bridge-fatal-error')).toBeNull();
       await page.click(counter);
       await page.waitForFunction(

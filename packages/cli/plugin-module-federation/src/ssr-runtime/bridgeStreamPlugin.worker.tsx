@@ -73,47 +73,44 @@ export const bridgeStreamPlugin = (
 ): RuntimePlugin<Required<RuntimePluginExtends>> => ({
   name: '@modern-js/module-federation-bridge-stream',
   setup(api) {
-    if (
+    const ingress =
       options &&
       (options.remotes.length ||
         options.allowDynamicRemotes ||
         consumer?.remotes?.length ||
         options.name)
-    ) {
-      const ingress = createEdgeBridgeServiceIngressMiddleware(
-        () => resolveEdgeServicePolicies(options.name, consumer),
-        {
-          ...consumer,
-          name: options.name,
-          remotes: () =>
-            resolveEdgeServiceRemotes(
-              options.name,
-              options.remotes,
-              consumer?.remotes,
-            ),
-          allowDynamicRemotes: options.allowDynamicRemotes,
-        },
-      );
+        ? createEdgeBridgeServiceIngressMiddleware(
+            () => resolveEdgeServicePolicies(options.name, consumer),
+            {
+              ...consumer,
+              name: options.name,
+              remotes: () =>
+                resolveEdgeServiceRemotes(
+                  options.name,
+                  options.remotes,
+                  consumer?.remotes,
+                ),
+              allowDynamicRemotes: options.allowDynamicRemotes,
+            },
+          )
+        : undefined;
+    if (ingress) {
       api.onDispose(() => ingress.dispose());
-      api.onBeforeRender(async (context, interrupt) => {
-        const request = (
-          context as { ssrContext?: { request: { raw?: Request } } }
-        ).ssrContext?.request.raw;
-        if (
-          request &&
-          new URL(request.url).pathname.startsWith(SERVICE_INGRESS_PREFIX)
-        ) {
-          const result = await ingress(
-            { req: { raw: request }, get: () => undefined },
-            async () => {},
-          );
-          if (result instanceof Response) return interrupt(result);
-        }
-      });
     }
-    api.onBeforeRender((context: Record<string, any>) => {
+    api.onBeforeRender(async (context: Record<string, any>, interrupt) => {
       const ssrContext = context.ssrContext;
-      const rawRequest = ssrContext?.request?.raw;
+      const rawRequest = ssrContext?.request?.raw as Request | undefined;
+      if (
+        ingress &&
+        rawRequest &&
+        new URL(rawRequest.url).pathname.startsWith(SERVICE_INGRESS_PREFIX)
+      ) {
+        const result = await ingress(
+          { req: { raw: rawRequest }, get: () => undefined },
+          async () => {},
+        );
+        if (result instanceof Response) return interrupt(result);
+      }
       ensureRequestConsumedState(rawRequest);
       if (rawRequest && Array.isArray(ssrContext?.htmlModifiers)) {
         const nonce = ssrContext.nonce;

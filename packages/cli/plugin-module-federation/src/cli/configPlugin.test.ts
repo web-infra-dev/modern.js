@@ -1423,15 +1423,19 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
         mod && typeof mod === 'object' && 'default' in mod ? mod.default : mod;
 
       // 1. Worker SSR runtime plugin hits the dynamic Service Binding AND merges static modern.server.ts policy.
-      const workerPluginEntry = run.state.workerConfig.runtimePlugins[0];
-      const edgeRuntimePlugin = unwrap(await jiti.import(workerPluginEntry[0]));
+      const workerPluginEntry = run.state.workerConfig.runtimePlugins.find(
+        (entry: unknown): entry is [string, Record<string, unknown>] =>
+          Array.isArray(entry),
+      );
+      expect(workerPluginEntry).toBeDefined();
+      const edgeRuntimePlugin = unwrap(await jiti.import(workerPluginEntry![0]));
       const workerRuntime = createInstance({
         name: hostName,
         shareStrategy: 'loaded-first',
         remotes: [
           { name: 'worker_weather', alias: 'weather', entry: manifestUrl },
         ],
-        plugins: [edgeRuntimePlugin(workerPluginEntry[1])],
+        plugins: [edgeRuntimePlugin(workerPluginEntry![1])],
       });
       const mod = await workerRuntime.loadRemote<{
         default: () => {
