@@ -271,6 +271,12 @@ export async function parseCommonConfig(
     const { pluginTypedCSSModules } =
       await import('@rsbuild/plugin-typed-css-modules');
     rsbuildPlugins.push(pluginTypedCSSModules());
+
+    if (!disableTsChecker) {
+      const { pluginTypedCssModulesTypeCheckOrder } =
+        await import('../plugins/typedCssModulesTypeCheckOrder');
+      rsbuildPlugins.push(pluginTypedCssModulesTypeCheckOrder());
+    }
   }
 
   rsbuildPlugins.push(
