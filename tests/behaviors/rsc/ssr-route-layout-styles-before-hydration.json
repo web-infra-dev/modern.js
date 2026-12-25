@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-routes",
+    "testFile": "tests/integration/rsc-ssr-routes/tests/index.test.ts",
+    "testNamePattern": "styles directly opened layouts without app hydration$"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/loader/routes/user/layout.tsx",
+    "from": "import './layout.css';",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

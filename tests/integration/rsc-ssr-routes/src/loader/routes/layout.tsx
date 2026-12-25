@@ -21,12 +21,11 @@ export default function Layout() {
       <Link className="client-only-link" to="client-only">
         client only
       </Link>
-      <Link
-        className="client-only-with-loader-link"
-        to="client-only-with-loader"
-      >
-        client only with loader
-      </Link>
+      {['first', 'second'].map(visit => (
+        <Link key={visit} to={`client-only-with-loader?visit=${visit}`}>
+          client only with loader: {visit}
+        </Link>
+      ))}
       <Outlet />
     </div>
   );
