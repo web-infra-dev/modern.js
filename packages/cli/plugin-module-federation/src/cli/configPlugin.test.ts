@@ -4,7 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, rs } from '@rstest/core';
 import { logger } from '@modern-js/utils';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { Readable } from 'node:stream';
 import { createInstance } from '@module-federation/enhanced/runtime';
+import { createBridgeServiceHandler } from '@module-federation/bridge-react/service-node';
+import {
+  hasServiceConfig,
+  registerServiceConfig,
+  unregisterServiceConfig,
+} from '@modern-js/plugin-module-federation/service';
 import {
   cloneConfig,
   getMFConfig,
@@ -1037,6 +1046,505 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
         'config.mfService?.consumer',
       );
     } finally {
+      fs.rmSync(appDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('reports precise migration destinations for removed legacy build-time Service options', async () => {
+    const config = { name: 'legacy_check' };
+    await expect(
+      runConfigPluginSetup({
+        originPluginOptions: { config, serviceOrigin: 'https://host.test' },
+      }),
+    ).rejects.toThrow(
+      /mfService\.consumer\.publicOrigin.*mfService\.consumer\.serviceOrigin/,
+    );
+
+    await expect(
+      runConfigPluginSetup({
+        originPluginOptions: { config, services: { weather: {} } },
+      }),
+    ).rejects.toThrow(/mfService\.consumer\.remotes/);
+
+    await expect(
+      runConfigPluginSetup({
+        originPluginOptions: { config, serviceProvider: { cors: true } },
+      }),
+    ).rejects.toThrow(
+      /moduleFederation\.service.*modern\.config\.ts.*mfService\.provider.*modern\.server\.ts/,
+    );
+  });
+
+  it('mounts Node servicePlugin when there are 0 build-time remotes and modern.server.ts configures mfService.consumer.remotes (while staying a no-op without consumer config)', async () => {
+    const appDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'mf-node-server-only-remotes-'),
+    );
+    const serverDir = path.join(appDirectory, 'server');
+    fs.mkdirSync(serverDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(serverDir, 'modern.server.ts'),
+      'export default { mfService: { consumer: { remotes: [] } } };',
+    );
+
+    const seenHeaders: Array<Record<string, string>> = [];
+    const serviceHandler = createBridgeServiceHandler({
+      buildVersion: 'server-only-v1',
+      async render(info) {
+        seenHeaders.push(info.headers || {});
+        return {
+          protocol: 'module-federation/bridge-ssr/producer/v1',
+          hydration: 'progressive',
+          abort() {},
+          messages: new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: 'html', html: '<p>from-server-remote</p>' });
+              controller.enqueue({ type: 'ready', snapshot: {} });
+              controller.enqueue({ type: 'done' });
+              controller.close();
+            },
+          }),
+        };
+      },
+    });
+    let origin = '';
+    const upstreamServer = createServer(async (req, res) => {
+      if (req.url === '/mf-manifest.json') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            id: 'srv_weather',
+            name: 'srv_weather',
+            metaData: {
+              name: 'srv_weather',
+              globalName: 'srv_weather',
+              type: 'app',
+              buildInfo: { buildVersion: 'server-only-v1', buildName: 'srv_weather' },
+              remoteEntry: { name: 'entry.js', path: '', type: 'global' },
+              publicPath: `${origin}/assets/`,
+              serviceBaseUrl: `${origin}/svc/`,
+              serviceForwardHeaders: ['cookie', 'x-tt-env'],
+            },
+            exposes: [
+              {
+                id: 'srv_weather:App',
+                name: 'App',
+                path: './App',
+                render: 'bridge',
+                servicePath: 'App',
+                assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+              },
+            ],
+            remotes: [],
+            shared: [],
+          }),
+        );
+        return;
+      }
+      if (req.url === '/svc/App') {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(Buffer.from(chunk));
+        const response = await serviceHandler(
+          new Request(`${origin}${req.url}`, {
+            method: 'POST',
+            headers: req.headers as Record<string, string>,
+            body: Buffer.concat(chunks),
+          }),
+        );
+        res.writeHead(response.status, Object.fromEntries(response.headers));
+        Readable.fromWeb(response.body as any).pipe(res);
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    upstreamServer.listen(0, '127.0.0.1');
+    await once(upstreamServer, 'listening');
+    origin = `http://127.0.0.1:${(upstreamServer.address() as { port: number }).port}`;
+
+    const hostName = 'zero_build_remotes_host';
+    const participants: Array<{ dispose?: () => Promise<void> }> = [];
+    try {
+      const run = await runConfigPluginSetup({
+        originPluginOptions: { config: { name: hostName } },
+        appContext: { appDirectory, distDirectory: path.join(appDirectory, 'dist') },
+      });
+      expect(run.serverPlugins).toHaveLength(1);
+      const registered = run.serverPlugins[0]({ plugins: [] }).plugins[0];
+      expect(registered.options.remotes).toEqual([]);
+      expect(registered.options.name).toBe(hostName);
+
+      const { createJiti } = require('jiti');
+      const jiti = createJiti(__filename, {
+        interopDefault: true,
+        moduleCache: false,
+        jsx: true,
+      });
+      const unwrap = (mod: any) =>
+        mod && typeof mod === 'object' && 'default' in mod ? mod.default : mod;
+      const servicePluginFactory = unwrap(await jiti.import(registered.name));
+
+      // 1. Without mfService.consumer config -> zero-overhead no-op (no middleware, no config registered).
+      const noopMiddlewares: unknown[] = [];
+      let noopPrepare!: () => void;
+      servicePluginFactory(registered.options).setup({
+        onPrepare(cb: () => void) {
+          noopPrepare = cb;
+        },
+        getServerContext: () => ({
+          distDirectory: path.join(appDirectory, 'dist'),
+          middlewares: noopMiddlewares,
+        }),
+        getServerConfig: () => ({}),
+        updateServerContext: () => {},
+      });
+      noopPrepare();
+      expect(noopMiddlewares).toHaveLength(0);
+      expect(hasServiceConfig(hostName)).toBe(false);
+
+      // 2. With mfService.consumer.remotes only in modern.server.ts -> proxy & SSR both work.
+      const activeMiddlewares: Array<{ name: string; handler: any }> = [];
+      const activeContext: any = {
+        distDirectory: path.join(appDirectory, 'dist'),
+        middlewares: activeMiddlewares,
+        ssrUpdateParticipants: participants,
+      };
+      let activePrepare!: () => void;
+      servicePluginFactory(registered.options).setup({
+        onPrepare(cb: () => void) {
+          activePrepare = cb;
+        },
+        getServerContext: () => activeContext,
+        getServerConfig: () => ({
+          mfService: {
+            consumer: {
+              remotes: [
+                {
+                  name: 'srv_weather',
+                  alias: 'weather',
+                  entry: `${origin}/mf-manifest.json`,
+                },
+              ],
+              allowForwardHeaders: ['cookie'],
+              services: {
+                weather: { allowForwardHeaders: [] },
+              },
+            },
+          },
+        }),
+        updateServerContext(patch: Record<string, unknown>) {
+          Object.assign(activeContext, patch);
+        },
+      });
+      activePrepare();
+      expect(hasServiceConfig(hostName)).toBe(true);
+      expect(activeMiddlewares.some(mw => mw.name === 'mf-service-ingress')).toBe(
+        true,
+      );
+
+      // Same-origin proxy handles /_modern/mf/service/weather%2FApp and respects allowForwardHeaders: [].
+      const ingress = activeMiddlewares.find(
+        mw => mw.name === 'mf-service-ingress',
+      )!.handler;
+      const proxyRes = await ingress(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request(
+              'https://host.test/_modern/mf/service/weather%2FApp',
+              {
+                method: 'POST',
+                headers: {
+                  origin: 'https://host.test',
+                  cookie: 'sid=blocked',
+                  'x-tt-env': 'canary',
+                },
+                body: JSON.stringify({
+                  protocol: 'module-federation/bridge-ssr/producer/v1',
+                  request: {
+                    instanceId: 'i1',
+                    identifierPrefix: 'p1-',
+                    moduleName: 'weather/App',
+                    url: 'https://host.test/page',
+                    props: {},
+                  },
+                }),
+              },
+            ),
+          },
+        },
+        async () => {},
+      );
+      expect(proxyRes.status).toBe(200);
+      expect(await proxyRes.text()).toContain('from-server-remote');
+      expect(seenHeaders.at(-1)).toEqual({ 'x-tt-env': 'canary' });
+
+      // SSR serviceRuntimePlugin merges modern.server.ts remotes & services too.
+      const ssrPluginEntry = run.state.ssrConfig.runtimePlugins.find(
+        (item: unknown) =>
+          Array.isArray(item) && String(item[0]).includes('serviceRuntimePlugin'),
+      );
+      expect(ssrPluginEntry).toBeDefined();
+      const ssrRuntimePlugin = unwrap(await jiti.import(ssrPluginEntry[0]));
+      const ssrInstance = createInstance({
+        name: hostName,
+        shareStrategy: 'loaded-first',
+        remotes: [],
+        plugins: [ssrRuntimePlugin(ssrPluginEntry[1])],
+      });
+      const loaded = await ssrInstance.loadRemote<{
+        default: () => {
+          renderStream: (info: any) => Promise<{ messages: ReadableStream }>;
+        };
+      }>('weather/App');
+      const rendered = await loaded!.default().renderStream({
+        moduleName: 'weather/App',
+        instanceId: 'ssr-i1',
+        identifierPrefix: 'ssr-p1-',
+        url: 'https://host.test/page',
+        props: {},
+        headers: { cookie: 'sid=blocked', 'x-tt-env': 'canary' },
+        signal: new AbortController().signal,
+      });
+      const reader = rendered.messages.getReader();
+      while (!(await reader.read()).done) {}
+      reader.releaseLock();
+      expect(seenHeaders.at(-1)).toEqual({ 'x-tt-env': 'canary' });
+    } finally {
+      for (const p of participants) await p.dispose?.();
+      unregisterServiceConfig(hostName);
+      upstreamServer.closeAllConnections();
+      await new Promise<void>(resolve => upstreamServer.close(() => resolve()));
+      fs.rmSync(appDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('shares registerServiceConfig dynamic Service Binding policy between Worker SSR runtime and built-in Worker same-origin proxy', async () => {
+    const appDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'mf-worker-binding-shared-'),
+    );
+    const hostName = 'worker_binding_host';
+    const manifestUrl = 'https://cdn.worker.test/mf-manifest.json';
+    const serviceUrl = 'https://weather.worker.test/svc/App';
+    const manifestJson = JSON.stringify({
+      id: 'worker_weather',
+      name: 'worker_weather',
+      metaData: {
+        name: 'worker_weather',
+        globalName: 'worker_weather',
+        type: 'app',
+        buildInfo: { buildVersion: 'worker-v1', buildName: 'worker_weather' },
+        remoteEntry: { name: 'entry.js', path: '', type: 'global' },
+        publicPath: 'https://cdn.worker.test/assets/',
+        serviceBaseUrl: 'https://weather.worker.test/svc/',
+        serviceForwardHeaders: ['cookie', 'x-tt-env'],
+      },
+      exposes: [
+        {
+          id: 'worker_weather:App',
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: 'App',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      remotes: [],
+      shared: [],
+    });
+
+    const serverDir = path.join(appDirectory, 'server');
+    fs.mkdirSync(serverDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(serverDir, 'modern.server.ts'),
+      `export default {
+  mfService: {
+    consumer: {
+      allowForwardHeaders: ['cookie'],
+      services: {
+        weather: {
+          serviceHeaders: { 'x-static-policy': 'from-modern-server' },
+        },
+      },
+    },
+  },
+};
+`,
+    );
+
+    const bindingCalls: Array<{
+      url: string;
+      staticHeader: string | null;
+      bodyHeaders: Record<string, string>;
+    }> = [];
+    const bindingFetch = rs.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const parsed = JSON.parse(String(init?.body));
+      bindingCalls.push({
+        url: String(input),
+        staticHeader: headers.get('x-static-policy'),
+        bodyHeaders: parsed.request.headers,
+      });
+      const frames = [
+        {
+          type: 'meta',
+          protocol: 'module-federation/bridge-ssr/producer/v1',
+          buildVersion: 'worker-v1',
+          identifierPrefix: parsed.request.identifierPrefix,
+          hydration: 'progressive',
+        },
+        { type: 'html', html: '<p>via-service-binding</p>' },
+        { type: 'ready', snapshot: {} },
+        { type: 'done' },
+      ];
+      return new Response(
+        frames.map(f => `${JSON.stringify(f)}\n`).join(''),
+        { headers: { 'content-type': 'application/x-ndjson' } },
+      );
+    });
+
+    const originalFetch = globalThis.fetch;
+    const globalFetchSpy = rs.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === manifestUrl) {
+        return new Response(manifestJson, {
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(
+        `Unexpected public fetch fallback for Service call: ${String(input)}`,
+      );
+    });
+    globalThis.fetch = globalFetchSpy as typeof fetch;
+
+    let disposeWorkerPlugin: (() => Promise<void> | void) | undefined;
+    try {
+      const run = await runConfigPluginSetup({
+        originPluginOptions: {
+          config: {
+            name: hostName,
+            remotes: { weather: `worker_weather@${manifestUrl}` },
+          },
+        },
+        userConfig: { ssr: true },
+        modernConfig: { deploy: { worker: { ssr: true } } },
+        appContext: {
+          appDirectory,
+          internalDirectory: path.join(appDirectory, '.modern-js'),
+        },
+      });
+      run.chainCallbacks[0](createMockChain('web-worker').chain);
+
+      // Register per-request/env Cloudflare Service Binding via registerServiceConfig().
+      registerServiceConfig(hostName, {
+        weather: { fetch: bindingFetch as unknown as typeof fetch },
+      });
+
+      const { createJiti } = require('jiti');
+      const jiti = createJiti(__filename, {
+        interopDefault: true,
+        moduleCache: false,
+        jsx: true,
+      });
+      const unwrap = (mod: any) =>
+        mod && typeof mod === 'object' && 'default' in mod ? mod.default : mod;
+
+      // 1. Worker SSR runtime plugin hits the dynamic Service Binding AND merges static modern.server.ts policy.
+      const workerPluginEntry = run.state.workerConfig.runtimePlugins[0];
+      const edgeRuntimePlugin = unwrap(await jiti.import(workerPluginEntry[0]));
+      const workerRuntime = createInstance({
+        name: hostName,
+        shareStrategy: 'loaded-first',
+        remotes: [
+          { name: 'worker_weather', alias: 'weather', entry: manifestUrl },
+        ],
+        plugins: [edgeRuntimePlugin(workerPluginEntry[1])],
+      });
+      const mod = await workerRuntime.loadRemote<{
+        default: () => {
+          renderStream: (info: any) => Promise<{ messages: ReadableStream }>;
+        };
+      }>('weather/App');
+      const ssrRes = await mod!.default().renderStream({
+        moduleName: 'weather/App',
+        instanceId: 'worker-ssr',
+        identifierPrefix: 'worker-ssr-',
+        url: 'https://host.worker.test/page',
+        props: {},
+        headers: { cookie: 'sid=worker', 'x-tt-env': 'edge_canary' },
+        signal: new AbortController().signal,
+      });
+      const reader = ssrRes.messages.getReader();
+      while (!(await reader.read()).done) {}
+      reader.releaseLock();
+
+      // 2. Worker built-in same-origin proxy (bridgeStreamPlugin.worker) hits the EXACT SAME Service Binding & merged static policy.
+      const bridgeStreamMod = await jiti.import(
+        run.state.edgeBridgeStreamPluginPath,
+        { default: false },
+      );
+      const plugin = bridgeStreamMod.bridgeStreamPlugin();
+      let beforeRender!: (ctx: any, interrupt: (res: Response) => Response) => Promise<Response | undefined>;
+      plugin.setup({
+        onDispose(cb: () => Promise<void> | void) {
+          disposeWorkerPlugin = cb;
+        },
+        onBeforeRender(cb: any) {
+          beforeRender = cb;
+        },
+        extendStreamSSR() {},
+      });
+      const proxyRes = await beforeRender(
+        {
+          ssrContext: {
+            request: {
+              raw: new Request(
+                'https://host.worker.test/_modern/mf/service/weather%2FApp',
+                {
+                  method: 'POST',
+                  headers: {
+                    origin: 'https://host.worker.test',
+                    cookie: 'sid=worker',
+                    'x-tt-env': 'edge_canary',
+                  },
+                  body: JSON.stringify({
+                    protocol: 'module-federation/bridge-ssr/producer/v1',
+                    request: {
+                      instanceId: 'worker-csr',
+                      identifierPrefix: 'worker-csr-',
+                      moduleName: 'weather/App',
+                      url: 'https://host.worker.test/page',
+                      props: {},
+                    },
+                  }),
+                },
+              ),
+            },
+          },
+        },
+        res => res,
+      );
+      expect(proxyRes?.status).toBe(200);
+      expect(await proxyRes!.text()).toContain('via-service-binding');
+
+      expect(bindingFetch).toHaveBeenCalledTimes(2);
+      expect(bindingCalls).toEqual([
+        {
+          url: serviceUrl,
+          staticHeader: 'from-modern-server',
+          bodyHeaders: { cookie: 'sid=worker', 'x-tt-env': 'edge_canary' },
+        },
+        {
+          url: serviceUrl,
+          staticHeader: 'from-modern-server',
+          bodyHeaders: { cookie: 'sid=worker', 'x-tt-env': 'edge_canary' },
+        },
+      ]);
+      // Global fetch was only used for manifest discovery, never for Service POST.
+      expect(
+        globalFetchSpy.mock.calls.every(call => String(call[0]) === manifestUrl),
+      ).toBe(true);
+    } finally {
+      await disposeWorkerPlugin?.();
+      unregisterServiceConfig(hostName);
+      globalThis.fetch = originalFetch;
       fs.rmSync(appDirectory, { recursive: true, force: true });
     }
   });

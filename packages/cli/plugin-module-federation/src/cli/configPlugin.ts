@@ -500,11 +500,17 @@ export const moduleFederationConfigPlugin = (
     const mfConfig = await getMFConfig(userConfig.originPluginOptions);
     const { appDirectory, internalDirectory, metaName } = api.getAppContext();
     const rawAssetPrefix = modernjsConfig.output?.assetPrefix;
-    for (const legacy of ['serviceProvider', 'services', 'serviceOrigin']) {
+    const legacyMigrations: Record<string, string> = {
+      serviceOrigin:
+        'moduleFederation.serviceOrigin has been removed. Move the host public origin to mfService.consumer.publicOrigin in modern.server.ts (do not confuse it with mfService.consumer.serviceOrigin, which overrides the upstream Service endpoint origin).',
+      services:
+        'moduleFederation.services has been removed. Move server-side remote registrations and policies to mfService.consumer.remotes and mfService.consumer.services in modern.server.ts.',
+      serviceProvider:
+        'moduleFederation.serviceProvider has been removed. Move the cross-platform Service manifest contract (origin, paths, forwardHeaders) to moduleFederation.service in modern.config.ts and move server-only governance (cache, cors, authorize, localBundles) to mfService.provider in modern.server.ts.',
+    };
+    for (const [legacy, message] of Object.entries(legacyMigrations)) {
       if (Object.hasOwn(userConfig.originPluginOptions, legacy)) {
-        throw Error(
-          `moduleFederation.${legacy} has been removed. Use moduleFederation.service for the manifest contract and mfService in modern.server.ts for server policy.`,
-        );
+        throw Error(message);
       }
     }
     const provider = normalizeServiceOptions(
@@ -838,11 +844,15 @@ export const moduleFederationConfigPlugin = (
       });
     }
     const rawServicePrefetch = userConfig.originPluginOptions.servicePrefetch;
+    const nodeServerConfig = appDirectory
+      ? getEdgeServiceServerConfig(appDirectory, metaName)
+      : undefined;
     if (
       remotes.length ||
       Object.keys(browserServices).length ||
       discovery.enabled ||
-      Boolean(rawServicePrefetch)
+      Boolean(rawServicePrefetch) ||
+      Boolean(nodeServerConfig)
     ) {
       const runtimePlugins = isEdgeWorkerOnly
         ? undefined
@@ -937,9 +947,15 @@ export const moduleFederationConfigPlugin = (
           workerApp.appDirectory,
           metaName,
         );
-        if (remotes.length || discovery.enabled || serverConfig) {
+        if (
+          remotes.length ||
+          discovery.enabled ||
+          serverConfig ||
+          workerConfig.name
+        ) {
           userConfig.edgeBridgeStreamPluginPath = writeEdgeBridgeStreamPlugin({
             ...workerApp,
+            name: workerConfig.name,
             serverConfig,
             remotes,
             allowDynamicRemotes: discovery.enabled,

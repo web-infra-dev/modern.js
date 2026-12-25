@@ -99,6 +99,7 @@ export default (options) => plugin(options, config.mfService?.consumer);
 export function writeEdgeBridgeStreamPlugin(options: {
   internalDirectory?: string;
   appDirectory: string;
+  name?: string;
   serverConfig?: string;
   remotes: import('../serviceRemotes').ServiceRemote[];
   allowDynamicRemotes: boolean;
@@ -113,7 +114,7 @@ export function writeEdgeBridgeStreamPlugin(options: {
   );
   const source = `${options.serverConfig ? `import config from ${JSON.stringify(options.serverConfig)};` : ''}
 import { bridgeStreamPlugin as worker } from ${JSON.stringify(module)};
-export const bridgeStreamPlugin = () => worker(${JSON.stringify({ remotes: options.remotes, allowDynamicRemotes: options.allowDynamicRemotes })}, ${options.serverConfig ? 'config.mfService?.consumer' : 'undefined'});
+export const bridgeStreamPlugin = () => worker(${JSON.stringify({ name: options.name, remotes: options.remotes, allowDynamicRemotes: options.allowDynamicRemotes })}, ${options.serverConfig ? 'config.mfService?.consumer' : 'undefined'});
 `;
   if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== source)
     fs.writeFileSync(file, source);

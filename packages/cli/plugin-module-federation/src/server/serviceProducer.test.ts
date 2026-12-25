@@ -3619,4 +3619,336 @@ describe('resolveServiceExposeStylesheets', () => {
       'ssrPublicPath' in snapshot ? snapshot.ssrPublicPath : undefined,
     ).toBe('https://internal-ssr.example.com/bundles/');
   });
+
+  it('stacks distinct mfService.provider.authorize and ServerContext.mfServiceAuthorize with short-circuit, combined cacheScope isolation, and same-reference dedup on both Node and Edge', async () => {
+    const tmpDir = await mkdtemp(
+      path.join(os.tmpdir(), 'modern-service-auth-stack-'),
+    );
+    const distDir = path.join(tmpDir, 'dist');
+    const bundlesDir = path.join(distDir, 'bundles');
+    await mkdir(bundlesDir, { recursive: true });
+    const name = `auth_stack_${randomUUID().replaceAll('-', '')}`;
+    const counterKey = `__TEST_AUTH_STACK_${name}__`;
+    (globalThis as Record<string, unknown>)[counterKey] = 0;
+
+    try {
+      await writeFile(
+        path.join(bundlesDir, 'remote-entry.js'),
+        `
+const key = ${JSON.stringify(counterKey)};
+module.exports = {
+  init() {},
+  get(expose) {
+    return () => ({
+      default: () => ({
+        render() {},
+        destroy() {},
+        async renderStream() {
+          globalThis[key] = (globalThis[key] || 0) + 1;
+          const count = globalThis[key];
+          return {
+            stream: new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('<div>render-' + count + '</div>'));
+                controller.close();
+              },
+            }),
+            snapshot: Promise.resolve({ count }),
+            abort() {},
+          };
+        },
+      }),
+    });
+  },
+};
+`,
+        'utf8',
+      );
+      const manifest: Manifest = {
+        id: name,
+        name,
+        metaData: {
+          name,
+          globalName: name,
+          type: 'app',
+          buildInfo: { buildVersion: 'auth-stack-v1', buildName: name },
+          remoteEntry: { name: 'remote-entry.js', path: '', type: 'global' },
+          ssrRemoteEntry: {
+            name: 'remote-entry.js',
+            path: '',
+            type: 'commonjs-module',
+          },
+          publicPath: 'https://service.example.com/',
+          ssrPublicPath: 'https://service.example.com/bundles/',
+          serviceBaseUrl: 'https://service.example.com/',
+        },
+        exposes: [
+          {
+            id: `${name}:App`,
+            name: 'App',
+            path: './App',
+            render: 'bridge',
+            servicePath: '_modern/mf/service/App',
+            assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+          },
+        ],
+        shared: [],
+        remotes: [],
+      };
+      await writeFile(
+        path.join(distDir, 'mf-manifest.json'),
+        JSON.stringify(manifest),
+        'utf8',
+      );
+
+      const postService = (
+        app: Hono<ServerEnv>,
+        headers: Record<string, string>,
+      ) =>
+        app.request(
+          new Request('https://service.example.com/_modern/mf/service/App', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...headers },
+            body: JSON.stringify({
+              protocol,
+              request: {
+                instanceId: 'auth-stack-inst',
+                identifierPrefix: 'auth-stack-',
+                moduleName: `${name}/App`,
+                url: 'https://host.example/app',
+                props: {},
+              },
+            }),
+          }),
+        );
+
+      // 1. Node serviceProviderPlugin: distinct policy.authorize + ServerContext.mfServiceAuthorize
+      const policyAuth = rs.fn((req: Request) => {
+        const tenant = req.headers.get('x-tenant');
+        if (!tenant) return new Response('Missing tenant', { status: 401 });
+        return { cacheScope: `tenant:${tenant}` };
+      });
+      const ctxAuth = rs.fn((req: Request) => {
+        const role = req.headers.get('x-role');
+        if (!role) return new Response('Missing role', { status: 403 });
+        return { cacheScope: `role:${role}` };
+      });
+
+      const nodeMiddlewares: Array<{ name: string; handler: any }> = [];
+      const nodeParticipants: Array<{ dispose?: () => Promise<void> }> = [];
+      const nodeServerContext: any = {
+        distDirectory: distDir,
+        middlewares: nodeMiddlewares,
+        ssrUpdateParticipants: nodeParticipants,
+        mfServiceAuthorize: ctxAuth,
+      };
+      const nodePlugin = serviceProviderPlugin({
+        manifestFileName: 'mf-manifest.json',
+        basePaths: ['/'],
+      });
+      let nodePrepare!: () => void;
+      nodePlugin.setup({
+        onPrepare(cb: () => void) {
+          nodePrepare = cb;
+        },
+        getServerContext: () => nodeServerContext,
+        getServerConfig: () => ({
+          mfService: {
+            provider: {
+              authorize: policyAuth,
+              cache: { maxAgeMs: 60_000 },
+            },
+          },
+        }),
+        updateServerContext(patch: Record<string, unknown>) {
+          Object.assign(nodeServerContext, patch);
+        },
+      } as any);
+      nodePrepare();
+      const nodeApp = new Hono<ServerEnv>();
+      for (const mw of nodeMiddlewares) nodeApp.use('*', mw.handler);
+
+      try {
+        // 1a. Primary rejects -> short-circuits before secondary runs.
+        const r1 = await postService(nodeApp, { 'x-role': 'admin' });
+        expect(r1.status).toBe(401);
+        expect(policyAuth).toHaveBeenCalledTimes(1);
+        expect(ctxAuth).toHaveBeenCalledTimes(0);
+
+        // 1b. Primary passes, secondary rejects -> both called once, 403 returned.
+        policyAuth.mockClear();
+        ctxAuth.mockClear();
+        const r2 = await postService(nodeApp, { 'x-tenant': 'acme' });
+        expect(r2.status).toBe(403);
+        expect(policyAuth).toHaveBeenCalledTimes(1);
+        expect(ctxAuth).toHaveBeenCalledTimes(1);
+
+        // 1c. Both pass -> each called once; cache partitioned by combined (tenant, role) scope.
+        policyAuth.mockClear();
+        ctxAuth.mockClear();
+        const r3 = await postService(nodeApp, {
+          'x-tenant': 'acme',
+          'x-role': 'admin',
+        });
+        expect(r3.status).toBe(200);
+        expect(r3.headers.get('x-mf-bridge-cache')).toBe('miss');
+        expect(await r3.text()).toContain('render-1');
+        expect(policyAuth).toHaveBeenCalledTimes(1);
+        expect(ctxAuth).toHaveBeenCalledTimes(1);
+
+        // Same tenant, DIFFERENT role -> MUST miss cache (no cross-role cache leak).
+        policyAuth.mockClear();
+        ctxAuth.mockClear();
+        const r4 = await postService(nodeApp, {
+          'x-tenant': 'acme',
+          'x-role': 'viewer',
+        });
+        expect(r4.status).toBe(200);
+        expect(r4.headers.get('x-mf-bridge-cache')).toBe('miss');
+        expect(await r4.text()).toContain('render-2');
+        expect(policyAuth).toHaveBeenCalledTimes(1);
+        expect(ctxAuth).toHaveBeenCalledTimes(1);
+
+        // Same tenant + role as r3 -> hits r3's cached transcript.
+        const r5 = await postService(nodeApp, {
+          'x-tenant': 'acme',
+          'x-role': 'admin',
+        });
+        expect(r5.status).toBe(200);
+        expect(r5.headers.get('x-mf-bridge-cache')).toBe('hit');
+        expect(await r5.text()).toContain('render-1');
+
+        // 1d. Identical function reference on both policy.authorize & ServerContext.mfServiceAuthorize -> deduped to 1 call.
+        policyAuth.mockClear();
+        nodeServerContext.mfServiceAuthorize = policyAuth;
+        const r6 = await postService(nodeApp, { 'x-tenant': 'acme' });
+        expect(r6.status).toBe(200);
+        expect(policyAuth).toHaveBeenCalledTimes(1);
+      } finally {
+        for (const p of nodeParticipants) await p.dispose?.();
+      }
+
+      // 2. Edge static provider: ...governance passes authorize AND plugin reads same policy.authorize + distinct ServerContext.mfServiceAuthorize.
+      let edgeRenderCount = 0;
+      const edgePolicyAuth = rs.fn((req: Request) => {
+        const tenant = req.headers.get('x-tenant');
+        if (!tenant) return new Response('Edge no tenant', { status: 401 });
+        return { cacheScope: `edge-tenant:${tenant}` };
+      });
+      const edgeCtxAuth = rs.fn((req: Request) => {
+        const role = req.headers.get('x-role');
+        if (!role) return new Response('Edge no role', { status: 403 });
+        return { cacheScope: `edge-role:${role}` };
+      });
+      const edgeProvider = createStaticBridgeServiceProvider({
+        manifest,
+        // Simulates generated edgeServiceEntry.ts spreading `...governance` with provider.authorize.
+        authorize: edgePolicyAuth,
+        cache: { maxAgeMs: 60_000 },
+        providers: {
+          './App': () => ({
+            render() {},
+            destroy() {},
+            async renderStream() {
+              edgeRenderCount += 1;
+              return {
+                stream: new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(
+                      new TextEncoder().encode(
+                        `<div>edge-stack-${edgeRenderCount}</div>`,
+                      ),
+                    );
+                    controller.close();
+                  },
+                }),
+                snapshot: Promise.resolve({ edgeRenderCount }),
+                abort() {},
+              };
+            },
+          }),
+        },
+      });
+      const edgeMiddlewares: Array<{ name: string; handler: any }> = [];
+      const edgeServerContext: any = {
+        middlewares: edgeMiddlewares,
+        mfServiceAuthorize: edgeCtxAuth,
+      };
+      let edgePrepare!: () => void;
+      edgeProvider.plugin.setup({
+        onPrepare(cb: () => void) {
+          edgePrepare = cb;
+        },
+        getServerContext: () => edgeServerContext,
+        getServerConfig: () => ({
+          mfService: {
+            provider: {
+              authorize: edgePolicyAuth,
+              cache: { maxAgeMs: 60_000 },
+            },
+          },
+        }),
+      } as any);
+      edgePrepare();
+      const edgeApp = new Hono<ServerEnv>();
+      for (const mw of edgeMiddlewares) edgeApp.use('*', mw.handler);
+
+      // 2a. Short-circuit when edgePolicyAuth rejects (and called exactly ONCE despite being in both options & policy).
+      const e1 = await postService(edgeApp, { 'x-role': 'admin' });
+      expect(e1.status).toBe(401);
+      expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
+      expect(edgeCtxAuth).toHaveBeenCalledTimes(0);
+
+      // 2b. Secondary rejects after primary passes (each called strictly once).
+      edgePolicyAuth.mockClear();
+      edgeCtxAuth.mockClear();
+      const e2 = await postService(edgeApp, { 'x-tenant': 'acme' });
+      expect(e2.status).toBe(403);
+      expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
+      expect(edgeCtxAuth).toHaveBeenCalledTimes(1);
+
+      // 2c. Both pass -> each called strictly once; dual cacheScope prevents cross-role cache collision.
+      edgePolicyAuth.mockClear();
+      edgeCtxAuth.mockClear();
+      const e3 = await postService(edgeApp, {
+        'x-tenant': 'acme',
+        'x-role': 'admin',
+      });
+      expect(e3.status).toBe(200);
+      expect(e3.headers.get('x-mf-bridge-cache')).toBe('miss');
+      expect(await e3.text()).toContain('edge-stack-1');
+      expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
+      expect(edgeCtxAuth).toHaveBeenCalledTimes(1);
+
+      edgePolicyAuth.mockClear();
+      edgeCtxAuth.mockClear();
+      const e4 = await postService(edgeApp, {
+        'x-tenant': 'acme',
+        'x-role': 'viewer',
+      });
+      expect(e4.status).toBe(200);
+      expect(e4.headers.get('x-mf-bridge-cache')).toBe('miss');
+      expect(await e4.text()).toContain('edge-stack-2');
+      expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
+      expect(edgeCtxAuth).toHaveBeenCalledTimes(1);
+
+      const e5 = await postService(edgeApp, {
+        'x-tenant': 'acme',
+        'x-role': 'admin',
+      });
+      expect(e5.status).toBe(200);
+      expect(e5.headers.get('x-mf-bridge-cache')).toBe('hit');
+      expect(await e5.text()).toContain('edge-stack-1');
+
+      // 2d. When ServerContext also points to edgePolicyAuth, all 3 references dedupe to 1 call.
+      edgePolicyAuth.mockClear();
+      edgeServerContext.mfServiceAuthorize = edgePolicyAuth;
+      const e6 = await postService(edgeApp, { 'x-tenant': 'acme' });
+      expect(e6.status).toBe(200);
+      expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (globalThis as Record<string, unknown>)[counterKey];
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

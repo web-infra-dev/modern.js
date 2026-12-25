@@ -166,7 +166,7 @@ async function producer(root = false) {
       publicPath: `${origin}/assets/`,
       ssrPublicPath: `${origin}/assets/`,
       serviceBaseUrl: `${origin}/service-base/`,
-      serviceForwardHeaders: ['cookie', 'accept-language'],
+      serviceForwardHeaders: ['cookie', 'accept-language', 'x-tt-env'],
     },
     exposes: [
       {
@@ -581,4 +581,105 @@ it('diagnoses missing Service deployment before Node entry while an ordinary exp
   expect(await runtime.loadRemote('weather/Card')).toBe(component);
   expect(entry).toHaveBeenCalledTimes(1);
   expect(upstream.counts.nodeEntry).toBe(1);
+});
+
+it('applies identical allowForwardHeaders inheritance and per-remote [] tightening across SSR and Node/Edge same-origin proxy', async () => {
+  const weather = await producer();
+  const billing = await producer();
+  const billingRemote = { ...billing.remote, alias: 'billing' };
+
+  const sharedPolicies = {
+    '*': { allowForwardHeaders: ['cookie'] },
+    weather: { allowForwardHeaders: [] as string[] },
+    billing: { allowForwardHeaders: undefined },
+  };
+
+  // 1. SSR path (bridgeServicePlugin)
+  const runtime = createInstance({
+    name: `allow_forward_ssr_${randomUUID().replaceAll('-', '')}`,
+    shareStrategy: 'loaded-first',
+    remotes: [weather.remote, billingRemote],
+    plugins: [bridgeServicePlugin(sharedPolicies)],
+  });
+  const renderThroughSSR = async (id: string) => {
+    const mod = await runtime.loadRemote<{
+      default: () => {
+        renderStream: (info: any) => Promise<{ messages: ReadableStream }>;
+      };
+    }>(id);
+    const res = await mod!.default().renderStream({
+      moduleName: id,
+      instanceId: 'ssr-inst',
+      identifierPrefix: 'ssr-',
+      url: 'https://host.test/page',
+      props: { city: 'Beijing' },
+      headers: { cookie: 'sid=user-secret', 'x-tt-env': 'ppe_lane' },
+      signal: new AbortController().signal,
+    });
+    const reader = res.messages.getReader();
+    while (!(await reader.read()).done) {}
+    reader.releaseLock();
+  };
+  await renderThroughSSR('weather/App');
+  await renderThroughSSR('billing/App');
+
+  expect(weather.received.at(-1)).toEqual({
+    auth: null,
+    outerCookie: null,
+    headers: { 'x-tt-env': 'ppe_lane' },
+  });
+  expect(billing.received.at(-1)).toEqual({
+    auth: null,
+    outerCookie: 'sid=user-secret',
+    headers: { cookie: 'sid=user-secret', 'x-tt-env': 'ppe_lane' },
+  });
+
+  // 2. Node and Edge same-origin proxy paths with top-level allowForwardHeaders: ['cookie']
+  const nodeIngress = createBridgeServiceIngressMiddleware(sharedPolicies, {
+    remotes: [weather.remote, billingRemote],
+    allowForwardHeaders: ['cookie'],
+  });
+  const edgeIngress = createEdgeBridgeServiceIngressMiddleware(sharedPolicies, {
+    remotes: [weather.remote, billingRemote],
+    allowForwardHeaders: ['cookie'],
+  });
+
+  try {
+    for (const ingress of [nodeIngress, edgeIngress]) {
+      const wRes = await ingress(
+        incoming(
+          requestBody('weather/App'),
+          { cookie: 'sid=user-secret', 'x-tt-env': 'ppe_lane' },
+          'https://host.test/_modern/mf/service/weather%2FApp',
+        ),
+        async () => {},
+      );
+      expect(wRes?.status).toBe(200);
+      await wRes!.text();
+      expect(weather.received.at(-1)).toEqual({
+        auth: null,
+        outerCookie: null,
+        headers: { 'x-tt-env': 'ppe_lane' },
+      });
+
+      const bRes = await ingress(
+        incoming(
+          requestBody('billing/App'),
+          { cookie: 'sid=user-secret', 'x-tt-env': 'ppe_lane' },
+          'https://host.test/_modern/mf/service/billing%2FApp',
+        ),
+        async () => {},
+      );
+      expect(bRes?.status).toBe(200);
+      await bRes!.text();
+      expect(billing.received.at(-1)).toEqual({
+        auth: null,
+        outerCookie: 'sid=user-secret',
+        headers: { cookie: 'sid=user-secret', 'x-tt-env': 'ppe_lane' },
+      });
+    }
+  } finally {
+    await nodeIngress.dispose();
+    await edgeIngress.dispose();
+  }
 });

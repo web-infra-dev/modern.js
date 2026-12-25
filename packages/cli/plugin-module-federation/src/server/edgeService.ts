@@ -25,7 +25,12 @@ import {
 } from '@module-federation/bridge-react/ssr';
 import { createBridgeServiceProxyHandler } from '@module-federation/bridge-react/service';
 import { normalizeServiceProviderCacheOptions } from '../serviceProvider';
-import type { ServiceConsumerServerOptions } from './serviceServerConfig';
+import {
+  mergeBridgeServices,
+  mergeServiceServerRemotes,
+  servicePolicies,
+  type ServiceConsumerServerOptions,
+} from './serviceServerConfig';
 import type {
   MiddlewareHandler,
   ServerPlugin,
@@ -39,6 +44,7 @@ import {
 import type { ServiceRemote } from '../serviceRemotes';
 import {
   getServiceConfig,
+  getServiceRemotes,
   hasServiceConfig,
   registerServiceConfig,
   unregisterServiceConfig,
@@ -389,6 +395,84 @@ function createId(): string {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 }
 
+type ServiceAuthorizeFn = NonNullable<BridgeServiceHandlerOptions['authorize']>;
+
+/**
+ * Stack distinct Service authorizers sequentially with function-reference deduplication.
+ * Any `Response` rejection short-circuits immediately; when all pass, non-empty
+ * `cacheScope` values are stably combined to preserve tenant cache isolation.
+ */
+export function composeServiceAuthorizers(
+  ...authorizers: Array<ServiceAuthorizeFn | undefined>
+): ServiceAuthorizeFn | undefined {
+  const unique: ServiceAuthorizeFn[] = [];
+  for (const fn of authorizers) {
+    if (typeof fn === 'function' && !unique.includes(fn)) {
+      unique.push(fn);
+    }
+  }
+  if (!unique.length) return undefined;
+  if (unique.length === 1) return unique[0];
+  return async request => {
+    const scopes: string[] = [];
+    let hasResultObject = false;
+    for (const authorize of unique) {
+      const outcome = await authorize(request);
+      if (outcome instanceof Response) return outcome;
+      if (outcome !== undefined) {
+        if (
+          !outcome ||
+          typeof outcome !== 'object' ||
+          (outcome.cacheScope !== undefined &&
+            typeof outcome.cacheScope !== 'string')
+        ) {
+          throw new Error(
+            'Bridge service authorize() must return void, a Response, or { cacheScope?: string }.',
+          );
+        }
+        hasResultObject = true;
+        if (outcome.cacheScope) {
+          scopes.push(outcome.cacheScope);
+        }
+      }
+    }
+    if (scopes.length > 1) {
+      return { cacheScope: JSON.stringify(scopes) };
+    }
+    if (scopes.length === 1) {
+      return { cacheScope: scopes[0] };
+    }
+    return hasResultObject ? {} : undefined;
+  };
+}
+
+/**
+ * Shared Edge/Worker consumer policy source combining static `mfService.consumer`
+ * config with dynamic `registerServiceConfig()` registrations (such as Service Bindings).
+ */
+export function resolveEdgeServicePolicies(
+  name: string | undefined,
+  consumer?: ServiceConsumerServerOptions,
+): BridgeServices {
+  const base = servicePolicies(consumer);
+  if (!name || !hasServiceConfig(name)) return base;
+  return mergeBridgeServices(base, getServiceConfig(name));
+}
+
+export function resolveEdgeServiceRemotes(
+  name: string | undefined,
+  defaults: ServiceRemote[] = [],
+  staticOverrides?: ServiceRemote[],
+): ServiceRemote[] {
+  const withStatic = staticOverrides?.length
+    ? mergeServiceServerRemotes(defaults, staticOverrides)
+    : defaults;
+  const dynamicOverrides = name ? getServiceRemotes(name) : undefined;
+  return dynamicOverrides?.length
+    ? mergeServiceServerRemotes(withStatic, dynamicOverrides)
+    : withStatic;
+}
+
 /**
  * Pure WinterTC (zero node:*, zero eval/vm) static Service Producer.
  * Binds compile-time statically imported Bridge Providers directly to Web-standard
@@ -403,23 +487,16 @@ export function createStaticBridgeServiceProvider(
     string,
     ReturnType<typeof createBridgeServiceHandler>
   >();
-  let serverContextAuthorize: BridgeServiceHandlerOptions['authorize'];
-  const combinedAuthorize: BridgeServiceHandlerOptions['authorize'] =
-    async request => {
-      const primary = await options.authorize?.(request);
-      if (primary instanceof Response) return primary;
-      const secondary = await serverContextAuthorize?.(request);
-      if (secondary instanceof Response) return secondary;
-      if (primary && secondary) {
-        const scopeA = primary.cacheScope;
-        const scopeB = secondary.cacheScope;
-        if (scopeA !== undefined && scopeB !== undefined) {
-          return { cacheScope: JSON.stringify([scopeA, scopeB]) };
-        }
-        return { cacheScope: scopeA ?? scopeB };
-      }
-      return primary ?? secondary;
-    };
+  let policyAuthorize: ServiceAuthorizeFn | undefined;
+  let getServerContextAuthorize:
+    | (() => ServiceAuthorizeFn | undefined)
+    | undefined;
+  const combinedAuthorize: ServiceAuthorizeFn = request =>
+    composeServiceAuthorizers(
+      options.authorize,
+      policyAuthorize,
+      getServerContextAuthorize?.(),
+    )?.(request);
 
   let cors = options.cors;
   const configure = (policy = options) => {
@@ -604,10 +681,9 @@ export function createStaticBridgeServiceProvider(
       api.onPrepare(() => {
         const policy = api.getServerConfig?.().mfService?.provider;
         if (policy) configure({ ...options, ...policy });
-        serverContextAuthorize = request =>
-          policy?.authorize
-            ? policy.authorize(request)
-            : api.getServerContext().mfServiceAuthorize?.(request);
+        policyAuthorize = policy?.authorize;
+        getServerContextAuthorize = () =>
+          api.getServerContext().mfServiceAuthorize;
         api.getServerContext().middlewares.push({
           name: 'mf-edge-service-provider',
           handler: middleware,
@@ -686,7 +762,7 @@ export interface EdgeBridgeServiceIngressOptions extends Omit<
 > {
   origin?: string;
   name?: string;
-  remotes?: ServiceRemote[];
+  remotes?: ServiceRemote[] | (() => ServiceRemote[]);
   /** Allow dynamically discovered Service remotes (via discovery plugin). */
   allowDynamicRemotes?: boolean;
   plugins?:
@@ -705,7 +781,12 @@ export function createEdgeBridgeServiceIngressMiddleware(
 ) {
   const consumerId = `edge-service:${createId()}`;
   const effectiveRemotes = () =>
-    mergeEffectiveServiceRemotes(options.remotes, options.allowDynamicRemotes);
+    mergeEffectiveServiceRemotes(
+      typeof options.remotes === 'function'
+        ? options.remotes()
+        : options.remotes,
+      options.allowDynamicRemotes,
+    );
 
   let runtime: ModuleFederation | undefined;
   const getRuntime = async () => {
@@ -722,15 +803,36 @@ export function createEdgeBridgeServiceIngressMiddleware(
         shared: {},
         shareStrategy: 'loaded-first',
       });
-    } else if (options.allowDynamicRemotes) {
-      const currentNames = new Set(
-        runtime.options.remotes.map(item => item.name),
+    } else if (
+      options.allowDynamicRemotes ||
+      typeof options.remotes === 'function'
+    ) {
+      const currentByName = new Map(
+        runtime.options.remotes.map(item => [item.name, item]),
       );
-      const missing = effectiveRemotes().filter(
-        item => !currentNames.has(item.name),
-      );
-      if (missing.length) {
-        runtime.registerRemotes(missing);
+      const added: ServiceRemote[] = [];
+      const changed: ServiceRemote[] = [];
+      for (const item of effectiveRemotes()) {
+        const existing = currentByName.get(item.name);
+        if (!existing) {
+          added.push(item);
+        } else if (
+          ('entry' in item &&
+            'entry' in existing &&
+            item.entry !== existing.entry) ||
+          ('version' in item &&
+            'version' in existing &&
+            item.version !== existing.version) ||
+          item.alias !== existing.alias
+        ) {
+          changed.push(item);
+        }
+      }
+      if (added.length) {
+        runtime.registerRemotes(added);
+      }
+      if (changed.length) {
+        runtime.registerRemotes(changed, { force: true });
       }
     }
     return runtime;

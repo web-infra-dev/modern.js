@@ -4,12 +4,12 @@ import {
   BridgeSSRContext,
   createBridgeSSRController,
 } from '@module-federation/bridge-react/ssr';
-import { createEdgeBridgeServiceIngressMiddleware } from '../server/edgeService';
 import {
-  mergeServiceServerRemotes,
-  servicePolicies,
-  type ServiceConsumerServerOptions,
-} from '../server/serviceServerConfig';
+  createEdgeBridgeServiceIngressMiddleware,
+  resolveEdgeServicePolicies,
+  resolveEdgeServiceRemotes,
+} from '../server/edgeService';
+import type { ServiceConsumerServerOptions } from '../server/serviceServerConfig';
 import { SERVICE_INGRESS_PREFIX } from '../servicePath';
 import type { ServiceRemote } from '../serviceRemotes';
 import {
@@ -64,7 +64,11 @@ function appendReadableConsumedSnapshots(
 
 /** Edge / webworker builds compose Web ReadableStreams without node:stream. */
 export const bridgeStreamPlugin = (
-  options?: { remotes: ServiceRemote[]; allowDynamicRemotes?: boolean },
+  options?: {
+    name?: string;
+    remotes: ServiceRemote[];
+    allowDynamicRemotes?: boolean;
+  },
   consumer?: ServiceConsumerServerOptions,
 ): RuntimePlugin<Required<RuntimePluginExtends>> => ({
   name: '@modern-js/module-federation-bridge-stream',
@@ -73,16 +77,20 @@ export const bridgeStreamPlugin = (
       options &&
       (options.remotes.length ||
         options.allowDynamicRemotes ||
-        consumer?.remotes?.length)
+        consumer?.remotes?.length ||
+        options.name)
     ) {
       const ingress = createEdgeBridgeServiceIngressMiddleware(
-        servicePolicies(consumer),
+        () => resolveEdgeServicePolicies(options.name, consumer),
         {
           ...consumer,
-          remotes: mergeServiceServerRemotes(
-            options.remotes,
-            consumer?.remotes,
-          ),
+          name: options.name,
+          remotes: () =>
+            resolveEdgeServiceRemotes(
+              options.name,
+              options.remotes,
+              consumer?.remotes,
+            ),
           allowDynamicRemotes: options.allowDynamicRemotes,
         },
       );

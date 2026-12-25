@@ -1,6 +1,7 @@
 import type { BridgeServiceProxyOptions } from '@module-federation/bridge-react/service';
 import type {
   BridgeServiceHandlerOptions,
+  BridgeServicePolicy,
   BridgeServices,
 } from '@module-federation/bridge-react/service-edge';
 import type { ServiceRemote } from '../serviceRemotes';
@@ -20,6 +21,7 @@ export type ServiceConsumerServerOptions = Pick<
   | 'trustForwardedHeaders'
   | 'allowForwardHeaders'
   | 'serviceOrigin'
+  | 'timeoutMs'
 > & {
   services?: BridgeServices;
   /** Override or add server-trusted manifest registrations, by canonical name or alias. */
@@ -38,19 +40,75 @@ declare module '@modern-js/server-core' {
   }
 }
 
+function omitUndefined<T extends object>(record?: T): Partial<T> {
+  if (!record) return {};
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (value !== undefined) result[key] = value;
+  }
+  return result as Partial<T>;
+}
+
+function mergePolicyEntries(
+  base?: BridgeServicePolicy,
+  override?: BridgeServicePolicy,
+): BridgeServicePolicy {
+  const headers =
+    base?.headers || override?.headers
+      ? { ...base?.headers, ...override?.headers }
+      : undefined;
+  const serviceHeaders =
+    base?.serviceHeaders || override?.serviceHeaders
+      ? { ...base?.serviceHeaders, ...override?.serviceHeaders }
+      : undefined;
+  return {
+    ...omitUndefined(base),
+    ...omitUndefined(override),
+    ...(headers !== undefined ? { headers } : {}),
+    ...(serviceHeaders !== undefined ? { serviceHeaders } : {}),
+  };
+}
+
+export function mergeBridgeServices(
+  base: BridgeServices,
+  override?: BridgeServices,
+): BridgeServices {
+  if (!override) return base;
+  const merged: BridgeServices = { ...base };
+  for (const [key, policy] of Object.entries(override)) {
+    merged[key] = merged[key]
+      ? mergePolicyEntries(merged[key], policy)
+      : omitUndefined(policy);
+  }
+  return merged;
+}
+
 export function servicePolicies(
   options?: ServiceConsumerServerOptions,
 ): BridgeServices {
-  return {
-    ...options?.services,
-    '*': {
-      allowForwardHeaders: options?.allowForwardHeaders
-        ? [...options.allowForwardHeaders]
-        : undefined,
-      serviceOrigin: options?.serviceOrigin,
-      ...options?.services?.['*'],
-    },
+  const wildcardBase: BridgeServicePolicy = {
+    ...(options?.allowForwardHeaders !== undefined
+      ? { allowForwardHeaders: [...options.allowForwardHeaders] }
+      : {}),
+    ...(options?.serviceOrigin !== undefined
+      ? { serviceOrigin: options.serviceOrigin }
+      : {}),
+    ...(options?.timeoutMs !== undefined
+      ? { timeoutMs: options.timeoutMs }
+      : {}),
   };
+  const wildcard = mergePolicyEntries(wildcardBase, options?.services?.['*']);
+  const result: BridgeServices = {};
+  if (options?.services) {
+    for (const [key, policy] of Object.entries(options.services)) {
+      if (key === '*') continue;
+      result[key] = omitUndefined(policy);
+    }
+  }
+  if (Object.keys(wildcard).length > 0) {
+    result['*'] = wildcard;
+  }
+  return result;
 }
 
 export function mergeServiceServerRemotes(

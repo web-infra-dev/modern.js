@@ -25,12 +25,25 @@ export default (options: {
     api.onPrepare(() => {
       const ownerId = (api.getServerContext() as any).ssrUpdateOwnerId;
       const config = api.getServerConfig?.().mfService?.consumer;
-      const services = servicePolicies(config);
-      registerServiceConfig(ownerId || options.name, services, config?.remotes);
       const remotes = mergeServiceServerRemotes(
         options.remotes,
         config?.remotes,
       );
+      const hasConsumerConfig = Boolean(
+        config &&
+          (config.remotes?.length ||
+            (config.services && Object.keys(config.services).length > 0) ||
+            config.allowForwardHeaders?.length ||
+            config.serviceOrigin ||
+            config.publicOrigin ||
+            config.trustedOrigins?.length ||
+            config.trustForwardedHeaders ||
+            config.timeoutMs !== undefined),
+      );
+      if (!remotes.length && !options.allowDynamicRemotes && !hasConsumerConfig)
+        return;
+      const services = servicePolicies(config);
+      registerServiceConfig(ownerId || options.name, services, config?.remotes);
       if (options.runtimePluginsFile)
         api.getServerContext().middlewares.unshift({
           name: 'mf-service-private-runtime',
