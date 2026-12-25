@@ -1,3 +1,7 @@
+import {
+  createInstance,
+  helpers,
+} from '@module-federation/enhanced/runtime';
 import { afterEach, describe, expect, it } from '@rstest/core';
 import ssrConsumed from '../cli/mfRuntimePlugins/ssr-consumed';
 import ssrRelease, {
@@ -1354,5 +1358,338 @@ describe('ssrHydrationSnapshot & ssrConsumedTracker', () => {
     expect((globalThis as any).__FEDERATION__.moduleInfo.extendInfos).toEqual({
       region: 'cn',
     });
+  });
+
+  it('treats existingHtml as authoritative over drifted request discovery getters when deduplicating SSR snapshots', () => {
+    let activeReq: Record<string | symbol, any> | undefined;
+    (globalThis as any)[CURRENT_SSR_REQUEST_SYMBOL] = () => activeReq;
+
+    const hostOrigin = { name: 'host', options: { name: 'host' } };
+    const freshShop = {
+      name: 'shop',
+      version: 'stable',
+      remoteEntry: 'fresh.js',
+      publicPath: 'https://cdn.example.com/shop/',
+      remotesInfo: {},
+    };
+    const oldShop = {
+      name: 'shop',
+      version: 'stable',
+      remoteEntry: 'old.js',
+      publicPath: 'https://cdn.example.com/shop/',
+      remotesInfo: {},
+    };
+
+    (globalThis as any).__FEDERATION__ = {
+      __INSTANCES__: [hostOrigin],
+      moduleInfo: {
+        host: { remotesInfo: { shop: { matchedVersion: 'stable' } } },
+        'shop:stable': freshShop,
+      },
+    };
+
+    // Case A: existingHtml serialized old.js, while request getter drifted to fresh.js
+    const reqDriftedGetter: Record<string | symbol, any> = {
+      [DISCOVERY_HYDRATED_SNAPSHOT_SYMBOL]: () => ({
+        host: { remotesInfo: { shop: { matchedVersion: 'stable' } } },
+        'shop:stable': freshShop,
+      }),
+    };
+    activeReq = reqDriftedGetter;
+    ensureRequestConsumedState(reqDriftedGetter);
+    recordConsumedSSRRemote({
+      origin: hostOrigin,
+      remote: { name: 'shop', version: 'stable' },
+      options: { from: 'runtime' },
+      remoteSnapshot: freshShop,
+    });
+
+    const htmlWithOldDiscovery = `<head><script id="${DISCOVERY_DATA_SCRIPT_ID}" type="application/json">${JSON.stringify(
+      {
+        moduleInfo: {
+          host: { remotesInfo: { shop: { matchedVersion: 'stable' } } },
+          'shop:stable': oldShop,
+        },
+      },
+    )}</script></head>`;
+    const deltaA = buildNextConsumedSnapshotScript({
+      request: reqDriftedGetter,
+      existingHtml: htmlWithOldDiscovery,
+    });
+    expect(deltaA).toContain('"shop:stable"');
+    expect(deltaA).toContain('"fresh.js"');
+
+    // Case B: existingHtml has NO Discovery tag at all, while request getter returns fresh.js
+    const reqNoTag: Record<string | symbol, any> = {
+      [DISCOVERY_HYDRATED_SNAPSHOT_SYMBOL]: () => ({
+        host: { remotesInfo: { shop: { matchedVersion: 'stable' } } },
+        'shop:stable': freshShop,
+      }),
+    };
+    activeReq = reqNoTag;
+    ensureRequestConsumedState(reqNoTag);
+    recordConsumedSSRRemote({
+      origin: hostOrigin,
+      remote: { name: 'shop', version: 'stable' },
+      options: { from: 'runtime' },
+      remoteSnapshot: freshShop,
+    });
+    const deltaB = buildNextConsumedSnapshotScript({
+      request: reqNoTag,
+      existingHtml: '<html><head></head><body></body></html>',
+    });
+    expect(deltaB).toContain('"shop:stable"');
+    expect(deltaB).toContain('"fresh.js"');
+  });
+
+  it('uses fresh entry from late streaming SSR snapshot script on the very first manifest loadRemote call', async () => {
+    helpers.global.resetFederationGlobalInfo();
+
+    const manifestUrl = 'https://cdn.example.com/shop/mf-manifest.json';
+    const scripts: Array<{
+      textContent: string;
+      attrs: Map<string, string>;
+      hasAttribute(name: string): boolean;
+      setAttribute(name: string, val: string): void;
+    }> = [];
+    const makeScript = (payload: unknown) => {
+      const attrs = new Map<string, string>([[SSR_SNAPSHOT_SCRIPT_ATTR, '']]);
+      return {
+        textContent: JSON.stringify(payload),
+        attrs,
+        hasAttribute: (n: string) => attrs.has(n),
+        setAttribute: (n: string, v: string) => {
+          attrs.set(n, v);
+        },
+      };
+    };
+
+    const discoveryEl = {
+      textContent: JSON.stringify({
+        moduleInfo: {
+          host: {
+            version: '',
+            remotesInfo: { shop: { matchedVersion: manifestUrl } },
+          },
+          [`shop:${manifestUrl}`]: {
+            version: manifestUrl,
+            globalName: 'shop',
+            remoteEntry: 'old.js',
+            remoteEntryType: 'global',
+            publicPath: 'https://cdn.example.com/shop/',
+            modules: [],
+            shared: [],
+            remotesInfo: {},
+          },
+        },
+      }),
+    };
+
+    (globalThis as any).window = {};
+    (globalThis as any).document = {
+      getElementById: (id: string) =>
+        id === DISCOVERY_DATA_SCRIPT_ID ? discoveryEl : null,
+      querySelectorAll: (sel: string) =>
+        sel === `script[${SSR_SNAPSHOT_SCRIPT_ATTR}]` ? scripts : [],
+    };
+
+    const requestedEntries: string[] = [];
+    const instance = createInstance({
+      name: 'host',
+      remotes: [{ name: 'shop', entry: manifestUrl }],
+      plugins: [
+        ssrRelease(),
+        {
+          name: 'test-capture-load-entry',
+          loadEntry({ remoteInfo }) {
+            requestedEntries.push(remoteInfo.entry);
+            return {
+              init() {},
+              async get() {
+                return () => ({ loadedFrom: remoteInfo.entry });
+              },
+            };
+          },
+        },
+      ],
+    });
+
+    // At init time, only Discovery's `old.js` was present.
+    expect(
+      (globalThis as any).__FEDERATION__.moduleInfo[`shop:${manifestUrl}`]
+        .remoteEntry,
+    ).toBe('old.js');
+
+    // Late streaming SSR snapshot script arrives AFTER init, before first loadRemote.
+    scripts.push(
+      makeScript({
+        moduleInfo: {
+          [`shop:${manifestUrl}`]: {
+            version: manifestUrl,
+            globalName: 'shop',
+            remoteEntry: 'fresh.js',
+            remoteEntryType: 'global',
+            publicPath: 'https://cdn.example.com/shop/',
+            modules: [],
+            shared: [],
+            remotesInfo: {},
+          },
+        },
+      }),
+    );
+
+    const mod = await instance.loadRemote<{ loadedFrom: string }>('shop/App');
+    expect(requestedEntries).toEqual(['https://cdn.example.com/shop/fresh.js']);
+    expect(mod).toEqual({
+      loadedFrom: 'https://cdn.example.com/shop/fresh.js',
+    });
+
+    helpers.global.resetFederationGlobalInfo();
+  });
+
+  it('isolates per-host remote pointers, same-name versions, and compiled static remotes across multiple hosts', () => {
+    let activeReq: Record<string | symbol, any> | undefined;
+    (globalThis as any)[CURRENT_SSR_REQUEST_SYMBOL] = () => activeReq;
+
+    const hostA = { name: 'hostA', options: { name: 'hostA', remotes: [] } };
+    const hostB = { name: 'hostB', options: { name: 'hostB', remotes: [] } };
+
+    (globalThis as any).__FEDERATION__ = {
+      __INSTANCES__: [hostA, hostB],
+      moduleInfo: {
+        hostA: {
+          remotesInfo: {
+            shop: { matchedVersion: '2' }, // drifted from actual '1'
+            nav: { matchedVersion: '1' },
+          },
+        },
+        hostB: {
+          remotesInfo: {
+            shop: { matchedVersion: '2' },
+            cart: { matchedVersion: '1' },
+          },
+        },
+        hostC: {
+          // Unrelated consumer-only host in globalModuleInfo
+          remotesInfo: {
+            shop: { matchedVersion: '9' },
+          },
+        },
+        'shop:1': {
+          name: 'shop',
+          version: '1',
+          remoteEntry: 'shop1.js',
+          remotesInfo: {},
+        },
+        'shop:2': {
+          name: 'shop',
+          version: '2',
+          remoteEntry: 'shop2.js',
+          remotesInfo: {},
+        },
+        'cart:1': {
+          name: 'cart',
+          version: '1',
+          remoteEntry: 'cart1.js',
+          remotesInfo: {},
+        },
+        'nav:1': {
+          name: 'nav',
+          version: '1',
+          remoteEntry: 'nav1.js',
+          remotesInfo: {},
+        },
+      },
+    };
+
+    // Subcase A: Same request has hostA consuming shop:1 and hostB consuming shop:2
+    const reqDualShop: Record<string | symbol, any> = {};
+    activeReq = reqDualShop;
+    ensureRequestConsumedState(reqDualShop);
+    recordConsumedSSRRemote({
+      origin: hostA,
+      remote: { name: 'shop', version: '1' },
+      options: { from: 'runtime' },
+    });
+    recordConsumedSSRRemote({
+      origin: hostB,
+      remote: { name: 'shop', version: '2' },
+      options: { from: 'runtime' },
+    });
+    const scriptDual = buildNextConsumedSnapshotScript({
+      request: reqDualShop,
+    });
+    const parsedDual = JSON.parse(
+      scriptDual.slice(
+        scriptDual.indexOf('>') + 1,
+        scriptDual.lastIndexOf('</script>'),
+      ),
+    ).moduleInfo;
+    expect(parsedDual['shop:1']).toMatchObject({ remoteEntry: 'shop1.js' });
+    expect(parsedDual['shop:2']).toMatchObject({ remoteEntry: 'shop2.js' });
+    expect(parsedDual.hostA.remotesInfo).toEqual({
+      shop: { matchedVersion: '1' },
+    });
+    expect(parsedDual.hostB.remotesInfo).toEqual({
+      shop: { matchedVersion: '2' },
+    });
+    expect(parsedDual.hostC).toBeUndefined();
+
+    // Subcase B: Same request has hostA consuming shop:1 and hostB consuming cart:1;
+    // hostB.remotesInfo.shop (pointing to '2') must NOT be overwritten to '1', and hostC must not appear.
+    const reqMixed: Record<string | symbol, any> = {};
+    activeReq = reqMixed;
+    ensureRequestConsumedState(reqMixed);
+    recordConsumedSSRRemote({
+      origin: hostA,
+      remote: { name: 'shop', version: '1' },
+      options: { from: 'runtime' },
+    });
+    recordConsumedSSRRemote({
+      origin: hostB,
+      remote: { name: 'cart', version: '1' },
+      options: { from: 'runtime' },
+    });
+    const scriptMixed = buildNextConsumedSnapshotScript({ request: reqMixed });
+    const parsedMixed = JSON.parse(
+      scriptMixed.slice(
+        scriptMixed.indexOf('>') + 1,
+        scriptMixed.lastIndexOf('</script>'),
+      ),
+    ).moduleInfo;
+    expect(parsedMixed.hostA.remotesInfo).toEqual({
+      shop: { matchedVersion: '1' },
+    });
+    expect(parsedMixed.hostB.remotesInfo).toEqual({
+      cart: { matchedVersion: '1' },
+    });
+    expect(parsedMixed.hostB.remotesInfo.shop).toBeUndefined();
+    expect(parsedMixed.hostC).toBeUndefined();
+
+    // Subcase C: Compiled static remote on hostA must not leak into a request served by hostB.
+    const reqStaticA: Record<string | symbol, any> = {};
+    activeReq = reqStaticA;
+    ensureRequestConsumedState(reqStaticA);
+    recordConsumedSSRRemote({
+      origin: hostA,
+      remote: { name: 'nav', version: '1' },
+      options: { from: 'build' },
+    });
+
+    const reqOnlyB: Record<string | symbol, any> = {};
+    activeReq = reqOnlyB;
+    ensureRequestConsumedState(reqOnlyB);
+    recordConsumedSSRRemote({
+      origin: hostB,
+      remote: { name: 'cart', version: '1' },
+      options: { from: 'runtime' },
+    });
+    const scriptOnlyB = buildNextConsumedSnapshotScript({ request: reqOnlyB });
+    expect(scriptOnlyB).toContain('"cart:1"');
+    expect(scriptOnlyB).toContain('"hostB"');
+    expect(scriptOnlyB).not.toContain('"nav:1"');
+    expect(scriptOnlyB).not.toContain('"hostA"');
+
+    clearCompiledConsumedHost(hostA);
   });
 });

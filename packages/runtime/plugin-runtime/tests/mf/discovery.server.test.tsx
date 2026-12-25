@@ -369,4 +369,106 @@ describe('MF applications SSR integration', () => {
     expect(html).toContain('"icon":"box"');
     expect(serverInstance.options.remotes.map(r => r.name)).toEqual(['shop']);
   });
+
+  it('records only the snapshot actually serialized by Discovery and keeps it frozen after store refresh', async () => {
+    let callCount = 0;
+    const plugin = mfDiscoveryPlugin({
+      resolver: {
+        default: async () => {
+          callCount += 1;
+          const entry = callCount === 1 ? 'old.js' : 'fresh.js';
+          return {
+            sid: `sid-${callCount}`,
+            routes: [
+              {
+                route: 'shop/*',
+                moduleName: 'shop',
+                expose: './App',
+                versionOrUrl: 'stable',
+                discoverChildren: false,
+              },
+            ],
+            moduleInfo: {
+              'portal-ssr': {
+                version: '',
+                remotesInfo: { shop: { matchedVersion: 'stable' } },
+              },
+              'shop:stable': {
+                version: 'stable',
+                remoteEntry: entry,
+                publicPath: 'https://cdn.example.com/shop/',
+                remotesInfo: {},
+              },
+            },
+          };
+        },
+      },
+    });
+
+    const onBeforeRenderFns: Array<(ctx: any) => Promise<void> | void> = [];
+    let streamExtFactory: (() => any) | undefined;
+    const onDisposeFns: Array<() => void> = [];
+
+    plugin.setup({
+      modifyRoutes() {},
+      wrapRoot() {},
+      onBeforeRender(fn: (ctx: any) => Promise<void> | void) {
+        onBeforeRenderFns.push(fn);
+      },
+      extendStreamSSR(fn: () => any) {
+        streamExtFactory = fn;
+      },
+      onDispose(fn: () => void) {
+        onDisposeFns.push(fn);
+      },
+    } as any);
+
+    const rawRequest = new Request('http://portal.test/shop/home');
+    const context: any = {
+      ssrContext: {
+        request: { raw: rawRequest },
+        baseUrl: '/',
+        nonce: 'n-1',
+        htmlModifiers: [],
+      },
+    };
+    const streamExt = streamExtFactory!();
+    streamExt.init({ nonce: 'n-1' });
+
+    for (const fn of onBeforeRenderFns) {
+      await fn(context);
+    }
+
+    const snapshotGetter = (
+      rawRequest as unknown as Record<
+        symbol,
+        (() => Record<string, unknown> | undefined) | undefined
+      >
+    )[Symbol.for('modern-js.mf.ssr.discovery-snapshot')];
+    const keysGetter = (
+      rawRequest as unknown as Record<symbol, (() => string[]) | undefined>
+    )[Symbol.for('modern-js.mf.ssr.discovery-keys')];
+
+    // Before the Discovery script tag is actually emitted, nothing should be reported as emitted.
+    expect(snapshotGetter?.()).toBeUndefined();
+    expect(keysGetter?.()).toEqual([]);
+
+    // Emit the Discovery script tag (captures `old.js`).
+    const bootstrapTag = streamExt.getBootstrapScripts();
+    expect(bootstrapTag).toContain('old.js');
+    expect((snapshotGetter?.()?.['shop:stable'] as any)?.remoteEntry).toBe(
+      'old.js',
+    );
+    expect(keysGetter?.()).toContain('shop:stable');
+
+    // Refresh the store to `fresh.js` after the Discovery tag was already emitted.
+    await context.discovery.discover({ cache: 'reload' });
+    expect((snapshotGetter?.()?.['shop:stable'] as any)?.remoteEntry).toBe(
+      'old.js',
+    );
+
+    for (const fn of onDisposeFns) {
+      fn();
+    }
+  });
 });

@@ -24,9 +24,24 @@ export type { DiscoveryRuntimePlugin, DiscoveryRuntimePluginConfig };
 function buildDiscoveryScriptTag(
   store: DiscoveryStore,
   nonce?: string,
+  onEmitted?: (moduleInfo: Record<string, unknown> | undefined) => void,
 ): string {
   const serialized = store.dehydrate();
   if (!serialized) return '';
+  if (onEmitted) {
+    const rawInfo = serialized.moduleInfo;
+    if (rawInfo && typeof rawInfo === 'object') {
+      try {
+        onEmitted(
+          JSON.parse(JSON.stringify(rawInfo)) as Record<string, unknown>,
+        );
+      } catch {
+        onEmitted({ ...(rawInfo as Record<string, unknown>) });
+      }
+    } else {
+      onEmitted(undefined);
+    }
+  }
   const nonceAttr = nonce ? ` nonce="${nonce}"` : '';
   return `<script id="${DISCOVERY_DATA_SCRIPT_ID}" type="application/json"${nonceAttr}>${serializeJson(serialized)}</script>`;
 }
@@ -92,6 +107,13 @@ export const mfDiscoveryPlugin = (
     let store: DiscoveryStore | undefined;
     let ownsStore = false;
     let boundMountId = 'root';
+    let emittedDiscoveryModuleInfo: Record<string, unknown> | undefined;
+
+    const recordEmittedDiscoveryModuleInfo = (
+      info: Record<string, unknown> | undefined,
+    ) => {
+      emittedDiscoveryModuleInfo = info;
+    };
 
     const ensureStore = (context: any): DiscoveryStore | undefined => {
       if (store) return store;
@@ -133,25 +155,21 @@ export const mfDiscoveryPlugin = (
         }),
       });
       ownsStore = true;
+      emittedDiscoveryModuleInfo = undefined;
       if (rawRequest && typeof rawRequest === 'object') {
-        const boundStore = store;
         (rawRequest as unknown as Record<symbol, () => string[]>)[
           Symbol.for('modern-js.mf.ssr.discovery-keys')
-        ] = () => {
-          const info = boundStore.dehydrate()?.moduleInfo;
-          return info && typeof info === 'object' ? Object.keys(info) : [];
-        };
+        ] = () =>
+          emittedDiscoveryModuleInfo
+            ? Object.keys(emittedDiscoveryModuleInfo)
+            : [];
         (
           rawRequest as unknown as Record<
             symbol,
             () => Record<string, unknown> | undefined
           >
-        )[Symbol.for('modern-js.mf.ssr.discovery-snapshot')] = () => {
-          const info = boundStore.dehydrate()?.moduleInfo;
-          return info && typeof info === 'object'
-            ? (info as Record<string, unknown>)
-            : undefined;
-        };
+        )[Symbol.for('modern-js.mf.ssr.discovery-snapshot')] = () =>
+          emittedDiscoveryModuleInfo;
       }
       setActiveDiscoveryStore(store);
       return store;
@@ -182,7 +200,11 @@ export const mfDiscoveryPlugin = (
             if (html.includes(`id="${DISCOVERY_DATA_SCRIPT_ID}"`)) {
               return html;
             }
-            const tag = buildDiscoveryScriptTag(activeStore, nonce);
+            const tag = buildDiscoveryScriptTag(
+              activeStore,
+              nonce,
+              recordEmittedDiscoveryModuleInfo,
+            );
             if (!tag) return html;
             return html.includes('</head>')
               ? html.replace('</head>', `${tag}</head>`)
@@ -200,7 +222,11 @@ export const mfDiscoveryPlugin = (
         },
         getBootstrapScripts() {
           if (!ownsStore || !store) return '';
-          return buildDiscoveryScriptTag(store, nonce);
+          return buildDiscoveryScriptTag(
+            store,
+            nonce,
+            recordEmittedDiscoveryModuleInfo,
+          );
         },
       };
     });
@@ -210,6 +236,7 @@ export const mfDiscoveryPlugin = (
         store.dispose();
       }
       store = undefined;
+      emittedDiscoveryModuleInfo = undefined;
     });
   },
 });

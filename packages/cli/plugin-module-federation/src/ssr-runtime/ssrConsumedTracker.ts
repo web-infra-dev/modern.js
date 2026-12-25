@@ -237,11 +237,15 @@ export function recordConsumedSSRRemote(args: {
 
   const record: ConsumedRemoteRecord = {
     name: canonicalName,
+    ...(hostName ? { hostName: String(hostName) } : {}),
     ...(alias ? { alias } : {}),
     ...(entry ? { entry } : {}),
     ...(version ? { version } : {}),
     ...(snapshot ? { snapshot } : {}),
   };
+  const recordKey = hostName
+    ? `${String(hostName)}\0${canonicalName}`
+    : canonicalName;
 
   if (args.options?.from === 'build' && origin && typeof origin === 'object') {
     let compiled = reg.compiledByHost.get(origin);
@@ -250,11 +254,11 @@ export function recordConsumedSSRRemote(args: {
       reg.compiledByHost.set(origin, compiled);
       reg.knownHosts.add(new WeakRef(origin));
     }
-    compiled.set(canonicalName, record);
+    compiled.set(recordKey, record);
   }
 
   if (reqState) {
-    reqState.consumedRemotes.set(canonicalName, record);
+    reqState.consumedRemotes.set(recordKey, record);
     if (hostName) {
       reqState.hostNames.add(String(hostName));
     }
@@ -309,6 +313,18 @@ function collectEffectiveRequestState(request: object | undefined): {
     const compiled = reg.compiledByHost.get(host);
     if (!compiled) continue;
     const hName = host?.options?.name || host?.name;
+    // In multi-host processes, only merge compiled static remotes from hosts that
+    // belong to this request (or when no runtime host has been recorded yet, e.g.
+    // subsequent requests hitting Rspack's static module cache only).
+    if (reqState.hostNames.size > 0) {
+      const isActiveHost = Boolean(hName && reqState.hostNames.has(String(hName)));
+      const isAncestorOfActiveHost = Array.from(compiled.values()).some(rec =>
+        reqState.hostNames.has(rec.name),
+      );
+      if (!isActiveHost && !isAncestorOfActiveHost) {
+        continue;
+      }
+    }
     if (hName) rootHostNames.add(String(hName));
     for (const [k, rec] of compiled.entries()) {
       if (!mergedRemotes.has(k)) {
@@ -320,13 +336,19 @@ function collectEffectiveRequestState(request: object | undefined): {
   // Keep consumer-host recognition names scoped to request-active hosts so unrelated
   // cached producer instances in `__INSTANCES__` never leak into `knownHosts` or block
   // legitimate transitive dependencies (e.g. `cart:1 -> shop:2` while `shop:1` is cached).
+  const consumedModuleNames = new Set<string>();
+  for (const rec of mergedRemotes.values()) {
+    if (rec.name) {
+      consumedModuleNames.add(rec.name);
+    }
+  }
   const hostNames = new Set<string>(rootHostNames);
   if (hostNames.size === 0) {
     for (const ins of activeInstances as Set<any>) {
       const hName = ins?.options?.name || ins?.name;
       if (
         hName &&
-        !mergedRemotes.has(String(hName)) &&
+        !consumedModuleNames.has(String(hName)) &&
         !ins?.options?.version
       ) {
         hostNames.add(String(hName));
@@ -353,21 +375,25 @@ export function buildNextConsumedSnapshotScript(options: {
     return '';
   }
 
-  let discoverySnapshot = options.existingHtml
-    ? extractExistingDiscoverySnapshot(options.existingHtml)
-    : {};
-  const requestDiscoverySnapshotGetter = (
-    options.request as
-      | Record<symbol, (() => Record<string, unknown> | undefined) | undefined>
-      | undefined
-  )?.[DISCOVERY_HYDRATED_SNAPSHOT_SYMBOL];
-  if (typeof requestDiscoverySnapshotGetter === 'function') {
-    const rawSnapshot = requestDiscoverySnapshotGetter();
-    if (rawSnapshot && typeof rawSnapshot === 'object') {
-      discoverySnapshot = mergeConsumedSsrSnapshot(
-        normalizeSnapshotMap(rawSnapshot),
-        discoverySnapshot,
-      );
+  // When `existingHtml` is supplied (string SSR), the serialized HTML itself is the sole
+  // authoritative source of what Discovery actually emitted — never let a live request
+  // getter override it or suppress SSR snapshots when no Discovery tag is in the HTML.
+  // For streaming SSR (`existingHtml` omitted), read the emitted snapshot captured when
+  // Discovery serialized its bootstrap tag.
+  let discoverySnapshot: Record<string, Record<string, unknown>> = {};
+  if (typeof options.existingHtml === 'string') {
+    discoverySnapshot = extractExistingDiscoverySnapshot(options.existingHtml);
+  } else {
+    const requestDiscoverySnapshotGetter = (
+      options.request as
+        | Record<symbol, (() => Record<string, unknown> | undefined) | undefined>
+        | undefined
+    )?.[DISCOVERY_HYDRATED_SNAPSHOT_SYMBOL];
+    if (typeof requestDiscoverySnapshotGetter === 'function') {
+      const rawSnapshot = requestDiscoverySnapshotGetter();
+      if (rawSnapshot && typeof rawSnapshot === 'object') {
+        discoverySnapshot = normalizeSnapshotMap(rawSnapshot);
+      }
     }
   }
 

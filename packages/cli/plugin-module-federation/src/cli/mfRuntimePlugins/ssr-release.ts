@@ -201,6 +201,17 @@ export default function ssrRelease(): ModuleFederationRuntimePlugin {
       }
       return args;
     },
+    beforeRequest(args) {
+      if (typeof document !== 'undefined') {
+        syncConsumedSsrSnapshots();
+      }
+      return args;
+    },
+    beforeLoadRemoteSnapshot() {
+      if (typeof document !== 'undefined') {
+        syncConsumedSsrSnapshots();
+      }
+    },
     beforePreloadRemote() {
       if (typeof document !== 'undefined') {
         syncConsumedSsrSnapshots();
