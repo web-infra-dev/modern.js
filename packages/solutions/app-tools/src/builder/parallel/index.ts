@@ -1,6 +1,7 @@
 import { type ChildProcess, fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import type { BuilderInstance, RspackConfig } from '@modern-js/builder';
 import { getArgv, getCommand, isUseRsc, logger } from '@modern-js/utils';
 import type { AppNormalizedConfig } from '../../types';
 import type { AppToolsContext } from '../../types/plugin';
@@ -121,33 +122,96 @@ export const planParallelBuild = (
   if (!enabled || workerPayload) {
     return [];
   }
-  const command = getCommand();
-  const argv = getArgv();
-  if (
-    (command !== 'build' && command !== 'deploy') ||
-    argv.some(arg => ['-w', '--watch', '--analyze'].includes(arg)) ||
-    process.env.BUNDLE_ANALYZE === 'true' ||
-    process.env.RSDOCTOR === 'true' ||
-    !runOptions
-  ) {
-    return [];
-  }
-  if (isUseRsc(config)) {
+  const skip = (reason: string): string[] => {
     logger.info(
-      `${LOG_PREFIX} performance.parallelBuild does not support RSC, building in a single process.`,
+      `${LOG_PREFIX} Skipping parallel build: ${reason}. Environments: [${environmentNames.join(', ')}].`,
     );
     return [];
+  };
+  const command = getCommand();
+  if (command !== 'build' && command !== 'deploy') {
+    return skip('only build and deploy support parallel compilation');
+  }
+  const flag = getArgv().find(arg =>
+    ['-w', '--watch', '--analyze'].includes(arg),
+  );
+  if (flag) {
+    return skip(`${flag} requires a single process`);
+  }
+  if (process.env.BUNDLE_ANALYZE === 'true') {
+    return skip('BUNDLE_ANALYZE=true requires a single process');
+  }
+  if (process.env.RSDOCTOR === 'true') {
+    return skip('RSDOCTOR=true requires a single process');
+  }
+  if (!runOptions) {
+    return skip('CLI run options are unavailable');
+  }
+  if (isUseRsc(config)) {
+    return skip('performance.parallelBuild does not support RSC');
   }
   if (
     environmentNames.length !== 2 ||
     !environmentNames.includes('client') ||
     !environmentNames.includes('server')
   ) {
-    return [];
+    return skip('expected exactly the client and server environments');
   }
 
   plan = { workerEnvironments: ['server'] };
   return plan.workerEnvironments;
+};
+
+// Rspack enforces dependencies within a MultiCompiler. A single compiler
+// can silently ignore a dependency on a compiler in the other process.
+const checkDependencies = (configs: RspackConfig[]) => {
+  let local: Set<string | undefined> | undefined;
+  for (const config of configs) {
+    if (!config.dependencies?.length) {
+      continue;
+    }
+    local ??= new Set(configs.map(item => item.name));
+    for (const dependency of config.dependencies) {
+      if (!local.has(dependency)) {
+        throw new Error(
+          `${LOG_PREFIX} Rspack compiler "${config.name}" depends on "${dependency}", which is not in this process. Check the compiler name or set performance.parallelBuild to false.`,
+        );
+      }
+    }
+  }
+};
+
+// Register after the project's builder plugins so their compiler hooks can
+// finish setting dependencies before we validate the local configurations.
+export const registerParallelBuildCheck = (builder: BuilderInstance) => {
+  if (!plan && !workerPayload) {
+    return;
+  }
+  builder.addPlugins([
+    {
+      name: 'modern:parallel-build-dependencies',
+      setup(api) {
+        api.onBeforeCreateCompiler({
+          order: 'post',
+          handler: ({ bundlerConfigs, environments }) => {
+            // A plugin can add environments after the main process assigns
+            // the worker. Only log again if the actual selection changed.
+            const assigned = workerPayload?.environments;
+            if (
+              assigned &&
+              (bundlerConfigs.length !== assigned.length ||
+                assigned.some(name => !environments[name]))
+            ) {
+              logger.warn(
+                `${LOG_PREFIX} Worker environments after plugin setup: [${Object.keys(environments).join(', ')}]. Check that plugins register each environment in the intended process.`,
+              );
+            }
+            checkDependencies(bundlerConfigs);
+          },
+        });
+      },
+    },
+  ]);
 };
 
 const pipeLines = (
@@ -182,6 +246,7 @@ const pipeLines = (
 export const startParallelBuild = (
   config: AppNormalizedConfig,
   appContext: AppToolsContext,
+  environments: Record<string, unknown>,
 ) => {
   if (!plan || !runOptions || running) {
     return;
@@ -219,7 +284,7 @@ export const startParallelBuild = (
   process.on('SIGTERM', stop);
 
   logger.info(
-    `${LOG_PREFIX} Compiling the server environment in a worker process.`,
+    `${LOG_PREFIX} Compiling the server environment in a worker process. Main: [${Object.keys(environments).join(', ')}]. Assigned to worker: [${plan.workerEnvironments.join(', ')}].`,
   );
   running = new Promise<void>((resolve, reject) => {
     let result: WorkerResult | undefined;

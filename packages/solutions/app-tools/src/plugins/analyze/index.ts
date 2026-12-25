@@ -14,6 +14,7 @@ import { createBuilderGenerator } from '../../builder/createBuilderGenerator';
 import {
   createConfigDigest,
   getBuildWorkerPayload,
+  registerParallelBuildCheck,
   startParallelBuild,
   waitForParallelBuild,
 } from '../../builder/parallel';
@@ -96,6 +97,7 @@ export default (): CliPlugin<AppTools> => ({
           );
           workerBuilder.addPlugins(plugins);
         }
+        registerParallelBuildCheck(workerBuilder);
         api.updateAppContext({ builder: workerBuilder });
         return;
       }
@@ -285,7 +287,11 @@ export default (): CliPlugin<AppTools> => ({
             // compiled by a worker process. It starts here, after the steps
             // above have prepared the compile inputs, like the compilers of a
             // single-process build.
-            startParallelBuild(normalizedConfig, api.getAppContext());
+            startParallelBuild(
+              normalizedConfig,
+              api.getAppContext(),
+              environments,
+            );
           },
         );
 
@@ -348,6 +354,7 @@ export default (): CliPlugin<AppTools> => ({
           builder.addPlugins(plugins);
         }
 
+        registerParallelBuildCheck(builder);
         api.updateAppContext({ builder });
       }
     });

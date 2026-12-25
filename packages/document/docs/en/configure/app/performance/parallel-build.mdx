@@ -8,9 +8,9 @@ title: parallelBuild
 - **Default:** `false`
 - **Status:** experimental
 
-Whether to compile the `server` build environment in a worker process during production builds. It applies to every application whose build has a `server` environment, which means SSR (`server.ssr`, `server.ssrByEntries`) and SSG (`output.ssg`, `output.ssgByEntries`).
+Whether to compile the `server` build environment in a worker process during production builds. SSR and SSG applications can use this option when the build has exactly two environments at planning time, `client` and `server`.
 
-By default the `client` and `server` environments are compiled by two Rspack compilers inside one Node.js process. They share one main thread and one V8 heap, so JavaScript loaders, plugin hooks and garbage collection of one compiler stall the other. With this option the main process compiles the client and a worker process compiles the server at the same time. Planning (entries, routes, generated code) and everything after the compile (`server/` and `api/` compilation, SSG, deploy) still run once, in the main process, and the output is identical to a regular build.
+By default the `client` and `server` environments are compiled by two Rspack compilers inside one Node.js process. They share one main thread and one V8 heap, so JavaScript loaders, plugin hooks and garbage collection of one compiler stall the other. With this option the main process compiles the client and a worker process compiles the server at the same time. Planning (entries, routes, generated code) and everything after the compile (`server/` and `api/` compilation, SSG, deploy) still run once in the main process.
 
 ```ts title="modern.config.ts"
 export default defineConfig({
@@ -63,6 +63,18 @@ The gain comes from JavaScript work on the main thread, then from the number of 
 
 The option only affects `build` and `deploy`. `dev`, `--watch`, `--analyze` and builds with Rsdoctor enabled use the single process.
 
+### Checking whether the worker started
+
+With this option enabled, look for `[parallel-build]` in the build log. When the worker starts, `Main: [client]. Assigned to worker: [server].` lists the main process environments and the environments assigned to the worker. If a plugin changes the worker’s environments, the worker also logs the actual names.
+
+A line containing `Skipping parallel build` lists the reason and the environment names at planning time. For example, adding a third environment in `modifyBuilderEnvironments` keeps the build in a single process.
+
+### Extra environments and compilation order
+
+If an extra environment exchanges data only with `client`, a plugin can register it in `modifyRsbuildConfig` after the framework assigns environments to processes. Check that the relevant client entry exists in the current configuration to avoid registering the extra environment again in the worker. If `client` needs its output, append its compiler name to the client compiler's `dependencies` in `modifyRspackConfig`, preserving existing dependencies. Rspack can then compile both environments in order in the main process while the worker compiles `server`.
+
+When the build uses both processes, each checks `dependencies` before creating its Rspack compilers. Each dependency must name a compiler in the same process. For example, setting `dependencies: ['client']` on `server` fails the build with an error naming both compilers. Check the compiler names. If one compiler must wait for the other, set `performance.parallelBuild: false` so Rspack can enforce the order in a single process.
+
 ## Notes
 
 The worker process loads the configuration and sets up plugins again, because functions in the build configuration cannot be sent to another process. Custom plugins in the project, and any logic written in lifecycle hooks, run as follows:
@@ -73,21 +85,24 @@ The worker process loads the configuration and sets up plugins again, because fu
 | `modifyServerRoutes` and the other hooks that compute entries and routes                                                                                                                                                                                         | Runs         | Does not run; the result of the main process is used |
 | `onBeforeBuild`, `onAfterBuild` and the deploy hooks                                                                                                                                                                                                             | Runs         | Does not run                                         |
 
-Logic that only modifies the configuration is not affected. Errors and warnings of the `server` compile are printed by the worker with a `[server]` prefix, and a failure there fails the build.
+The worker prefixes its logs with `[server]`. A worker failure fails the build.
+
+The check covers only declared compiler dependencies. Even two environments can share data through closures or child process messages. For example, a helper process started by a server compiler plugin sends messages to its direct parent. With parallel builds enabled, that parent is the server worker. The main process cannot read the results stored in the worker's memory.
+
+The main process waits for the worker to exit successfully before running `onAfterBuild`. If a plugin needs a small result only at that point, the worker can write it to a file unique to this build before exiting. The main process can then read that file. Keep the option disabled if a plugin needs another process's in-memory state during compilation or relies on the complete `stats` object.
 
 ### Checking that a project can enable it
 
 1. Build once with the option disabled and keep the `dist` directory.
 2. Build once with the option enabled and compare the two `dist` directories, in particular the `server` output under `dist/bundles`. The contents should be the same.
 3. Read the log of the build with the option enabled: check whether the project's own reporting, file writes or summaries appear twice, once with the `[server]` prefix.
-
-If the output is the same and nothing runs twice, the option can be enabled.
+4. Confirm the worker started and check for missing plugin output, including manifests, reports and custom files.
 
 ### Common problems and fixes
 
 | Problem                                                                                                                                                                                                                                            | Symptom                                                                                                                    | Fix                                                                                                                                                                       |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A hook that runs in both processes does something that should happen once, such as reporting, writing a file or sending a request                                                                                                                  | The logic runs twice, without an error                                                                                     | Move it to `onBeforeBuild` or `onAfterBuild`                                                                                                                              |
-| `onBeforeBuild` reads the `bundlerConfigs` of the `server` environment, or `onAfterBuild` reads its `stats`                                                                                                                                        | Both arguments cover the `client` environment only; the `server` part is `undefined`                                       | Read the resolved app config through `api.getNormalizedConfig()` instead, or move the logic to a hook that modifies the build configuration, such as `modifyRspackConfig` |
+| `onBeforeBuild` reads the `bundlerConfigs` of the `server` environment, or `onAfterBuild` reads its `stats`                                                                                                                                        | Both arguments cover only the environments in the main process. They exclude `server`                                      | Read the resolved app config through `api.getNormalizedConfig()` instead, or move the logic to a hook that modifies the build configuration, such as `modifyRspackConfig` |
 | A variable in a plugin instance or closure passes data between the `client` and `server` compiles                                                                                                                                                  | Each process has its own state, so the `server` compile cannot read a value written in the main process; there is no error | Let each compile derive the data from the configuration or from a file; keep the option disabled if that is not possible                                                  |
 | A part of the configuration that both compiles must agree on (`source.define`, `source.globalVars`, output paths, SSR settings, entries) evaluates differently in the two processes, for example when it depends on `Date.now()` or a random value | The build fails with `The configuration evaluated differently in the build worker` and lists the fields that differ        | Make the value deterministic, for example by reading it from an environment variable                                                                                      |
