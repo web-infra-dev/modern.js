@@ -64,6 +64,34 @@ describe('parseRspackConfig', () => {
     ).toBeTruthy();
   });
 
+  test('orders CSS Modules declaration emission before type checking only when both are enabled', async () => {
+    const orderPlugin = 'builder:typed-css-modules-type-check-order';
+    expect(
+      (await parseConfig({})).rsbuildPlugins.some(
+        item => item.name === orderPlugin,
+      ),
+    ).toBe(false);
+    expect(
+      (
+        await parseConfig({
+          output: {
+            enableCssModuleTSDeclaration: true,
+            disableTsChecker: true,
+          },
+        })
+      ).rsbuildPlugins.some(item => item.name === orderPlugin),
+    ).toBe(false);
+    expect(
+      (
+        await parseConfig({
+          output: {
+            enableCssModuleTSDeclaration: true,
+          },
+        })
+      ).rsbuildPlugins.some(item => item.name === orderPlugin),
+    ).toBe(true);
+  });
+
   test('tools.htmlPlugin should preserve async template parameters', async () => {
     const { rsbuildConfig } = await parseConfig({
       html: {
