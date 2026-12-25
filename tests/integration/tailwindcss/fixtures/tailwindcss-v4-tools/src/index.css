@@ -18,6 +18,10 @@
   content-visibility: auto;
 }
 
+.plain-css-sample {
+  border-left: 3px solid rgb(23, 75, 111);
+}
+
 .btn {
   padding: var(--btn-padding);
   border-radius: var(--btn-radius);

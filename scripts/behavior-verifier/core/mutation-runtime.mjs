@@ -13,8 +13,13 @@ export function realPath(file) {
   }
 }
 
-// Loading a transformed module is not a hit. Increment only when the
-// replacement expression is evaluated, and preserve the replacement's value.
+export function omitPropertyExpression(expression, property, record = '') {
+  const key = JSON.stringify(property);
+  return `((copy) => { if (globalThis.Object.hasOwn(copy, ${key})) { delete copy[${key}]; ${record} } return copy; })({ ...(${expression}) })`;
+}
+
+// Loading a transformed module is not a hit. Automatic candidates count
+// evaluations, while the explicit omission counts actual property removals.
 export function wrapMutation(source, spec) {
   const { filePath, start, end, before, after } = spec;
   if (source.slice(start, end) !== before)
@@ -25,7 +30,11 @@ export function wrapMutation(source, spec) {
       ? `${hits} = (${hits} || 0) + 1, globalThis.__BEHAVIOR_MUTATION_REPORT__?.()`
       : `globalThis[Symbol.for(${JSON.stringify(recordHitKey)})]?.()`;
   const prefix = spec.statementBoundary ? ';' : '';
-  return `${source.slice(0, start)}${prefix}(${record}, (${after}))${source.slice(end)}`;
+  const replacement =
+    spec.operator === 'omitProperty'
+      ? omitPropertyExpression(before, spec.property, `${record};`)
+      : `${prefix}(${record}, (${after}))`;
+  return `${source.slice(0, start)}${replacement}${source.slice(end)}`;
 }
 
 export function readHitCount(markerFile, mutantId) {

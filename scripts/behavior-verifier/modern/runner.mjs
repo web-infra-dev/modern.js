@@ -51,6 +51,7 @@ export async function runTest(
       BEHAVIOR_MUTATION_NAVIGATION_TIMEOUT_MS: undefined,
       BEHAVIOR_MUTATION_CLOSE_TIMEOUT_MS: undefined,
       BEHAVIOR_BROWSER_USED_FILE: undefined,
+      BEHAVIOR_RSTEST_FAILURE_DETAILS: undefined,
       BEHAVIOR_PERTURB_LATENCY_MS: undefined,
       BEHAVIOR_PERTURB_STAGGER_MS: undefined,
       BEHAVIOR_PERTURB_CPU_RATE: undefined,
@@ -102,6 +103,7 @@ export async function runTest(
     failed: failedTests,
     total,
     filesFailed,
+    failureDetails,
   } = JSON.parse(readFileSync(resultFile, 'utf8'));
   rmSync(resultFile);
   // A hook can fail a file after collection without failing a test. A load
@@ -112,5 +114,11 @@ export async function runTest(
     (status === 0 && passed > 0) || (status === 1 && failed > 0),
     `Invalid execution evidence (exit ${status}, collected ${total}, passed ${passed}, failed ${failed})\n${output}`,
   );
-  return { passed, failed, failedTests, output };
+  return {
+    passed,
+    failed,
+    failedTests,
+    output,
+    ...(failureDetails && { failureDetails }),
+  };
 }

@@ -22,7 +22,7 @@ const help = `Usage & Options
 Binding schema (<id>.json)
   Each JSON file contains a single binding object for the adjacent .md file.
   Each binding requires modern and control. Optional: runtime (node
-  by default, or browser), safety and matrix. Legacy flat keys are rejected:
+  by default, or browser), safety, matrix and mutation. Legacy flat keys are rejected:
   appDir, testFile, fixtureRoot, configFile, testNamePattern, ignoreUrls, allowErrors.
 
   modern   appDir and testFile are required. If the test lives outside the app,
@@ -47,6 +47,12 @@ Binding schema (<id>.json)
   matrix   Array of { name, configAppend } variants with unique names. Each
            configAppend is a property fragment merged into the default-exported
            config object or the object returned by its config function.
+  mutation Optional { type: "omitProperty", file, spread, property,
+           expectedAssertion }. Requires Node runtime, an OFF control, and one
+           Rstest config without globalSetup. file is a built packages/ JS
+           module relative to the repo. spread names a unique object spread
+           operand (e.g. "resolved.tools"). The isolated ON run must omit
+           property and fail at the labeled expect in the bound test.
 
   {
     "modern": { "appDir": "tests/app", "testFile": "tests/app/entry.test.ts" },
@@ -64,10 +70,12 @@ Gates, Output & Failure Codes
   Gate 5  Matrix         Rerun the guarded baseline for each configured variant.
   Gate 6  Timing         Rerun browser tests with delayed requests and CPU throttling.
 
-  hitCount counts evaluations of the mutated expression, not module loads.
+  For automatic candidates hitCount counts evaluations, not module loads.
   Zero hits: not_executed even if the test failed. With hits: killed if the test
-  failed, survived if it passed. Surviving and unexecuted mutants are reported
-  individually and do not alone fail Gate 4.
+  failed, survived if it passed. These statuses alone do not fail Gate 4.
+  An explicit omitProperty candidate counts actual removals. It must be killed
+  by the configured assertion, without compilation, browser or runner errors.
+  An unrelated failure is invalid. An automatic kill cannot replace this check.
   JSON: { ok, results: [...] }. Each results[] entry includes gates, mutants,
   survivedMutants, notExecutedMutants and failure (null or { gate, code, evidence }).
   A preflight-only run or failed Gate 0 returns { ok, checked, failures } instead.
@@ -84,6 +92,7 @@ Gates, Output & Failure Codes
   CONTROL_OFF_UNBUILDABLE    OFF configuration did not build or compile.
   MUTATION_RUN_FAILED        Mutation run failed, e.g. the target did not load.
   NO_MUTANT_KILLED           No executed mutant caused a test failure.
+  REQUIRED_MUTANT_NOT_KILLED The declared mutation did not produce the expected assertion failure.
   MUTANT_SURVIVED            Mutated expression ran but the test passed.
   MUTANT_NOT_EXECUTED        Mutant loaded but its expression never ran.
   MATRIX_VARIANT_FAILED      A named variant failed. Inspect its evidence.

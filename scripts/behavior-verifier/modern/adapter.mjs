@@ -15,8 +15,10 @@ import {
 } from '../core/coverage-mutants.mjs';
 import { readHitCount, realPath } from '../core/mutation-runtime.mjs';
 import { gateError } from '../core/pipeline.mjs';
+import { createOmitPropertyMutant } from '../core/property-mutant.mjs';
+import { attributeFailure, findAssertion } from './assertion-evidence.mjs';
 import { capture } from './browser-coverage.mjs';
-import { checkControlBuild } from './builder-hook.mjs';
+import { checkControlBuild, findBuildFailure } from './builder-hook.mjs';
 import { referencesApp } from './integration-scan.mjs';
 import { collectBundled } from './node-coverage.mjs';
 import { runTest } from './runner.mjs';
@@ -84,8 +86,16 @@ export function validateBinding(binding) {
     'control',
     'safety',
     'matrix',
+    'mutation',
   ]);
-  const { modern, safety, control, matrix = [], runtime = 'node' } = binding;
+  const {
+    modern,
+    safety,
+    control,
+    matrix = [],
+    mutation,
+    runtime = 'node',
+  } = binding;
   validateKeys(modern, 'modern', modernKeys);
   for (const key of ['appDir', 'testFile'])
     assert.ok(
@@ -183,6 +193,46 @@ export function validateBinding(binding) {
     matrix.length,
     'Duplicate matrix variant',
   );
+  if (mutation !== undefined) {
+    validateKeys(mutation, 'mutation', [
+      'type',
+      'file',
+      'spread',
+      'property',
+      'expectedAssertion',
+    ]);
+    assert.equal(mutation.type, 'omitProperty', 'Unknown mutation type');
+    assert.ok(
+      runtime === 'node' &&
+        ['configReplace', 'removeFile'].includes(control.type),
+      'omitProperty requires a Node runtime and an OFF control',
+    );
+    const { file, spread, property, expectedAssertion } = mutation;
+    assert.ok(
+      isSafeRelativePath(file) &&
+        file.startsWith('packages/') &&
+        !file.includes('\\') &&
+        path.posix.normalize(file) === file &&
+        /\.[cm]?js$/.test(file),
+      'Expected mutation.file to be a relative packages/ JavaScript module',
+    );
+    const identifier = '[$A-Z_a-z][$\\w]*';
+    assert.ok(
+      typeof spread === 'string' &&
+        new RegExp(`^${identifier}(\\.${identifier})*$`).test(spread),
+      'Expected mutation.spread to be an identifier or dotted member chain',
+    );
+    assert.ok(
+      typeof property === 'string' && property.trim() === property && property,
+      'Expected mutation.property to be a nonempty property name',
+    );
+    assert.ok(
+      typeof expectedAssertion === 'string' &&
+        expectedAssertion.trim() === expectedAssertion &&
+        /^[^\r\n]+$/.test(expectedAssertion),
+      'Expected mutation.expectedAssertion to be a nonempty assertion label',
+    );
+  }
 }
 
 const packages = realPath(path.join(repo, 'packages')) + path.sep;
@@ -431,6 +481,26 @@ export class ModernHostAdapter {
 
   async discoverMutants(ctx, binding, control) {
     const { temp, app, options, testRoot, target, testNamePattern } = ctx;
+    let required;
+    if (binding.mutation) {
+      const { file, expectedAssertion } = binding.mutation;
+      const filePath = realPath(path.resolve(repo, file));
+      assert.ok(
+        inScope(filePath),
+        `Mutation target outside packages scope: ${file}`,
+      );
+      assert.ok(
+        lstatSync(filePath, { throwIfNoEntry: false })?.isFile(),
+        `Missing compiled mutation target: ${file}. Build the target package first.`,
+      );
+      required = {
+        ...createOmitPropertyMutant(read(filePath), filePath, binding.mutation),
+        assertionSite: findAssertion(
+          read(path.join(testRoot, target)),
+          expectedAssertion,
+        ),
+      };
+    }
     const browser = binding.runtime === 'browser';
     const entries = {};
     for (const mode of ['on', 'off']) {
@@ -486,38 +556,83 @@ export class ModernHostAdapter {
       }
     }
     const scope = { rootDir: repo, inScope };
-    return browser
+    const automatic = browser
       ? discoverBrowserMutants(entries.on, entries.off, scope)
       : discoverMutants(path.join(temp, 'on'), path.join(temp, 'off'), {
           ...scope,
           bundledOn: entries.on,
           bundledOff: entries.off,
         });
+    return required ? [required, ...automatic] : automatic;
   }
 
-  async runMutant(slot, binding, mutant, index) {
+  async runMutant(slot, binding, mutant, index, baseline) {
     const markerFile = path.join(slot.temp, `mutant-${index}.hits`);
     const loadedFile = path.join(slot.temp, `mutant-${index}.loaded`);
-    const { failed } = await runTest(
+    const env = {
+      ...mutationEnv({
+        ...mutant,
+        targetRuntime: mutant.targetRuntime ?? binding.runtime ?? 'node',
+        loadedFile,
+        markerFile,
+      }),
+      ...mutationTimeouts,
+    };
+    const safetyFile = path.join(slot.temp, `mutant-${index}.safety`);
+    const browserMarker = path.join(slot.temp, `mutant-${index}.browser`);
+    const buildLogs = path.join(slot.temp, `mutant-${index}-build`);
+    if (mutant.required) {
+      writeFileSync(safetyFile, '');
+      writeFileSync(browserMarker, '');
+      mkdirSync(buildLogs);
+      Object.assign(env, {
+        NODE_OPTIONS: `${env.NODE_OPTIONS} --import=${coveragePreload}`,
+        BEHAVIOR_BUILD_LOG_DIR: buildLogs,
+        BEHAVIOR_BROWSER_USED_FILE: browserMarker,
+        BEHAVIOR_SAFETY_FILE: safetyFile,
+        BEHAVIOR_RSTEST_FAILURE_DETAILS: '1',
+        // The legacy shim treats a forced close as success. Let the runner's
+        // watchdog reject a stuck close instead of accepting the assertion.
+        BEHAVIOR_MUTATION_CLOSE_TIMEOUT_MS: undefined,
+      });
+    }
+    const { failed, failureDetails } = await runTest(
       slot.testRoot,
       slot.target,
-      {
-        ...mutationEnv({
-          ...mutant,
-          targetRuntime: mutant.targetRuntime ?? binding.runtime ?? 'node',
-          loadedFile,
-          markerFile,
-        }),
-        ...mutationTimeouts,
-      },
+      env,
       slot.testNamePattern,
-      true,
+      !mutant.required,
     );
-    return {
+    const execution = {
       failed,
       loaded: existsSync(loadedFile),
       hitCount: readHitCount(markerFile, mutant.id),
     };
+    if (mutant.required) {
+      const buildFailure = findBuildFailure(buildLogs);
+      const safety = readSafetyEvidence(safetyFile);
+      if (buildFailure) {
+        execution.evidence = {
+          reason: 'Mutation broke compilation',
+          message: buildFailure,
+        };
+      } else if (Object.values(safety).some(list => list.length)) {
+        execution.evidence = {
+          reason: 'Mutation caused browser errors',
+          safety,
+        };
+      } else if (baseline.usedBrowser && read(browserMarker) !== '1') {
+        execution.evidence = { reason: 'Mutation did not reach the browser' };
+      } else if (failed) {
+        execution.evidence = attributeFailure(
+          failureDetails,
+          path.join(slot.testRoot, slot.target),
+          mutant.expectedAssertion,
+          mutant.assertionSite,
+        );
+      }
+    }
+    return execution;
   }
 
   applyMatrixVariant(ctx, { modern }, entry) {
