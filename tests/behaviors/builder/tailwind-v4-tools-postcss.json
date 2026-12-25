@@ -1,0 +1,27 @@
+{
+  "runtime": "node",
+  "modern": {
+    "appDir": "tests/integration/tailwindcss/fixtures/tailwindcss-v4-tools",
+    "testFile": "tests/integration/tailwindcss/tests/tailwindcss-v4-tools.test.ts",
+    "fixtureRoot": "tests/integration/tailwindcss"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "modern.config.ts",
+    "from": "    postcss(_, { addPlugins }) {\n      addPlugins([require('@tailwindcss/postcss')]);\n    },\n",
+    "to": ""
+  },
+  "mutation": {
+    "type": "omitProperty",
+    "file": "packages/solutions/app-tools/dist/esm-node/builder/generator/createBuilderProviderConfig.mjs",
+    "spread": "resolveConfig.tools",
+    "property": "postcss",
+    "expectedAssertion": "project theme background"
+  },
+  "matrix": [
+    {
+      "name": "inject-styles",
+      "configAppend": "output: { injectStyles: true }"
+    }
+  ]
+}
