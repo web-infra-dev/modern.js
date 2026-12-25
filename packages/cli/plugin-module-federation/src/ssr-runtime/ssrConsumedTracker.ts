@@ -168,6 +168,35 @@ export function stashPendingRemoteSnapshot(
   map.set(remoteName, remoteSnapshot);
 }
 
+function extractHostIdentity(origin: Record<string, any> | undefined): {
+  hostName?: string;
+  hostVersion?: string;
+  hostKey?: string;
+} {
+  const rawName = origin?.options?.name || origin?.name;
+  const hostName =
+    typeof rawName === 'string' && rawName ? String(rawName) : undefined;
+  if (!hostName) {
+    return {};
+  }
+  let hostVersion: string | undefined;
+  if (typeof origin?.options?.version === 'string' && origin.options.version) {
+    hostVersion = origin.options.version;
+  } else if (typeof origin?.version === 'string' && origin.version) {
+    hostVersion = origin.version;
+  } else if (
+    typeof origin?.options?.id === 'string' &&
+    origin.options.id.startsWith(`${hostName}:`)
+  ) {
+    const suffix = origin.options.id.slice(hostName.length + 1);
+    if (suffix) {
+      hostVersion = suffix;
+    }
+  }
+  const hostKey = hostVersion ? `${hostName}:${hostVersion}` : hostName;
+  return { hostName, hostVersion, hostKey };
+}
+
 export function recordConsumedSSRRemote(args: {
   origin?: any;
   remote?: {
@@ -188,8 +217,7 @@ export function recordConsumedSSRRemote(args: {
   }
   const reg = getRegistry();
   const origin = args.origin as Record<string, any> | undefined;
-  const hostName: string | undefined =
-    origin?.options?.name || origin?.name || undefined;
+  const { hostName, hostVersion, hostKey } = extractHostIdentity(origin);
   const registered = Array.isArray(origin?.options?.remotes)
     ? origin.options.remotes.find(
         (r: any) =>
@@ -237,15 +265,14 @@ export function recordConsumedSSRRemote(args: {
 
   const record: ConsumedRemoteRecord = {
     name: canonicalName,
-    ...(hostName ? { hostName: String(hostName) } : {}),
+    ...(hostName ? { hostName } : {}),
+    ...(hostVersion ? { hostVersion } : {}),
     ...(alias ? { alias } : {}),
     ...(entry ? { entry } : {}),
     ...(version ? { version } : {}),
     ...(snapshot ? { snapshot } : {}),
   };
-  const recordKey = hostName
-    ? `${String(hostName)}\0${canonicalName}`
-    : canonicalName;
+  const recordKey = hostKey ? `${hostKey}\0${canonicalName}` : canonicalName;
 
   if (args.options?.from === 'build' && origin && typeof origin === 'object') {
     let compiled = reg.compiledByHost.get(origin);
@@ -259,8 +286,8 @@ export function recordConsumedSSRRemote(args: {
 
   if (reqState) {
     reqState.consumedRemotes.set(recordKey, record);
-    if (hostName) {
-      reqState.hostNames.add(String(hostName));
+    if (hostKey) {
+      reqState.hostNames.add(hostKey);
     }
   }
 }
@@ -312,20 +339,38 @@ function collectEffectiveRequestState(request: object | undefined): {
     }
     const compiled = reg.compiledByHost.get(host);
     if (!compiled) continue;
-    const hName = host?.options?.name || host?.name;
+    const {
+      hostName: hName,
+      hostVersion: hVersion,
+      hostKey: hKey,
+    } = extractHostIdentity(host);
     // In multi-host processes, only merge compiled static remotes from hosts that
     // belong to this request (or when no runtime host has been recorded yet, e.g.
     // subsequent requests hitting Rspack's static module cache only).
     if (reqState.hostNames.size > 0) {
-      const isActiveHost = Boolean(hName && reqState.hostNames.has(String(hName)));
-      const isAncestorOfActiveHost = Array.from(compiled.values()).some(rec =>
-        reqState.hostNames.has(rec.name),
+      const isActiveHost = Boolean(
+        (hKey && reqState.hostNames.has(hKey)) ||
+          (!hVersion && hName && reqState.hostNames.has(hName)),
       );
+      const isAncestorOfActiveHost = Array.from(compiled.values()).some(rec => {
+        const recKey = rec.version ? `${rec.name}:${rec.version}` : rec.name;
+        if (reqState.hostNames.has(recKey) || reqState.hostNames.has(rec.name)) {
+          return true;
+        }
+        if (!rec.version) {
+          for (const active of reqState.hostNames) {
+            if (active.startsWith(`${rec.name}:`)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      });
       if (!isActiveHost && !isAncestorOfActiveHost) {
         continue;
       }
     }
-    if (hName) rootHostNames.add(String(hName));
+    if (hKey) rootHostNames.add(hKey);
     for (const [k, rec] of compiled.entries()) {
       if (!mergedRemotes.has(k)) {
         mergedRemotes.set(k, rec);
@@ -345,13 +390,14 @@ function collectEffectiveRequestState(request: object | undefined): {
   const hostNames = new Set<string>(rootHostNames);
   if (hostNames.size === 0) {
     for (const ins of activeInstances as Set<any>) {
-      const hName = ins?.options?.name || ins?.name;
+      const { hostName: hName, hostKey: hKey } = extractHostIdentity(ins);
       if (
         hName &&
-        !consumedModuleNames.has(String(hName)) &&
+        hKey &&
+        !consumedModuleNames.has(hName) &&
         !ins?.options?.version
       ) {
-        hostNames.add(String(hName));
+        hostNames.add(hKey);
       }
     }
   }

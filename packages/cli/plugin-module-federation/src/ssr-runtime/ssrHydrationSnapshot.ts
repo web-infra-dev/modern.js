@@ -11,10 +11,57 @@ export const DISCOVERY_DATA_SCRIPT_ID = '__MODERN_DISCOVERY_DATA__';
 export interface ConsumedRemoteRecord {
   name: string;
   hostName?: string;
+  hostVersion?: string;
   alias?: string;
   entry?: string;
   version?: string;
   snapshot?: Record<string, unknown>;
+}
+
+function getRecordHostKey(record: ConsumedRemoteRecord): string | undefined {
+  if (!record.hostName) {
+    return undefined;
+  }
+  const bareName = stripTypePrefix(record.hostName);
+  if (record.hostVersion) {
+    return `${bareName}:${record.hostVersion}`;
+  }
+  return bareName;
+}
+
+function instanceMatchesHostKey(
+  inst: FederationInstanceLike,
+  hostKey: string,
+): boolean {
+  const parsed = parseModuleInfoKey(hostKey, {
+    typePrefixes: SNAPSHOT_TYPE_PREFIXES,
+  });
+  const instRawName = inst.options?.name || inst.name;
+  if (!instRawName) {
+    return false;
+  }
+  const instBareName = stripTypePrefix(instRawName);
+  if (instBareName !== parsed.name) {
+    return false;
+  }
+  if (!parsed.hasVersion || !parsed.version) {
+    return true;
+  }
+  const instVersion =
+    inst.options?.version ||
+    (typeof (inst as { version?: unknown }).version === 'string'
+      ? (inst as { version?: string }).version
+      : undefined);
+  if (instVersion) {
+    return instVersion === parsed.version;
+  }
+  if (
+    typeof inst.options?.id === 'string' &&
+    inst.options.id.startsWith(`${instRawName}:`)
+  ) {
+    return inst.options.id.slice(instRawName.length + 1) === parsed.version;
+  }
+  return false;
 }
 
 const SERVER_ONLY_SNAPSHOT_FIELDS = [
@@ -427,17 +474,56 @@ export function selectConsumedGlobalSnapshot(options: {
     if (rec.alias) consumedNames.add(stripTypePrefix(rec.alias));
   }
 
-  const knownHosts = new Set<string>();
+  const knownHostKeys = new Set<string>();
+  const knownHostNames = new Set<string>();
   if (hostNames) {
     for (const h of hostNames) {
       if (h) {
         const bare = stripTypePrefix(h);
-        if (!consumedNames.has(bare)) {
-          knownHosts.add(bare);
+        const parsed = parseModuleInfoKey(bare, {
+          typePrefixes: SNAPSHOT_TYPE_PREFIXES,
+        });
+        if (!consumedNames.has(parsed.name)) {
+          if (parsed.hasVersion) {
+            knownHostKeys.add(bare);
+          } else {
+            knownHostNames.add(bare);
+          }
         }
       }
     }
   }
+  const hasKnownHosts = knownHostKeys.size > 0 || knownHostNames.size > 0;
+  const matchesKnownHost = (
+    entryKey: string,
+    entryVal: Record<string, unknown>,
+    modName: string,
+  ): boolean => {
+    if (knownHostNames.has(modName)) {
+      return true;
+    }
+    if (knownHostKeys.has(entryKey)) {
+      return true;
+    }
+    const parsedEntry = parseModuleInfoKey(entryKey, {
+      typePrefixes: SNAPSHOT_TYPE_PREFIXES,
+    });
+    if (!parsedEntry.hasVersion) {
+      for (const hk of knownHostKeys) {
+        const parsedHk = parseModuleInfoKey(hk, {
+          typePrefixes: SNAPSHOT_TYPE_PREFIXES,
+        });
+        if (
+          parsedHk.name === modName &&
+          !normalizedGlobal[hk] &&
+          (!entryVal.version || String(entryVal.version) === parsedHk.version)
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
 
   const rootInstanceHosts = new Set<string>();
   const rootSource =
@@ -448,7 +534,10 @@ export function selectConsumedGlobalSnapshot(options: {
     for (const h of rootSource) {
       if (h) {
         const bare = stripTypePrefix(h);
-        if (!consumedNames.has(bare)) {
+        const parsed = parseModuleInfoKey(bare, {
+          typePrefixes: SNAPSHOT_TYPE_PREFIXES,
+        });
+        if (!consumedNames.has(parsed.name)) {
           rootInstanceHosts.add(bare);
         }
       }
@@ -464,22 +553,21 @@ export function selectConsumedGlobalSnapshot(options: {
     if (!modName || consumedNames.has(modName)) {
       continue;
     }
-    const isConsumer =
-      knownHosts.size > 0
-        ? knownHosts.has(modName)
-        : Boolean(
-            val.remotesInfo &&
-              !val.remoteEntry &&
-              !val.ssrRemoteEntry &&
-              !val.serviceBaseUrl,
-          );
+    const isConsumer = hasKnownHosts
+      ? matchesKnownHost(key, val, modName)
+      : Boolean(
+          val.remotesInfo &&
+            !val.remoteEntry &&
+            !val.ssrRemoteEntry &&
+            !val.serviceBaseUrl,
+        );
     if (isConsumer) {
       consumerEntries.push([key, val]);
       if (val.remotesInfo && typeof val.remotesInfo === 'object') {
-        let hostPrefs = preferredVersionsByHost.get(modName);
+        let hostPrefs = preferredVersionsByHost.get(key);
         if (!hostPrefs) {
           hostPrefs = new Map();
-          preferredVersionsByHost.set(modName, hostPrefs);
+          preferredVersionsByHost.set(key, hostPrefs);
         }
         for (const [depKey, depMeta] of Object.entries(
           val.remotesInfo as Record<string, { matchedVersion?: string }>,
@@ -631,10 +719,8 @@ export function selectConsumedGlobalSnapshot(options: {
 
   for (const record of consumedRemotes.values()) {
     const target = stripTypePrefix(record.name);
-    const recHost = record.hostName
-      ? stripTypePrefix(record.hostName)
-      : undefined;
-    if (!target || knownHosts.has(target)) {
+    const recHost = getRecordHostKey(record);
+    if (!target || knownHostNames.has(target)) {
       continue;
     }
     if (!isRecordAnchored(record)) {
@@ -782,7 +868,7 @@ export function selectConsumedGlobalSnapshot(options: {
   ) {
     const unanchoredGroups = new Map<string, ConsumedRemoteRecord[]>();
     for (const rec of unanchoredDirectRecords) {
-      const groupKey = rec.hostName ? stripTypePrefix(rec.hostName) : '';
+      const groupKey = getRecordHostKey(rec) ?? '';
       const list = unanchoredGroups.get(groupKey) ?? [];
       list.push(rec);
       unanchoredGroups.set(groupKey, list);
@@ -801,15 +887,50 @@ export function selectConsumedGlobalSnapshot(options: {
           groupRecordByToken.set(bareAlias, rec);
         }
       }
-      const groupInstanceNames = groupHost
-        ? [groupHost]
-        : rootInstanceHosts.size > 0
-          ? [...rootInstanceHosts]
-          : undefined;
+      let groupInstances = activeInstances;
+      let groupInstanceNames: string[] | undefined;
+      if (groupHost) {
+        const parsedGroup = parseModuleInfoKey(groupHost, {
+          typePrefixes: SNAPSHOT_TYPE_PREFIXES,
+        });
+        groupInstanceNames = [parsedGroup.name];
+        if (parsedGroup.hasVersion) {
+          groupInstances = activeInstances.filter(inst =>
+            instanceMatchesHostKey(inst, groupHost),
+          );
+          if (groupInstances.length === 0) {
+            continue;
+          }
+        }
+      } else if (rootInstanceHosts.size > 0) {
+        const hasVersionedRoot = [...rootInstanceHosts].some(
+          hk =>
+            parseModuleInfoKey(hk, { typePrefixes: SNAPSHOT_TYPE_PREFIXES })
+              .hasVersion,
+        );
+        if (hasVersionedRoot) {
+          groupInstances = activeInstances.filter(inst =>
+            [...rootInstanceHosts].some(hk => instanceMatchesHostKey(inst, hk)),
+          );
+          if (groupInstances.length === 0) {
+            continue;
+          }
+        }
+        groupInstanceNames = [
+          ...new Set(
+            [...rootInstanceHosts].map(
+              hk =>
+                parseModuleInfoKey(hk, {
+                  typePrefixes: SNAPSHOT_TYPE_PREFIXES,
+                }).name,
+            ),
+          ),
+        ];
+      }
       const sdkSlice = getLoadedGlobalModuleInfo({
         federationGlobal: {
           moduleInfo: globalModuleInfo,
-          __INSTANCES__: activeInstances,
+          __INSTANCES__: groupInstances,
         },
         ...(groupInstanceNames ? { instanceNames: groupInstanceNames } : {}),
         remoteNames: [...groupDirectNames],
@@ -834,7 +955,7 @@ export function selectConsumedGlobalSnapshot(options: {
             !val.ssrRemoteEntry &&
             !val.serviceBaseUrl,
         );
-        if (isConsumerOnly || knownHosts.has(modName)) {
+        if (isConsumerOnly || matchesKnownHost(mKey, val, modName)) {
           if (
             val.remotesInfo &&
             typeof val.remotesInfo === 'object' &&
@@ -892,12 +1013,17 @@ export function selectConsumedGlobalSnapshot(options: {
   //    `remotesInfo` dependencies discovered from anchored or SDK-resolved entries.
   for (const rec of unanchoredDirectRecords) {
     const targetName = stripTypePrefix(rec.name);
-    const recHost = rec.hostName ? stripTypePrefix(rec.hostName) : undefined;
+    const recHost = getRecordHostKey(rec);
+    const recBareHost = rec.hostName ? stripTypePrefix(rec.hostName) : undefined;
     const sdkResolvedKey = recHost ? `${recHost}\0${targetName}` : targetName;
     if (targetName && !resolvedBySdk.has(sdkResolvedKey)) {
-      const hostPref = recHost
-        ? preferredVersionsByHost.get(recHost)?.get(targetName)
-        : undefined;
+      const hostPref =
+        (recHost
+          ? preferredVersionsByHost.get(recHost)?.get(targetName)
+          : undefined) ??
+        (recBareHost && recBareHost !== recHost
+          ? preferredVersionsByHost.get(recBareHost)?.get(targetName)
+          : undefined);
       transitiveQueue.push({
         target: targetName,
         version: hostPref ?? preferredVersions.get(targetName),
@@ -1018,12 +1144,29 @@ export function selectConsumedGlobalSnapshot(options: {
       continue;
     }
     const cModName = extractEntryModuleName(cKey, cVal);
-    const hostDirectModules = cModName
-      ? directModulesByHost.get(cModName)
-      : undefined;
-    const hostResolvedVersions = cModName
-      ? resolvedVersionByHost.get(cModName)
-      : undefined;
+    const cVersionedFallbackKey =
+      cModName &&
+      cKey === cModName &&
+      typeof cVal.version === 'string' &&
+      cVal.version
+        ? `${cModName}:${cVal.version}`
+        : undefined;
+    const hostDirectModules =
+      directModulesByHost.get(cKey) ??
+      (cVersionedFallbackKey
+        ? directModulesByHost.get(cVersionedFallbackKey)
+        : undefined) ??
+      (cModName && cKey !== cModName
+        ? directModulesByHost.get(cModName)
+        : undefined);
+    const hostResolvedVersions =
+      resolvedVersionByHost.get(cKey) ??
+      (cVersionedFallbackKey
+        ? resolvedVersionByHost.get(cVersionedFallbackKey)
+        : undefined) ??
+      (cModName && cKey !== cModName
+        ? resolvedVersionByHost.get(cModName)
+        : undefined);
     const sdkRemotesForHost = sdkHostRemotesByKey.get(cKey);
     const filteredRemotes: Record<string, unknown> = {};
     for (const [depKey, depMeta] of Object.entries(

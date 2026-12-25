@@ -1692,4 +1692,205 @@ describe('ssrHydrationSnapshot & ssrConsumedTracker', () => {
 
     clearCompiledConsumedHost(hostA);
   });
+
+  it('isolates same-name hosts with different versions (host:1 -> shop:1, host:2 -> shop:2)', () => {
+    let activeReq: Record<string | symbol, any> | undefined;
+    (globalThis as any)[CURRENT_SSR_REQUEST_SYMBOL] = () => activeReq;
+
+    const hostV1 = {
+      name: 'host',
+      options: { name: 'host', version: '1', remotes: [] },
+      moduleCache: new Map([
+        [
+          'shop',
+          {
+            remoteInfo: {
+              name: 'shop',
+              version: '1',
+              entry: 'https://cdn.example.com/shop-v1/entry.js',
+            },
+          },
+        ],
+      ]),
+    };
+    const hostV2 = {
+      name: 'host',
+      options: { name: 'host', version: '2', remotes: [] },
+      moduleCache: new Map([
+        [
+          'shop',
+          {
+            remoteInfo: {
+              name: 'shop',
+              version: '2',
+              entry: 'https://cdn.example.com/shop-v2/entry.js',
+            },
+          },
+        ],
+      ]),
+    };
+
+    (globalThis as any).__FEDERATION__ = {
+      __INSTANCES__: [hostV1, hostV2],
+      moduleInfo: {
+        'host:1': {
+          name: 'host',
+          version: '1',
+          remotesInfo: {
+            shop: { matchedVersion: '2' }, // drifted from actual '1'
+            nav: { matchedVersion: '1' },
+          },
+        },
+        'host:2': {
+          name: 'host',
+          version: '2',
+          remotesInfo: {
+            shop: { matchedVersion: '1' }, // drifted from actual '2'
+            cart: { matchedVersion: '1' },
+          },
+        },
+        'host:3': {
+          name: 'host',
+          version: '3',
+          remotesInfo: {
+            shop: { matchedVersion: '9' },
+          },
+        },
+        'shop:1': {
+          name: 'shop',
+          version: '1',
+          remoteEntry: 'https://cdn.example.com/shop-v1/entry.js',
+          remotesInfo: {},
+        },
+        'shop:2': {
+          name: 'shop',
+          version: '2',
+          remoteEntry: 'https://cdn.example.com/shop-v2/entry.js',
+          remotesInfo: {},
+        },
+        'cart:1': {
+          name: 'cart',
+          version: '1',
+          remoteEntry: 'cart1.js',
+          remotesInfo: {},
+        },
+        'nav:1': {
+          name: 'nav',
+          version: '1',
+          remoteEntry: 'nav1.js',
+          remotesInfo: {},
+        },
+      },
+    };
+
+    // Subcase A: Anchored records in the same request (host:1 -> shop:1, host:2 -> shop:2)
+    const reqAnchored: Record<string | symbol, any> = {};
+    activeReq = reqAnchored;
+    ensureRequestConsumedState(reqAnchored);
+    recordConsumedSSRRemote({
+      origin: hostV1,
+      remote: { name: 'shop', version: '1' },
+      options: { from: 'runtime' },
+    });
+    recordConsumedSSRRemote({
+      origin: hostV2,
+      remote: { name: 'shop', version: '2' },
+      options: { from: 'runtime' },
+    });
+    const scriptAnchored = buildNextConsumedSnapshotScript({
+      request: reqAnchored,
+    });
+    const parsedAnchored = JSON.parse(
+      scriptAnchored.slice(
+        scriptAnchored.indexOf('>') + 1,
+        scriptAnchored.lastIndexOf('</script>'),
+      ),
+    ).moduleInfo;
+    expect(parsedAnchored['shop:1']).toMatchObject({
+      remoteEntry: 'https://cdn.example.com/shop-v1/entry.js',
+    });
+    expect(parsedAnchored['shop:2']).toMatchObject({
+      remoteEntry: 'https://cdn.example.com/shop-v2/entry.js',
+    });
+    expect(parsedAnchored['host:1'].remotesInfo).toEqual({
+      shop: { matchedVersion: '1' },
+    });
+    expect(parsedAnchored['host:2'].remotesInfo).toEqual({
+      shop: { matchedVersion: '2' },
+    });
+    expect(parsedAnchored['host:3']).toBeUndefined();
+
+    // Subcase B: Unanchored records resolved via SDK instance caches per host version
+    const reqUnanchored: Record<string | symbol, any> = {};
+    activeReq = reqUnanchored;
+    ensureRequestConsumedState(reqUnanchored);
+    recordConsumedSSRRemote({
+      origin: hostV1,
+      remote: { name: 'shop' },
+      options: { from: 'runtime' },
+    });
+    recordConsumedSSRRemote({
+      origin: hostV2,
+      remote: { name: 'shop' },
+      options: { from: 'runtime' },
+    });
+    const scriptUnanchored = buildNextConsumedSnapshotScript({
+      request: reqUnanchored,
+    });
+    const parsedUnanchored = JSON.parse(
+      scriptUnanchored.slice(
+        scriptUnanchored.indexOf('>') + 1,
+        scriptUnanchored.lastIndexOf('</script>'),
+      ),
+    ).moduleInfo;
+    expect(parsedUnanchored['shop:1']).toMatchObject({
+      remoteEntry: 'https://cdn.example.com/shop-v1/entry.js',
+    });
+    expect(parsedUnanchored['shop:2']).toMatchObject({
+      remoteEntry: 'https://cdn.example.com/shop-v2/entry.js',
+    });
+    expect(parsedUnanchored['host:1'].remotesInfo).toEqual({
+      shop: { matchedVersion: '1' },
+    });
+    expect(parsedUnanchored['host:2'].remotesInfo).toEqual({
+      shop: { matchedVersion: '2' },
+    });
+    expect(parsedUnanchored['host:3']).toBeUndefined();
+
+    // Subcase C: Compiled static remote on host:1 must not leak into a request served by host:2
+    const reqStaticV1: Record<string | symbol, any> = {};
+    activeReq = reqStaticV1;
+    ensureRequestConsumedState(reqStaticV1);
+    recordConsumedSSRRemote({
+      origin: hostV1,
+      remote: { name: 'nav', version: '1' },
+      options: { from: 'build' },
+    });
+
+    const reqOnlyV2: Record<string | symbol, any> = {};
+    activeReq = reqOnlyV2;
+    ensureRequestConsumedState(reqOnlyV2);
+    recordConsumedSSRRemote({
+      origin: hostV2,
+      remote: { name: 'cart', version: '1' },
+      options: { from: 'runtime' },
+    });
+    const scriptOnlyV2 = buildNextConsumedSnapshotScript({
+      request: reqOnlyV2,
+    });
+    const parsedOnlyV2 = JSON.parse(
+      scriptOnlyV2.slice(
+        scriptOnlyV2.indexOf('>') + 1,
+        scriptOnlyV2.lastIndexOf('</script>'),
+      ),
+    ).moduleInfo;
+    expect(parsedOnlyV2['cart:1']).toMatchObject({ remoteEntry: 'cart1.js' });
+    expect(parsedOnlyV2['host:2'].remotesInfo).toEqual({
+      cart: { matchedVersion: '1' },
+    });
+    expect(parsedOnlyV2['nav:1']).toBeUndefined();
+    expect(parsedOnlyV2['host:1']).toBeUndefined();
+
+    clearCompiledConsumedHost(hostV1);
+  });
 });
