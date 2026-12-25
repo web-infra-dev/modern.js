@@ -4,7 +4,6 @@ import type {
 } from '@modern-js/app-tools';
 import type { DeferredData } from '@modern-js/runtime-utils/browser';
 import { storage } from '@modern-js/runtime-utils/node';
-import { isRouteErrorResponse } from '@modern-js/runtime-utils/router';
 import {
   getPathname,
   parseCookie,
@@ -13,7 +12,6 @@ import {
 } from '@modern-js/runtime-utils/universal/request';
 import React from 'react';
 import { Fragment } from 'react';
-import { handleRSCRedirect } from '../../router/runtime/rsc-router';
 import {
   type TInternalRuntimeContext,
   getGlobalInternalRuntimeContext,
@@ -24,6 +22,7 @@ import { getServerPayload } from '../context/serverPayload';
 import { createRoot } from '../react';
 import type { SSRServerContext } from '../types';
 import { CHUNK_CSS_PLACEHOLDER } from './constants';
+import { handleRSCRedirect, isRouteErrorResponse } from './routeResponse';
 import { SSRErrors } from './tracer';
 import { getSSRConfigByEntry, getSSRMode } from './utils';
 
