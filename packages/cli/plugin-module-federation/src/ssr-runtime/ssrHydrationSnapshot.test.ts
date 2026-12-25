@@ -697,4 +697,337 @@ describe('ssrHydrationSnapshot & ssrConsumedTracker', () => {
       remotesInfo: {},
     });
   });
+
+  it('corrects host matchedVersion for single-slot unversioned providers and unanchored SDK-resolved remotes', () => {
+    // Case A: Single-slot unversioned provider `{ shop: { version: '1' } }` with drifted host pointer `'2'`
+    const singleSlotSlice = selectConsumedGlobalSnapshot({
+      consumedRemotes: new Map([['shop', { name: 'shop', version: '1' }]]),
+      globalModuleInfo: {
+        host: {
+          remotesInfo: {
+            shop: { matchedVersion: '2' },
+          },
+        },
+        shop: {
+          name: 'shop',
+          version: '1',
+          remoteEntry: 'one.js',
+          remotesInfo: {},
+        },
+      },
+      hostNames: ['host'],
+    });
+    const mergedSingleSlot = mergeConsumedSsrSnapshot(singleSlotSlice, {
+      host: {
+        remotesInfo: {
+          shop: { matchedVersion: '2' },
+          billing: { matchedVersion: '3' },
+        },
+      },
+      shop: {
+        name: 'shop',
+        version: '2',
+        remoteEntry: 'two.js',
+        remotesInfo: {},
+      },
+    });
+    expect((mergedSingleSlot.host.remotesInfo as any).shop.matchedVersion).toBe(
+      '1',
+    );
+    expect(
+      (mergedSingleSlot.host.remotesInfo as any).billing.matchedVersion,
+    ).toBe('3');
+    expect(mergedSingleSlot.shop.remoteEntry).toBe('one.js');
+
+    // Case B: Unanchored direct remote resolved via SDK getLoadedGlobalModuleInfo while host pointer drifted to '2'
+    const unanchoredSlice = selectConsumedGlobalSnapshot({
+      consumedRemotes: new Map([['shop', { name: 'shop' }]]),
+      globalModuleInfo: {
+        host: {
+          remotesInfo: {
+            shop: { matchedVersion: '2' },
+          },
+        },
+        'shop:1': {
+          name: 'shop',
+          version: '1',
+          remoteEntry: 'one.js',
+          remotesInfo: {},
+        },
+        'shop:2': {
+          name: 'shop',
+          version: '2',
+          remoteEntry: 'two.js',
+          remotesInfo: {},
+        },
+      },
+      hostNames: ['host'],
+      rootInstanceNames: ['host'],
+      instances: [
+        {
+          name: 'host',
+          moduleCache: new Map([
+            ['shop', { remoteInfo: { name: 'shop', version: '1' } }],
+          ]),
+        },
+      ],
+    });
+    const mergedUnanchored = mergeConsumedSsrSnapshot(unanchoredSlice, {
+      host: {
+        remotesInfo: {
+          shop: { matchedVersion: '2' },
+        },
+      },
+      'shop:2': {
+        name: 'shop',
+        version: '2',
+        remoteEntry: 'two.js',
+        remotesInfo: {},
+      },
+    });
+    expect(mergedUnanchored['shop:1']).toMatchObject({ remoteEntry: 'one.js' });
+    expect((mergedUnanchored.host.remotesInfo as any).shop.matchedVersion).toBe(
+      '1',
+    );
+  });
+
+  it('deduplicates transitive dependencies by exact snapshot key and does not block reachable deps present in active instances', () => {
+    // Case A: Host consumes shop:1 and cart:1, while cart:1 -> shop:2 (both shop:1 and shop:2 must coexist)
+    const multiVerSlice = selectConsumedGlobalSnapshot({
+      consumedRemotes: new Map([
+        ['shop', { name: 'shop', version: '1' }],
+        ['cart', { name: 'cart', version: '1' }],
+      ]),
+      globalModuleInfo: {
+        host: {
+          remotesInfo: {
+            shop: { matchedVersion: '1' },
+            cart: { matchedVersion: '1' },
+          },
+        },
+        'shop:1': {
+          name: 'shop',
+          version: '1',
+          remoteEntry: 'shop1.js',
+          remotesInfo: {},
+        },
+        'shop:2': {
+          name: 'shop',
+          version: '2',
+          remoteEntry: 'shop2.js',
+          remotesInfo: {},
+        },
+        'cart:1': {
+          name: 'cart',
+          version: '1',
+          remoteEntry: 'cart1.js',
+          remotesInfo: {
+            shop: { matchedVersion: '2' },
+          },
+        },
+      },
+      hostNames: ['host'],
+    });
+    expect(Object.keys(multiVerSlice).sort()).toEqual([
+      'cart:1',
+      'host',
+      'shop:1',
+      'shop:2',
+    ]);
+    expect((multiVerSlice.host.remotesInfo as any).shop.matchedVersion).toBe(
+      '1',
+    );
+    expect(
+      (multiVerSlice['cart:1'].remotesInfo as any).shop.matchedVersion,
+    ).toBe('2');
+
+    // Case B: Host only consumes cart:1 (cart:1 -> shop:2) while historical shop:1 is an active instance
+    let activeReq: Record<string | symbol, any> | undefined;
+    (globalThis as any)[CURRENT_SSR_REQUEST_SYMBOL] = () => activeReq;
+    const hostOrigin = {
+      name: 'host',
+      options: { name: 'host' },
+      moduleCache: new Map([
+        ['cart', { remoteInfo: { name: 'cart', version: '1' } }],
+      ]),
+    };
+    const historicalShopInstance = {
+      name: 'shop',
+      options: { name: 'shop', version: '1' },
+      moduleCache: new Map([
+        ['other', { remoteInfo: { name: 'other', version: '1' } }],
+      ]),
+    };
+    (globalThis as any).__FEDERATION__ = {
+      __INSTANCES__: [hostOrigin, historicalShopInstance],
+      moduleInfo: {
+        host: {
+          remotesInfo: {
+            cart: { matchedVersion: '1' },
+            shop: { matchedVersion: '1' },
+          },
+        },
+        'cart:1': {
+          name: 'cart',
+          version: '1',
+          remoteEntry: 'cart1.js',
+          remotesInfo: {
+            shop: { matchedVersion: '2' },
+          },
+        },
+        'shop:1': {
+          name: 'shop',
+          version: '1',
+          remoteEntry: 'shop1.js',
+          remotesInfo: {
+            other: { matchedVersion: '1' },
+          },
+        },
+        'shop:2': {
+          name: 'shop',
+          version: '2',
+          remoteEntry: 'shop2.js',
+          remotesInfo: {},
+        },
+        'other:1': {
+          name: 'other',
+          version: '1',
+          remoteEntry: 'other1.js',
+          remotesInfo: {},
+        },
+      },
+    };
+    const req: Record<string | symbol, any> = {};
+    activeReq = req;
+    ensureRequestConsumedState(req);
+    recordConsumedSSRRemote({
+      origin: hostOrigin,
+      remote: { name: 'cart', version: '1' },
+      options: { from: 'runtime' },
+    });
+
+    const script = buildNextConsumedSnapshotScript({ request: req });
+    expect(script).toContain('"cart:1"');
+    expect(script).toContain('"shop:2"');
+    expect(script).not.toContain('"shop:1"');
+    expect(script).not.toContain('"other:1"');
+  });
+
+  it('keeps the request-captured concrete snapshot even when global entry shares relative remoteEntry with a different publicPath', () => {
+    const slice = selectConsumedGlobalSnapshot({
+      consumedRemotes: new Map([
+        [
+          'shop',
+          {
+            name: 'shop',
+            version: 'stable',
+            snapshot: {
+              name: 'shop',
+              version: 'stable',
+              remoteEntry: 'entry.js',
+              publicPath: '/v1/',
+              remotesInfo: {},
+            },
+          },
+        ],
+      ]),
+      globalModuleInfo: {
+        host: {
+          remotesInfo: {
+            shop: { matchedVersion: 'stable' },
+          },
+        },
+        'shop:stable': {
+          name: 'shop',
+          version: 'stable',
+          remoteEntry: 'entry.js',
+          publicPath: '/v2/',
+          remotesInfo: {},
+        },
+      },
+      hostNames: ['host'],
+    });
+
+    expect(slice['shop:stable']).toMatchObject({
+      remoteEntry: 'entry.js',
+      publicPath: '/v1/',
+    });
+  });
+
+  it('replaces unversioned single-slot provider with non-empty remotesInfo while still preserving Vmok host artifacts', () => {
+    const serverGlobal = {
+      host: {
+        remoteEntry: 'server-host.js',
+        remotesInfo: {
+          shop: { matchedVersion: '1' },
+          billing: { matchedVersion: '2' },
+        },
+      },
+      shop: {
+        name: 'shop',
+        version: '1',
+        remoteEntry: 'one.js',
+        remotesInfo: {
+          cart: { matchedVersion: '1' },
+        },
+      },
+      'cart:1': {
+        name: 'cart',
+        version: '1',
+        remoteEntry: 'cart1.js',
+        remotesInfo: {},
+      },
+    };
+
+    const ssrSlice = selectConsumedGlobalSnapshot({
+      consumedRemotes: new Map([['shop', { name: 'shop', version: '1' }]]),
+      globalModuleInfo: serverGlobal,
+      hostNames: ['host'],
+    });
+
+    const clientGlobal = {
+      host: {
+        remoteEntry: 'client-host.js',
+        remotesInfo: {
+          shop: { matchedVersion: '2' },
+          billing: { matchedVersion: '2' },
+        },
+      },
+      shop: {
+        name: 'shop',
+        version: '2',
+        remoteEntry: 'two.js',
+        remotesInfo: {
+          cart: { matchedVersion: '2' },
+        },
+      },
+      'cart:2': {
+        name: 'cart',
+        version: '2',
+        remoteEntry: 'cart2.js',
+        remotesInfo: {},
+      },
+    };
+
+    const merged = mergeConsumedSsrSnapshot(ssrSlice, clientGlobal);
+
+    // Host preserves its client remoteEntry and unrelated billing pointer, while adopting SSR's shop -> 1
+    expect(merged.host).toEqual({
+      remoteEntry: 'client-host.js',
+      remotesInfo: {
+        shop: { matchedVersion: '1' },
+        billing: { matchedVersion: '2' },
+      },
+    });
+    // Single-slot provider with non-empty remotesInfo adopts SSR's one.js and cart -> 1
+    expect(merged.shop).toEqual({
+      name: 'shop',
+      version: '1',
+      remoteEntry: 'one.js',
+      remotesInfo: {
+        cart: { matchedVersion: '1' },
+      },
+    });
+    expect(merged['cart:1']).toMatchObject({ remoteEntry: 'cart1.js' });
+  });
 });

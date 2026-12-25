@@ -24,6 +24,73 @@ const SERVER_ONLY_SNAPSHOT_FIELDS = [
 
 const SNAPSHOT_TYPE_PREFIXES = ['app', 'npm', 'bnpm'] as const;
 
+const PRODUCER_ARTIFACT_FIELDS = [
+  'remoteEntry',
+  'ssrRemoteEntry',
+  'publicPath',
+  'getPublicPath',
+  'serviceBaseUrl',
+  'servicePath',
+  'globalName',
+  'buildVersion',
+] as const;
+
+function hasProducerArtifactFields(entry: Record<string, unknown>): boolean {
+  for (const field of PRODUCER_ARTIFACT_FIELDS) {
+    const val = entry[field];
+    if (val !== undefined && val !== '') {
+      return true;
+    }
+  }
+  if (Array.isArray(entry.modules) && entry.modules.length > 0) {
+    return true;
+  }
+  if (Array.isArray(entry.shared) && entry.shared.length > 0) {
+    return true;
+  }
+  return false;
+}
+
+function isPointerOnlySnapshotEntry(entry: Record<string, unknown>): boolean {
+  return (
+    Boolean(
+      entry.remotesInfo &&
+        typeof entry.remotesInfo === 'object' &&
+        !Array.isArray(entry.remotesInfo),
+    ) && !hasProducerArtifactFields(entry)
+  );
+}
+
+function isConcreteProducerSnapshot(snapshot: Record<string, unknown>): boolean {
+  if (
+    typeof snapshot.remoteEntry === 'string' &&
+    snapshot.remoteEntry &&
+    !snapshot.remoteEntry.includes('.json')
+  ) {
+    return true;
+  }
+  for (const field of [
+    'publicPath',
+    'getPublicPath',
+    'serviceBaseUrl',
+    'servicePath',
+    'globalName',
+    'buildVersion',
+  ] as const) {
+    const val = snapshot[field];
+    if (val !== undefined && val !== '') {
+      return true;
+    }
+  }
+  if (Array.isArray(snapshot.modules) && snapshot.modules.length > 0) {
+    return true;
+  }
+  if (Array.isArray(snapshot.shared) && snapshot.shared.length > 0) {
+    return true;
+  }
+  return false;
+}
+
 function stripTypePrefix(value: string): string {
   return value.replace(/^(?:app|npm|bnpm):/, '');
 }
@@ -135,9 +202,20 @@ export function mergeConsumedSsrSnapshot(
 ): Record<string, Record<string, unknown>> {
   const normalizedSsr = normalizeSnapshotMap(ssrSnapshot);
   const normalizedClient = normalizeSnapshotMap(clientSnapshot);
+  // Pointer-only entries emitted in SSR snapshots represent consumer hosts whose own
+  // client fields should be preserved; entries with producer artifacts (including
+  // unversioned single-slot providers that also carry `remotesInfo`) must be replaced
+  // atomically by the SSR snapshot.
+  const consumerKeys: string[] = [];
+  for (const [key, entry] of Object.entries(normalizedSsr)) {
+    if (isPointerOnlySnapshotEntry(entry)) {
+      consumerKeys.push(key);
+    }
+  }
   return mergeGlobalModuleInfo(normalizedClient, normalizedSsr, {
     priority: 'incoming',
     typePrefixes: SNAPSHOT_TYPE_PREFIXES,
+    consumerKeys,
   });
 }
 
@@ -148,23 +226,25 @@ function isEntryCompatibleWithRecordSnapshot(
   if (!snapshot) {
     return true;
   }
-  if (
-    typeof snapshot.remoteEntry === 'string' &&
-    snapshot.remoteEntry &&
-    typeof entry.remoteEntry === 'string' &&
-    entry.remoteEntry &&
-    entry.remoteEntry !== snapshot.remoteEntry
-  ) {
-    return false;
-  }
-  if (
-    typeof snapshot.buildVersion === 'string' &&
-    snapshot.buildVersion &&
-    typeof entry.buildVersion === 'string' &&
-    entry.buildVersion &&
-    entry.buildVersion !== snapshot.buildVersion
-  ) {
-    return false;
+  for (const field of [
+    'remoteEntry',
+    'buildVersion',
+    'publicPath',
+    'getPublicPath',
+    'globalName',
+    'serviceBaseUrl',
+    'servicePath',
+    'realVersion',
+  ] as const) {
+    if (
+      typeof snapshot[field] === 'string' &&
+      snapshot[field] &&
+      typeof entry[field] === 'string' &&
+      entry[field] &&
+      entry[field] !== snapshot[field]
+    ) {
+      return false;
+    }
   }
   if (
     typeof snapshot.version === 'string' &&
@@ -330,10 +410,18 @@ export function selectConsumedGlobalSnapshot(options: {
 
   const scoped: Record<string, Record<string, unknown>> = {};
   const includedModules = new Set<string>();
-  const anchoredDirectModules = new Set<string>();
+  const includedSnapshotKeys = new Set<string>();
+  const directIncludedModules = new Set<string>();
+  const anchoredDirectKeys = new Set<string>();
   const resolvedVersionByModule = new Map<string, string>();
-  const visitedTransitive = new Set<string>();
-  const transitiveQueue: Array<{ target: string; version?: string }> = [];
+  const visitedSnapshotKeys = new Set<string>();
+  const visitedQueueKeys = new Set<string>();
+  const transitiveQueue: Array<{
+    target: string;
+    version?: string;
+    isDirect?: boolean;
+    alias?: string;
+  }> = [];
 
   const enqueueRemotesInfoDeps = (entry: Record<string, unknown>) => {
     if (!entry.remotesInfo || typeof entry.remotesInfo !== 'object') {
@@ -343,7 +431,7 @@ export function selectConsumedGlobalSnapshot(options: {
       entry.remotesInfo as Record<string, { matchedVersion?: string }>,
     )) {
       const bareDep = stripTypePrefix(depKey);
-      if (!bareDep || knownHosts.has(bareDep)) {
+      if (!bareDep) {
         continue;
       }
       const matchedVer =
@@ -361,22 +449,50 @@ export function selectConsumedGlobalSnapshot(options: {
     modName: string,
     mKey: string,
     mVal: Record<string, unknown>,
-    isDirectAnchor: boolean,
+    isDirect: boolean,
+    alias?: string,
+    isAnchored = false,
   ): boolean => {
+    const bareAlias = alias ? stripTypePrefix(alias) : undefined;
+    const recordDirectPointer = () => {
+      if (!isDirect) {
+        return;
+      }
+      directIncludedModules.add(modName);
+      if (bareAlias) {
+        directIncludedModules.add(bareAlias);
+      }
+      if (isAnchored) {
+        anchoredDirectKeys.add(mKey);
+      }
+      const parsedKey = parseModuleInfoKey(mKey, {
+        typePrefixes: SNAPSHOT_TYPE_PREFIXES,
+      });
+      const resolvedVer =
+        parsedKey.version ||
+        (typeof mVal.version === 'string' && mVal.version
+          ? mVal.version
+          : undefined);
+      if (resolvedVer) {
+        resolvedVersionByModule.set(modName, resolvedVer);
+        if (bareAlias) {
+          resolvedVersionByModule.set(bareAlias, resolvedVer);
+        }
+      }
+    };
+
+    if (visitedSnapshotKeys.has(mKey)) {
+      recordDirectPointer();
+      return true;
+    }
     const sanitized = sanitizeBrowserModuleInfoEntry(mVal);
     if (!sanitized) {
       return false;
     }
+    visitedSnapshotKeys.add(mKey);
     includedModules.add(modName);
-    if (isDirectAnchor) {
-      anchoredDirectModules.add(modName);
-      const parsedKey = parseModuleInfoKey(mKey, {
-        typePrefixes: SNAPSHOT_TYPE_PREFIXES,
-      });
-      if (parsedKey.version) {
-        resolvedVersionByModule.set(modName, parsedKey.version);
-      }
-    }
+    includedSnapshotKeys.add(mKey);
+    recordDirectPointer();
     if (!excludeKeys?.has(mKey)) {
       scoped[mKey] = sanitized;
     }
@@ -388,6 +504,7 @@ export function selectConsumedGlobalSnapshot(options: {
   //    version / entry / snapshot so live process state cannot override them.
   const unanchoredDirectNames = new Set<string>();
   const unanchoredDirectRecords: ConsumedRemoteRecord[] = [];
+  const unanchoredRecordByToken = new Map<string, ConsumedRemoteRecord>();
 
   for (const record of consumedRemotes.values()) {
     const target = stripTypePrefix(record.name);
@@ -396,10 +513,48 @@ export function selectConsumedGlobalSnapshot(options: {
     }
     if (!isRecordAnchored(record)) {
       unanchoredDirectNames.add(target);
+      unanchoredRecordByToken.set(target, record);
       if (record.alias) {
-        unanchoredDirectNames.add(stripTypePrefix(record.alias));
+        const bareAlias = stripTypePrefix(record.alias);
+        unanchoredDirectNames.add(bareAlias);
+        unanchoredRecordByToken.set(bareAlias, record);
       }
       unanchoredDirectRecords.push(record);
+      continue;
+    }
+
+    // When the request captured a concrete producer snapshot, treat it as authoritative
+    // so a mutated process-global entry with the same key/remoteEntry (e.g. different
+    // publicPath or chunk list) can never replace what this request actually rendered.
+    if (record.snapshot && isConcreteProducerSnapshot(record.snapshot)) {
+      if (record.entry && hasUrlCredentials(record.entry)) {
+        continue;
+      }
+      let snapKey: string;
+      if (record.version) {
+        snapKey = `${target}:${record.version}`;
+      } else if (record.entry) {
+        snapKey = `${target}:${record.entry}`;
+      } else if (
+        typeof record.snapshot.version === 'string' &&
+        record.snapshot.version
+      ) {
+        const versionedKey = `${target}:${record.snapshot.version}`;
+        snapKey =
+          normalizedGlobal[target] && !normalizedGlobal[versionedKey]
+            ? target
+            : versionedKey;
+      } else {
+        snapKey = target;
+      }
+      recordResolvedEntry(
+        target,
+        snapKey,
+        record.snapshot,
+        true,
+        record.alias,
+        true,
+      );
       continue;
     }
 
@@ -420,15 +575,13 @@ export function selectConsumedGlobalSnapshot(options: {
         : undefined;
       const chosen = exactKeyMatch ? [exactKeyMatch] : exactMatches;
       for (const [mKey, mVal] of chosen) {
-        recordResolvedEntry(target, mKey, mVal, true);
+        recordResolvedEntry(target, mKey, mVal, true, record.alias, true);
       }
-      visitedTransitive.add(target);
       continue;
     }
 
     if (record.snapshot) {
       if (record.entry && hasUrlCredentials(record.entry)) {
-        visitedTransitive.add(target);
         continue;
       }
       const keySuffix =
@@ -438,20 +591,29 @@ export function selectConsumedGlobalSnapshot(options: {
           ? record.snapshot.version
           : undefined);
       const snapKey = keySuffix ? `${target}:${keySuffix}` : target;
-      recordResolvedEntry(target, snapKey, record.snapshot, true);
-      visitedTransitive.add(target);
+      recordResolvedEntry(
+        target,
+        snapKey,
+        record.snapshot,
+        true,
+        record.alias,
+        true,
+      );
       continue;
     }
 
     // Anchored by version/entry with no inline snapshot and no exact global match:
-    // allow an unversioned entry ONLY if its version does not contradict the anchor.
+    // allow an unversioned entry ONLY if its version/remoteEntry does not contradict the anchor.
     const compatibleUnversioned = globalEntries.find(
       ([key, val]) =>
         key === target &&
         (!record.version ||
           !val.version ||
           String(val.version) === record.version ||
-          String(val.realVersion ?? '') === record.version),
+          String(val.realVersion ?? '') === record.version) &&
+        (!record.entry ||
+          !val.remoteEntry ||
+          String(val.remoteEntry) === record.entry),
     );
     if (compatibleUnversioned) {
       recordResolvedEntry(
@@ -459,14 +621,16 @@ export function selectConsumedGlobalSnapshot(options: {
         compatibleUnversioned[0],
         compatibleUnversioned[1],
         true,
+        record.alias,
+        true,
       );
     }
-    visitedTransitive.add(target);
   }
 
   // 2) Use SDK's instance-aware `getLoadedGlobalModuleInfo` ONLY for unanchored direct
   //    remotes (and their transitive deps), strictly scoped to `rootInstanceHosts`.
   const resolvedBySdk = new Set<string>();
+  const sdkHostRemotesByKey = new Map<string, Record<string, unknown>>();
   const activeInstances = options.instances;
   if (
     unanchoredDirectNames.size > 0 &&
@@ -497,7 +661,7 @@ export function selectConsumedGlobalSnapshot(options: {
       const mKey = stripTypePrefix(rawKey);
       const val = rawVal as Record<string, unknown>;
       const modName = extractEntryModuleName(mKey, val);
-      if (!modName || knownHosts.has(modName) || anchoredDirectModules.has(modName)) {
+      if (!modName) {
         continue;
       }
       const isConsumerOnly = Boolean(
@@ -506,22 +670,53 @@ export function selectConsumedGlobalSnapshot(options: {
           !val.ssrRemoteEntry &&
           !val.serviceBaseUrl,
       );
-      if (isConsumerOnly) {
+      if (isConsumerOnly || knownHosts.has(modName)) {
+        if (
+          val.remotesInfo &&
+          typeof val.remotesInfo === 'object' &&
+          !Array.isArray(val.remotesInfo)
+        ) {
+          const normalizedRemotes: Record<string, unknown> = {};
+          for (const [rKey, rVal] of Object.entries(
+            val.remotesInfo as Record<string, unknown>,
+          )) {
+            normalizedRemotes[stripTypePrefix(rKey)] = rVal;
+          }
+          sdkHostRemotesByKey.set(mKey, normalizedRemotes);
+        }
         continue;
       }
-      resolvedBySdk.add(modName);
-      recordResolvedEntry(modName, mKey, val, false);
+      if (anchoredDirectKeys.has(mKey)) {
+        continue;
+      }
+      const directRec = unanchoredRecordByToken.get(modName);
+      const isDirectUnanchored = Boolean(
+        directRec || unanchoredDirectNames.has(modName),
+      );
+      if (isDirectUnanchored) {
+        resolvedBySdk.add(modName);
+      }
+      recordResolvedEntry(
+        modName,
+        mKey,
+        val,
+        isDirectUnanchored,
+        directRec?.alias,
+        false,
+      );
     }
   }
 
   // 3) Fallback resolution for remaining unanchored direct remotes and transitive
-  //    `remotesInfo` dependencies discovered from anchored entries.
+  //    `remotesInfo` dependencies discovered from anchored or SDK-resolved entries.
   for (const rec of unanchoredDirectRecords) {
     const targetName = stripTypePrefix(rec.name);
     if (targetName && !resolvedBySdk.has(targetName)) {
       transitiveQueue.push({
         target: targetName,
         version: preferredVersions.get(targetName),
+        isDirect: true,
+        alias: rec.alias,
       });
     }
   }
@@ -530,16 +725,10 @@ export function selectConsumedGlobalSnapshot(options: {
     const next = transitiveQueue.shift()!;
     const target = next.target;
     const visitKey = next.version ? `${target}:${next.version}` : target;
-    if (
-      !target ||
-      visitedTransitive.has(visitKey) ||
-      visitedTransitive.has(target) ||
-      resolvedBySdk.has(target) ||
-      knownHosts.has(target)
-    ) {
+    if (!target || visitedQueueKeys.has(visitKey)) {
       continue;
     }
-    visitedTransitive.add(visitKey);
+    visitedQueueKeys.add(visitKey);
 
     const prefVer = next.version || preferredVersions.get(target);
     const providerMatches = globalEntries.filter(
@@ -553,15 +742,26 @@ export function selectConsumedGlobalSnapshot(options: {
           ([key, val]) =>
             key === `${target}:${prefVer}` ||
             String(val.version ?? '') === prefVer ||
-            String(val.realVersion ?? '') === prefVer,
+            String(val.realVersion ?? '') === prefVer ||
+            (key === target && (!val.version || String(val.version) === prefVer)),
         );
         if (exact.length > 0) {
           selected = exact;
+        } else if (next.version) {
+          // Do not substitute a contradicting version when a specific transitive version was requested.
+          selected = [];
         }
       }
 
       for (const [mKey, mVal] of selected) {
-        recordResolvedEntry(target, mKey, mVal, false);
+        recordResolvedEntry(
+          target,
+          mKey,
+          mVal,
+          Boolean(next.isDirect),
+          next.alias,
+          false,
+        );
       }
     }
   }
@@ -569,6 +769,39 @@ export function selectConsumedGlobalSnapshot(options: {
   if (includedModules.size === 0) {
     return {};
   }
+
+  const hasExactTargetInIncluded = (
+    depName: string,
+    matchedVersion: string | undefined,
+  ): boolean => {
+    if (matchedVersion) {
+      if (includedSnapshotKeys.has(`${depName}:${matchedVersion}`)) {
+        return true;
+      }
+      if (includedSnapshotKeys.has(depName)) {
+        const singleSlot = scoped[depName] ?? normalizedGlobal[depName];
+        if (
+          singleSlot &&
+          (!singleSlot.version ||
+            String(singleSlot.version) === matchedVersion ||
+            String(singleSlot.realVersion ?? '') === matchedVersion)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+    for (const k of includedSnapshotKeys) {
+      if (k === depName || k.startsWith(`${depName}:`)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const allIncludedCoveredByExcluded = Boolean(
+    excludeKeys && [...includedSnapshotKeys].every(k => excludeKeys.has(k)),
+  );
 
   for (const [cKey, cVal] of consumerEntries) {
     if (
@@ -578,6 +811,13 @@ export function selectConsumedGlobalSnapshot(options: {
     ) {
       continue;
     }
+    const coveredByExcluded = Boolean(
+      excludeKeys?.has(cKey) && allIncludedCoveredByExcluded,
+    );
+    if (coveredByExcluded) {
+      continue;
+    }
+    const sdkRemotesForHost = sdkHostRemotesByKey.get(cKey);
     const filteredRemotes: Record<string, unknown> = {};
     for (const [depKey, depMeta] of Object.entries(
       cVal.remotesInfo as Record<
@@ -590,33 +830,42 @@ export function selectConsumedGlobalSnapshot(options: {
         typeof depMeta?.alias === 'string'
           ? stripTypePrefix(depMeta.alias)
           : '';
-      const coveredByExcluded =
-        excludeKeys?.has(cKey) &&
-        [...includedModules].every(mod =>
-          [...(excludeKeys || [])].some(
-            ek => ek === mod || ek.startsWith(`${mod}:`),
-          ),
-        );
-      if (
-        !coveredByExcluded &&
-        (includedModules.has(bareDep) ||
-          (depAlias && includedModules.has(depAlias)))
-      ) {
-        const anchoredVer =
+      const isDirectDep =
+        directIncludedModules.has(bareDep) ||
+        Boolean(depAlias && directIncludedModules.has(depAlias));
+      const sdkDepMeta = sdkRemotesForHost?.[bareDep] as
+        | { matchedVersion?: string }
+        | undefined;
+      if (isDirectDep) {
+        const resolvedVer =
           resolvedVersionByModule.get(bareDep) ??
-          (depAlias ? resolvedVersionByModule.get(depAlias) : undefined);
+          (depAlias ? resolvedVersionByModule.get(depAlias) : undefined) ??
+          (typeof sdkDepMeta?.matchedVersion === 'string'
+            ? sdkDepMeta.matchedVersion
+            : undefined);
         if (
-          anchoredVer &&
+          resolvedVer &&
           depMeta &&
           typeof depMeta === 'object' &&
-          depMeta.matchedVersion !== anchoredVer
+          depMeta.matchedVersion !== resolvedVer
         ) {
           filteredRemotes[bareDep] = {
             ...depMeta,
-            matchedVersion: anchoredVer,
+            matchedVersion: resolvedVer,
           };
         } else {
           filteredRemotes[bareDep] = depMeta;
+        }
+      } else if (
+        hasExactTargetInIncluded(bareDep, depMeta?.matchedVersion)
+      ) {
+        filteredRemotes[bareDep] = depMeta;
+      }
+    }
+    if (sdkRemotesForHost) {
+      for (const [sdkDepKey, sdkDepMeta] of Object.entries(sdkRemotesForHost)) {
+        if (!(sdkDepKey in filteredRemotes)) {
+          filteredRemotes[sdkDepKey] = sdkDepMeta;
         }
       }
     }

@@ -215,13 +215,20 @@ function collectEffectiveRequestState(request: object | undefined): {
     }
   }
 
-  // Keep consumer-host recognition names separate from request-active root instances:
-  // unrelated cached producer instances in `__INSTANCES__` must never become traversal roots.
+  // Keep consumer-host recognition names scoped to request-active hosts so unrelated
+  // cached producer instances in `__INSTANCES__` never leak into `knownHosts` or block
+  // legitimate transitive dependencies (e.g. `cart:1 -> shop:2` while `shop:1` is cached).
   const hostNames = new Set<string>(rootHostNames);
-  for (const ins of activeInstances as Set<any>) {
-    const hName = ins?.options?.name || ins?.name;
-    if (hName && !mergedRemotes.has(String(hName))) {
-      hostNames.add(String(hName));
+  if (hostNames.size === 0) {
+    for (const ins of activeInstances as Set<any>) {
+      const hName = ins?.options?.name || ins?.name;
+      if (
+        hName &&
+        !mergedRemotes.has(String(hName)) &&
+        !ins?.options?.version
+      ) {
+        hostNames.add(String(hName));
+      }
     }
   }
 
@@ -252,7 +259,7 @@ export function buildNextConsumedSnapshotScript(options: {
   if (typeof requestDiscoveryGetter === 'function') {
     for (const rawKey of requestDiscoveryGetter() || []) {
       if (typeof rawKey === 'string' && rawKey) {
-        discoveryKeys.add(rawKey.replace(/^(?:app|bnpm):/, ''));
+        discoveryKeys.add(rawKey.replace(/^(?:app|npm|bnpm):/, ''));
       }
     }
   }
