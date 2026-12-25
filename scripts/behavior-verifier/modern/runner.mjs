@@ -51,6 +51,7 @@ export async function runTest(
       BEHAVIOR_MUTATION_NAVIGATION_TIMEOUT_MS: undefined,
       BEHAVIOR_MUTATION_CLOSE_TIMEOUT_MS: undefined,
       BEHAVIOR_BROWSER_USED_FILE: undefined,
+      BEHAVIOR_NODE_BUNDLE_CAPTURE: undefined,
       BEHAVIOR_PERTURB_LATENCY_MS: undefined,
       BEHAVIOR_PERTURB_STAGGER_MS: undefined,
       BEHAVIOR_PERTURB_CPU_RATE: undefined,

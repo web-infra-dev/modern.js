@@ -37,7 +37,8 @@ node scripts/behavior-verifier/verify.mjs --behavior builder/clean-dist-path
 先预检绑定，再单独运行目标行为。从回执中第一个失败的门禁和对应证据入手，区分对照是否有效、测试是否触发路径、断言能否区分结果：
 
 - `CONTROL_OFF_UNBUILDABLE`：先看编译诊断。改用只关闭目标行为的细粒度开关，让关闭后的应用仍能构建，不把构建失败当成断言有效的证据。
-- `MUTANT_NOT_EXECUTED`：先按回执位置核对测试是否真的访问了对应路由、执行了交互或启动了相应阶段。路径没走到时，增加断言也不会命中。
+- `MUTANT_NOT_EXECUTED`：先按回执位置核对测试是否真的访问了对应路由、执行了交互或启动了相应阶段。路径没走到时，增加断言也不会命中。Node 的命中计数包含 `module.register()` 的异步 loader 线程。无论在哪个线程，仅加载变异模块都不算命中。
+- `Node bundle coverage comparison skipped`：发现 Node 变异时，验证器在执行进程中保留工作区内生成脚本与 source map 的配对，测试结束后可照常清理应用。若任一模式缺少该配对，先按提示核对该进程是否继承验证环境，以及对应生成文件与 map 在加载时是否一致。验证器不会把缺失当成零次执行，仍保留独立的直接源码覆盖。
 - `MUTANT_SURVIVED`：对照行为表判断这处变化是否影响用户可见结果。若影响，补上能区分前后结果的断言，否则不要为了杀死变异而锁定实现细节。
 - `IMPLICIT_SAFETY_VIOLATION`：先定位页面异常、请求错误或水合报错。Chromium 的 `pageErrors` 会为未处理的 Promise 拒绝显示原因、所在 URL，以及“随后已处理”或“截至观察结束仍未处理”。前者也会导致门禁失败，后者只描述观察期间的状态。`allowErrors` 仍匹配原始 Puppeteer 错误文本，不匹配新增的诊断说明。只有负向测试明确预期该事件时才配置最小范围的例外，不要屏蔽其他错误。
 

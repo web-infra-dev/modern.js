@@ -18,7 +18,10 @@ import { gateError } from '../core/pipeline.mjs';
 import { capture } from './browser-coverage.mjs';
 import { checkControlBuild } from './builder-hook.mjs';
 import { referencesApp } from './integration-scan.mjs';
-import { collectBundled } from './node-coverage.mjs';
+import {
+  incompleteNodeBundleCoverage,
+  prepareNodeBundleCoverage,
+} from './node-coverage.mjs';
 import { runTest } from './runner.mjs';
 import { inspectTest, appendConfig } from './static-rules.mjs';
 import {
@@ -438,6 +441,7 @@ export class ModernHostAdapter {
       control.setMode(mode);
       const dir = path.join(temp, mode);
       mkdirSync(dir);
+      const nodeCoverage = !browser && prepareNodeBundleCoverage(dir, ctx);
       const env = browser
         ? {
             ...mutationEnv({ targetRuntime: 'browser' }),
@@ -445,7 +449,7 @@ export class ModernHostAdapter {
           }
         : {
             ...mutationEnv({ targetRuntime: 'node' }),
-            NODE_V8_COVERAGE: dir,
+            ...nodeCoverage.env,
           };
       if (!browser || mode === 'off')
         env.NODE_OPTIONS += ` --import=${coveragePreload}`;
@@ -481,18 +485,26 @@ export class ModernHostAdapter {
             message: `No browser coverage was flushed in ${mode.toUpperCase()} mode. Ensure the test closes Puppeteer pages/browser in finally or afterAll.`,
           });
       } else {
-        // The next reset/build may replace the bundle at exactly the same path.
-        entries[mode] = collectBundled(dir, ctx, inScope);
+        entries[mode] = nodeCoverage.collect(inScope);
       }
     }
     const scope = { rootDir: repo, inScope };
-    return browser
-      ? discoverBrowserMutants(entries.on, entries.off, scope)
-      : discoverMutants(path.join(temp, 'on'), path.join(temp, 'off'), {
-          ...scope,
-          bundledOn: entries.on,
-          bundledOff: entries.off,
-        });
+    if (browser) return discoverBrowserMutants(entries.on, entries.off, scope);
+    let incomplete = false;
+    for (const [mode, gaps] of Object.entries(
+      incompleteNodeBundleCoverage(entries),
+    )) {
+      if (!gaps.length) continue;
+      incomplete = true;
+      console.warn(
+        `Node bundle coverage comparison skipped: ${mode.toUpperCase()} has ${gaps.length} incomplete script snapshot(s). ${gaps.slice(0, 3).join(', ')}`,
+      );
+    }
+    return discoverMutants(path.join(temp, 'on'), path.join(temp, 'off'), {
+      ...scope,
+      bundledOn: incomplete ? [] : entries.on.entries,
+      bundledOff: incomplete ? [] : entries.off.entries,
+    });
   }
 
   async runMutant(slot, binding, mutant, index) {
