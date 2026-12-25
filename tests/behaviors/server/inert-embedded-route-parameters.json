@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/server",
+    "testFile": "tests/integration/server/tests/index.test.ts",
+    "testNamePattern": "keeps markup-shaped route parameters inside embedded data"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "server/modern.server.ts",
+    "from": "  renderMiddlewares: [",
+    "to": "  renderMiddlewares: [{ name: 'unescape-inert-route-label', handler: async (c, next) => { await next(); if (!c.req.path.startsWith('/captured/')) return; const { res } = c; const marker = String.raw`\\u003C\\u002Fscript\\u003E\\u003Croute-label\\u003E`; c.res = new Response((await res.text()).replaceAll(marker, '</script><route-label>'), res); } },"
+  },
+  "matrix": [
+    {
+      "name": "inline-script-data-transport",
+      "configAppend": "server: { useJsonScript: false }"
+    }
+  ]
+}
