@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import type { Readable } from 'stream';
-import type { Dirent, FileSystemAdapter } from '../../@nodelib/fs.scandir';
+import type { Dirent, FileSystemAdapter } from '../../../@nodelib/fs.scandir/out';
 import { AsyncCallback } from './providers/async';
 import Settings, { DeepFilterFunction, EntryFilterFunction, ErrorFilterFunction, Options } from './settings';
 import type { Entry } from './types';
