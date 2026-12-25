@@ -1844,4 +1844,184 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('rebuilds clean Worker ingress discovery runtime when an alias switches container name and evicts removed remotes without 502', async () => {
+    const makeManifest = (
+      name: string,
+      serviceBaseUrl: string,
+      buildVersion: string,
+    ) => ({
+      id: name,
+      name,
+      metaData: {
+        name,
+        globalName: name,
+        type: 'app',
+        buildInfo: { buildVersion, buildName: name },
+        remoteEntry: { name: 'entry.js', path: '', type: 'global' },
+        publicPath: `${serviceBaseUrl}assets/`,
+        serviceBaseUrl,
+      },
+      exposes: [
+        {
+          id: `${name}:App`,
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: 'App',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      remotes: [],
+      shared: [],
+    });
+
+    const manifests: Record<string, ReturnType<typeof makeManifest>> = {
+      'https://old-app.test/mf-manifest.json': makeManifest(
+        'old_app',
+        'https://old-app.test/svc/',
+        'old-v1',
+      ),
+      'https://new-app.test/mf-manifest.json': makeManifest(
+        'new_app',
+        'https://new-app.test/svc/',
+        'new-v1',
+      ),
+      'https://legacy-app.test/mf-manifest.json': makeManifest(
+        'legacy_app',
+        'https://legacy-app.test/svc/',
+        'legacy-v1',
+      ),
+    };
+
+    const hits: string[] = [];
+    const customFetch = rs.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        hits.push(url);
+        const parsed = JSON.parse(String(init?.body));
+        const frames = [
+          {
+            type: 'meta',
+            protocol: 'module-federation/bridge-ssr/producer/v1',
+            buildVersion: 'v1',
+            identifierPrefix: parsed.request.identifierPrefix,
+            hydration: 'progressive',
+          },
+          { type: 'html', html: `<p>hit:${url}</p>` },
+          { type: 'ready', snapshot: {} },
+          { type: 'done' },
+        ];
+        return new Response(
+          frames.map(f => `${JSON.stringify(f)}\n`).join(''),
+          { headers: { 'content-type': 'application/x-ndjson' } },
+        );
+      },
+    );
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (manifests[url]) {
+        return new Response(JSON.stringify(manifests[url]), {
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected manifest fetch: ${url}`);
+    }) as typeof fetch;
+
+    let currentRemotes: any[] = [
+      {
+        name: 'old_app',
+        alias: 'weather',
+        entry: 'https://old-app.test/mf-manifest.json',
+      },
+      {
+        name: 'legacy_app',
+        alias: 'legacy',
+        entry: 'https://legacy-app.test/mf-manifest.json',
+      },
+    ];
+
+    const ingress = createEdgeBridgeServiceIngressMiddleware(
+      () => ({
+        '*': { fetch: customFetch as unknown as typeof fetch },
+      }),
+      {
+        name: 'worker_alias_container_swap_host',
+        remotes: () => currentRemotes,
+      },
+    );
+
+    const invoke = (moduleId: string) =>
+      ingress(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request(
+              `https://host.worker.test/_modern/mf/service/${encodeURIComponent(moduleId)}`,
+              {
+                method: 'POST',
+                headers: { origin: 'https://host.worker.test' },
+                body: JSON.stringify({
+                  protocol: 'module-federation/bridge-ssr/producer/v1',
+                  request: {
+                    instanceId: 'swap-1',
+                    identifierPrefix: 'swap-',
+                    moduleName: moduleId,
+                    url: 'https://host.worker.test/page',
+                    props: {},
+                  },
+                }),
+              },
+            ),
+          },
+        },
+        async () => {
+          throw new Error('Unexpected fallthrough');
+        },
+      );
+
+    try {
+      // 1. Initial requests hit old_app via alias 'weather' and legacy_app via alias 'legacy'.
+      const r1 = await invoke('weather/App');
+      expect(r1?.status).toBe(200);
+      expect(await r1!.text()).toContain('https://old-app.test/svc/App');
+
+      const rLegacy = await invoke('legacy/App');
+      expect(rLegacy?.status).toBe(200);
+      expect(await rLegacy!.text()).toContain('https://legacy-app.test/svc/App');
+
+      // 2. Hot-update: keep alias 'weather' but switch container name old_app -> new_app, and drop legacy_app.
+      currentRemotes = [
+        {
+          name: 'new_app',
+          alias: 'weather',
+          entry: 'https://new-app.test/mf-manifest.json',
+        },
+      ];
+
+      // 3. Same ingress instance routes 'weather/App' directly to new_app with 200 (never 502).
+      const r2 = await invoke('weather/App');
+      expect(r2?.status).toBe(200);
+      expect(await r2!.text()).toContain('https://new-app.test/svc/App');
+
+      // 4. Removed containers (old_app, legacy_app / legacy alias) are no longer accessible.
+      const rOld = await invoke('old_app/App');
+      expect(rOld?.status).toBe(400);
+      const rRemovedAlias = await invoke('legacy/App');
+      expect(rRemovedAlias?.status).toBe(400);
+      const rRemovedName = await invoke('legacy_app/App');
+      expect(rRemovedName?.status).toBe(400);
+
+      expect(hits).toEqual([
+        'https://old-app.test/svc/App',
+        'https://legacy-app.test/svc/App',
+        'https://new-app.test/svc/App',
+      ]);
+    } finally {
+      await ingress.dispose();
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

@@ -102,7 +102,7 @@ function normalizeHeaderPattern(raw: unknown, label: string): string {
   return normalized;
 }
 
-/** Validate and normalize serializable CLI `serviceProvider.forwardHeaders` patterns. */
+/** Validate and normalize serializable CLI `moduleFederation.service.forwardHeaders` patterns. */
 export function normalizeServiceProviderForwardHeaders(
   patterns: unknown,
 ): string[] | undefined {

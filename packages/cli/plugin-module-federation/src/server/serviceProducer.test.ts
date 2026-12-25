@@ -2224,7 +2224,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
     }
   });
 
-  it('isolates serviceProvider.cache entries across differing forwarded outer headers (zero cross-user cache poisoning)', async () => {
+  it('isolates mfService.provider.cache entries across differing forwarded outer headers (zero cross-user cache poisoning)', async () => {
     const fixture = await createLocalHeaderTestFixture({
       forwardHeaders: ['cookie', 'x-tt-env', 'x-gw-*'],
       cache: { maxAgeMs: 60_000 },

@@ -54,6 +54,31 @@ import { createLocalBundlesRuntimePlugin } from './localBundles';
 const RUNTIME_ASYNC_LOCAL_STORAGE_SYMBOL = Symbol.for(
   'modern-js.runtime-utils.async-local-storage',
 );
+const discoveryAbortStorage = new AsyncLocalStorage<AbortSignal>();
+
+function createDiscoveryAbortPlugin(
+  getSignal: (remoteName?: string) => AbortSignal | undefined,
+  hasUserFetchPlugin: boolean,
+): ModuleFederationRuntimePlugin {
+  return {
+    name: 'modern-service-discovery-abort',
+    fetch(url, config, remoteInfo) {
+      const signal = getSignal(remoteInfo?.name);
+      if (!signal) return undefined;
+      const init: RequestInit = config ? { ...config } : {};
+      if (!init.signal) {
+        init.signal = signal;
+        if (config && !config.signal) {
+          config.signal = signal;
+        }
+      }
+      if (!hasUserFetchPlugin) {
+        return fetch(url, init);
+      }
+      return undefined;
+    },
+  };
+}
 
 function getServiceRequestAsyncStorage(): AsyncLocalStorage<
   Record<string, unknown>
@@ -415,9 +440,26 @@ export function createBridgeServiceIngressMiddleware(
   } = {},
 ) {
   const consumerId = `${options.ownerId || 'service'}:${randomUUID()}`;
+  type ResolvedRemoteMatch = Awaited<
+    ReturnType<ModuleFederation['remoteHandler']['getRemoteModuleAndOptions']>
+  >['remoteMatchInfo'];
+  type SharedDiscoveryTask = {
+    waiters: Set<symbol>;
+    promise: Promise<ResolvedRemoteMatch>;
+    settled: boolean;
+    detached: boolean;
+    detach: () => void;
+  };
+  type RemoteDiscoveryState = {
+    controller: AbortController;
+    waiters: Set<symbol>;
+    tasks: Map<string, SharedDiscoveryTask>;
+  };
   type DiscoveryScope = {
     runtime: ModuleFederation;
     plugins: ModuleFederationRuntimePlugin[] | undefined;
+    abortController: AbortController;
+    remoteDiscoveries: Map<string, RemoteDiscoveryState>;
     pending: Set<Promise<void>>;
     closing: boolean;
   };
@@ -425,9 +467,34 @@ export function createBridgeServiceIngressMiddleware(
   let selections: Promise<unknown> = Promise.resolve();
   let disposal: Promise<void> | undefined;
   let lastResolvedVersions: Map<string, string> | undefined;
-  const releaseScope = async (current: DiscoveryScope) => {
+  const abortScopeDiscoveries = (current: DiscoveryScope, reason: unknown) => {
+    if (!current.abortController.signal.aborted) {
+      current.abortController.abort(reason);
+    }
+    for (const remoteState of [...current.remoteDiscoveries.values()]) {
+      if (!remoteState.controller.signal.aborted) {
+        remoteState.controller.abort(reason);
+      }
+      for (const task of [...remoteState.tasks.values()]) {
+        task.detach();
+      }
+      remoteState.tasks.clear();
+      remoteState.waiters.clear();
+    }
+    current.remoteDiscoveries.clear();
+  };
+  const releaseScope = async (
+    current: DiscoveryScope,
+    releaseOptions?: { abortPending?: boolean },
+  ) => {
     lastResolvedVersions?.clear();
     current.closing = true;
+    if (releaseOptions?.abortPending) {
+      abortScopeDiscoveries(
+        current,
+        new Error('Service discovery scope disposed'),
+      );
+    }
     await Promise.allSettled([...current.pending]);
     const instance = current.runtime;
     // Discovery owns only local metadata and plugin resources. It must never
@@ -461,17 +528,29 @@ export function createBridgeServiceIngressMiddleware(
   };
   const effectiveRemotes = () =>
     mergeEffectiveServiceRemotes(options.remotes, options.allowDynamicRemotes);
-  const acquireScope = () => {
+  const acquireDiscovery = (
+    id: string,
+    remoteKey: string,
+    requestSignal?: AbortSignal,
+  ) => {
     const selected = selections.then(async () => {
+      requestSignal?.throwIfAborted();
       const plugins =
         typeof options.plugins === 'function'
           ? await options.plugins()
           : options.plugins;
+      requestSignal?.throwIfAborted();
       if (!scope || scope.closing || plugins !== scope.plugins) {
         if (scope) {
           await releaseScope(scope);
           scope = undefined;
         }
+        requestSignal?.throwIfAborted();
+        const abortController = new AbortController();
+        const remoteDiscoveries = new Map<string, RemoteDiscoveryState>();
+        const hasUserFetchPlugin = (plugins || []).some(
+          plugin => typeof plugin.fetch === 'function',
+        );
         // Scoped discovery never enters the global instance registry.
         scope = {
           runtime: new ModuleFederation({
@@ -479,6 +558,15 @@ export function createBridgeServiceIngressMiddleware(
             name: `${options.name || 'modern'}_service_ingress_${consumerId}`,
             remotes: effectiveRemotes(),
             plugins: [
+              createDiscoveryAbortPlugin(
+                remoteName =>
+                  (remoteName
+                    ? remoteDiscoveries.get(remoteName)?.controller.signal
+                    : undefined) ??
+                  discoveryAbortStorage.getStore() ??
+                  abortController.signal,
+                hasUserFetchPlugin,
+              ),
               ...(plugins || []),
               createSSRUpdateSnapshotPlugin(
                 () => options.ownerId || getSSRUpdateOwner()?.id,
@@ -488,6 +576,8 @@ export function createBridgeServiceIngressMiddleware(
             shareStrategy: 'loaded-first',
           }),
           plugins,
+          abortController,
+          remoteDiscoveries,
           pending: new Set(),
           closing: false,
         };
@@ -502,18 +592,85 @@ export function createBridgeServiceIngressMiddleware(
           scope.runtime.registerRemotes(missing);
         }
       }
+      requestSignal?.throwIfAborted();
       const current = scope;
-      let finish!: () => void;
-      const work = new Promise<void>(resolve => {
-        finish = resolve;
-      });
-      current.pending.add(work);
+      let remoteState = current.remoteDiscoveries.get(remoteKey);
+      if (!remoteState || remoteState.controller.signal.aborted) {
+        remoteState = {
+          controller: new AbortController(),
+          waiters: new Set(),
+          tasks: new Map(),
+        };
+        current.remoteDiscoveries.set(remoteKey, remoteState);
+      }
+      const token = Symbol(id);
+      remoteState.waiters.add(token);
+
+      let task = remoteState.tasks.get(id);
+      if (!task || task.detached) {
+        let finishPending!: () => void;
+        const work = new Promise<void>(resolvePending => {
+          finishPending = resolvePending;
+        });
+        current.pending.add(work);
+        const activeRemoteState = remoteState;
+        const createdTask: SharedDiscoveryTask = {
+          waiters: new Set(),
+          promise: undefined as unknown as Promise<ResolvedRemoteMatch>,
+          settled: false,
+          detached: false,
+          detach() {
+            if (createdTask.detached) return;
+            createdTask.detached = true;
+            if (activeRemoteState.tasks.get(id) === createdTask) {
+              activeRemoteState.tasks.delete(id);
+            }
+            current.pending.delete(work);
+            finishPending();
+          },
+        };
+        const rawPromise = discoveryAbortStorage.run(
+          activeRemoteState.controller.signal,
+          () => current.runtime.remoteHandler.getRemoteModuleAndOptions({ id }),
+        );
+        createdTask.promise = rawPromise.then(
+          ({ remoteMatchInfo: match }) => {
+            createdTask.settled = true;
+            if (!current.closing && !createdTask.detached) {
+              const buildVersion = match.remoteSnapshot?.buildVersion;
+              if (isMFSSRDebugEnabled()) {
+                lastResolvedVersions ||= new Map();
+                const previousVersion = lastResolvedVersions.get(id);
+                if (buildVersion && previousVersion !== buildVersion) {
+                  lastResolvedVersions.set(id, buildVersion);
+                  debugMFSSR('service-ingress-resolved', () => ({
+                    module: id,
+                    fromVer: previousVersion,
+                    buildVersion,
+                  }));
+                }
+              }
+            }
+            createdTask.detach();
+            return match;
+          },
+          error => {
+            createdTask.settled = true;
+            createdTask.detach();
+            throw error;
+          },
+        );
+        // Swallow late rejections if all waiters detached before the hung discovery settles.
+        void createdTask.promise.catch(() => {});
+        activeRemoteState.tasks.set(id, createdTask);
+        task = createdTask;
+      }
+      task.waiters.add(token);
       return {
-        runtime: current.runtime,
-        release() {
-          current.pending.delete(work);
-          finish();
-        },
+        scope: current,
+        remoteState,
+        task,
+        token,
       };
     });
     // A failed replacement stays reachable for an explicit cleanup retry.
@@ -523,28 +680,96 @@ export function createBridgeServiceIngressMiddleware(
     );
     return selected;
   };
-  const resolve = async (id: string) => {
-    const selected = await acquireScope();
-    try {
-      const { remoteMatchInfo: match } =
-        await selected.runtime.remoteHandler.getRemoteModuleAndOptions({ id });
-      const buildVersion = match.remoteSnapshot?.buildVersion;
-      if (isMFSSRDebugEnabled()) {
-        lastResolvedVersions ||= new Map();
-        const previousVersion = lastResolvedVersions.get(id);
-        if (buildVersion && previousVersion !== buildVersion) {
-          lastResolvedVersions.set(id, buildVersion);
-          debugMFSSR('service-ingress-resolved', () => ({
-            module: id,
-            fromVer: previousVersion,
-            buildVersion,
-          }));
+  const resolve = async (
+    id: string,
+    remote?: { name: string; alias?: string },
+    context?: { signal?: AbortSignal },
+  ) => {
+    const requestSignal = context?.signal;
+    requestSignal?.throwIfAborted();
+    const remoteKey = remote?.name || id;
+    const {
+      scope: current,
+      remoteState,
+      task,
+      token,
+    } = await acquireDiscovery(id, remoteKey, requestSignal);
+
+    let released = false;
+    const releaseWaiter = (abortReason?: { value: unknown }) => {
+      if (released) return;
+      released = true;
+      task.waiters.delete(token);
+      remoteState.waiters.delete(token);
+      if (task.waiters.size === 0 && !task.settled) {
+        task.detach();
+      }
+      if (remoteState.waiters.size === 0) {
+        if (current.remoteDiscoveries.get(remoteKey) === remoteState) {
+          current.remoteDiscoveries.delete(remoteKey);
+        }
+        if (abortReason && !remoteState.controller.signal.aborted) {
+          remoteState.controller.abort(abortReason.value);
         }
       }
-      return match;
-    } finally {
-      selected.release();
+    };
+
+    if (requestSignal?.aborted) {
+      releaseWaiter({ value: requestSignal.reason });
+      throw requestSignal.reason;
     }
+    if (current.abortController.signal.aborted) {
+      releaseWaiter({ value: current.abortController.signal.reason });
+      throw current.abortController.signal.reason;
+    }
+
+    return new Promise<ResolvedRemoteMatch>((resolveMatch, rejectMatch) => {
+      let done = false;
+      const cleanupListeners = () => {
+        requestSignal?.removeEventListener('abort', onRequestAbort);
+        current.abortController.signal.removeEventListener(
+          'abort',
+          onScopeAbort,
+        );
+      };
+      const onRequestAbort = () => {
+        if (done) return;
+        done = true;
+        cleanupListeners();
+        const reason = requestSignal!.reason;
+        releaseWaiter({ value: reason });
+        rejectMatch(reason);
+      };
+      const onScopeAbort = () => {
+        if (done) return;
+        done = true;
+        cleanupListeners();
+        const reason = current.abortController.signal.reason;
+        releaseWaiter({ value: reason });
+        rejectMatch(reason);
+      };
+      requestSignal?.addEventListener('abort', onRequestAbort, { once: true });
+      current.abortController.signal.addEventListener('abort', onScopeAbort, {
+        once: true,
+      });
+
+      task.promise.then(
+        match => {
+          if (done) return;
+          done = true;
+          cleanupListeners();
+          releaseWaiter();
+          resolveMatch(match);
+        },
+        error => {
+          if (done) return;
+          done = true;
+          cleanupListeners();
+          releaseWaiter();
+          rejectMatch(error);
+        },
+      );
+    });
   };
   const proxy = createBridgeServiceProxyHandler({
     ...options,
@@ -568,7 +793,7 @@ export function createBridgeServiceIngressMiddleware(
       // Updates release the current discovery generation but keep the HTTP
       // middleware. Later requests queue behind cleanup and create a new scope.
       const release = selections.then(async () => {
-        if (scope) await releaseScope(scope);
+        if (scope) await releaseScope(scope, { abortPending: true });
         scope = undefined;
       });
       selections = release.then(
