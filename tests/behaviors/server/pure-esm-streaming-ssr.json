@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/pure-esm-project",
+    "testFile": "tests/integration/pure-esm-project/tests/index.test.ts",
+    "testNamePattern": "streams the homepage shell before its request data"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "const waitForAll = false;",
+    "to": "const waitForAll = true;"
+  },
+  "matrix": [
+    {
+      "name": "custom-output-root",
+      "configAppend": "output: { distPath: { root: 'dist-pure-esm-stream-matrix' } }"
+    }
+  ]
+}

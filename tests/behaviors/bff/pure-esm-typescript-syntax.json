@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/pure-esm-project",
+    "testFile": "tests/integration/pure-esm-project/tests/index.test.ts",
+    "testNamePattern": "returns request-specific TypeScript values from a static service import$"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "tests/fixtures/ts-syntax.ts",
+    "from": "'../service/user.js'",
+    "to": "'../service/user.jsx'"
+  },
+  "matrix": [
+    {
+      "name": "custom-output-root",
+      "configAppend": "output: { distPath: { root: 'dist-pure-esm-ts-matrix' } }"
+    }
+  ]
+}

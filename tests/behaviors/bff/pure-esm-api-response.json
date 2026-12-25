@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/pure-esm-project",
+    "testFile": "tests/integration/pure-esm-project/tests/index.test.ts",
+    "testNamePattern": "serves request-specific BFF JSON from ESM and aliased dependencies$"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "bff: {",
+    "to": "bff: {\n    prefix: '/alternate-api',"
+  },
+  "matrix": [
+    {
+      "name": "custom-output-root",
+      "configAppend": "output: { distPath: { root: 'dist-pure-esm-api-matrix' } }"
+    }
+  ]
+}
