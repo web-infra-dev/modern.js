@@ -48,38 +48,9 @@ export default defineConfig({
 
 ## 提供应用数据
 
-数据源模块只需默认导出一个 `load(ctx)` 函数并返回标准化的 `{ routes, moduleInfo }` 数据。框架不绑定任何特定部署平台——你可以直接请求后端接口、读取配置中心，或对接 `@module-federation/sdk` 提供的部署发现服务。
+数据源模块只需默认导出一个 `load(ctx)` 函数并返回标准化的 `{ routes, moduleInfo }` 数据。框架不绑定任何特定部署平台——你可以直接请求自有后端接口、读取配置中心，或在服务端使用 `@module-federation/sdk` 提供的 `generateSnapshotFromManifest`、`projectGlobalModuleInfo` 等快照原语编译并裁剪 `moduleInfo`。
 
-**生产推荐（配合 Deployment SDK）：**
-
-若后端使用 `@module-federation/sdk` 的 `createDiscoveryHandler` 暴露标准 HTTP 发现接口，客户端推荐直接使用 `createHttpDeploymentClient`——它会自动按 `ctx.phase`、`ctx.sid`、`ctx.priority` 构造请求（对 `sid` 绑定的补全/单路由 GET 请求天然命中 CDN 不可变缓存），并自动接入事务提交、SSR 脱水注水与 HTTP `409` 版本过期检测：
-
-```ts title="src/discovery.ts"
-import { createHttpDeploymentClient } from '@module-federation/sdk';
-import type { DiscoveryContext } from '@modern-js/runtime/mf';
-
-const client = createHttpDeploymentClient({
-  endpoint: '/api/deployments/discover',
-  source: 'portal',
-});
-
-export default function load(ctx: DiscoveryContext) {
-  return client.getApplications(ctx);
-}
-
-// 接入事务提交/丢弃与 SSR 脱水/注水生命周期
-export const lifecycle = client.lifecycle;
-```
-
-:::tip 如何搭建后端部署发现服务
-
-只需约 30 行代码即可基于 `@module-federation/sdk` 搭建支持瘦身快照投影、渐进发现阶段与 `immutable` CDN 缓存的完整发现服务，详见 [使用 Deployment SDK 搭建动态应用部署平台](https://module-federation.io/zh/guide/deployment/deployment-sdk.html)。若服务端直接读取内存/KV 快照而不走 HTTP，也可改用 `createDeploymentClient`。
-
-:::
-
-**自定义数据源（原生 `fetch` 或对接企业内部接口）：**
-
-自定义 `load(ctx)` 可通过 `ctx.phase`（`'initial' | 'completion' | 'route' | 'eager'`）、`ctx.priority`（`'low' | 'high'`）和 `ctx.sid` 区分不同阶段；也支持在模块中额外导出专用的 `loadCompletion(ctx)` 与 `loadRoute(ctx)` 钩子（未导出时自动回退到默认 `load(ctx)`）：
+数据源函数可通过 `ctx.phase`（`'initial' | 'completion' | 'route' | 'eager'`）、`ctx.priority`（`'low' | 'high'`）和 `ctx.sid` 区分不同阶段；也支持在模块中额外导出专用的 `loadCompletion(ctx)` 与 `loadRoute(ctx)` 钩子（未导出时自动回退到默认 `load(ctx)`）：
 
 ```ts title="src/discovery.ts"
 import type {
@@ -240,7 +211,7 @@ export async function onSnapshotExpired(
 
 1. **保持默认渐进发现与同步快照模式**：默认 `matched-then-idle` 策略与同步资源投影模式会在首屏仅序列化当前命中链的精简快照和其余路由骨架，兼顾首屏体积、同步资源预加载与空闲后的零等待跳转。
 2. **超大规模站点按需拉取与悬停预热**：同级应用达到数百甚至上千个时，可将 `strategy` 切换为 `'on-demand'`，关闭后台全量补全，并在导航链接上配合 `useDiscovery().prefetch(to)` 按需预热。
-3. **配合 CDN 缓存减少回源**：使用 Deployment SDK 的 `createDiscoveryHandler` 时，带版本标识 `sid` 的 GET 补全与单路由请求会自动附带不可变缓存头（多租户自定义上下文时自动切换为私有缓存），降低控制面回源压力。
+3. **配合 CDN 缓存减少回源**：对携带快照版本标识 `sid` 的 GET 补全与单路由请求，建议在发现接口中返回长期不可变缓存头（多租户或按用户差异化响应时切换为 `private`），降低控制面回源压力。
 4. **独立权限菜单接口（可选）**：若导航菜单本身由独立的 RBAC 菜单服务下发，发现后端接口仍可直接按当前路径仅返回命中的单条路由与对应模块快照。
 
 ## 延伸阅读

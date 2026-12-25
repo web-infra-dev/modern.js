@@ -1,13 +1,12 @@
 import type { ModuleFederation } from '@module-federation/enhanced/runtime';
 import type {
-  DiscoveryPhase,
-  DiscoveryPriority,
   ProjectModuleInfoOptions,
   SnapshotAssetsMode,
 } from '@module-federation/sdk';
 import type React from 'react';
 
-export type { DiscoveryPhase, DiscoveryPriority };
+export type DiscoveryPhase = 'initial' | 'completion' | 'route' | 'eager';
+export type DiscoveryPriority = 'high' | 'low' | 'auto';
 export type DiscoverySnapshotAssetsMode = SnapshotAssetsMode;
 
 export type GlobalModuleInfo = Record<

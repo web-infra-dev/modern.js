@@ -11,7 +11,9 @@ import {
 
 const MERGED_ATTR = 'data-modern-mf-merged';
 
-let retainedSsrModuleInfo: Record<string, Record<string, unknown>> | null =
+let retainedSsrScriptModuleInfo: Record<string, Record<string, unknown>> | null =
+  null;
+let retainedDiscoveryModuleInfo: Record<string, Record<string, unknown>> | null =
   null;
 let retainedDocumentRef: unknown = null;
 let discoveryChecked = false;
@@ -57,19 +59,20 @@ export function syncConsumedSsrSnapshots(): void {
   }
   if (document !== retainedDocumentRef) {
     retainedDocumentRef = document;
-    retainedSsrModuleInfo = null;
+    retainedSsrScriptModuleInfo = null;
+    retainedDiscoveryModuleInfo = null;
     discoveryChecked = false;
   }
 
   let updated = false;
 
-  if (!discoveryChecked && typeof document.getElementById === 'function') {
+  if (!discoveryChecked) {
     const discoveryModuleInfo = readDiscoveryHydratedModuleInfo();
     if (discoveryModuleInfo) {
       discoveryChecked = true;
-      retainedSsrModuleInfo = mergeConsumedSsrSnapshot(
+      retainedDiscoveryModuleInfo = mergeConsumedSsrSnapshot(
         discoveryModuleInfo,
-        retainedSsrModuleInfo ?? undefined,
+        retainedDiscoveryModuleInfo ?? undefined,
       );
       updated = true;
     }
@@ -97,9 +100,9 @@ export function syncConsumedSsrSnapshots(): void {
               ? (parsed as Record<string, unknown>)
               : undefined;
         if (incoming) {
-          retainedSsrModuleInfo = mergeConsumedSsrSnapshot(
+          retainedSsrScriptModuleInfo = mergeConsumedSsrSnapshot(
             incoming,
-            retainedSsrModuleInfo ?? undefined,
+            retainedSsrScriptModuleInfo ?? undefined,
           );
           updated = true;
         }
@@ -108,6 +111,17 @@ export function syncConsumedSsrSnapshots(): void {
       }
     }
   }
+
+  // Always keep SSR-consumed snapshot scripts at strictly higher priority than
+  // Discovery hydration payloads regardless of script parse/arrival order.
+  const retainedSsrModuleInfo = retainedSsrScriptModuleInfo
+    ? retainedDiscoveryModuleInfo
+      ? mergeConsumedSsrSnapshot(
+          retainedSsrScriptModuleInfo,
+          retainedDiscoveryModuleInfo,
+        )
+      : retainedSsrScriptModuleInfo
+    : retainedDiscoveryModuleInfo;
 
   if (
     !retainedSsrModuleInfo ||
@@ -186,6 +200,22 @@ export default function ssrRelease(): ModuleFederationRuntimePlugin {
         return args;
       }
       return args;
+    },
+    beforeRequest(args) {
+      if (typeof document !== 'undefined') {
+        syncConsumedSsrSnapshots();
+      }
+      return args;
+    },
+    beforeLoadRemoteSnapshot() {
+      if (typeof document !== 'undefined') {
+        syncConsumedSsrSnapshots();
+      }
+    },
+    beforePreloadRemote() {
+      if (typeof document !== 'undefined') {
+        syncConsumedSsrSnapshots();
+      }
     },
     beforeLoadRemote() {
       if (typeof document !== 'undefined') {
