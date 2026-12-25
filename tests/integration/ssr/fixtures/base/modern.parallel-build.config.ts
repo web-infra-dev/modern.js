@@ -108,6 +108,22 @@ export default ({ command }: { command: string }) => ({
       if (scenario === 'server-error' && isServer) {
         throw new Error('server environment config error');
       }
+      if (scenario === 'large-worker-log' && isServer) {
+        // Ends the worker's compile with more log output than a pipe holds.
+        config.plugins?.push({
+          apply(compiler: {
+            hooks: { done: { tap: (name: string, fn: () => void) => void } };
+          }) {
+            compiler.hooks.done.tap('test-large-worker-log', () => {
+              const line = 'x'.repeat(100);
+              for (let i = 0; i < 40000; i++) {
+                console.log(`test-worker-log ${i} ${line}`);
+              }
+              console.log('TEST_WORKER_LOG_END');
+            });
+          },
+        });
+      }
       if (scenario === 'command') {
         // Records the command the config was evaluated for in every entry.
         config.plugins?.push(
