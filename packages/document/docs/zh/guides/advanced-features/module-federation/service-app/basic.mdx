@@ -223,35 +223,9 @@ export default defineConfig({
    });
    ```
 
-   若你的服务已有基于 Hono `middlewares` 的前置鉴权链路（例如同源网关），也可以在 `server/modern.server.ts` 中通过 `c.set('mfServiceCacheScope', ...)` 注入分区键；此时**务必显式设置 `method: 'post'`**（或在 handler 首行放行 `if (c.req.raw.method === 'OPTIONS') return next();`），避免拦截浏览器跨域 `direct: true` 发起的无 Cookie `OPTIONS` 预检请求（若在跨域 `direct: true` 场景下由前置中间件直接返回 `401`/`403`，还需自行附加 CORS 响应头，因此跨域场景优先推荐使用上方的 `mfService.provider.authorize`）：
-
-   ```ts title="server/modern.server.ts"
-   import type {} from '@modern-js/app-tools';
-   import { defineServerConfig } from '@modern-js/server-runtime';
-
-   export default defineServerConfig({
-     middlewares: [
-       {
-         name: 'service-auth',
-         path: '/_modern/mf/service/*',
-         method: 'post', // 仅拦截 POST，放行浏览器 CORS OPTIONS 预检
-         before: ['mf-service-provider'],
-         handler: async (c, next) => {
-           const session = await verifySession(c.req.raw.headers.get('cookie'));
-           if (!session) {
-             return new Response('Unauthorized', { status: 401 });
-           }
-           c.set('mfServiceCacheScope', `tenant:${session.tenantId}:role:${session.role}`);
-           await next();
-         },
-       },
-     ],
-   });
-   ```
-
    :::warning 使用 `varyHeaders` 时的安全要求
 
-   当你通过 `cache.varyHeaders`（包括 `varyHeaders: []`）将 `cookie` 或 `authorization` 排除在缓存键之外时，**必须**在 `server/modern.server.ts` 的 `mfService.provider.authorize` 钩子、前置中间件或底层 `authorize` 回调中先完成身份与权限校验，并使用 `{ cacheScope }` / `mfServiceCacheScope` 区分不同租户或角色桶；否则未登录用户或低权限用户可能直接命中并复放其他用户的缓存渲染结果。
+   当你通过 `cache.varyHeaders`（包括 `varyHeaders: []`）将 `cookie` 或 `authorization` 排除在缓存键之外时，**必须**在 `server/modern.server.ts` 的 `mfService.provider.authorize` 钩子或底层 `authorize` 回调中先完成身份与权限校验，并使用 `{ cacheScope }` 区分不同租户或角色桶；否则未登录用户或低权限用户可能直接命中并复放其他用户的缓存渲染结果。
 
    :::
 

@@ -21,7 +21,6 @@ import {
 } from '@module-federation/sdk';
 import { resolveServiceExposeStylesheets } from './edgeService';
 import {
-  MF_SERVICE_CACHE_SCOPE_KEY,
   createBridgeServiceMiddleware,
   createEdgeBridgeServiceIngressMiddleware,
   createStaticBridgeServiceProvider,
@@ -2468,7 +2467,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
     expect(renders).toBe(2);
   });
 
-  it('supports server/modern.server.ts pre-auth middleware + mfServiceCacheScope + cache.varyHeaders on Node serviceProviderPlugin and Edge provider', async () => {
+  it('supports server/modern.server.ts mfService.provider.authorize + cacheScope + cache.varyHeaders on Node serviceProviderPlugin and Edge provider', async () => {
     const distDir = await mkdtemp(path.join(os.tmpdir(), 'mf-auth-scope-'));
     tempDirs.push(distDir);
     const bundlesDir = path.join(distDir, 'bundles');
@@ -2563,10 +2562,6 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
       manifestFileName: 'mf-manifest.json',
       basePaths: ['/'],
       forwardHeaders: ['cookie', 'accept-language'],
-      cache: {
-        maxAgeMs: 60_000,
-        varyHeaders: ['accept-language'],
-      },
     });
     let onPrepareCb: (() => void) | undefined;
     plugin.setup({
@@ -2574,6 +2569,24 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
         onPrepareCb = cb;
       },
       getServerContext: () => serverContext,
+      getServerConfig: () => ({
+        mfService: {
+          provider: {
+            cache: {
+              maxAgeMs: 60_000,
+              varyHeaders: ['accept-language'],
+            },
+            authorize(request: Request) {
+              const cookie = request.headers.get('cookie') || '';
+              if (!cookie.includes('sid=')) {
+                return new Response('Unauthorized', { status: 401 });
+              }
+              const match = cookie.match(/scope=([^;]+)/);
+              return match ? { cacheScope: match[1] } : {};
+            },
+          },
+        },
+      }),
       updateServerContext(patch: Record<string, unknown>) {
         Object.assign(serverContext, patch);
       },
@@ -2581,18 +2594,6 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
     onPrepareCb!();
 
     const app = new Hono<ServerEnv>();
-    // Simulate server/modern.server.ts pre-auth middleware running before mf-service-provider
-    app.use('/_modern/mf/service/*', async (c, next) => {
-      const cookie = c.req.raw.headers.get('cookie') || '';
-      if (!cookie.includes('sid=')) {
-        return new Response('Unauthorized', { status: 401 });
-      }
-      const match = cookie.match(/scope=([^;]+)/);
-      if (match) {
-        c.set(MF_SERVICE_CACHE_SCOPE_KEY, match[1]);
-      }
-      await next();
-    });
     for (const mw of middlewares) {
       app.use('*', mw.handler);
     }
@@ -2660,12 +2661,16 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
       expect(await adminZh.text()).toContain('render-3|zh-CN');
       expect((globalThis as Record<string, unknown>)[counterKey]).toBe(3);
 
-      // 6. Edge static provider middleware also bridges mfServiceCacheScope & varyHeaders.
+      // 6. Edge static provider middleware also bridges authorize cacheScope & varyHeaders.
       let edgeRenders = 0;
       const edgeProvider = createStaticBridgeServiceProvider({
         manifest,
         forwardHeaders: ['cookie', 'accept-language'],
         cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
+        authorize(request: Request) {
+          const scope = request.headers.get('x-test-scope');
+          return scope ? { cacheScope: scope } : {};
+        },
         providers: {
           './App': () => ({
             render() {},
@@ -2691,11 +2696,6 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
         },
       });
       const edgeApp = new Hono<ServerEnv>();
-      edgeApp.use('/_modern/mf/service/*', async (c, next) => {
-        const scope = c.req.raw.headers.get('x-test-scope');
-        if (scope) c.set(MF_SERVICE_CACHE_SCOPE_KEY, scope);
-        await next();
-      });
       edgeApp.use('*', edgeProvider.middleware);
       const sendEdge = (headers: Record<string, string>) =>
         edgeApp.request(
@@ -3014,7 +3014,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
     );
 
     const authCalls: string[] = [];
-    const mfServiceAuthorize = (request: Request) => {
+    const providerAuthorize = (request: Request) => {
       authCalls.push(request.method);
       const cookie = request.headers.get('cookie') || '';
       if (!cookie.includes('sid=')) {
@@ -3046,7 +3046,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
         mfService: {
           provider: {
             cors: ['https://host.example'],
-            authorize: mfServiceAuthorize,
+            authorize: providerAuthorize,
             cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
           },
         },
@@ -3155,7 +3155,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
       );
       expect(unauth2.headers.get('x-mf-bridge-cache')).toBeNull();
 
-      // 6. Edge static provider plugin also honors ServerContext.mfServiceAuthorize with CORS.
+      // 6. Edge static provider plugin also honors mfService.provider.authorize with CORS.
       let edgeRenders = 0;
       const edgeProvider = createStaticBridgeServiceProvider({
         manifest,
@@ -3198,7 +3198,7 @@ describe('Service Provider forwardHeaders & cache isolation', () => {
           mfService: {
             provider: {
               cors: ['https://host.example'],
-              authorize: mfServiceAuthorize,
+              authorize: providerAuthorize,
               cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
             },
           },
@@ -3620,15 +3620,15 @@ describe('resolveServiceExposeStylesheets', () => {
     ).toBe('https://internal-ssr.example.com/bundles/');
   });
 
-  it('stacks distinct mfService.provider.authorize and ServerContext.mfServiceAuthorize with short-circuit, combined cacheScope isolation, and same-reference dedup on both Node and Edge', async () => {
+  it('enforces single mfService.provider.authorize with rejection short-circuit, single invocation, and cacheScope isolation on both Node and Edge', async () => {
     const tmpDir = await mkdtemp(
-      path.join(os.tmpdir(), 'modern-service-auth-stack-'),
+      path.join(os.tmpdir(), 'modern-service-auth-single-'),
     );
     const distDir = path.join(tmpDir, 'dist');
     const bundlesDir = path.join(distDir, 'bundles');
     await mkdir(bundlesDir, { recursive: true });
-    const name = `auth_stack_${randomUUID().replaceAll('-', '')}`;
-    const counterKey = `__TEST_AUTH_STACK_${name}__`;
+    const name = `auth_single_${randomUUID().replaceAll('-', '')}`;
+    const counterKey = `__TEST_AUTH_SINGLE_${name}__`;
     (globalThis as Record<string, unknown>)[counterKey] = 0;
 
     try {
@@ -3671,7 +3671,7 @@ module.exports = {
           name,
           globalName: name,
           type: 'app',
-          buildInfo: { buildVersion: 'auth-stack-v1', buildName: name },
+          buildInfo: { buildVersion: 'auth-single-v1', buildName: name },
           remoteEntry: { name: 'remote-entry.js', path: '', type: 'global' },
           ssrRemoteEntry: {
             name: 'remote-entry.js',
@@ -3712,8 +3712,8 @@ module.exports = {
             body: JSON.stringify({
               protocol,
               request: {
-                instanceId: 'auth-stack-inst',
-                identifierPrefix: 'auth-stack-',
+                instanceId: 'auth-single-inst',
+                identifierPrefix: 'auth-single-',
                 moduleName: `${name}/App`,
                 url: 'https://host.example/app',
                 props: {},
@@ -3722,16 +3722,13 @@ module.exports = {
           }),
         );
 
-      // 1. Node serviceProviderPlugin: distinct policy.authorize + ServerContext.mfServiceAuthorize
+      // 1. Node serviceProviderPlugin: sole mfService.provider.authorize
       const policyAuth = rs.fn((req: Request) => {
         const tenant = req.headers.get('x-tenant');
-        if (!tenant) return new Response('Missing tenant', { status: 401 });
-        return { cacheScope: `tenant:${tenant}` };
-      });
-      const ctxAuth = rs.fn((req: Request) => {
         const role = req.headers.get('x-role');
+        if (!tenant) return new Response('Missing tenant', { status: 401 });
         if (!role) return new Response('Missing role', { status: 403 });
-        return { cacheScope: `role:${role}` };
+        return { cacheScope: `${tenant}:${role}` };
       });
 
       const nodeMiddlewares: Array<{ name: string; handler: any }> = [];
@@ -3740,7 +3737,6 @@ module.exports = {
         distDirectory: distDir,
         middlewares: nodeMiddlewares,
         ssrUpdateParticipants: nodeParticipants,
-        mfServiceAuthorize: ctxAuth,
       };
       const nodePlugin = serviceProviderPlugin({
         manifestFileName: 'mf-manifest.json',
@@ -3769,23 +3765,20 @@ module.exports = {
       for (const mw of nodeMiddlewares) nodeApp.use('*', mw.handler);
 
       try {
-        // 1a. Primary rejects -> short-circuits before secondary runs.
+        // 1a. Rejects before render/cache lookup.
         const r1 = await postService(nodeApp, { 'x-role': 'admin' });
         expect(r1.status).toBe(401);
         expect(policyAuth).toHaveBeenCalledTimes(1);
-        expect(ctxAuth).toHaveBeenCalledTimes(0);
+        expect((globalThis as Record<string, unknown>)[counterKey]).toBe(0);
 
-        // 1b. Primary passes, secondary rejects -> both called once, 403 returned.
         policyAuth.mockClear();
-        ctxAuth.mockClear();
         const r2 = await postService(nodeApp, { 'x-tenant': 'acme' });
         expect(r2.status).toBe(403);
         expect(policyAuth).toHaveBeenCalledTimes(1);
-        expect(ctxAuth).toHaveBeenCalledTimes(1);
+        expect((globalThis as Record<string, unknown>)[counterKey]).toBe(0);
 
-        // 1c. Both pass -> each called once; cache partitioned by combined (tenant, role) scope.
+        // 1b. Passes once per request; cache partitioned by cacheScope.
         policyAuth.mockClear();
-        ctxAuth.mockClear();
         const r3 = await postService(nodeApp, {
           'x-tenant': 'acme',
           'x-role': 'admin',
@@ -3794,11 +3787,9 @@ module.exports = {
         expect(r3.headers.get('x-mf-bridge-cache')).toBe('miss');
         expect(await r3.text()).toContain('render-1');
         expect(policyAuth).toHaveBeenCalledTimes(1);
-        expect(ctxAuth).toHaveBeenCalledTimes(1);
 
-        // Same tenant, DIFFERENT role -> MUST miss cache (no cross-role cache leak).
+        // Different cacheScope -> cache miss (no cross-role leak).
         policyAuth.mockClear();
-        ctxAuth.mockClear();
         const r4 = await postService(nodeApp, {
           'x-tenant': 'acme',
           'x-role': 'viewer',
@@ -3807,9 +3798,9 @@ module.exports = {
         expect(r4.headers.get('x-mf-bridge-cache')).toBe('miss');
         expect(await r4.text()).toContain('render-2');
         expect(policyAuth).toHaveBeenCalledTimes(1);
-        expect(ctxAuth).toHaveBeenCalledTimes(1);
 
-        // Same tenant + role as r3 -> hits r3's cached transcript.
+        // Same cacheScope -> cache hit (still runs authorize once before cache lookup).
+        policyAuth.mockClear();
         const r5 = await postService(nodeApp, {
           'x-tenant': 'acme',
           'x-role': 'admin',
@@ -3817,28 +3808,20 @@ module.exports = {
         expect(r5.status).toBe(200);
         expect(r5.headers.get('x-mf-bridge-cache')).toBe('hit');
         expect(await r5.text()).toContain('render-1');
-
-        // 1d. Identical function reference on both policy.authorize & ServerContext.mfServiceAuthorize -> deduped to 1 call.
-        policyAuth.mockClear();
-        nodeServerContext.mfServiceAuthorize = policyAuth;
-        const r6 = await postService(nodeApp, { 'x-tenant': 'acme' });
-        expect(r6.status).toBe(200);
         expect(policyAuth).toHaveBeenCalledTimes(1);
       } finally {
         for (const p of nodeParticipants) await p.dispose?.();
       }
 
-      // 2. Edge static provider: ...governance passes authorize AND plugin reads same policy.authorize + distinct ServerContext.mfServiceAuthorize.
+      // 2. Edge static provider: generated entry spreads `...governance` with provider.authorize
+      // AND plugin onPrepare reads the same mfService.provider.authorize -> strictly 1 call per request.
       let edgeRenderCount = 0;
       const edgePolicyAuth = rs.fn((req: Request) => {
         const tenant = req.headers.get('x-tenant');
-        if (!tenant) return new Response('Edge no tenant', { status: 401 });
-        return { cacheScope: `edge-tenant:${tenant}` };
-      });
-      const edgeCtxAuth = rs.fn((req: Request) => {
         const role = req.headers.get('x-role');
+        if (!tenant) return new Response('Edge no tenant', { status: 401 });
         if (!role) return new Response('Edge no role', { status: 403 });
-        return { cacheScope: `edge-role:${role}` };
+        return { cacheScope: `edge:${tenant}:${role}` };
       });
       const edgeProvider = createStaticBridgeServiceProvider({
         manifest,
@@ -3856,7 +3839,7 @@ module.exports = {
                   start(controller) {
                     controller.enqueue(
                       new TextEncoder().encode(
-                        `<div>edge-stack-${edgeRenderCount}</div>`,
+                        `<div>edge-single-${edgeRenderCount}</div>`,
                       ),
                     );
                     controller.close();
@@ -3872,7 +3855,6 @@ module.exports = {
       const edgeMiddlewares: Array<{ name: string; handler: any }> = [];
       const edgeServerContext: any = {
         middlewares: edgeMiddlewares,
-        mfServiceAuthorize: edgeCtxAuth,
       };
       let edgePrepare!: () => void;
       edgeProvider.plugin.setup({
@@ -3893,58 +3875,47 @@ module.exports = {
       const edgeApp = new Hono<ServerEnv>();
       for (const mw of edgeMiddlewares) edgeApp.use('*', mw.handler);
 
-      // 2a. Short-circuit when edgePolicyAuth rejects (and called exactly ONCE despite being in both options & policy).
+      // 2a. Rejection short-circuits with strictly 1 call despite being passed to both entry & plugin.
       const e1 = await postService(edgeApp, { 'x-role': 'admin' });
       expect(e1.status).toBe(401);
       expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
-      expect(edgeCtxAuth).toHaveBeenCalledTimes(0);
+      expect(edgeRenderCount).toBe(0);
 
-      // 2b. Secondary rejects after primary passes (each called strictly once).
       edgePolicyAuth.mockClear();
-      edgeCtxAuth.mockClear();
       const e2 = await postService(edgeApp, { 'x-tenant': 'acme' });
       expect(e2.status).toBe(403);
       expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
-      expect(edgeCtxAuth).toHaveBeenCalledTimes(1);
+      expect(edgeRenderCount).toBe(0);
 
-      // 2c. Both pass -> each called strictly once; dual cacheScope prevents cross-role cache collision.
+      // 2b. Cache partitioning by cacheScope, strictly 1 authorize call per request.
       edgePolicyAuth.mockClear();
-      edgeCtxAuth.mockClear();
       const e3 = await postService(edgeApp, {
         'x-tenant': 'acme',
         'x-role': 'admin',
       });
       expect(e3.status).toBe(200);
       expect(e3.headers.get('x-mf-bridge-cache')).toBe('miss');
-      expect(await e3.text()).toContain('edge-stack-1');
+      expect(await e3.text()).toContain('edge-single-1');
       expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
-      expect(edgeCtxAuth).toHaveBeenCalledTimes(1);
 
       edgePolicyAuth.mockClear();
-      edgeCtxAuth.mockClear();
       const e4 = await postService(edgeApp, {
         'x-tenant': 'acme',
         'x-role': 'viewer',
       });
       expect(e4.status).toBe(200);
       expect(e4.headers.get('x-mf-bridge-cache')).toBe('miss');
-      expect(await e4.text()).toContain('edge-stack-2');
+      expect(await e4.text()).toContain('edge-single-2');
       expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
-      expect(edgeCtxAuth).toHaveBeenCalledTimes(1);
 
+      edgePolicyAuth.mockClear();
       const e5 = await postService(edgeApp, {
         'x-tenant': 'acme',
         'x-role': 'admin',
       });
       expect(e5.status).toBe(200);
       expect(e5.headers.get('x-mf-bridge-cache')).toBe('hit');
-      expect(await e5.text()).toContain('edge-stack-1');
-
-      // 2d. When ServerContext also points to edgePolicyAuth, all 3 references dedupe to 1 call.
-      edgePolicyAuth.mockClear();
-      edgeServerContext.mfServiceAuthorize = edgePolicyAuth;
-      const e6 = await postService(edgeApp, { 'x-tenant': 'acme' });
-      expect(e6.status).toBe(200);
+      expect(await e5.text()).toContain('edge-single-1');
       expect(edgePolicyAuth).toHaveBeenCalledTimes(1);
     } finally {
       delete (globalThis as Record<string, unknown>)[counterKey];

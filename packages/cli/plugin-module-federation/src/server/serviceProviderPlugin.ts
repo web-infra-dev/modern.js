@@ -11,7 +11,6 @@ import {
   normalizeServiceProviderCacheOptions,
   type ServiceProviderForwardHeaderPatterns,
 } from '../serviceProvider';
-import { composeServiceAuthorizers } from './edgeService';
 import type { createBridgeServiceMiddleware } from './service';
 import { debugMFSSR } from './ssrLogger';
 
@@ -108,11 +107,7 @@ export default (options: Options): ServerPlugin => ({
                   forwardHeaders:
                     options.forwardHeaders ??
                     manifest.metaData.serviceForwardHeaders,
-                  authorize: request =>
-                    composeServiceAuthorizers(
-                      policy.authorize,
-                      api.getServerContext().mfServiceAuthorize,
-                    )?.(request),
+                  authorize: policy.authorize,
                 }),
               );
           }

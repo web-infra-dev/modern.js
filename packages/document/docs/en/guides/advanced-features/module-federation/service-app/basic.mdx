@@ -223,35 +223,9 @@ When a Service App forwards per-user `cookie` or `authorization` headers to upst
    });
    ```
 
-   If your service already authenticates requests in Hono `middlewares` (for example behind a same-origin gateway), you can also inject the partition key with `c.set('mfServiceCacheScope', ...)`. In that case, **always specify `method: 'post'`** (or return `next()` early when `c.req.raw.method === 'OPTIONS'`) so cookie-less browser CORS `OPTIONS` preflights under `direct: true` are never blocked with `401` (and note that pre-middleware `401`/`403` responses bypass `mf-service-provider`'s automatic CORS headers, so prefer `mfService.provider.authorize` above for cross-origin `direct: true` endpoints):
-
-   ```ts title="server/modern.server.ts"
-   import type {} from '@modern-js/app-tools';
-   import { defineServerConfig } from '@modern-js/server-runtime';
-
-   export default defineServerConfig({
-     middlewares: [
-       {
-         name: 'service-auth',
-         path: '/_modern/mf/service/*',
-         method: 'post', // Match POST only so browser CORS OPTIONS preflights pass through
-         before: ['mf-service-provider'],
-         handler: async (c, next) => {
-           const session = await verifySession(c.req.raw.headers.get('cookie'));
-           if (!session) {
-             return new Response('Unauthorized', { status: 401 });
-           }
-           c.set('mfServiceCacheScope', `tenant:${session.tenantId}:role:${session.role}`);
-           await next();
-         },
-       },
-     ],
-   });
-   ```
-
    :::warning Security requirement when using `varyHeaders`
 
-   Whenever `cache.varyHeaders` (including `varyHeaders: []`) excludes `cookie` or `authorization` from the cache key, you **must** authenticate and authorize requests in `mfService.provider.authorize`, a pre-middleware (`server/modern.server.ts`), or a low-level `authorize` hook before cache lookup, and isolate differing permission groups via `{ cacheScope }` / `mfServiceCacheScope`. Otherwise unauthenticated or lower-privileged callers could receive cached renders generated for another user.
+   Whenever `cache.varyHeaders` (including `varyHeaders: []`) excludes `cookie` or `authorization` from the cache key, you **must** authenticate and authorize requests in `mfService.provider.authorize` (in `server/modern.server.ts`) or a low-level `authorize` hook before cache lookup, and isolate differing permission groups via `{ cacheScope }`. Otherwise unauthenticated or lower-privileged callers could receive cached renders generated for another user.
 
    :::
 

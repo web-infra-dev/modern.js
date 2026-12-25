@@ -8,13 +8,6 @@ import type { BridgeServiceCacheOptions } from '@module-federation/bridge-react/
 export type ServiceProviderCorsOptions = boolean | string | string[];
 
 /**
- * Standard Hono / Modern.js server context variable key for passing a
- * tenant / role / permission cache partition scope from pre-auth middleware
- * (such as `server/modern.server.ts`) to Service Provider handlers.
- */
-export const MF_SERVICE_CACHE_SCOPE_KEY = 'mfServiceCacheScope' as const;
-
-/**
  * Serializable outer HTTP header allowlist for `moduleFederation.service.forwardHeaders`.
  * Supports case-insensitive exact header names (e.g. `'cookie'`, `'accept-language'`, `'x-tt-env'`)
  * and prefix wildcards ending with `'*'` (e.g. `'x-gw-*'`).

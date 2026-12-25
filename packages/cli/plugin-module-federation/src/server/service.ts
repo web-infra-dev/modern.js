@@ -48,10 +48,7 @@ import {
   resolveServiceAssetPrefix,
   resolveServiceExposeStylesheets,
 } from './edgeService';
-import {
-  MF_SERVICE_CACHE_SCOPE_KEY,
-  type ServiceProviderForwardHeaders,
-} from '../serviceProvider';
+import type { ServiceProviderForwardHeaders } from '../serviceProvider';
 import { createLocalBundlesRuntimePlugin } from './localBundles';
 
 const RUNTIME_ASYNC_LOCAL_STORAGE_SYMBOL = Symbol.for(
@@ -131,7 +128,6 @@ export interface BridgeServiceMiddlewareOptions {
 type Context = {
   req: { raw: Request };
   get(name: 'ssrWork'): SSRRequestWork | undefined;
-  get(name: typeof MF_SERVICE_CACHE_SCOPE_KEY): string | undefined;
 };
 
 /** This runtime is producer-only: it loads the real Node application, with no
@@ -370,13 +366,10 @@ export function createBridgeServiceMiddleware(
       await next();
       return;
     }
-    const invoke = () => {
-      const cacheScope = context.get(MF_SERVICE_CACHE_SCOPE_KEY);
-      return handler(context.req.raw, {
+    const invoke = () =>
+      handler(context.req.raw, {
         work: context.get('ssrWork'),
-        ...(cacheScope !== undefined ? { cacheScope } : {}),
       });
-    };
     const owner = getSSRUpdateOwner(options.ownerId);
     return owner ? runWithSSRUpdateOwner(owner, invoke) : invoke();
   };
@@ -386,7 +379,6 @@ export function createBridgeServiceMiddleware(
 import type { ServiceRemote } from '../serviceRemotes';
 import type { ModuleFederationRuntimePlugin } from '@module-federation/enhanced/runtime';
 
-export { MF_SERVICE_CACHE_SCOPE_KEY };
 export type {
   BridgeServiceAuthorizeOutcome,
   BridgeServiceAuthorizeResult,

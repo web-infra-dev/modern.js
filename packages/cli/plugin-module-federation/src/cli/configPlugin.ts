@@ -500,19 +500,6 @@ export const moduleFederationConfigPlugin = (
     const mfConfig = await getMFConfig(userConfig.originPluginOptions);
     const { appDirectory, internalDirectory, metaName } = api.getAppContext();
     const rawAssetPrefix = modernjsConfig.output?.assetPrefix;
-    const legacyMigrations: Record<string, string> = {
-      serviceOrigin:
-        'moduleFederation.serviceOrigin has been removed. Move the host public origin to mfService.consumer.publicOrigin in modern.server.ts (do not confuse it with mfService.consumer.serviceOrigin, which overrides the upstream Service endpoint origin).',
-      services:
-        'moduleFederation.services has been removed. Move server-side remote registrations and policies to mfService.consumer.remotes and mfService.consumer.services in modern.server.ts.',
-      serviceProvider:
-        'moduleFederation.serviceProvider has been removed. Move the cross-platform Service manifest contract (origin, paths, forwardHeaders) to moduleFederation.service in modern.config.ts and move server-only governance (cache, cors, authorize, localBundles) to mfService.provider in modern.server.ts.',
-    };
-    for (const [legacy, message] of Object.entries(legacyMigrations)) {
-      if (Object.hasOwn(userConfig.originPluginOptions, legacy)) {
-        throw Error(message);
-      }
-    }
     const provider = normalizeServiceOptions(
       userConfig.originPluginOptions.service,
     );

@@ -23,7 +23,15 @@ export default (options: {
   name: '@modern-js/module-federation/service',
   setup(api) {
     api.onPrepare(() => {
-      const ownerId = (api.getServerContext() as any).ssrUpdateOwnerId;
+      const context = api.getServerContext();
+      if (options.runtimePluginsFile) {
+        context.middlewares.unshift({
+          name: 'mf-service-private-runtime',
+          order: 'pre',
+          handler: denyServiceRuntimePluginAccess,
+        });
+      }
+      const ownerId = (context as any).ssrUpdateOwnerId;
       const config = api.getServerConfig?.().mfService?.consumer;
       const remotes = mergeServiceServerRemotes(
         options.remotes,
@@ -44,13 +52,6 @@ export default (options: {
         return;
       const services = servicePolicies(config);
       registerServiceConfig(ownerId || options.name, services, config?.remotes);
-      if (options.runtimePluginsFile)
-        api.getServerContext().middlewares.unshift({
-          name: 'mf-service-private-runtime',
-          order: 'pre',
-          handler: denyServiceRuntimePluginAccess,
-        });
-      const context = api.getServerContext();
       const loadPlugins = createServiceRuntimePluginLoader(
         context.distDirectory!,
         options.runtimePluginsFile,

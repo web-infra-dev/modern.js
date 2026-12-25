@@ -10,6 +10,7 @@ import { Readable } from 'node:stream';
 import { createInstance } from '@module-federation/enhanced/runtime';
 import { createBridgeServiceHandler } from '@module-federation/bridge-react/service-node';
 import {
+  createEdgeBridgeServiceIngressMiddleware,
   hasServiceConfig,
   registerServiceConfig,
   unregisterServiceConfig,
@@ -1050,31 +1051,6 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
     }
   });
 
-  it('reports precise migration destinations for removed legacy build-time Service options', async () => {
-    const config = { name: 'legacy_check' };
-    await expect(
-      runConfigPluginSetup({
-        originPluginOptions: { config, serviceOrigin: 'https://host.test' },
-      }),
-    ).rejects.toThrow(
-      /mfService\.consumer\.publicOrigin.*mfService\.consumer\.serviceOrigin/,
-    );
-
-    await expect(
-      runConfigPluginSetup({
-        originPluginOptions: { config, services: { weather: {} } },
-      }),
-    ).rejects.toThrow(/mfService\.consumer\.remotes/);
-
-    await expect(
-      runConfigPluginSetup({
-        originPluginOptions: { config, serviceProvider: { cors: true } },
-      }),
-    ).rejects.toThrow(
-      /moduleFederation\.service.*modern\.config\.ts.*mfService\.provider.*modern\.server\.ts/,
-    );
-  });
-
   it('mounts Node servicePlugin when there are 0 build-time remotes and modern.server.ts configures mfService.consumer.remotes (while staying a no-op without consumer config)', async () => {
     const appDirectory = fs.mkdtempSync(
       path.join(os.tmpdir(), 'mf-node-server-only-remotes-'),
@@ -1546,6 +1522,326 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
       unregisterServiceConfig(hostName);
       globalThis.fetch = originalFetch;
       fs.rmSync(appDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps private runtime plugin artifact access denied when Node has runtimePluginsFile but no mfService.consumer', async () => {
+    const appDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'mf-node-private-runtime-deny-'),
+    );
+    const serverDir = path.join(appDirectory, 'server');
+    fs.mkdirSync(serverDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(serverDir, 'modern.server.ts'),
+      'export default { mfService: { provider: { cors: true } } };',
+    );
+    const pluginStub = path.join(appDirectory, 'custom-runtime-plugin.js');
+    fs.writeFileSync(pluginStub, 'export default () => ({ name: "stub" });');
+
+    const hostName = 'private_artifact_no_consumer_host';
+    try {
+      const state: any = {
+        originPluginOptions: {
+          config: {
+            name: hostName,
+            runtimePlugins: [pluginStub],
+          },
+        },
+        userConfig: {},
+        assetResources: {},
+        assetFileNames: {},
+        distOutputDir: '',
+      };
+      const serverPlugins: Array<(input: { plugins: unknown[] }) => any> = [];
+      await moduleFederationConfigPlugin(state).setup!({
+        getConfig: () => ({}),
+        getAppContext: () => ({
+          appDirectory,
+          distDirectory: path.join(appDirectory, 'dist'),
+          metaName: 'modern-js',
+        }),
+        config: rs.fn(),
+        modifyBundlerChain: rs.fn(),
+        onAfterBuild: rs.fn(),
+        onDevCompileDone: rs.fn(),
+        _internalRuntimePlugins: rs.fn(),
+        _internalServerPlugins: (cb: any) => serverPlugins.push(cb),
+      } as any);
+
+      const registeredPlugins: any[] = [];
+      for (const cb of serverPlugins) {
+        const res = await cb({ plugins: registeredPlugins });
+        if (res?.plugins && res.plugins !== registeredPlugins) {
+          registeredPlugins.splice(0, registeredPlugins.length, ...res.plugins);
+        }
+      }
+      const servicePluginEntry = registeredPlugins.find(p =>
+        String(p.name).includes('servicePlugin'),
+      );
+      expect(servicePluginEntry).toBeDefined();
+      expect(servicePluginEntry.options.runtimePluginsFile).toBe(
+        'server/mf-service-runtime/runtime.cjs',
+      );
+      expect(servicePluginEntry.options.remotes).toEqual([]);
+
+      const { createJiti } = require('jiti');
+      const jiti = createJiti(__filename, {
+        interopDefault: true,
+        moduleCache: false,
+        jsx: true,
+      });
+      const unwrap = (mod: any) =>
+        mod && typeof mod === 'object' && 'default' in mod ? mod.default : mod;
+      const servicePluginFactory = unwrap(
+        await jiti.import(servicePluginEntry.name),
+      );
+
+      const middlewares: Array<{ name: string; order?: string; handler: any }> =
+        [];
+      let prepareCb!: () => void;
+      servicePluginFactory(servicePluginEntry.options).setup({
+        onPrepare(cb: () => void) {
+          prepareCb = cb;
+        },
+        getServerContext: () => ({
+          distDirectory: path.join(appDirectory, 'dist'),
+          middlewares,
+        }),
+        getServerConfig: () => ({}),
+        updateServerContext: () => {},
+      });
+      prepareCb();
+
+      // 1. Consumer ingress is NOT mounted and no service config is registered.
+      expect(middlewares.some(mw => mw.name === 'mf-service-ingress')).toBe(
+        false,
+      );
+      expect(hasServiceConfig(hostName)).toBe(false);
+
+      // 2. Private runtime artifact deny middleware IS installed with order: 'pre'.
+      const denyMw = middlewares.find(
+        mw => mw.name === 'mf-service-private-runtime',
+      );
+      expect(denyMw).toBeDefined();
+      expect(denyMw!.order).toBe('pre');
+
+      // Direct and encoded attempts to read the private artifact are rejected with 404.
+      for (const url of [
+        'https://host.test/server/mf-service-runtime/runtime.cjs',
+        'https://host.test/assets/..%2Fserver%2Fmf-service-runtime%2Fruntime.cjs',
+      ]) {
+        const next = rs.fn(async () => new Response('leaked', { status: 200 }));
+        const res = await denyMw!.handler(
+          { req: { raw: new Request(url) } },
+          next,
+        );
+        expect(res.status).toBe(404);
+        expect(next).not.toHaveBeenCalled();
+      }
+
+      // Non-private paths (including /_modern/mf/service/...) pass through because ingress is absent.
+      const next = rs.fn(async () => new Response('fallthrough', { status: 404 }));
+      const passRes = await denyMw!.handler(
+        {
+          req: {
+            raw: new Request(
+              'https://host.test/_modern/mf/service/weather%2FApp',
+              { method: 'POST' },
+            ),
+          },
+        },
+        next,
+      );
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(await passRes.text()).toBe('fallthrough');
+    } finally {
+      unregisterServiceConfig(hostName);
+      fs.rmSync(appDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('hot-switches Worker ingress remote registrations between version and entry on the same runtime instance', async () => {
+    const makeManifest = (serviceBaseUrl: string, buildVersion: string) => ({
+      id: 'switch_weather',
+      name: 'switch_weather',
+      metaData: {
+        name: 'switch_weather',
+        globalName: 'switch_weather',
+        type: 'app',
+        buildInfo: { buildVersion, buildName: 'switch_weather' },
+        remoteEntry: { name: 'entry.js', path: '', type: 'global' },
+        publicPath: `${serviceBaseUrl}assets/`,
+        serviceBaseUrl,
+      },
+      exposes: [
+        {
+          id: 'switch_weather:App',
+          name: 'App',
+          path: './App',
+          render: 'bridge',
+          servicePath: 'App',
+          assets: { js: { sync: [], async: [] }, css: { sync: [], async: [] } },
+        },
+      ],
+      remotes: [],
+      shared: [],
+    });
+
+    const entryManifestUrl = 'https://entry-target.test/mf-manifest.json';
+    const hits: string[] = [];
+    const customFetch = rs.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      hits.push(url);
+      const parsed = JSON.parse(String(init?.body));
+      const frames = [
+        {
+          type: 'meta',
+          protocol: 'module-federation/bridge-ssr/producer/v1',
+          buildVersion: 'v1',
+          identifierPrefix: parsed.request.identifierPrefix,
+          hydration: 'progressive',
+        },
+        { type: 'html', html: `<p>hit:${url}</p>` },
+        { type: 'ready', snapshot: {} },
+        { type: 'done' },
+      ];
+      return new Response(
+        frames.map(f => `${JSON.stringify(f)}\n`).join(''),
+        { headers: { 'content-type': 'application/x-ndjson' } },
+      );
+    });
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input) === entryManifestUrl) {
+        return new Response(
+          JSON.stringify(makeManifest('https://entry-target.test/svc/', 'entry-v2')),
+          { headers: { 'content-type': 'application/json' } },
+        );
+      }
+      throw new Error(`Unexpected manifest fetch: ${String(input)}`);
+    }) as typeof fetch;
+
+    const versionSnapshots: Record<string, any> = {
+      '1.0.0': {
+        buildVersion: 'ver-v1',
+        remoteEntry: 'entry.js',
+        publicPath: 'https://v1-target.test/assets/',
+        serviceBaseUrl: 'https://v1-target.test/svc/',
+        modules: [
+          {
+            moduleName: 'App',
+            modulePath: './App',
+            render: 'bridge',
+            servicePath: 'App',
+          },
+        ],
+      },
+      '2.0.0': {
+        buildVersion: 'ver-v3',
+        remoteEntry: 'entry.js',
+        publicPath: 'https://v2-target.test/assets/',
+        serviceBaseUrl: 'https://v2-target.test/svc/',
+        modules: [
+          {
+            moduleName: 'App',
+            modulePath: './App',
+            render: 'bridge',
+            servicePath: 'App',
+          },
+        ],
+      },
+    };
+
+    let currentRemotes: any[] = [
+      { name: 'switch_weather', alias: 'weather', version: '1.0.0' },
+    ];
+    const ingress = createEdgeBridgeServiceIngressMiddleware(
+      () => ({ weather: { fetch: customFetch as unknown as typeof fetch } }),
+      {
+        name: 'worker_switch_host',
+        remotes: () => currentRemotes,
+        plugins: [
+          {
+            name: 'version-snapshot-resolver',
+            loadSnapshot(args) {
+              if (
+                args.moduleInfo.name === 'switch_weather' &&
+                'version' in args.moduleInfo &&
+                args.moduleInfo.version &&
+                versionSnapshots[args.moduleInfo.version]
+              ) {
+                return {
+                  ...args,
+                  remoteSnapshot: versionSnapshots[args.moduleInfo.version],
+                };
+              }
+              return args;
+            },
+          },
+        ],
+      },
+    );
+
+    const invoke = () =>
+      ingress(
+        {
+          get: () => undefined,
+          req: {
+            raw: new Request(
+              'https://host.worker.test/_modern/mf/service/weather%2FApp',
+              {
+                method: 'POST',
+                headers: { origin: 'https://host.worker.test' },
+                body: JSON.stringify({
+                  protocol: 'module-federation/bridge-ssr/producer/v1',
+                  request: {
+                    instanceId: 'sw-1',
+                    identifierPrefix: 'sw-',
+                    moduleName: 'weather/App',
+                    url: 'https://host.worker.test/page',
+                    props: {},
+                  },
+                }),
+              },
+            ),
+          },
+        },
+        async () => {
+          throw new Error('Unexpected fallthrough');
+        },
+      );
+
+    try {
+      // 1. Initial request hits version 1.0.0 target.
+      const r1 = await invoke();
+      expect(r1?.status).toBe(200);
+      expect(await r1!.text()).toContain('https://v1-target.test/svc/App');
+
+      // 2. Hot-switch SAME name & alias from `version` -> `entry` on the SAME runtime instance.
+      currentRemotes = [
+        { name: 'switch_weather', alias: 'weather', entry: entryManifestUrl },
+      ];
+      const r2 = await invoke();
+      expect(r2?.status).toBe(200);
+      expect(await r2!.text()).toContain('https://entry-target.test/svc/App');
+
+      // 3. Hot-switch back from `entry` -> `version` on the SAME runtime instance.
+      currentRemotes = [
+        { name: 'switch_weather', alias: 'weather', version: '2.0.0' },
+      ];
+      const r3 = await invoke();
+      expect(r3?.status).toBe(200);
+      expect(await r3!.text()).toContain('https://v2-target.test/svc/App');
+
+      expect(hits).toEqual([
+        'https://v1-target.test/svc/App',
+        'https://entry-target.test/svc/App',
+        'https://v2-target.test/svc/App',
+      ]);
+    } finally {
+      await ingress.dispose();
+      globalThis.fetch = originalFetch;
     }
   });
 });

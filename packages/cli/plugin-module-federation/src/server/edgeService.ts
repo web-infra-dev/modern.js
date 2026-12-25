@@ -37,7 +37,6 @@ import type {
 } from '@modern-js/server-runtime';
 import { SERVICE_INGRESS_PREFIX } from '../servicePath';
 import {
-  MF_SERVICE_CACHE_SCOPE_KEY,
   serviceProviderRoutes,
   type ServiceProviderForwardHeaders,
 } from '../serviceProvider';
@@ -55,7 +54,6 @@ import {
 } from './ssrRuntimeGraph';
 
 export {
-  MF_SERVICE_CACHE_SCOPE_KEY,
   getServiceConfig,
   hasServiceConfig,
   registerServiceConfig,
@@ -395,57 +393,6 @@ function createId(): string {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 }
 
-type ServiceAuthorizeFn = NonNullable<BridgeServiceHandlerOptions['authorize']>;
-
-/**
- * Stack distinct Service authorizers sequentially with function-reference deduplication.
- * Any `Response` rejection short-circuits immediately; when all pass, non-empty
- * `cacheScope` values are stably combined to preserve tenant cache isolation.
- */
-export function composeServiceAuthorizers(
-  ...authorizers: Array<ServiceAuthorizeFn | undefined>
-): ServiceAuthorizeFn | undefined {
-  const unique: ServiceAuthorizeFn[] = [];
-  for (const fn of authorizers) {
-    if (typeof fn === 'function' && !unique.includes(fn)) {
-      unique.push(fn);
-    }
-  }
-  if (!unique.length) return undefined;
-  if (unique.length === 1) return unique[0];
-  return async request => {
-    const scopes: string[] = [];
-    let hasResultObject = false;
-    for (const authorize of unique) {
-      const outcome = await authorize(request);
-      if (outcome instanceof Response) return outcome;
-      if (outcome !== undefined) {
-        if (
-          !outcome ||
-          typeof outcome !== 'object' ||
-          (outcome.cacheScope !== undefined &&
-            typeof outcome.cacheScope !== 'string')
-        ) {
-          throw new Error(
-            'Bridge service authorize() must return void, a Response, or { cacheScope?: string }.',
-          );
-        }
-        hasResultObject = true;
-        if (outcome.cacheScope) {
-          scopes.push(outcome.cacheScope);
-        }
-      }
-    }
-    if (scopes.length > 1) {
-      return { cacheScope: JSON.stringify(scopes) };
-    }
-    if (scopes.length === 1) {
-      return { cacheScope: scopes[0] };
-    }
-    return hasResultObject ? {} : undefined;
-  };
-}
-
 /**
  * Shared Edge/Worker consumer policy source combining static `mfService.consumer`
  * config with dynamic `registerServiceConfig()` registrations (such as Service Bindings).
@@ -487,19 +434,10 @@ export function createStaticBridgeServiceProvider(
     string,
     ReturnType<typeof createBridgeServiceHandler>
   >();
-  let policyAuthorize: ServiceAuthorizeFn | undefined;
-  let getServerContextAuthorize:
-    | (() => ServiceAuthorizeFn | undefined)
-    | undefined;
-  const combinedAuthorize: ServiceAuthorizeFn = request =>
-    composeServiceAuthorizers(
-      options.authorize,
-      policyAuthorize,
-      getServerContextAuthorize?.(),
-    )?.(request);
 
   let cors = options.cors;
   const configure = (policy = options) => {
+    const authorize = policy.authorize ?? options.authorize;
     cors = policy.cors;
     handlers = new Map();
     if (!routes.length) return;
@@ -609,7 +547,7 @@ export function createStaticBridgeServiceProvider(
         cors,
         forwardHeaders:
           options.forwardHeaders ?? manifest.metaData.serviceForwardHeaders,
-        authorize: combinedAuthorize,
+        authorize,
         onError: options.onError || console.error,
         async render(info) {
           info.signal.throwIfAborted();
@@ -665,11 +603,8 @@ export function createStaticBridgeServiceProvider(
   };
 
   const middleware: MiddlewareHandler = async (context, next) => {
-    const cacheScope = context.get(MF_SERVICE_CACHE_SCOPE_KEY as never) as
-      string | undefined;
     const response = await handle(context.req.raw, {
       work: context.get('ssrWork' as never),
-      ...(cacheScope !== undefined ? { cacheScope } : {}),
     });
     if (response) return response;
     return next();
@@ -681,9 +616,6 @@ export function createStaticBridgeServiceProvider(
       api.onPrepare(() => {
         const policy = api.getServerConfig?.().mfService?.provider;
         if (policy) configure({ ...options, ...policy });
-        policyAuthorize = policy?.authorize;
-        getServerContextAuthorize = () =>
-          api.getServerContext().mfServiceAuthorize;
         api.getServerContext().middlewares.push({
           name: 'mf-edge-service-provider',
           handler: middleware,
@@ -798,7 +730,7 @@ export function createEdgeBridgeServiceIngressMiddleware(
       runtime = new ModuleFederation({
         id: `${consumerId}:${createId()}`,
         name: `${options.name || 'modern'}_edge_service_ingress_${consumerId}`,
-        remotes: effectiveRemotes(),
+        remotes: effectiveRemotes().map(item => ({ ...item })),
         plugins: plugins || [],
         shared: {},
         shareStrategy: 'loaded-first',
@@ -815,17 +747,25 @@ export function createEdgeBridgeServiceIngressMiddleware(
       for (const item of effectiveRemotes()) {
         const existing = currentByName.get(item.name);
         if (!existing) {
-          added.push(item);
-        } else if (
-          ('entry' in item &&
-            'entry' in existing &&
-            item.entry !== existing.entry) ||
-          ('version' in item &&
-            'version' in existing &&
-            item.version !== existing.version) ||
-          item.alias !== existing.alias
+          added.push({ ...item });
+          continue;
+        }
+        const prevEntry = 'entry' in existing ? existing.entry : undefined;
+        const nextEntry = 'entry' in item ? item.entry : undefined;
+        const prevVersion =
+          'version' in existing ? existing.version : undefined;
+        const nextVersion = 'version' in item ? item.version : undefined;
+        if (
+          (prevEntry ?? undefined) !== (nextEntry ?? undefined) ||
+          (prevVersion ?? undefined) !== (nextVersion ?? undefined) ||
+          (existing.alias ?? undefined) !== (item.alias ?? undefined) ||
+          (existing.entryGlobalName ?? undefined) !==
+            (item.entryGlobalName ?? undefined) ||
+          (item.type !== undefined && existing.type !== item.type) ||
+          (item.shareScope !== undefined &&
+            existing.shareScope !== item.shareScope)
         ) {
-          changed.push(item);
+          changed.push({ ...item });
         }
       }
       if (added.length) {
