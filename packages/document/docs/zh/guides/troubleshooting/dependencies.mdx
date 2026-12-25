@@ -43,24 +43,24 @@ devDependencies:
 ```bash
 The engine "node" is incompatible with this module.
 
-Expected version ">=20.19.5". Got "16.20.1"
+Expected version "^22.18.0 || >=24.3.0". Got "16.20.1"
 ```
 
-Modern.js 要求 Node.js 版本 >= 20.19.5，我们强烈推荐使用最新的 LTS 版本（如 [Node.js 22 LTS](https://nodejs.org/)）以获得最佳体验。
+Modern.js 要求 Node.js 版本 >= 22.18.0，我们强烈推荐使用最新的 LTS 版本（如 [Node.js 26 LTS](https://nodejs.org/)）以获得最佳体验。
 
 如果当前环境的 Node.js 版本低于上述要求的版本，则可以使用 [nvm](https://github.com/nvm-sh/nvm) 或 [fnm](https://github.com/Schniz/fnm) 等工具进行版本切换。
 
 下面是使用 nvm 的示例：
 
 ```bash
-# 安装 Node.js 22 LTS
-nvm install 22 --lts
+# 安装 Node.js 26 LTS
+nvm install 26 --lts
 
-# 切换到 Node.js 22
-nvm use 22
+# 切换到 Node.js 26
+nvm use 26
 
-# 将 Node.js 22 设置为默认版本
-nvm alias default 22
+# 将 Node.js 26 设置为默认版本
+nvm alias default 26
 ```
 
 在本地开发环境推荐使用 [fnm](https://github.com/Schniz/fnm)，它的用法与 nvm 相似，但拥有比 nvm 更好的性能。

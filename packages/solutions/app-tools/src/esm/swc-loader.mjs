@@ -27,27 +27,36 @@ const getTypeScriptCandidates = specifier => {
   );
 };
 
-// swc options per source extension, computed by the main thread from the
-// server tsconfig (`createSwcOptions` in @modern-js/server-utils).
+// swc options per source extension, computed from the server tsconfig
+// (`createSwcOptions` in @modern-js/server-utils).
 let swcOptions = {};
 let distDir;
 
-export async function initialize(config) {
+export function initialize(config) {
   swcOptions = config.swcOptions || {};
   distDir = config.distDir && path.resolve(config.distDir);
-  await initializeTsPathsLoader(config);
+  initializeTsPathsLoader(config);
 }
 
-export async function resolve(specifier, context, defaultResolve) {
+// `module.registerHooks()` hooks also run for `require()`. CommonJS loading
+// keeps going through the swc require hooks of @modern-js/server-utils, which,
+// in a `module` app, make `require()` of a `.ts` file throw `ERR_REQUIRE_ESM`,
+// so these hooks only handle `import`, as the old `module.register()` ones did.
+const isRequire = context => context.conditions?.includes('require') ?? false;
+
+export function resolve(specifier, context, nextResolve) {
+  if (isRequire(context)) {
+    return nextResolve(specifier, context);
+  }
   try {
-    return await resolveTsPaths(specifier, context, defaultResolve);
+    return resolveTsPaths(specifier, context, nextResolve);
   } catch (error) {
     if (error?.code !== 'ERR_MODULE_NOT_FOUND') {
       throw error;
     }
     for (const candidate of getTypeScriptCandidates(specifier)) {
       try {
-        return await resolveTsPaths(candidate, context, defaultResolve);
+        return resolveTsPaths(candidate, context, nextResolve);
       } catch {}
     }
     throw error;
@@ -64,13 +73,13 @@ const isAppSource = filename => {
   return !distDir || !filename.startsWith(distDir + path.sep);
 };
 
-export function load(url, context, defaultLoad) {
-  if (!url.startsWith('file:')) {
-    return defaultLoad(url, context);
+export function load(url, context, nextLoad) {
+  if (isRequire(context) || !url.startsWith('file:')) {
+    return nextLoad(url, context);
   }
   const filename = fileURLToPath(url);
   if (!isAppSource(filename)) {
-    return defaultLoad(url, context);
+    return nextLoad(url, context);
   }
 
   // Without this, local `.ts` files would be handed to Node as-is: native type

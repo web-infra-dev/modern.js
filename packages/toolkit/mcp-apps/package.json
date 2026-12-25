@@ -24,7 +24,7 @@
     "./dist/esm/mf-entry.mjs"
   ],
   "engines": {
-    "node": ">=20"
+    "node": "^22.18.0 || >=24.3.0"
   },
   "exports": {
     "./cli": {
