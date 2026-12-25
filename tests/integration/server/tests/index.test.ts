@@ -185,6 +185,7 @@ describe.each(['dev', 'prod'])('server in %s', mode => {
   });
 
   test('revalidates the delivered static representation', async () => {
+    let firstPublicETag: string | undefined;
     for (const [url, file] of mode === 'dev' ? publicFiles : getStaticFiles()) {
       const endpoint = baseUrl + url;
       const first = await fetch(endpoint, {
@@ -215,16 +216,27 @@ describe.each(['dev', 'prod'])('server in %s', mode => {
         }
       }
 
-      if (mode === 'prod') {
+      if (url === publicFiles[0][0]) {
+        firstPublicETag = etag;
+      }
+      const isSecondPublicFile = url === publicFiles[1][0];
+      if (mode === 'prod' || isSecondPublicFile) {
+        const staleETag = isSecondPublicFile
+          ? firstPublicETag!
+          : 'W/"previous-version"';
+        expect(staleETag, url).toMatch(weakETag);
+        expect(staleETag, url).not.toBe(etag);
         const stale = await fetch(endpoint, {
-          headers: { 'If-None-Match': 'W/"previous-version"' },
+          headers: { 'If-None-Match': staleETag },
           signal: AbortSignal.timeout(15_000),
         });
         expect(stale.status, url).toBe(200);
         expect(Buffer.from(await stale.arrayBuffer()), url).toEqual(contents);
         expect(stale.headers.get('etag')).toBe(etag);
         expect(stale.headers.get('cache-control')).toBe(cacheControl);
+      }
 
+      if (mode === 'prod') {
         const head = await fetch(endpoint, {
           method: 'HEAD',
           signal: AbortSignal.timeout(15_000),
