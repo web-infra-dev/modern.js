@@ -23,6 +23,15 @@ export function safeReplace(
   searchValue: string | RegExp,
   replaceValue: string,
 ) {
+  if (typeof searchValue === 'string') {
+    const index = source.indexOf(searchValue);
+    if (index < 0) return source;
+    return (
+      source.slice(0, index) +
+      replaceValue +
+      source.slice(index + searchValue.length)
+    );
+  }
   return source.replace(searchValue, () => replaceValue);
 }
 

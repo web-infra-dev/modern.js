@@ -12,6 +12,8 @@ declare module '@loadable/server' {
   export interface ChunkExtractor {
     chunks: string[];
 
+    getRequiredChunksScriptTag(extraProps: Record<string, string>): string;
+
     getChunkAssets: (chunks: string[]) => Chunk[];
   }
 }
@@ -124,30 +126,18 @@ export class LoadableCollector implements Collector {
     const styleChunks = generateChunks(chunks, 'css');
 
     this.emitLoadableScripts(extractor);
-    await this.emitScriptAssets(scriptChunks);
-    await this.emitStyleAssets(styleChunks);
+    if (scriptChunks.length) {
+      await this.emitScriptAssets(scriptChunks);
+    }
+    if (styleChunks.length) {
+      await this.emitStyleAssets(styleChunks);
+    }
   }
 
   private emitLoadableScripts(extractor: ChunkExtractor) {
-    const check = (scripts: string) =>
-      (scripts || '').includes('__LOADABLE_REQUIRED_CHUNKS___ext');
-
-    const scripts = extractor.getScriptTags();
-
-    if (!check(scripts)) {
-      return;
-    }
-
-    const { chunkSet } = this.options;
-
-    const s = scripts
-      .split('</script>')
-      // The first two scripts are essential for Loadable.
-      .slice(0, 2)
-      .map(i => `${i}</script>`)
-      .join('');
-
-    chunkSet.jsChunk += s;
+    // getScriptTags also resolves every entry asset and builds script tags
+    // that Modern.js discards. Only Loadable's two hydration tags are needed.
+    this.options.chunkSet.jsChunk += extractor.getRequiredChunksScriptTag({});
   }
 
   private async emitScriptAssets(chunks: Chunk[]) {

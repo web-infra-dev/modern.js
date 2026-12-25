@@ -162,67 +162,34 @@ async function generateHtml(
 
   const { ssrScripts, cssChunk, jsChunk } = chunkSet;
 
-  const replaceChunks = [
-    createReplaceChunkJs(jsChunk),
-    createReplaceChunkCss(cssChunk),
-  ];
-  const replaceHelmet = createReplaceHelemt(helmetData);
-
-  // Helmet uses the first <title> of the whole document, so keep the previous
-  // order when it may be in the app html.
-  const appHtmlMayHaveFirstTitle =
+  // Keep Helmet's first-title semantics. When the template supplies the
+  // first title, postpone inserting the large app and hydration payloads.
+  const appFirst =
     html.includes('<title') &&
     !hasTitleTagBefore(htmlTemplate, htmlTemplate.indexOf(HTML_PLACEHOLDER));
 
-  const finalHtml = await buildHtml(htmlTemplate, [
-    ...(appHtmlMayHaveFirstTitle
-      ? [
-          createReplaceHtml(html),
-          ...replaceChunks,
-          createReplaceSSRDataScript(ssrScripts),
-          replaceHelmet,
-        ]
-      : [
-          // Insert the large SSR data and app html after the template edits, so
-          // they aren't scanned and copied by each edit. Mark their positions
-          // first, so content added by the edits can't take the placeholders.
-          (template: string) =>
-            safeReplace(
-              safeReplace(template, HTML_PLACEHOLDER, HTML_MARKER),
-              SSR_DATA_PLACEHOLDER,
-              SSR_DATA_MARKER,
-            ),
-          ...replaceChunks,
-          replaceHelmet,
-          (template: string) =>
-            safeReplace(template, SSR_DATA_MARKER, ssrScripts),
-          (template: string) => safeReplace(template, HTML_MARKER, html),
-        ]),
-    ...htmlModifiers,
-  ]);
-
-  return finalHtml;
+  let result = safeReplace(
+    htmlTemplate,
+    HTML_PLACEHOLDER,
+    appFirst ? html : HTML_MARKER,
+  );
+  if (!appFirst) {
+    result = safeReplace(result, SSR_DATA_PLACEHOLDER, SSR_DATA_MARKER);
+  }
+  result = safeReplace(result, CHUNK_JS_PLACEHOLDER, jsChunk);
+  result = safeReplace(result, CHUNK_CSS_PLACEHOLDER, cssChunk);
+  if (appFirst) {
+    result = safeReplace(result, SSR_DATA_PLACEHOLDER, ssrScripts);
+  }
+  result = createReplaceHelemt(helmetData)(result);
+  if (!appFirst) {
+    result = safeReplace(result, SSR_DATA_MARKER, ssrScripts);
+    result = safeReplace(result, HTML_MARKER, html);
+  }
+  return htmlModifiers.length ? buildHtml(result, htmlModifiers) : result;
 }
 
 // Unique per process, so neither the template edits nor the app can produce them.
 const markerId = Math.random().toString(36).slice(2);
 const HTML_MARKER = `<!--modern-html-${markerId}-->`;
 const SSR_DATA_MARKER = `<!--modern-ssr-data-${markerId}-->`;
-
-function createReplaceHtml(html: string): BuildHtmlCb {
-  return (template: string) => safeReplace(template, HTML_PLACEHOLDER, html);
-}
-
-function createReplaceSSRDataScript(data: string): BuildHtmlCb {
-  return (template: string) =>
-    safeReplace(template, SSR_DATA_PLACEHOLDER, data);
-}
-
-function createReplaceChunkJs(js: string): BuildHtmlCb {
-  return (template: string) => safeReplace(template, CHUNK_JS_PLACEHOLDER, js);
-}
-
-function createReplaceChunkCss(css: string): BuildHtmlCb {
-  return (template: string) =>
-    safeReplace(template, CHUNK_CSS_PLACEHOLDER, css);
-}
