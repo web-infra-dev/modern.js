@@ -176,6 +176,7 @@ export function clearCompiledConsumedHost(origin: object | undefined): void {
 function collectEffectiveRequestState(request: object | undefined): {
   consumedRemotes: Map<string, ConsumedRemoteRecord>;
   hostNames: Set<string>;
+  rootHostNames: Set<string>;
   emittedKeys: Set<string>;
 } | null {
   const reg = getRegistry();
@@ -187,7 +188,7 @@ function collectEffectiveRequestState(request: object | undefined): {
   const mergedRemotes = new Map<string, ConsumedRemoteRecord>(
     reqState.consumedRemotes,
   );
-  const hostNames = new Set<string>(reqState.hostNames);
+  const rootHostNames = new Set<string>(reqState.hostNames);
 
   // Include compile-time static `import()` remotes cached in active host instances
   // (Rspack serves subsequent requests from `__webpack_module_cache__` without re-invoking MF loadRemote).
@@ -206,7 +207,7 @@ function collectEffectiveRequestState(request: object | undefined): {
     const compiled = reg.compiledByHost.get(host);
     if (!compiled) continue;
     const hName = host?.options?.name || host?.name;
-    if (hName) hostNames.add(String(hName));
+    if (hName) rootHostNames.add(String(hName));
     for (const [k, rec] of compiled.entries()) {
       if (!mergedRemotes.has(k)) {
         mergedRemotes.set(k, rec);
@@ -214,6 +215,9 @@ function collectEffectiveRequestState(request: object | undefined): {
     }
   }
 
+  // Keep consumer-host recognition names separate from request-active root instances:
+  // unrelated cached producer instances in `__INSTANCES__` must never become traversal roots.
+  const hostNames = new Set<string>(rootHostNames);
   for (const ins of activeInstances as Set<any>) {
     const hName = ins?.options?.name || ins?.name;
     if (hName && !mergedRemotes.has(String(hName))) {
@@ -224,6 +228,7 @@ function collectEffectiveRequestState(request: object | undefined): {
   return {
     consumedRemotes: mergedRemotes,
     hostNames,
+    rootHostNames,
     emittedKeys: reqState.emittedKeys,
   };
 }
@@ -267,6 +272,7 @@ export function buildNextConsumedSnapshotScript(options: {
     consumedRemotes: effective.consumedRemotes,
     globalModuleInfo,
     hostNames: effective.hostNames,
+    rootInstanceNames: effective.rootHostNames,
     excludeKeys,
     instances,
   });

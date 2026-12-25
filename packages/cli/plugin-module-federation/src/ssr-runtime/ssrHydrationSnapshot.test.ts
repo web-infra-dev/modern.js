@@ -482,4 +482,219 @@ describe('ssrHydrationSnapshot & ssrConsumedTracker', () => {
     });
     expect(merged['@goofy/app2:0.4.178']).toBeDefined();
   });
+
+  it('does not leak indirect dependencies cached on unrelated historical producer instances into current request HTML', () => {
+    let activeReq: Record<string | symbol, any> | undefined;
+    (globalThis as any)[CURRENT_SSR_REQUEST_SYMBOL] = () => activeReq;
+
+    const hostOrigin = {
+      name: 'host',
+      options: { name: 'host' },
+      moduleCache: new Map([
+        ['billing', { remoteInfo: { name: 'billing', version: '1' } }],
+      ]),
+    };
+    const historicalShopInstance = {
+      name: 'shop',
+      options: { name: 'shop', version: '1' },
+      moduleCache: new Map([
+        ['other', { remoteInfo: { name: 'other', version: '1' } }],
+      ]),
+    };
+
+    (globalThis as any).__FEDERATION__ = {
+      __INSTANCES__: [hostOrigin, historicalShopInstance],
+      moduleInfo: {
+        host: {
+          remotesInfo: {
+            billing: { matchedVersion: '1' },
+            shop: { matchedVersion: '1' },
+          },
+        },
+        'billing:1': {
+          name: 'billing',
+          version: '1',
+          remoteEntry: 'billing.js',
+          remotesInfo: {},
+        },
+        'shop:1': {
+          name: 'shop',
+          version: '1',
+          remoteEntry: 'shop.js',
+          remotesInfo: {
+            other: { matchedVersion: '1' },
+          },
+        },
+        'other:1': {
+          name: 'other',
+          version: '1',
+          remoteEntry: 'other.js',
+          remotesInfo: {},
+        },
+      },
+    };
+
+    const req: Record<string | symbol, any> = {};
+    activeReq = req;
+    ensureRequestConsumedState(req);
+    recordConsumedSSRRemote({
+      origin: hostOrigin,
+      remote: { name: 'billing', version: '1' },
+      options: { from: 'runtime' },
+    });
+
+    const script = buildNextConsumedSnapshotScript({ request: req });
+    expect(script).toContain('"billing:1"');
+    expect(script).toContain('"host"');
+    expect(script).not.toContain('"shop:1"');
+    expect(script).not.toContain('"other:1"');
+  });
+
+  it('anchors direct consumed remotes to request-captured version/entry/snapshot even if process cache drifts before flush', () => {
+    let activeReq: Record<string | symbol, any> | undefined;
+    (globalThis as any)[CURRENT_SSR_REQUEST_SYMBOL] = () => activeReq;
+
+    const hostOrigin = {
+      name: 'host',
+      options: { name: 'host' },
+      moduleCache: new Map([
+        // Process cache drifted to shop:2 before streaming flush
+        ['shop', { remoteInfo: { name: 'shop', version: '2' } }],
+      ]),
+    };
+
+    (globalThis as any).__FEDERATION__ = {
+      __INSTANCES__: [hostOrigin],
+      moduleInfo: {
+        host: {
+          remotesInfo: {
+            // Host pointer also drifted to shop:2 before streaming flush
+            shop: { matchedVersion: '2' },
+          },
+        },
+        'shop:1': {
+          name: 'shop',
+          version: '1',
+          remoteEntry: 'one.js',
+          remotesInfo: {},
+        },
+        'shop:2': {
+          name: 'shop',
+          version: '2',
+          remoteEntry: 'two.js',
+          remotesInfo: {},
+        },
+      },
+    };
+
+    // Case A: Request captured indexed shop:1 / one.js before drift to shop:2 / two.js
+    const req1: Record<string | symbol, any> = {};
+    activeReq = req1;
+    ensureRequestConsumedState(req1);
+    recordConsumedSSRRemote({
+      origin: hostOrigin,
+      remote: { name: 'shop', version: '1' },
+      remoteSnapshot: {
+        name: 'shop',
+        version: '1',
+        remoteEntry: 'one.js',
+        remotesInfo: {},
+      },
+      options: { from: 'runtime' },
+    });
+
+    const script1 = buildNextConsumedSnapshotScript({ request: req1 });
+    expect(script1).toContain('"shop:1"');
+    expect(script1).toContain('"one.js"');
+    expect(script1).toContain('"matchedVersion":"1"');
+    expect(script1).not.toContain('"shop:2"');
+    expect(script1).not.toContain('"two.js"');
+
+    // Case B: Request captured an unindexed manifest URL while process already has indexed shop:2
+    const req2: Record<string | symbol, any> = {};
+    activeReq = req2;
+    ensureRequestConsumedState(req2);
+    const manifestUrl = 'https://cdn.example.com/v1/mf-manifest.json';
+    recordConsumedSSRRemote({
+      origin: hostOrigin,
+      remote: { name: 'shop', entry: manifestUrl },
+      remoteSnapshot: {
+        name: 'shop',
+        version: '1',
+        remoteEntry: 'https://cdn.example.com/v1/one.js',
+        remotesInfo: {},
+      },
+      options: { from: 'runtime' },
+    });
+
+    const script2 = buildNextConsumedSnapshotScript({ request: req2 });
+    expect(script2).toContain(`"shop:${manifestUrl}"`);
+    expect(script2).toContain('https://cdn.example.com/v1/one.js');
+    expect(script2).not.toContain('"shop:2"');
+    expect(script2).not.toContain('"two.js"');
+  });
+
+  it('preserves versioned producer-host entry artifacts and replaces unversioned single-slot provider with empty remotesInfo', () => {
+    const serverGlobal = {
+      'host:1.0.0': {
+        version: '1.0.0',
+        remoteEntry: 'host.js',
+        publicPath: 'https://cdn.example.com/host/',
+        remotesInfo: {
+          shop: { matchedVersion: '1' },
+          billing: { matchedVersion: '2' },
+        },
+      },
+      shop: {
+        name: 'shop',
+        version: '1',
+        remoteEntry: 'one.js',
+        remotesInfo: {},
+      },
+    };
+
+    const ssrSlice = selectConsumedGlobalSnapshot({
+      consumedRemotes: new Map([['shop', { name: 'shop', version: '1' }]]),
+      globalModuleInfo: serverGlobal,
+      hostNames: ['host'],
+    });
+
+    const clientGlobal = {
+      'host:1.0.0': {
+        version: '1.0.0',
+        remoteEntry: 'host.js',
+        publicPath: 'https://cdn.example.com/host/',
+        remotesInfo: {
+          shop: { matchedVersion: '2' },
+          billing: { matchedVersion: '2' },
+        },
+      },
+      shop: {
+        name: 'shop',
+        version: '2',
+        remoteEntry: 'two.js',
+        remotesInfo: {},
+      },
+    };
+
+    const merged = mergeConsumedSsrSnapshot(ssrSlice, clientGlobal);
+
+    // Versioned host that is also a producer keeps its own remoteEntry & publicPath
+    expect(merged['host:1.0.0']).toEqual({
+      version: '1.0.0',
+      remoteEntry: 'host.js',
+      publicPath: 'https://cdn.example.com/host/',
+      remotesInfo: {
+        shop: { matchedVersion: '1' },
+        billing: { matchedVersion: '2' },
+      },
+    });
+    // Unversioned single-slot provider with empty remotesInfo: {} adopts SSR's one.js
+    expect(merged.shop).toEqual({
+      name: 'shop',
+      version: '1',
+      remoteEntry: 'one.js',
+      remotesInfo: {},
+    });
+  });
 });

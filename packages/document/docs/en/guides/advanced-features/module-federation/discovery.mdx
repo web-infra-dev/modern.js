@@ -48,38 +48,9 @@ export default defineConfig({
 
 ## Provide Application Data
 
-Your data source module exports a default `load(ctx)` function returning `{ routes, moduleInfo }`. Modern.js does not couple you to any specific deployment backend — `load(ctx)` can fetch an API, read a configuration service, or connect to a deployment endpoint powered by `@module-federation/sdk`.
+Your data source module exports a default `load(ctx)` function returning `{ routes, moduleInfo }`. Modern.js does not couple you to any specific deployment backend — `load(ctx)` can fetch an API, read a configuration service, or read snapshots compiled with `generateSnapshotFromManifest` and `projectGlobalModuleInfo` from `@module-federation/sdk`.
 
-**Production recommendation (with Deployment SDK):**
-
-When your backend exposes a standard HTTP discovery endpoint via `createDiscoveryHandler` from `@module-federation/sdk`, use `createHttpDeploymentClient` on the consumer side. It automatically forwards `ctx.phase`, `ctx.sid`, and `ctx.priority` (`fetch(..., { priority, signal })`), leverages immutable CDN caching on `sid`-bound GET requests, and wires transactional lifecycle, SSR hydration, and HTTP `409` expiration checks out of the box:
-
-```ts title="src/discovery.ts"
-import { createHttpDeploymentClient } from '@module-federation/sdk';
-import type { DiscoveryContext } from '@modern-js/runtime/mf';
-
-const client = createHttpDeploymentClient({
-  endpoint: '/api/deployments/discover',
-  source: 'portal',
-});
-
-export default function load(ctx: DiscoveryContext) {
-  return client.getApplications(ctx);
-}
-
-// Wire transactional commit/discard and SSR dehydrate/hydrate lifecycle
-export const lifecycle = client.lifecycle;
-```
-
-:::tip Building the Backend Discovery Service
-
-You can stand up a complete deployment discovery backend with slim snapshot projection, progressive phases, and immutable CDN caching in ~30 lines with `@module-federation/sdk`; see [Build a Dynamic App Deployment Platform with Deployment SDK](https://module-federation.io/guide/deployment/deployment-sdk.html). If your host reads snapshots in-process (e.g. direct KV/DB reads without HTTP), use `createDeploymentClient` instead.
-
-:::
-
-**Custom data source (direct `fetch` or internal platform API):**
-
-Custom resolvers can inspect `ctx.phase` (`'initial' | 'completion' | 'route' | 'eager'`), `ctx.priority` (`'low' | 'high'`), and `ctx.sid`, or optionally export dedicated `loadCompletion(ctx)` and `loadRoute(ctx)` hooks (falling back to the default `load(ctx)` when omitted):
+Resolvers can inspect `ctx.phase` (`'initial' | 'completion' | 'route' | 'eager'`), `ctx.priority` (`'low' | 'high'`), and `ctx.sid`, or optionally export dedicated `loadCompletion(ctx)` and `loadRoute(ctx)` hooks (falling back to the default `load(ctx)` when omitted):
 
 ```ts title="src/discovery.ts"
 import type {
@@ -240,7 +211,7 @@ When a single shell hosts many sibling sub-applications, initial payload weight 
 
 1. **Keep default progressive discovery and sync snapshot projection**: The default `matched-then-idle` strategy with sync-only projection serializes only the matched chain's slim snapshot and lightweight sibling skeletons into initial SSR HTML, preserving parallel sync preloading and zero-wait transitions after idle completion.
 2. **Use on-demand resolution with hover prefetch for very large portals**: When a shell exposes hundreds or thousands of siblings, switch `strategy` to `'on-demand'` to skip background completion and warm routes on demand with `useDiscovery().prefetch(to)`.
-3. **Offload reads with CDN caching**: When using `createDiscoveryHandler` from the Deployment SDK, `sid`-pinned GET completion and single-route responses automatically include immutable cache headers (or private cache headers when per-tenant context is configured).
+3. **Offload reads with CDN caching**: For `sid`-pinned GET completion and single-route responses, serve long-lived immutable cache headers from your discovery endpoint (or private cache headers when responses vary by tenant/user) to avoid repeated origin hits.
 4. **Dedicated RBAC menu APIs (optional)**: If sidebar navigation is already served by a separate permission-aware menu service, your discovery endpoint can still clip responses by `ctx.pathname` to return only the matched route and its module snapshot.
 
 ## Further Reading
