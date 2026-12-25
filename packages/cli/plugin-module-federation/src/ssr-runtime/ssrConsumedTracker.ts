@@ -1,7 +1,9 @@
 import {
   type ConsumedRemoteRecord,
   buildSsrSnapshotScriptTag,
-  extractExistingDiscoveryKeys,
+  extractExistingDiscoverySnapshot,
+  mergeConsumedSsrSnapshot,
+  normalizeSnapshotMap,
   selectConsumedGlobalSnapshot,
 } from './ssrHydrationSnapshot';
 
@@ -14,18 +16,26 @@ export const CONSUMED_SSR_TRACKER_SYMBOL = Symbol.for(
 export const DISCOVERY_HYDRATED_KEYS_SYMBOL = Symbol.for(
   'modern-js.mf.ssr.discovery-keys',
 );
+export const DISCOVERY_HYDRATED_SNAPSHOT_SYMBOL = Symbol.for(
+  'modern-js.mf.ssr.discovery-snapshot',
+);
 
 export interface RequestConsumedState {
   consumedRemotes: Map<string, ConsumedRemoteRecord>;
   hostNames: Set<string>;
   emittedKeys: Set<string>;
+  emittedSnapshot: Record<string, Record<string, unknown>>;
+  pendingSnapshots: WeakMap<object, Map<string, Record<string, unknown>>>;
 }
 
 interface GlobalConsumedTrackerRegistry {
   byRequest: WeakMap<object, RequestConsumedState>;
   compiledByHost: WeakMap<object, Map<string, ConsumedRemoteRecord>>;
   knownHosts: Set<WeakRef<object>>;
-  pendingSnapshots: WeakMap<object, Map<string, Record<string, unknown>>>;
+  unscopedPendingSnapshots: WeakMap<
+    object,
+    Map<string, Record<string, unknown>>
+  >;
 }
 
 function getRegistry(): GlobalConsumedTrackerRegistry {
@@ -35,7 +45,7 @@ function getRegistry(): GlobalConsumedTrackerRegistry {
       byRequest: new WeakMap(),
       compiledByHost: new WeakMap(),
       knownHosts: new Set(),
-      pendingSnapshots: new WeakMap(),
+      unscopedPendingSnapshots: new WeakMap(),
     };
   }
   return g[CONSUMED_SSR_TRACKER_SYMBOL];
@@ -61,10 +71,80 @@ export function ensureRequestConsumedState(
       consumedRemotes: new Map(),
       hostNames: new Set(),
       emittedKeys: new Set(),
+      emittedSnapshot: {},
+      pendingSnapshots: new WeakMap(),
     };
     reg.byRequest.set(request, state);
   }
   return state;
+}
+
+function isStashedSnapshotCompatible(
+  stashed: Record<string, unknown>,
+  version: string | undefined,
+  entry: string | undefined,
+): boolean {
+  if (
+    version &&
+    typeof stashed.version === 'string' &&
+    stashed.version &&
+    stashed.version !== version &&
+    stashed.realVersion !== version
+  ) {
+    return false;
+  }
+  if (entry) {
+    const cleanEntry = entry.replace(/[#?].*$/, '');
+    const entryIsManifest =
+      /^(?:https?:)?\/\//i.test(entry) && cleanEntry.endsWith('.json');
+    if (entryIsManifest) {
+      if (
+        typeof stashed.version === 'string' &&
+        /^(?:https?:)?\/\//i.test(stashed.version) &&
+        stashed.version !== entry
+      ) {
+        return false;
+      }
+      if (
+        typeof stashed.remoteEntry === 'string' &&
+        /^(?:https?:)?\/\//i.test(stashed.remoteEntry) &&
+        stashed.remoteEntry.replace(/[#?].*$/, '').endsWith('.json') &&
+        stashed.remoteEntry !== entry
+      ) {
+        return false;
+      }
+    } else if (
+      typeof stashed.remoteEntry === 'string' &&
+      /^(?:https?:)?\/\//i.test(stashed.remoteEntry) &&
+      stashed.remoteEntry !== entry
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function takeStashedSnapshot(
+  store: WeakMap<object, Map<string, Record<string, unknown>>>,
+  origin: object,
+  names: Array<string | undefined>,
+  version: string | undefined,
+  entry: string | undefined,
+): Record<string, unknown> | undefined {
+  const map = store.get(origin);
+  if (!map) {
+    return undefined;
+  }
+  for (const name of names) {
+    if (!name) continue;
+    const candidate = map.get(name);
+    if (!candidate) continue;
+    if (isStashedSnapshotCompatible(candidate, version, entry)) {
+      map.delete(name);
+      return candidate;
+    }
+  }
+  return undefined;
 }
 
 export function stashPendingRemoteSnapshot(
@@ -75,11 +155,15 @@ export function stashPendingRemoteSnapshot(
   if (!origin || !remoteName || !remoteSnapshot) {
     return;
   }
-  const reg = getRegistry();
-  let map = reg.pendingSnapshots.get(origin);
+  const currentReq = resolveCurrentRequest();
+  const reqState = ensureRequestConsumedState(currentReq);
+  const store = reqState
+    ? reqState.pendingSnapshots
+    : getRegistry().unscopedPendingSnapshots;
+  let map = store.get(origin);
   if (!map) {
     map = new Map();
-    reg.pendingSnapshots.set(origin, map);
+    store.set(origin, map);
   }
   map.set(remoteName, remoteSnapshot);
 }
@@ -95,6 +179,9 @@ export function recordConsumedSSRRemote(args: {
   options?: { from?: string };
   error?: unknown;
   remoteSnapshot?: Record<string, unknown>;
+  remoteMatchInfo?: {
+    remoteSnapshot?: Record<string, unknown>;
+  };
 }): void {
   if (args.error || !args.remote?.name) {
     return;
@@ -123,13 +210,29 @@ export function recordConsumedSSRRemote(args: {
     typeof (args.remote.version ?? registered?.version) === 'string'
       ? (args.remote.version ?? registered?.version)
       : undefined;
+  const currentReq = resolveCurrentRequest();
+  const reqState = ensureRequestConsumedState(currentReq);
+
   const snapshot =
     args.remoteSnapshot ||
-    (origin
-      ? reg.pendingSnapshots.get(origin)?.get(canonicalName)
+    args.remoteMatchInfo?.remoteSnapshot ||
+    (origin && reqState
+      ? takeStashedSnapshot(
+          reqState.pendingSnapshots,
+          origin,
+          [canonicalName, args.remote.name],
+          version,
+          entry,
+        )
       : undefined) ||
-    (origin
-      ? reg.pendingSnapshots.get(origin)?.get(args.remote.name)
+    (origin && !reqState
+      ? takeStashedSnapshot(
+          reg.unscopedPendingSnapshots,
+          origin,
+          [canonicalName, args.remote.name],
+          version,
+          entry,
+        )
       : undefined);
 
   const record: ConsumedRemoteRecord = {
@@ -150,8 +253,6 @@ export function recordConsumedSSRRemote(args: {
     compiled.set(canonicalName, record);
   }
 
-  const currentReq = resolveCurrentRequest();
-  const reqState = ensureRequestConsumedState(currentReq);
   if (reqState) {
     reqState.consumedRemotes.set(canonicalName, record);
     if (hostName) {
@@ -164,7 +265,7 @@ export function clearCompiledConsumedHost(origin: object | undefined): void {
   if (!origin) return;
   const reg = getRegistry();
   reg.compiledByHost.delete(origin);
-  reg.pendingSnapshots.delete(origin);
+  reg.unscopedPendingSnapshots.delete(origin);
   for (const ref of reg.knownHosts) {
     const deref = ref.deref();
     if (!deref || deref === origin) {
@@ -178,6 +279,7 @@ function collectEffectiveRequestState(request: object | undefined): {
   hostNames: Set<string>;
   rootHostNames: Set<string>;
   emittedKeys: Set<string>;
+  reqState: RequestConsumedState;
 } | null {
   const reg = getRegistry();
   const reqState = ensureRequestConsumedState(request);
@@ -237,6 +339,7 @@ function collectEffectiveRequestState(request: object | undefined): {
     hostNames,
     rootHostNames,
     emittedKeys: reqState.emittedKeys,
+    reqState,
   };
 }
 
@@ -250,23 +353,31 @@ export function buildNextConsumedSnapshotScript(options: {
     return '';
   }
 
-  const discoveryKeys = options.existingHtml
-    ? extractExistingDiscoveryKeys(options.existingHtml)
-    : new Set<string>();
-  const requestDiscoveryGetter = (
-    options.request as Record<symbol, (() => string[]) | undefined> | undefined
-  )?.[DISCOVERY_HYDRATED_KEYS_SYMBOL];
-  if (typeof requestDiscoveryGetter === 'function') {
-    for (const rawKey of requestDiscoveryGetter() || []) {
-      if (typeof rawKey === 'string' && rawKey) {
-        discoveryKeys.add(rawKey.replace(/^(?:app|npm|bnpm):/, ''));
-      }
+  let discoverySnapshot = options.existingHtml
+    ? extractExistingDiscoverySnapshot(options.existingHtml)
+    : {};
+  const requestDiscoverySnapshotGetter = (
+    options.request as
+      | Record<symbol, (() => Record<string, unknown> | undefined) | undefined>
+      | undefined
+  )?.[DISCOVERY_HYDRATED_SNAPSHOT_SYMBOL];
+  if (typeof requestDiscoverySnapshotGetter === 'function') {
+    const rawSnapshot = requestDiscoverySnapshotGetter();
+    if (rawSnapshot && typeof rawSnapshot === 'object') {
+      discoverySnapshot = mergeConsumedSsrSnapshot(
+        normalizeSnapshotMap(rawSnapshot),
+        discoverySnapshot,
+      );
     }
   }
-  const excludeKeys = new Set<string>([
-    ...effective.emittedKeys,
-    ...discoveryKeys,
-  ]);
+
+  // Deduplicate ONLY against entries whose actual serialized snapshot content is known
+  // (previous SSR chunks emitted for this request + verified Discovery snapshot entries).
+  // Key-only lists without values cannot prove Discovery matches what SSR actually rendered.
+  const alreadySerializedSnapshot = mergeConsumedSsrSnapshot(
+    effective.reqState.emittedSnapshot,
+    discoverySnapshot,
+  );
 
   const fedGlobal = (globalThis as any).__FEDERATION__;
   const globalModuleInfo = fedGlobal?.moduleInfo as
@@ -280,7 +391,7 @@ export function buildNextConsumedSnapshotScript(options: {
     globalModuleInfo,
     hostNames: effective.hostNames,
     rootInstanceNames: effective.rootHostNames,
-    excludeKeys,
+    alreadySerializedSnapshot,
     instances,
   });
 
@@ -288,6 +399,10 @@ export function buildNextConsumedSnapshotScript(options: {
   if (keys.length === 0) {
     return '';
   }
+  effective.reqState.emittedSnapshot = mergeConsumedSsrSnapshot(
+    slice,
+    effective.reqState.emittedSnapshot,
+  );
   for (const k of keys) {
     effective.emittedKeys.add(k);
   }

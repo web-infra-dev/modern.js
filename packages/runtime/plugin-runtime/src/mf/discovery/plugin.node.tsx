@@ -141,6 +141,17 @@ export const mfDiscoveryPlugin = (
           const info = boundStore.dehydrate()?.moduleInfo;
           return info && typeof info === 'object' ? Object.keys(info) : [];
         };
+        (
+          rawRequest as unknown as Record<
+            symbol,
+            () => Record<string, unknown> | undefined
+          >
+        )[Symbol.for('modern-js.mf.ssr.discovery-snapshot')] = () => {
+          const info = boundStore.dehydrate()?.moduleInfo;
+          return info && typeof info === 'object'
+            ? (info as Record<string, unknown>)
+            : undefined;
+        };
       }
       setActiveDiscoveryStore(store);
       return store;

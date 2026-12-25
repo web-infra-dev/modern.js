@@ -23,6 +23,50 @@ const SERVER_ONLY_SNAPSHOT_FIELDS = [
 ] as const;
 
 const SNAPSHOT_TYPE_PREFIXES = ['app', 'npm', 'bnpm'] as const;
+const URL_LIKE_PATTERN = /^(?:https?:)?\/\//i;
+
+function isManifestUrl(value: string): boolean {
+  if (!URL_LIKE_PATTERN.test(value)) {
+    return false;
+  }
+  const clean = value.replace(/[#?].*$/, '');
+  return clean.endsWith('.json');
+}
+
+function stableNormalizeValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(stableNormalizeValue);
+  }
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const normalized: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      const val = record[key];
+      if (val !== undefined) {
+        normalized[key] = stableNormalizeValue(val);
+      }
+    }
+    return normalized;
+  }
+  return value;
+}
+
+function areSnapshotValuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  try {
+    return (
+      JSON.stringify(stableNormalizeValue(a)) ===
+      JSON.stringify(stableNormalizeValue(b))
+    );
+  } catch {
+    return false;
+  }
+}
 
 const PRODUCER_ARTIFACT_FIELDS = [
   'remoteEntry',
@@ -212,11 +256,26 @@ export function mergeConsumedSsrSnapshot(
       consumerKeys.push(key);
     }
   }
-  return mergeGlobalModuleInfo(normalizedClient, normalizedSsr, {
+  const merged = mergeGlobalModuleInfo(normalizedClient, normalizedSsr, {
     priority: 'incoming',
     typePrefixes: SNAPSHOT_TYPE_PREFIXES,
     consumerKeys,
   });
+  if (
+    clientSnapshot &&
+    typeof clientSnapshot === 'object' &&
+    clientSnapshot.extendInfos &&
+    typeof clientSnapshot.extendInfos === 'object' &&
+    !Array.isArray(clientSnapshot.extendInfos) &&
+    !(
+      ssrSnapshot &&
+      typeof ssrSnapshot === 'object' &&
+      ssrSnapshot.extendInfos
+    )
+  ) {
+    merged.extendInfos = clientSnapshot.extendInfos as Record<string, unknown>;
+  }
+  return merged;
 }
 
 function isEntryCompatibleWithRecordSnapshot(
@@ -332,15 +391,30 @@ export function selectConsumedGlobalSnapshot(options: {
    * do not leak their cached dependencies into this request.
    */
   rootInstanceNames?: Iterable<string>;
+  /**
+   * Snapshot entries already serialized into this response (e.g. from Discovery
+   * `__MODERN_DISCOVERY_DATA__` or earlier streaming SSR snapshot chunks).
+   * Entries are only deduplicated when their serialized content matches what SSR rendered.
+   */
+  alreadySerializedSnapshot?: Record<string, unknown>;
   excludeKeys?: ReadonlySet<string>;
   instances?: readonly FederationInstanceLike[];
 }): Record<string, Record<string, unknown>> {
-  const { consumedRemotes, globalModuleInfo, hostNames, excludeKeys } = options;
+  const {
+    consumedRemotes,
+    globalModuleInfo,
+    hostNames,
+    alreadySerializedSnapshot,
+    excludeKeys,
+  } = options;
   if (consumedRemotes.size === 0) {
     return {};
   }
 
   const normalizedGlobal = normalizeSnapshotMap(globalModuleInfo);
+  const normalizedAlreadySerialized = normalizeSnapshotMap(
+    alreadySerializedSnapshot,
+  );
   const globalEntries = Object.entries(normalizedGlobal);
   const consumedNames = new Set<string>();
   for (const [key, rec] of consumedRemotes.entries()) {
@@ -409,6 +483,7 @@ export function selectConsumedGlobalSnapshot(options: {
   }
 
   const scoped: Record<string, Record<string, unknown>> = {};
+  const resolvedEntries = new Map<string, Record<string, unknown>>();
   const includedModules = new Set<string>();
   const includedSnapshotKeys = new Set<string>();
   const directIncludedModules = new Set<string>();
@@ -490,10 +565,18 @@ export function selectConsumedGlobalSnapshot(options: {
       return false;
     }
     visitedSnapshotKeys.add(mKey);
+    resolvedEntries.set(mKey, sanitized);
     includedModules.add(modName);
     includedSnapshotKeys.add(mKey);
     recordDirectPointer();
-    if (!excludeKeys?.has(mKey)) {
+    const existingRaw = normalizedAlreadySerialized[mKey];
+    const existingSanitized = existingRaw
+      ? sanitizeBrowserModuleInfoEntry(existingRaw)
+      : undefined;
+    const coveredByAlreadySerialized = Boolean(
+      existingSanitized && areSnapshotValuesEqual(existingSanitized, sanitized),
+    );
+    if (!coveredByAlreadySerialized && !excludeKeys?.has(mKey)) {
       scoped[mKey] = sanitized;
     }
     enqueueRemotesInfoDeps(mVal);
@@ -531,8 +614,18 @@ export function selectConsumedGlobalSnapshot(options: {
         continue;
       }
       let snapKey: string;
+      const snapshotManifestVersion =
+        typeof record.snapshot.version === 'string' &&
+        isManifestUrl(record.snapshot.version)
+          ? record.snapshot.version
+          : undefined;
       if (record.version) {
         snapKey = `${target}:${record.version}`;
+      } else if (
+        snapshotManifestVersion &&
+        (!record.entry || !isManifestUrl(record.entry))
+      ) {
+        snapKey = `${target}:${snapshotManifestVersion}`;
       } else if (record.entry) {
         snapKey = `${target}:${record.entry}`;
       } else if (
@@ -779,7 +872,10 @@ export function selectConsumedGlobalSnapshot(options: {
         return true;
       }
       if (includedSnapshotKeys.has(depName)) {
-        const singleSlot = scoped[depName] ?? normalizedGlobal[depName];
+        const singleSlot =
+          resolvedEntries.get(depName) ??
+          scoped[depName] ??
+          normalizedGlobal[depName];
         if (
           singleSlot &&
           (!singleSlot.version ||
@@ -870,39 +966,81 @@ export function selectConsumedGlobalSnapshot(options: {
       }
     }
     if (Object.keys(filteredRemotes).length > 0) {
-      scoped[cKey] = {
-        ...(typeof cVal.version === 'string' ? { version: cVal.version } : {}),
-        remotesInfo: filteredRemotes,
-      };
+      const existingConsumer = normalizedAlreadySerialized[cKey];
+      const existingConsumerRemotes =
+        existingConsumer &&
+        existingConsumer.remotesInfo &&
+        typeof existingConsumer.remotesInfo === 'object' &&
+        !Array.isArray(existingConsumer.remotesInfo)
+          ? (existingConsumer.remotesInfo as Record<string, unknown>)
+          : undefined;
+      if (existingConsumerRemotes) {
+        const diffRemotes: Record<string, unknown> = {};
+        for (const [depKey, depMeta] of Object.entries(filteredRemotes)) {
+          if (
+            !Object.prototype.hasOwnProperty.call(
+              existingConsumerRemotes,
+              depKey,
+            ) ||
+            !areSnapshotValuesEqual(existingConsumerRemotes[depKey], depMeta)
+          ) {
+            diffRemotes[depKey] = depMeta;
+          }
+        }
+        const versionMatches =
+          typeof cVal.version !== 'string' ||
+          typeof existingConsumer?.version !== 'string' ||
+          existingConsumer.version === cVal.version;
+        if (Object.keys(diffRemotes).length === 0 && versionMatches) {
+          continue;
+        }
+        scoped[cKey] = {
+          ...(typeof cVal.version === 'string'
+            ? { version: cVal.version }
+            : {}),
+          remotesInfo:
+            Object.keys(diffRemotes).length > 0 ? diffRemotes : filteredRemotes,
+        };
+      } else {
+        scoped[cKey] = {
+          ...(typeof cVal.version === 'string'
+            ? { version: cVal.version }
+            : {}),
+          remotesInfo: filteredRemotes,
+        };
+      }
     }
   }
 
   return scoped;
 }
 
-export function extractExistingDiscoveryKeys(html: string): Set<string> {
-  const keys = new Set<string>();
+export function extractExistingDiscoverySnapshot(
+  html: string,
+): Record<string, Record<string, unknown>> {
   const marker = `id="${DISCOVERY_DATA_SCRIPT_ID}"`;
   const idx = html.indexOf(marker);
   if (idx === -1) {
-    return keys;
+    return {};
   }
   const openEnd = html.indexOf('>', idx);
   const closeStart = openEnd === -1 ? -1 : html.indexOf('</script>', openEnd);
   if (openEnd === -1 || closeStart === -1) {
-    return keys;
+    return {};
   }
   try {
     const parsed = JSON.parse(html.slice(openEnd + 1, closeStart));
     if (parsed?.moduleInfo && typeof parsed.moduleInfo === 'object') {
-      for (const k of Object.keys(parsed.moduleInfo)) {
-        keys.add(stripTypePrefix(k));
-      }
+      return normalizeSnapshotMap(parsed.moduleInfo as Record<string, unknown>);
     }
   } catch {
     // Ignore malformed discovery script payloads.
   }
-  return keys;
+  return {};
+}
+
+export function extractExistingDiscoveryKeys(html: string): Set<string> {
+  return new Set(Object.keys(extractExistingDiscoverySnapshot(html)));
 }
 
 export function buildSsrSnapshotScriptTag(

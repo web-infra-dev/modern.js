@@ -10,7 +10,6 @@ import {
 import {
   clearCompiledConsumedHost,
   recordConsumedSSRRemote,
-  stashPendingRemoteSnapshot,
 } from '../../ssr-runtime/ssrConsumedTracker';
 import {
   helpers,
@@ -63,19 +62,20 @@ export default function ssrOwnership(): ModuleFederationRuntimePlugin {
     beforeLoadRemote({ origin, remote, remoteSnapshot }) {
       if (remoteSnapshot) {
         recordSSRRemoteSnapshot(origin, remote.name, remoteSnapshot);
-        stashPendingRemoteSnapshot(
-          origin,
-          remote.name,
-          remoteSnapshot as unknown as Record<string, unknown>,
-        );
       }
     },
     afterLoadRemote(args) {
+      const remoteMatchInfo = (
+        args as {
+          remoteMatchInfo?: { remoteSnapshot?: Record<string, unknown> };
+        }
+      ).remoteMatchInfo;
       recordConsumedSSRRemote({
         origin: args.origin,
         remote: args.remote,
         options: args.options,
         error: (args as { error?: unknown }).error,
+        remoteSnapshot: remoteMatchInfo?.remoteSnapshot,
       });
       return args;
     },
