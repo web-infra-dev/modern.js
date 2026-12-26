@@ -108,8 +108,6 @@ export function createPublicMiddleware({
             data,
           );
         }
-        // Lets the compress middleware skip files below the threshold.
-        c.header('Content-Length', String(data.byteLength));
         return registerStaticFile(c.req.raw, c.body(body, 200), filename, data);
       }
     }

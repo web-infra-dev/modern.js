@@ -1,9 +1,12 @@
-import { createServer as createNodeServer } from 'node:http';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer as createHttpServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { createServerBase } from '@modern-js/server-core';
+import { createNodeServer } from '@modern-js/server-core/node';
 import { type ProdServerOptions, applyPlugins } from '../src';
 
 const html = `<!doctype html><html><body>${'<p>page</p>'.repeat(200)}</body></html>`;
@@ -17,6 +20,7 @@ beforeAll(async () => {
   await writeFile(path.join(pwd, 'static/js/app.js'), js);
   await mkdir(path.join(pwd, 'public'));
   await writeFile(path.join(pwd, 'public/robots.txt'), 'robots');
+  await writeFile(path.join(pwd, 'public/rewritten.js'), js);
 });
 
 afterAll(async () => {
@@ -58,6 +62,11 @@ async function createServer({
     },
     routes: [
       { urlPath: '/robots.txt', entryPath: 'public/robots.txt', isSSR: false },
+      {
+        urlPath: '/rewritten.js',
+        entryPath: 'public/rewritten.js',
+        isSSR: false,
+      },
     ],
     serverConfigPath: '',
     serverConfig: {
@@ -77,6 +86,9 @@ async function createServer({
               });
             }
             await next();
+            if (c.req.path === '/rewritten.js') {
+              c.res = new Response(`${await c.res.text()}// changed`, c.res);
+            }
           },
         },
       ],
@@ -86,7 +98,7 @@ async function createServer({
   await applyPlugins(
     server,
     options,
-    nodeServer ? createNodeServer() : undefined,
+    nodeServer ? createHttpServer() : undefined,
   );
   await server.init();
   return server;
@@ -138,9 +150,30 @@ it('does not compress files below the threshold', async () => {
   const server = await createServer();
   const res = await request(server, '/robots.txt');
   expect(res.headers.get('content-encoding')).toBeNull();
-  expect(res.headers.get('content-length')).toBe('6');
+  expect(res.headers.get('vary')).toBeNull();
   expect(await res.text()).toBe('robots');
 });
+
+it.each([{ compress: undefined }, { compress: false }])(
+  'sends a public file rewritten by a middleware in full with compress: $compress',
+  async ({ compress }) => {
+    const server = await createServer({ compress });
+    const nodeServer = await createNodeServer(server.handle.bind(server));
+    nodeServer.listen(0, '127.0.0.1');
+    await once(nodeServer, 'listening');
+    try {
+      const { port } = nodeServer.address() as AddressInfo;
+      const res = await fetch(`http://127.0.0.1:${port}/rewritten.js`, {
+        headers: { 'Accept-Encoding': 'br, gzip', Connection: 'close' },
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-encoding')).toBeNull();
+      expect(await res.text()).toBe(`${js}// changed`);
+    } finally {
+      await new Promise(resolve => nodeServer.close(resolve));
+    }
+  },
+);
 
 it('respects the configured encodings', async () => {
   const server = await createServer({ compress: { encodings: ['gzip'] } });
