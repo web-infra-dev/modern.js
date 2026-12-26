@@ -214,12 +214,15 @@ export class RouterPlugin {
               [prop: string]: any;
             };
 
-            const assets = (chunkGroup as ChunkGroupLike).assets.map(asset => {
-              const filename = asset.name;
-              return publicPath
-                ? normalizePath(publicPath) + filename
-                : filename;
-            });
+            // The HMR runtime loads update assets, not the initial document.
+            const assets = (chunkGroup as ChunkGroupLike).assets
+              .filter(
+                asset =>
+                  !compilation.getAsset(asset.name)?.info.hotModuleReplacement,
+              )
+              .map(({ name }) =>
+                publicPath ? normalizePath(publicPath) + name : name,
+              );
             const directCssAssets = assets.filter(asset =>
               /\.css$/.test(asset),
             );
