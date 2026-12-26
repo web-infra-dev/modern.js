@@ -528,10 +528,11 @@ describe.sequential('deploy server', () => {
     });
   });
 
-  test('preserves static cache control and compression in the deployed Node server', async () => {
+  test('preserves static cache control in the deployed Node server', async () => {
     await deploy('server', 'node');
     await withStandaloneNodeOutput(async (host, deployDirectory) => {
       await checkStaticCacheControl(host, deployDirectory);
+      // Shares this deployment instead of building the app again.
       await checkCompression(host, deployDirectory);
     });
   });
