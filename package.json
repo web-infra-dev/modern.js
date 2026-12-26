@@ -72,7 +72,7 @@
     "@types/react-dom": "^19.3.0",
     "check-dependency-version-consistency": "6.0.1",
     "cross-env": "^7.0.3",
-    "rimraf": "^6.1.4",
+    "rimraf": "^6.1.6",
     "rstack": "0.8.6",
     "turbo": "^2.11.14"
   },
