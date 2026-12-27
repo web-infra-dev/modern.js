@@ -4,6 +4,7 @@ import path from 'node:path';
 import { getArgv, getCommand, isUseRsc, logger } from '@modern-js/utils';
 import type { AppNormalizedConfig } from '../../types';
 import type { AppToolsContext } from '../../types/plugin';
+import { registerBuildWorker } from '../../utils/devLock';
 import type { RunOptions } from '../../run';
 
 const LOG_PREFIX = '[parallel-build]';
@@ -228,7 +229,12 @@ export const startParallelBuild = (
     child.on('message', message => {
       result = message as WorkerResult;
     });
-    child.on('error', reject);
+    let releaseWorker: (() => void) | undefined;
+    let failure: Error | undefined;
+    child.on('error', error => {
+      failure = error;
+      stop();
+    });
     child.on('close', code => {
       if (stopWorker === stop) {
         stopWorker = undefined;
@@ -236,7 +242,10 @@ export const startParallelBuild = (
       process.off('exit', stop);
       process.off('SIGINT', stop);
       process.off('SIGTERM', stop);
-      if (result?.ok && code === 0) {
+      releaseWorker?.();
+      if (failure) {
+        reject(failure);
+      } else if (result?.ok && code === 0) {
         resolve();
       } else {
         reject(
@@ -250,7 +259,19 @@ export const startParallelBuild = (
         );
       }
     });
-    child.send(payload);
+    try {
+      if (child.pid) {
+        releaseWorker = registerBuildWorker(
+          appContext.appDirectory,
+          appContext.metaName,
+          child.pid,
+        );
+      }
+      child.send(payload);
+    } catch (error) {
+      failure = error as Error;
+      stop();
+    }
   });
   // The rejection is reported by `waitForParallelBuild`.
   running.catch(() => {});

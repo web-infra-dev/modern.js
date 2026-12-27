@@ -13,7 +13,8 @@ export interface OutputUserConfig extends UnwrapBuilderConfig<
    * `deploy`, `inspect`) write to `output.distPath` and `output.tempDir`.
    * - `'warn'` (default): log a structured warning on conflict without
    *   blocking or queueing.
-   * - `'strict'`: fail fast on persistent conflicts and queue finite builds.
+   * - `'strict'`: fail fast on persistent conflicts and queue finite builds for up to
+   *   30 minutes (override with MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS).
    * - `'off'`: disable the lock subsystem completely (zero disk IO).
    * @default 'warn'
    */

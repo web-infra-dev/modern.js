@@ -111,6 +111,7 @@ export async function createRunOptions({
   return {
     cwd,
     appDirectory,
+    version,
     initialLog: initialLog || `Modern.js Framework v${version}`,
     configFile: finalConfigFile,
     metaName,

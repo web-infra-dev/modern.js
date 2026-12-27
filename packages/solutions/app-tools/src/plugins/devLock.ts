@@ -12,7 +12,6 @@ import {
   getDevLockIntent,
   normalizeLockOperation,
   releaseAllLocks,
-  suspendForRestart,
 } from '../utils/devLock';
 import { isHelpOnlyCommand } from './analyze/utils';
 
@@ -69,30 +68,23 @@ export default (): CliPlugin<AppTools> => ({
       const allowMultiple =
         intent?.allowMultiple ?? Boolean(args['allow-multiple']);
 
-      // Resolve the final write set after all `modifyResolvedConfig` hooks
-      // have completed. Respect both `resolved.output.*` mutations from
-      // plugins and direct `appContext` overrides (e.g. PIA context plugin).
-      const defaultDistDir = ensureAbsolutePath(appDirectory, 'dist');
-      const resolvedDistRoot = resolved.output?.distPath?.root;
-      const resolvedDistDir = resolvedDistRoot
-        ? ensureAbsolutePath(appDirectory, resolvedDistRoot)
-        : undefined;
-      const distDirectory =
-        resolvedDistDir &&
-        (resolvedDistRoot !== 'dist' || !appContext.distDirectory)
-          ? resolvedDistDir
-          : appContext.distDirectory
-            ? ensureAbsolutePath(appDirectory, appContext.distDirectory)
-            : defaultDistDir;
-
-      const rawInternalDir =
-        resolved.output?.tempDir ||
-        appContext.internalDirectory ||
-        path.join(appDirectory, 'node_modules', `.${metaName}`);
+      // Cleanup, entry generation and SSR consume the context paths. The
+      // bundler can also target a different root after a late config hook.
       const internalDirectory = ensureAbsolutePath(
         appDirectory,
-        rawInternalDir,
+        appContext.internalDirectory ||
+          path.join('node_modules', `.${metaName}`),
       );
+      const distDirectory = ensureAbsolutePath(
+        appDirectory,
+        appContext.distDirectory || 'dist',
+      );
+      const builderRoot = resolved.output?.distPath?.root;
+      const additionalDirectories = builderRoot
+        ? [ensureAbsolutePath(appDirectory, builderRoot)].filter(
+            root => root !== distDirectory && root !== internalDirectory,
+          )
+        : [];
 
       await acquireCommandLock({
         appDirectory,
@@ -103,22 +95,14 @@ export default (): CliPlugin<AppTools> => ({
         // `build --watch` seen on argv marks the lock persistent up front;
         // programmatic watch is upgraded in the build action itself.
         watch: operation === 'build' && Boolean(args.watch),
-        additionalDirectories: [appContext.internalDirectory, appContext.distDirectory]
-          .filter((dir): dir is string => Boolean(dir))
-          .map(dir => ensureAbsolutePath(appDirectory, dir))
-          .filter(dir => dir !== internalDirectory && dir !== distDirectory),
+        additionalDirectories,
         internalDirectory,
         distDirectory,
       });
     });
 
-    // Config hot restart re-runs the whole CLI init in the same process:
-    // keep the lock file (it is still ours), only stop the heartbeat.
-    api.onBeforeRestart(() => {
-      const { appDirectory, metaName } = api.getAppContext();
-      suspendForRestart(appDirectory, metaName);
-    });
-
+    // Keep the current heartbeat through restart. The next acquisition
+    // replaces the record under the mutex or releases it when switching off.
     // The CLI owns SIGINT/SIGTERM and funnels every exit through this hook.
     api.onBeforeExit(() => {
       releaseAllLocks();

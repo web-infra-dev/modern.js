@@ -72,6 +72,7 @@ export type DevLockErrorCode =
   | 'EBUILD_BLOCKED_BY_DEV'
   | 'EBUILD_IN_PROGRESS'
   | 'EUNSUPPORTED_LEASE'
+  | 'ELOCK_QUEUE_TIMEOUT'
   | 'EDEVLOCK_BUSY';
 
 export interface DevLockInstance {
@@ -704,7 +705,10 @@ function physicalPath(directory: string): string {
       return path.join(fs.realpathSync.native(current), ...tail);
     } catch (error) {
       const parent = path.dirname(current);
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === current) {
+      if (
+        (error as NodeJS.ErrnoException).code !== 'ENOENT' ||
+        parent === current
+      ) {
         throw error;
       }
       tail.unshift(path.basename(current));
@@ -715,7 +719,11 @@ function physicalPath(directory: string): string {
 
 function contains(parent: string, child: string): boolean {
   const relative = path.relative(parent, child);
-  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  return (
+    relative !== '..' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
 }
 
 const writeSetsIntersect = (a: WriteSet, b: WriteSet): boolean => {
@@ -729,7 +737,11 @@ const writeSetsIntersect = (a: WriteSet, b: WriteSet): boolean => {
     return true;
   }
   const roots = (set: WriteSet) =>
-    [set.internalDirectory!, set.distDirectory!, ...(set.additionalDirectories ?? [])].map(physicalPath);
+    [
+      set.internalDirectory!,
+      set.distDirectory!,
+      ...(set.additionalDirectories ?? []),
+    ].map(physicalPath);
   const left = roots(a);
   const right = roots(b);
   return left.some(x => right.some(y => contains(x, y) || contains(y, x)));
@@ -921,6 +933,7 @@ interface DevLockSession {
   lockDir: string;
   lockFile: string;
   current?: DevLockInfo;
+  strict?: boolean;
   heartbeat?: ReturnType<typeof setInterval>;
 }
 
@@ -931,12 +944,58 @@ const sessionKey = (appDirectory: string, metaName: string) =>
   `${appDirectory}\u0000${metaName}`;
 
 const writeLockFile = (session: DevLockSession, lock: DevLockInfo) => {
-  session.current = lock;
   atomicWrite(session.lockFile, JSON.stringify(lock, null, 2));
+  session.current = lock;
 };
+
+// Publish before sending the build payload. An orphan can outlive its parent,
+// so its record must survive parent exit and be reclaimed by PID liveness.
+export function registerBuildWorker(
+  appDirectory: string,
+  metaName: string,
+  pid: number,
+) {
+  const session = sessions.get(sessionKey(appDirectory, metaName));
+  if (!session?.current) {
+    return;
+  }
+  const file = path.join(session.lockDir, `${pid}.lock`);
+  const record = {
+    ...session.current,
+    pid,
+    processStartedAt: getProcessStartTime(pid) ?? Date.now(),
+  };
+  try {
+    atomicWrite(file, JSON.stringify(record));
+  } catch (error) {
+    if (session.strict) {
+      throw error;
+    }
+    logger.warn(
+      `[dev-lock] cannot register build worker ${pid}: ${String(error)}`,
+    );
+    return;
+  }
+  return () => {
+    try {
+      const current = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (
+        current.pid === pid &&
+        current.processStartedAt === record.processStartedAt
+      ) {
+        fs.rmSync(file, { force: true });
+      }
+    } catch {
+      // A competing command may have already reclaimed the exited worker.
+    }
+  };
+}
 
 const removeOwnLock = (session: DevLockSession) => {
   stopHeartbeat(session);
+  if (!session.current) {
+    return;
+  }
   session.current = undefined;
   try {
     // Only ever delete our own <pid>.lock; identity re-check is implicit in
@@ -1063,6 +1122,7 @@ export const acquireCommandLock = async ({
       allowMultiple: operation === 'dev' ? effectiveAllowMultiple : undefined,
       heartbeatAt: Date.now(),
     });
+    session.strict = effectiveMode === 'strict';
     startHeartbeat(session);
   };
 
@@ -1146,12 +1206,14 @@ export const acquireCommandLock = async ({
   let waitedSince: number | undefined;
   let lastWaitLog = 0;
 
-  // Queue loop. Every round fully re-enters the mutex, re-cleans stale locks
-  // and re-evaluates from scratch — never "the lock is gone, write directly".
-  // The mutex is released before sleeping, so waiting holds nothing, and a
-  // persistent task that jumps in during a wait flips the next round into a
-  // fail-fast error. No in-framework deadline: a fixed timeout would kill
-  // slow-but-legitimate builds; CI's overall timeout is the final backstop.
+  // Bound time spent waiting for another writer, never its own build duration.
+  const configuredTimeout = Number(
+    process.env.MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS,
+  );
+  const timeout =
+    Number.isSafeInteger(configuredTimeout) && configuredTimeout > 0
+      ? configuredTimeout
+      : 30 * 60_000;
   for (;;) {
     const token = await acquireMutex(lockDir, {
       maxWaitMs: STRICT_MUTEX_WAIT_TOTAL_MS,
@@ -1204,7 +1266,16 @@ export const acquireCommandLock = async ({
         `[dev-lock] still waiting for ${holder.operation} (PID ${holder.pid}) after ${Math.round((now - waitedSince) / 1000)}s...`,
       );
     }
-    await sleep(queuePollMs());
+    const remaining = timeout - (now - waitedSince);
+    if (remaining <= 0) {
+      throw new DevServerLockError(
+        'ELOCK_QUEUE_TIMEOUT',
+        `Timed out after ${timeout}ms waiting for PID ${holder.pid} writing ${[holder.internalDirectory, holder.distDirectory, ...(holder.additionalDirectories ?? [])].join(', ')}.`,
+        decision.holders.map(toInstance),
+        metaName,
+      );
+    }
+    await sleep(Math.min(queuePollMs(), remaining));
   }
 };
 
@@ -1274,17 +1345,6 @@ export const releaseCommandLock = (
     return;
   }
   removeOwnLock(session);
-};
-
-/** Hot restart: keep the lock file, only dispose process-local resources. */
-export const suspendForRestart = (
-  appDirectory: string,
-  metaName: string,
-): void => {
-  const session = sessions.get(sessionKey(appDirectory, metaName));
-  if (session) {
-    stopHeartbeat(session);
-  }
 };
 
 export const releaseAllLocks = (): void => {

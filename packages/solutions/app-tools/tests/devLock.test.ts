@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createCli } from '@modern-js/plugin/cli';
 import {
   type AppTools,
@@ -12,6 +13,11 @@ import {
   resolveModernRsbuildConfig,
 } from '../src';
 import { run } from '../src/run';
+import {
+  acquireCommandLock,
+  registerBuildWorker,
+  releaseCommandLock,
+} from '../src/utils/devLock';
 
 const getLockDir = (appDir: string, metaName = 'modern-js') =>
   path.join(appDir, 'node_modules', '.cache', metaName, 'locks', 'v1');
@@ -268,11 +274,11 @@ describe('output.lockDistPath & command lock', () => {
     await hooks.onBeforeExit.call();
   });
 
-  it('strict mode rejects duplicate dev before port probe and before cleaning dist', async () => {
+  it('strict mode rejects duplicate dev after port selection and before cleaning dist', async () => {
     const appDir = trackDir(createTempApiApp());
     const holder = trackChild(spawnSleeper());
 
-    // Occupy a real TCP port to verify `getPort` does not probe/log before lock rejection.
+    // Occupy a real TCP port to exercise the original port selection order.
     const occupied = net.createServer();
     await new Promise<void>(resolve =>
       occupied.listen(0, '127.0.0.1', resolve),
@@ -320,12 +326,96 @@ describe('output.lockDistPath & command lock', () => {
         ...logSpy.mock.calls.map(c => c.join(' ')),
         ...infoSpy.mock.calls.map(c => c.join(' ')),
       ].join('\n');
-      expect(output).not.toMatch(/is in use/i);
+      expect(output).toMatch(/is in use/i);
     } finally {
       logSpy.mockRestore();
       infoSpy.mockRestore();
       await new Promise<void>(resolve => occupied.close(() => resolve()));
     }
+  });
+
+  it('keeps a live worker visible after parent release and bounds the queue', async () => {
+    const appDirectory = trackDir(createTempApiApp());
+    const worker = trackChild(spawnSleeper());
+    const options = {
+      appDirectory,
+      metaName: 'modern-js',
+      operation: 'build',
+      lockMode: 'strict',
+    } as const;
+    const originalTimeout = process.env.MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS;
+    await acquireCommandLock(options);
+    const cleanup = registerBuildWorker(
+      appDirectory,
+      options.metaName,
+      worker.pid!,
+    );
+    try {
+      releaseCommandLock(appDirectory, options.metaName);
+      process.env.MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS = '80';
+      await expect(acquireCommandLock(options)).rejects.toMatchObject({
+        code: 'ELOCK_QUEUE_TIMEOUT',
+        instances: [{ pid: worker.pid }],
+      });
+      await killChild(worker);
+      await acquireCommandLock(options);
+      expect(
+        fs
+          .readdirSync(getLockDir(appDirectory))
+          .filter(f => f.endsWith('.lock')),
+      ).toEqual([`${process.pid}.lock`]);
+    } finally {
+      cleanup?.();
+      releaseCommandLock(appDirectory, options.metaName);
+      if (originalTimeout === undefined) {
+        delete process.env.MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS;
+      } else {
+        process.env.MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS = originalTimeout;
+      }
+    }
+  });
+
+  it('protects a nested output through a directory alias and releases on off', async () => {
+    const appDirectory = trackDir(createTempApiApp());
+    const holder = trackChild(spawnSleeper());
+    const dist = path.join(appDirectory, 'dist');
+    const alias = path.join(appDirectory, 'alias');
+    fs.symlinkSync(dist, alias, 'junction');
+    writeExternalLock(appDirectory, {
+      schemaVersion: 1,
+      operation: 'dev',
+      mode: 'shared',
+      state: 'ready',
+      persistent: true,
+      hostname: os.hostname(),
+      pid: holder.pid!,
+      processStartedAt: getProcessStartTimeForTest(holder.pid!),
+      appDirectory,
+      internalDirectory: path.join(appDirectory, 'tmp-a'),
+      distDirectory: dist,
+    });
+    const options = {
+      appDirectory,
+      metaName: 'modern-js',
+      operation: 'build',
+      lockMode: 'strict',
+      internalDirectory: path.join(alias, 'sg'),
+      distDirectory: path.join(appDirectory, 'dist2'),
+    } as const;
+    await expect(acquireCommandLock(options)).rejects.toMatchObject({
+      code: 'EBUILD_BLOCKED_BY_DEV',
+    });
+    await acquireCommandLock({
+      ...options,
+      internalDirectory: path.join(appDirectory, 'tmp-b'),
+    });
+    const own = path.join(getLockDir(appDirectory), `${process.pid}.lock`);
+    expect(fs.existsSync(own)).toBe(true);
+    await acquireCommandLock({ ...options, lockMode: 'off' });
+    expect(fs.existsSync(own)).toBe(false);
+    expect(
+      fs.existsSync(path.join(getLockDir(appDirectory), `${holder.pid}.lock`)),
+    ).toBe(true);
   });
 
   it('strict mode queues finite builds and runs disjoint tempDir+distPath builds in parallel', async () => {
@@ -346,6 +436,12 @@ describe('output.lockDistPath & command lock', () => {
       heartbeatAt: Date.now(),
     });
 
+    // The CLI initializes the temp directory from the user config before
+    // inline plugins run. Use separate configs as real parallel builds do.
+    fs.writeFileSync(
+      path.join(appDir, 'modern.config.mjs'),
+      "export default { output: { tempDir: 'node_modules/.modern-js-sg' } };",
+    );
     // Disjoint write set (both tempDir and distPath differ) runs immediately without waiting.
     const { hooks: parallelHooks } = await runCliInit({
       appDir,
@@ -360,6 +456,10 @@ describe('output.lockDistPath & command lock', () => {
     });
     await parallelHooks.onBeforeExit.call();
 
+    fs.writeFileSync(
+      path.join(appDir, 'modern.config.mjs'),
+      'export default {};',
+    );
     // Overlapping write set queues until holder releases its lock.
     setTimeout(() => {
       fs.rmSync(holderLockPath, { force: true });
@@ -720,7 +820,7 @@ describe('output.lockDistPath & command lock', () => {
       const runConfigBase = path.join(appDir, 'modern.run.config');
       fs.writeFileSync(
         `${runConfigBase}.mjs`,
-        `import { appTools } from ${JSON.stringify(appToolsEntry)};\nexport default { plugins: [appTools()], output: { lockDistPath: 'strict' } };\n`,
+        `import { appTools } from ${JSON.stringify(pathToFileURL(appToolsEntry).href)};\nexport default { plugins: [appTools()], output: { lockDistPath: 'strict' } };\n`,
       );
       process.argv = ['node', 'edenx', 'dev'];
       process.env.MODERN_ARGV = 'node edenx dev';
@@ -728,7 +828,7 @@ describe('output.lockDistPath & command lock', () => {
         run({
           cwd: appDir,
           metaName: 'edenx',
-          configFile: `${runConfigBase}.mjs`,
+          configFile: runConfigBase,
           version: '3.18.0',
         }),
       ).rejects.toMatchObject({

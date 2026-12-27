@@ -96,7 +96,7 @@ const runDevCapture = (
   });
 
 describe('command lock end-to-end', () => {
-  test('default warn mode logs structured warning on duplicate dev without breaking, and strict mode fails fast before port probe', async () => {
+  test('default warn mode logs structured warning on duplicate dev without breaking, and strict mode rejects before cleanup', async () => {
     const { appDir, cleanup } = await createIsolatedTestApp(sourceDir);
     let firstDev: any;
     let warnDev: any;
@@ -108,7 +108,7 @@ describe('command lock end-to-end', () => {
       const markerPath = path.join(appDir, 'dist', 'keep-me.txt');
       fs.writeFileSync(markerPath, 'alive');
 
-      // 1. Strict mode rejects duplicate dev on the same port without printing "is in use".
+      // 1. Strict mode rejects duplicate dev on the same port before cleanup.
       const strictAttempt = await runDevCapture(appDir, ['dev'], {
         PORT: String(port),
         MODERN_LOCK_MODE: 'strict',
@@ -116,7 +116,6 @@ describe('command lock end-to-end', () => {
       expect(strictAttempt.exited).toBe(true);
       expect(strictAttempt.code).not.toBe(0);
       expect(strictAttempt.output).toMatch(/EDEV_SERVER_RUNNING/);
-      expect(strictAttempt.output).not.toMatch(/is in use/i);
       expect(fs.readFileSync(markerPath, 'utf-8')).toBe('alive');
 
       // Existing dev server is still serving HTTP 200.
@@ -300,6 +299,7 @@ export default defineConfig({
         appDir,
         'modern.parallel-fail.config.ts',
       );
+      const workerMarker = path.join(appDir, 'server-worker.pid');
       fs.writeFileSync(
         failingParallelConfigPath,
         `import { appTools, defineConfig } from '@modern-js/app-tools';
@@ -312,8 +312,18 @@ export default defineConfig({
     {
       name: 'fail-client-compile',
       setup(api) {
-        api.onBeforeEnvironmentCompile(({ environment }) => {
+        api.onBeforeEnvironmentCompile(async ({ environment }) => {
+          const fs = await import('node:fs');
+          const marker = ${JSON.stringify(workerMarker)};
+          if (environment.name === 'server') {
+            fs.writeFileSync(marker, String(process.pid));
+            await new Promise(resolve => setTimeout(resolve, 15000));
+          }
           if (environment.name === 'client') {
+            const deadline = Date.now() + 10000;
+            while (!fs.existsSync(marker) && Date.now() < deadline) {
+              await new Promise(resolve => setTimeout(resolve, 50));
+            }
             throw new Error('simulated-client-build-failure');
           }
         });
@@ -328,6 +338,9 @@ export default defineConfig({
         'modern.parallel-fail.config.ts',
       ]);
       expect(failedRes.code).not.toBe(0);
+      const workerPid = Number(fs.readFileSync(workerMarker, 'utf8'));
+      expect(workerPid).toBeGreaterThan(0);
+      expect(() => process.kill(workerPid, 0)).toThrow(/ESRCH/);
       const remainingAfterError = fs.existsSync(lockDir)
         ? fs.readdirSync(lockDir).filter(f => f.endsWith('.lock'))
         : [];
