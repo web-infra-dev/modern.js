@@ -64,6 +64,7 @@ export default (): CliPlugin<AppTools> => ({
       const args = minimist(getArgv(), {
         boolean: ['allow-multiple', 'watch'],
         alias: { w: 'watch' },
+        string: ['output'],
       });
       const allowMultiple =
         intent?.allowMultiple ?? Boolean(args['allow-multiple']);
@@ -79,12 +80,23 @@ export default (): CliPlugin<AppTools> => ({
         appDirectory,
         appContext.distDirectory || 'dist',
       );
-      const builderRoot = resolved.output?.distPath?.root;
-      const additionalDirectories = builderRoot
-        ? [ensureAbsolutePath(appDirectory, builderRoot)].filter(
-            root => root !== distDirectory && root !== internalDirectory,
-          )
-        : [];
+      const builderRoot = ensureAbsolutePath(
+        appDirectory,
+        resolved.output?.distPath?.root || distDirectory,
+      );
+      const roots = new Set([builderRoot]);
+      // Rsbuild resolves inspect --output relative to the final dist root.
+      // A sibling or absolute destination can overlap an otherwise isolated app.
+      if (operation === 'inspect') {
+        const output = Array.isArray(args.output)
+          ? args.output.at(-1)
+          : args.output;
+        if (typeof output === 'string') {
+          roots.add(path.resolve(builderRoot, output));
+        }
+      }
+      roots.delete(distDirectory);
+      roots.delete(internalDirectory);
 
       await acquireCommandLock({
         appDirectory,
@@ -95,7 +107,7 @@ export default (): CliPlugin<AppTools> => ({
         // `build --watch` seen on argv marks the lock persistent up front;
         // programmatic watch is upgraded in the build action itself.
         watch: operation === 'build' && Boolean(args.watch),
-        additionalDirectories,
+        additionalDirectories: [...roots],
         internalDirectory,
         distDirectory,
       });

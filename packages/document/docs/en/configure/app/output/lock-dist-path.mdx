@@ -12,8 +12,8 @@ Controls the concurrency lock policy when Modern.js CLI commands (`dev`, `start`
 ### Modes
 
 - `'warn'` (default): Writes the lock file and logs a structured warning (with error code, holder PID/URL, heartbeat age, and suggestions) when another live command writes to an overlapping `output.distPath` or `output.tempDir`, then continues without blocking or queueing.
-- `'strict'`: After port selection and before cleanup, persistent conflicts fail fast. Conflicting finite builds wait up to 30 minutes by default. Set `MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS` to a positive integer in milliseconds to adjust the wait.
-- `'off'`: Disables the lock subsystem completely (zero disk IO).
+- `'strict'`: Check for conflicts before cleanup. Only `build`, `deploy` and `inspect` can wait, and only for one-off builds. If `build --watch` is already running, a conflicting command exits immediately. The default limit is 30 minutes. Set `MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS` to a positive integer in milliseconds to change it.
+- `'off'`: Skip checks and registration. Switching to `off` during a restart releases the previous record for this process.
 
 ### Usage
 

@@ -5,15 +5,24 @@ import os from 'node:os';
 import path from 'node:path';
 import { chalk, logger } from '@modern-js/utils';
 import type { LockDistPathMode } from '../types/config/output';
+import {
+  type DevLockInfo,
+  type LockMode,
+  type LockOperation,
+  type LockState,
+  type ProcessIdentity,
+  hasProcessIdentity,
+  invalidRecordReason,
+  LOCK_SCHEMA_VERSION,
+} from './devLockRecord';
 
-export const LOCK_SCHEMA_VERSION = 1;
+export { LOCK_SCHEMA_VERSION };
 
 // Identity tolerance: process start time read back from the OS and the value
 // recorded in the lock never match exactly (tick rounding, ps formatting).
 const START_TIME_TOLERANCE_MS = 5000;
-// A lock whose content is not valid JSON is corrupted, but give a short grace
-// period so we never race a writer from a different (non tmp+rename) source.
-const BAD_JSON_GRACE_MS = 5000;
+// Applies only to unparseable, unpublished candidate directory names.
+const CANDIDATE_GRACE_MS = 5000;
 const STRICT_MUTEX_WAIT_TOTAL_MS = 10_000;
 const WARN_MUTEX_WAIT_TOTAL_MS = 0;
 // How often a queued command re-enters the mutex to re-evaluate, and how
@@ -23,50 +32,12 @@ const QUEUE_LOG_INTERVAL_MS = 10_000;
 const HEARTBEAT_INTERVAL_MS = 10_000;
 
 export type { LockDistPathMode };
-export type LockOperation = 'dev' | 'build' | 'deploy' | 'inspect';
-export type LockMode = 'shared' | 'exclusive';
-export type LockState = 'starting' | 'ready' | 'running';
-
-export interface DevLockInfo {
-  sessionId?: string;
-  schemaVersion: number;
-  operation: LockOperation;
-  mode: LockMode;
-  state: LockState;
-  hostname?: string;
-  bootId?: string;
-  pid: number;
-  processStartedAt: number;
-  port?: number;
-  host?: string;
-  urls?: string[];
-  appDirectory: string;
-  /**
-   * The write set of this command: the framework-generated file directory
-   * and the build output directory. Two locks conflict only when either
-   * path is shared; fully disjoint write sets run in parallel. Locks from
-   * older writers may miss these fields — the safe reading of an unknown
-   * write set is "the whole app".
-   */
-  additionalDirectories?: string[];
-  internalDirectory?: string;
-  distDirectory?: string;
-  /**
-   * Whether the holder is a long-lived task (dev server, `build --watch`).
-   * A persistent holder can never be waited on — queuing behind it would
-   * hang forever, so a conflicting command fails fast instead.
-   */
-  persistent?: boolean;
-  allowMultiple?: boolean;
-  heartbeatAt?: number;
-  /**
-   * Runtime-only (never written to disk): whether the holder's identity was
-   * verified via same-host real process start time. When false, kill
-   * suggestions must be softened — the pid could belong to an unrelated
-   * process or another container/host.
-   */
-  identityVerified?: boolean;
-}
+export type {
+  DevLockInfo,
+  LockMode,
+  LockOperation,
+  LockState,
+} from './devLockRecord';
 
 export type DevLockErrorCode =
   | 'EDEV_SERVER_RUNNING'
@@ -209,8 +180,8 @@ const isProcessAlive = (pid: number): boolean => {
     process.kill(pid, 0);
     return true;
   } catch (err) {
-    // EPERM means the process exists but belongs to someone else.
-    return (err as NodeJS.ErrnoException).code === 'EPERM';
+    // Only ESRCH proves absence. Permission or probe errors are inconclusive.
+    return (err as NodeJS.ErrnoException).code !== 'ESRCH';
   }
 };
 
@@ -251,13 +222,6 @@ const SELF_STARTED_AT =
 
 const selfStartedAt = () => SELF_STARTED_AT;
 
-interface ProcessIdentityRecord {
-  pid: number;
-  processStartedAt: number;
-  hostname?: string;
-  bootId?: string;
-}
-
 type LivenessResult = {
   status: 'dead' | 'alive';
   identityVerified: boolean;
@@ -275,7 +239,7 @@ type LivenessResult = {
  * - Never delete based on `heartbeatAt`: paused/debugger/SIGSTOP/slept live
  *   processes stop refreshing heartbeats while remaining able to resume writes.
  */
-const inspectLockLiveness = (entry: ProcessIdentityRecord): LivenessResult => {
+const inspectLockLiveness = (entry: ProcessIdentity): LivenessResult => {
   if (entry.hostname && entry.hostname !== CURRENT_HOSTNAME) {
     return { status: 'alive', identityVerified: false };
   }
@@ -304,7 +268,7 @@ const inspectLockLiveness = (entry: ProcessIdentityRecord): LivenessResult => {
   return { status: 'alive', identityVerified: true };
 };
 
-const isSelfRecord = (entry: ProcessIdentityRecord): boolean => {
+const isSelfRecord = (entry: ProcessIdentity): boolean => {
   if (entry.pid !== process.pid) {
     return false;
   }
@@ -328,11 +292,7 @@ const atomicWrite = (filePath: string, data: string) => {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-interface MutexOwner {
-  hostname?: string;
-  bootId?: string;
-  pid: number;
-  processStartedAt: number;
+interface MutexOwner extends ProcessIdentity {
   token: string;
   acquiredAt: number;
 }
@@ -358,22 +318,33 @@ const queuePollMs = () => {
 
 const readMutexOwner = (mutexDir: string): MutexOwner | null => {
   try {
-    return JSON.parse(
+    const owner: MutexOwner = JSON.parse(
       fs.readFileSync(path.join(mutexDir, 'owner.json'), 'utf-8'),
     );
+    if (
+      !owner ||
+      !hasProcessIdentity(owner) ||
+      typeof owner.token !== 'string' ||
+      !/^[a-z0-9-]+$/i.test(owner.token)
+    ) {
+      return null;
+    }
+    return owner;
   } catch {
     return null;
   }
 };
 
-const renameQuietly = (from: string, to: string): void => {
+const tryRename = (from: string, to: string): boolean => {
   try {
     fs.renameSync(from, to);
+    return true;
   } catch {
     // ENOENT: another waiter already took it over. EEXIST/ENOTEMPTY: the
     // tombstone for this owner already exists, so this late rename is the
     // exact race the deterministic target name is there to stop — either
     // way the current `.mutex` (with its new owner) is left untouched.
+    return false;
   }
 };
 
@@ -429,7 +400,7 @@ const cleanMutexDebris = (lockDir: string): void => {
         if (!isProcessAlive(pidFromName)) {
           fs.rmSync(full, { recursive: true, force: true });
         }
-      } else if (Date.now() - fs.statSync(full).mtimeMs > BAD_JSON_GRACE_MS) {
+      } else if (Date.now() - fs.statSync(full).mtimeMs > CANDIDATE_GRACE_MS) {
         fs.rmSync(full, { recursive: true, force: true });
       }
     } catch {
@@ -520,41 +491,25 @@ export const acquireRegistryMutex = async (
     }
 
     const owner = readMutexOwner(mutexDir);
-    if (owner) {
-      if (inspectLockLiveness(owner).status === 'dead') {
-        renameQuietly(
-          mutexDir,
-          path.join(lockDir, `${TOMBSTONE_PREFIX}${owner.token}`),
-        );
-        continue;
-      }
-    } else {
-      // A published mutex always contains owner.json, so a missing or
-      // unreadable one can only come from manual damage or an old layout.
-      // Grace it briefly, then take it over via a deterministic tombstone.
-      // A vanished mutex (stat failure) falls through to the normal
-      // deadline/backoff path — never into a hot spin.
-      try {
-        const mtime = fs.statSync(mutexDir).mtimeMs;
-        if (Date.now() - mtime > BAD_JSON_GRACE_MS) {
-          renameQuietly(
-            mutexDir,
-            path.join(
-              lockDir,
-              `${TOMBSTONE_PREFIX}corrupt-${Math.floor(mtime)}`,
-            ),
-          );
-          continue;
-        }
-      } catch {
-        // fall through to deadline check + backoff
-      }
+    // An unreadable owner may still be active. Only a successful takeover
+    // warrants an immediate retry. Failed renames must also obey the deadline.
+    if (
+      owner &&
+      inspectLockLiveness(owner).status === 'dead' &&
+      tryRename(
+        mutexDir,
+        path.join(lockDir, `${TOMBSTONE_PREFIX}${owner.token}`),
+      )
+    ) {
+      continue;
     }
 
     if (Date.now() >= deadline) {
       throw new DevServerLockError(
         'EDEVLOCK_BUSY',
-        `Another ${cliName} process is checking this project, please retry shortly.`,
+        owner
+          ? `Another ${cliName} process is checking this project, please retry shortly.`
+          : `Cannot verify the registry owner at ${mutexDir}. Check permissions and active writers before retrying.`,
         [],
         options.metaName,
       );
@@ -614,6 +569,37 @@ const toInstance = (lock: DevLockInfo): DevLockInstance => ({
   identityVerified: lock.identityVerified === true,
 });
 
+// A concurrent exit or replacement may fix a failed read. Reopen the path
+// once without sleeping under the mutex. Never delete an unverified record.
+function readLockRecord(filePath: string, metaName: string) {
+  let reason = 'Invalid lock';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const record: DevLockInfo = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      const invalid = invalidRecordReason(record, path.basename(filePath));
+      if (!invalid) {
+        return record;
+      }
+      reason = invalid;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') {
+        return;
+      }
+      reason =
+        error instanceof SyntaxError
+          ? 'Invalid lock JSON'
+          : `Cannot read lock (${code}). Check file permissions`;
+    }
+  }
+  throw new DevServerLockError(
+    'EUNSUPPORTED_LEASE',
+    `${reason}: ${filePath}. Verify the writer before removing this file.`,
+    [],
+    metaName,
+  );
+}
+
 /**
  * Enumerate lock files, delete stale ones (only when provably dead on this
  * host), and return the live locks held by other processes plus (when present)
@@ -632,45 +618,9 @@ const collectLiveLocks = async (lockDir: string, metaName: string) => {
     }
     const filePath = path.join(lockDir, entry);
 
-    let lock: DevLockInfo;
-    try {
-      lock = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-    } catch (error) {
-      // Exit cleanup can race the scan. All other failures leave ownership
-      // unknown: strict must stop, while warn handles the diagnostic outside.
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        continue;
-      }
-      throw new DevServerLockError(
-        'EUNSUPPORTED_LEASE',
-        `Cannot read lock ${filePath}: ${String(error)}. Verify the writer before removing it.`,
-        [],
-        metaName,
-      );
-    }
-
-    if (
-      !lock ||
-      !Number.isSafeInteger(lock.schemaVersion) ||
-      !Number.isSafeInteger(lock.pid) ||
-      lock.pid <= 0 ||
-      !Number.isFinite(lock.processStartedAt)
-    ) {
-      throw new DevServerLockError(
-        'EUNSUPPORTED_LEASE',
-        `Invalid lock identity in ${filePath}. Verify the writer before removing it.`,
-        [],
-        metaName,
-      );
-    }
-    if (lock.schemaVersion > LOCK_SCHEMA_VERSION) {
-      // Written by a newer CLI: never delete what we cannot understand.
-      throw new DevServerLockError(
-        'EUNSUPPORTED_LEASE',
-        `Found a lock file written by a newer version of the CLI (${filePath}). Upgrade this CLI, or remove the file manually if you are sure no other process is running.`,
-        [toInstance(lock)],
-        metaName,
-      );
+    const lock = readLockRecord(filePath, metaName);
+    if (!lock) {
+      continue;
     }
 
     if (isSelfRecord(lock)) {
@@ -1068,7 +1018,7 @@ export interface AcquireOptions {
  * Check existing locks and register our own, atomically (inside the registry
  * mutex).
  *
- * - `'off'`: skips the entire lock subsystem (zero disk IO).
+ * - `'off'`: release our previous record on restart, then skip registration.
  * - `'warn'` (default): best-effort short mutex; prints a structured warning
  *   on conflict and proceeds without blocking, queueing, or failing. IO or
  *   mutex-contention errors degrade with a warning.
@@ -1191,8 +1141,9 @@ export const acquireCommandLock = async ({
       }
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
+      const code = isDevServerLockError(err) ? `[${err.code}] ` : '';
       console.warn(
-        `${chalk.yellow('warn')}    [dev-lock] lock check degraded (${detail}); continuing without lock protection.`,
+        `${chalk.yellow('warn')}    [dev-lock] ${code}lock check degraded (${detail}). Continuing without lock protection.`,
       );
     }
     return;

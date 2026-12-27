@@ -163,15 +163,17 @@ Modern.js 会在项目级锁目录（`node_modules/.cache/<metaName>/locks/v1/`�
 
 在同一应用、同一 CLI 命名空间内，Modern.js 会比较命令要清理或写入的目录，包括 [`output.tempDir`](/configure/app/output/temp-dir)、[`output.distPath`](/configure/app/output/dist-path) 和框架清理时使用的目录。路径相同或互为父子就会冲突，跨配置项和软链接也会参与判断。例如 `dist` 会覆盖 `dist/sg`。多区域并行构建时，可使用独立的临时目录和同级产物目录 `dist/sg`、`dist/us`。仅改变端口仍会共享写入目录。
 
+`inspect --output` 还会检查指定的输出目录，相对路径以最终产物根目录为基准。
+
 ### 三档锁模式
 
 通过 [`output.lockDistPath`](/configure/app/output/lock-dist-path) 配置，或使用环境变量 `MODERN_LOCK_MODE=warn|strict|off` 覆盖：
 
-- **`warn`（默认）**：对存量项目零破坏。正常写入锁文件并清理同主机已确认退出的死锁；命中写集合冲突时输出带固定错误码、持有者 PID/URL、心跳耗时与处置建议的告警，随后继续执行，不阻断、不排队、不改变退出码，也不阻止并发写盘互踩。
-- **`strict`**：选定端口后、清理目录前检查冲突。遇到常驻进程立即报错，遇到冲突的有限构建默认最多等待 30 分钟。可用 `MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS` 设置等待上限，单位为毫秒，取正整数。
-- **`off`**：完全跳过锁子系统，零磁盘 IO。
+- **`warn`（默认）**：登记当前命令。目录冲突时提示错误码、占用进程和处理建议，随后继续执行。并发写入仍可能覆盖文件。
+- **`strict`**：清理前检查冲突。仅 `build`、`deploy` 和 `inspect` 可以等待，且占用目录的任务必须都是一次性构建。若已有 `build --watch` 占用目录，新命令会立即退出。默认等待上限为 30 分钟，可用 `MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS` 设置正整数毫秒数。
+- **`off`**：跳过检查和登记。热重启切到 `off` 时会释放本进程的旧记录。
 
-写集合相交时的具体行为：
+清理或写入目录重叠时的处理方式如下。
 
 | 已运行的命令                   | 新命令                         | `warn`（默认）                            | `strict`                                 |
 | ------------------------------ | ------------------------------ | ----------------------------------------- | ---------------------------------------- |
@@ -190,6 +192,6 @@ Modern.js 会在项目级锁目录（`node_modules/.cache/<metaName>/locks/v1/`�
 modern dev --allow-multiple
 ```
 
-需要真正并行构建（例如同工作区多区域并行部署）时，请为每个进程分别配置独立的 `output.tempDir` 与 `output.distPath`。
+`--allow-multiple` 只允许开发服务之间多开。新服务仍会登记，`strict` 下遇到同目录构建仍会拒绝启动。多开不会隔离文件。要让构建互不干扰，请分别设置 `output.tempDir` 与 `output.distPath.root`。
 
-遗留锁文件仅在同主机确认原进程已退出或 PID 已被复用时自动清理；被暂停的活进程、跨主机/跨容器或无法校验启动时刻的平台不会自动删锁（确需人工绕过时可使用 `MODERN_LOCK_MODE=off`）。
+框架只自动回收能确认原进程已退出的记录。重读后记录仍无效或不可读时，`strict` 会在清理前退出并报告 `EUNSUPPORTED_LEASE`，`warn` 会告警后继续，此时目录不受保护。请检查提示的文件路径、访问权限和 CLI 版本。确认相关进程都已停止写入后，才可移除损坏的记录。

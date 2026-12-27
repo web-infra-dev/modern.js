@@ -85,7 +85,9 @@ const runCliInit = async ({
   metaName = 'modern-js',
   config = {},
   extraPlugins = [],
+  cli = createCli<AppTools>(),
 }: {
+  cli?: ReturnType<typeof createCli<AppTools>>;
   appDir: string;
   argv: string;
   metaName?: string;
@@ -93,7 +95,6 @@ const runCliInit = async ({
   extraPlugins?: CliPlugin<AppTools>[];
 }) => {
   process.env.MODERN_ARGV = argv;
-  const cli = createCli<AppTools>();
   const configPlugin: CliPlugin<AppTools> = {
     name: 'test-inline-config',
     setup(api) {
@@ -288,6 +289,165 @@ describe('output.lockDistPath & command lock', () => {
     const { hooks } = await init('warn');
     await hooks.onBeforeExit.call();
     expect(fs.readFileSync(broken, 'utf8')).toBe('{');
+  });
+
+  it('refuses unsafe lock records before cleanup and accepts a repaired record', async () => {
+    const appDir = trackDir(createTempApiApp());
+    const holder = trackChild(spawnSleeper());
+    const record = {
+      schemaVersion: 1,
+      operation: 'dev',
+      mode: 'shared',
+      state: 'ready',
+      persistent: true,
+      hostname: os.hostname(),
+      pid: holder.pid!,
+      processStartedAt: getProcessStartTimeForTest(holder.pid!),
+      appDirectory: appDir,
+      internalDirectory: path.join(appDir, 'tmp'),
+      distDirectory: path.join(appDir, 'dist'),
+    };
+    const cli = createCli<AppTools>();
+    const init = (lockDistPath: 'strict' | 'warn' = 'strict') =>
+      runCliInit({
+        cli,
+        appDir,
+        argv: 'node modern build',
+        config: { output: { lockDistPath, cleanDistPath: true } },
+      });
+    const marker = path.join(appDir, 'dist', 'marker.txt');
+    // Match each file name to its invalid PID to exercise identity checks.
+    for (const pid of [0, 1.5]) {
+      const invalid = writeExternalLock(appDir, { ...record, pid });
+      await expect(init()).rejects.toMatchObject({
+        code: 'EUNSUPPORTED_LEASE',
+      });
+      fs.unlinkSync(invalid);
+    }
+    const file = writeExternalLock(appDir, record);
+    for (const patch of [
+      { mode: undefined },
+      { mode: 'exclusive' },
+      { operation: 'unknown' },
+      { operation: 'build' },
+      { operation: 'unknown', mode: 'exclusive' },
+      { hostname: 1 },
+      { bootId: false },
+      { processStartedAt: 0 },
+      { additionalDirectories: [path.join(appDir, 'bad\0dir')] },
+      { persistent: 'false' },
+      { internalDirectory: 42 },
+      { distDirectory: 'relative' },
+      { additionalDirectories: 'dist' },
+      { additionalDirectories: [null] },
+      { schemaVersion: 2 },
+      { pid: record.pid + 1 },
+      { processStartedAt: null },
+    ]) {
+      const content = JSON.stringify({ ...record, ...patch });
+      fs.writeFileSync(file, content);
+      await expect(init()).rejects.toMatchObject({
+        code: 'EUNSUPPORTED_LEASE',
+        message: expect.stringContaining(file),
+      });
+      expect(fs.readFileSync(marker, 'utf8')).toBe('existing-dist');
+      expect(fs.readFileSync(file, 'utf8')).toBe(content);
+    }
+
+    writeExternalLock(appDir, { ...record, schemaVersion: '1' });
+    await expect(init()).rejects.toMatchObject({
+      code: 'EUNSUPPORTED_LEASE',
+      message: expect.stringContaining('Invalid lock format'),
+    });
+
+    // Older writers without a write set must still protect the whole app.
+    writeExternalLock(appDir, {
+      ...record,
+      internalDirectory: undefined,
+      distDirectory: undefined,
+    });
+    await expect(init()).rejects.toMatchObject({
+      code: 'EBUILD_BLOCKED_BY_DEV',
+    });
+    writeExternalLock(appDir, record);
+    await expect(init()).rejects.toMatchObject({
+      code: 'EBUILD_BLOCKED_BY_DEV',
+    });
+    expect(fs.readFileSync(marker, 'utf8')).toBe('existing-dist');
+
+    writeExternalLock(appDir, { ...record, mode: undefined });
+    const warn = rstest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { hooks } = await init('warn');
+      const warning = warn.mock.calls.flat().join(' ');
+      expect(warning).toContain('[EUNSUPPORTED_LEASE]');
+      expect(warning).toContain(file);
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(JSON.parse(fs.readFileSync(file, 'utf8'))).not.toHaveProperty(
+        'mode',
+      );
+      await hooks.onBeforeExit.call();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('preserves an unverifiable registry owner even after the old grace period', async () => {
+    const appDir = trackDir(createTempApiApp());
+    const mutex = path.join(getLockDir(appDir), '.mutex');
+    fs.mkdirSync(mutex, { recursive: true });
+    const owner = path.join(mutex, 'owner.json');
+    fs.writeFileSync(owner, '{');
+    const past = new Date(Date.now() - 60_000);
+    fs.utimesSync(mutex, past, past);
+    process.env.MODERN_DEV_LOCK_MUTEX_WAIT_MS = '10';
+    await expect(
+      runCliInit({
+        appDir,
+        argv: 'node modern build',
+        config: { output: { lockDistPath: 'strict', cleanDistPath: true } },
+      }),
+    ).rejects.toMatchObject({
+      code: 'EDEVLOCK_BUSY',
+      message: expect.stringContaining(mutex),
+    });
+    expect(fs.readFileSync(owner, 'utf8')).toBe('{');
+    expect(
+      fs.readFileSync(path.join(appDir, 'dist', 'marker.txt'), 'utf8'),
+    ).toBe('existing-dist');
+  });
+
+  it('checks the inspect output path even when the default roots are isolated', async () => {
+    const appDir = trackDir(createTempApiApp());
+    const holder = trackChild(spawnSleeper());
+    writeExternalLock(appDir, {
+      schemaVersion: 1,
+      operation: 'dev',
+      mode: 'shared',
+      state: 'ready',
+      persistent: true,
+      hostname: os.hostname(),
+      pid: holder.pid!,
+      processStartedAt: getProcessStartTimeForTest(holder.pid!),
+      appDirectory: appDir,
+      internalDirectory: path.join(appDir, 'tmp-dev'),
+      distDirectory: path.join(appDir, 'dist'),
+    });
+    const inspect = (output: string) =>
+      runCliInit({
+        appDir,
+        argv: `node modern inspect --output ${output}`,
+        config: {
+          output: { lockDistPath: 'strict', distPath: { root: 'other' } },
+        },
+      });
+    for (const target of ['../dist/config', path.join(appDir, 'dist')]) {
+      await expect(inspect(target)).rejects.toMatchObject({
+        code: 'EBUILD_BLOCKED_BY_DEV',
+      });
+    }
+    const { hooks } = await inspect('isolated');
+    await hooks.onBeforeExit.call();
   });
 
   it('leaves a replacement session intact when an older command exits', async () => {

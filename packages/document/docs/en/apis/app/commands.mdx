@@ -163,15 +163,17 @@ Modern.js tracks running CLI commands in a per-project lock directory (`node_mod
 
 Within the same app and CLI namespace, Modern.js compares the directories it cleans or writes. These include [`output.tempDir`](/configure/app/output/temp-dir), [`output.distPath`](/configure/app/output/dist-path) and the framework paths used by cleanup hooks. Paths conflict when they are equal or one contains the other, even across different settings or through a symlink. For example, `dist` conflicts with `dist/sg`. To run two regions in parallel, use separate temporary directories and sibling outputs such as `dist/sg` and `dist/us`. Changing only the port does not isolate writes.
 
+`inspect --output` also checks its destination. Relative paths resolve from the final output root.
+
 ### Lock Modes
 
 Configure [`output.lockDistPath`](/configure/app/output/lock-dist-path) (or override via `MODERN_LOCK_MODE=warn|strict|off`):
 
-- **`warn` (default)**: Non-breaking for existing workflows. Writes the lock file and cleans confirmed-dead same-host locks; on write-set conflict, logs a structured warning with the error code, holder PID/URL, heartbeat age, and actionable hints, then continues without blocking, queueing, or changing the exit code. Does not prevent concurrent overwrites.
-- **`strict`**: After port selection and before cleanup, persistent conflicts fail fast. Conflicting finite builds wait up to 30 minutes by default. Set `MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS` to a positive integer in milliseconds to adjust the wait.
-- **`off`**: Skips the lock subsystem completely (zero disk IO).
+- **`warn` (default)**: Register the command. If directories overlap, log the error code, the current holder and suggested actions, then continue. Concurrent writes can still overwrite files.
+- **`strict`**: Check for conflicts before cleanup. Only `build`, `deploy` and `inspect` can wait, and only for one-off builds. If `build --watch` is already running, a conflicting command exits immediately. The default limit is 30 minutes. Set `MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS` to a positive integer in milliseconds to change it.
+- **`off`**: Skip checks and registration. Switching to `off` during a restart releases the previous record for this process.
 
-When commands share either write-set directory:
+When the directories overlap:
 
 | Running command                | New command                    | `warn` (default)                                     | `strict`                                                 |
 | ------------------------------ | ------------------------------ | ---------------------------------------------------- | -------------------------------------------------------- |
@@ -190,6 +192,6 @@ If you intentionally need multiple development servers for one project root, pas
 modern dev --allow-multiple
 ```
 
-For true parallel builds (such as multi-region deploys in one workspace), configure distinct `output.tempDir` and `output.distPath` values per process.
+`--allow-multiple` only permits concurrent development servers. It keeps the new server registered and still rejects a conflicting build in `strict` mode. To isolate files, set separate `output.tempDir` and `output.distPath.root` values per process.
 
-Stale lock files are automatically cleaned only when Modern.js can verify on the same host that the owning process has exited or its PID was reused. Locks from paused live processes, different hosts/containers, or platforms without process start-time verification are preserved fail-safe (use `MODERN_LOCK_MODE=off` to bypass manually if needed).
+Modern.js reclaims stale records only after confirming the original process has exited. If a record remains unreadable or invalid after a retry, `strict` stops before cleanup (`EUNSUPPORTED_LEASE`) and `warn` continues without protection. Check the reported path, permissions and CLI version. Verify that all writers have stopped before removing a damaged record.
