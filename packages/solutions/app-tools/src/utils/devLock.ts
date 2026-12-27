@@ -1,4 +1,5 @@
 import { execSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,6 +28,7 @@ export type LockMode = 'shared' | 'exclusive';
 export type LockState = 'starting' | 'ready' | 'running';
 
 export interface DevLockInfo {
+  sessionId?: string;
   schemaVersion: number;
   operation: LockOperation;
   mode: LockMode;
@@ -621,13 +623,9 @@ const collectLiveLocks = async (lockDir: string, metaName: string) => {
   const others: DevLockInfo[] = [];
   let self: DevLockInfo | undefined;
 
-  let entries: string[] = [];
-  try {
-    entries = fs.readdirSync(lockDir);
-  } catch {
-    return { others, self };
-  }
-
+  // The registry directory exists while we own its mutex. A failed read
+  // cannot establish that the directories are safe to clean.
+  const entries = fs.readdirSync(lockDir);
   for (const entry of entries) {
     if (!entry.endsWith('.lock')) {
       continue;
@@ -637,24 +635,33 @@ const collectLiveLocks = async (lockDir: string, metaName: string) => {
     let lock: DevLockInfo;
     try {
       lock = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-    } catch {
-      try {
-        if (Date.now() - fs.statSync(filePath).mtimeMs > BAD_JSON_GRACE_MS) {
-          fs.rmSync(filePath, { force: true });
-        }
-      } catch {
-        // already gone or unreadable
+    } catch (error) {
+      // Exit cleanup can race the scan. All other failures leave ownership
+      // unknown: strict must stop, while warn handles the diagnostic outside.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        continue;
       }
-      continue;
+      throw new DevServerLockError(
+        'EUNSUPPORTED_LEASE',
+        `Cannot read lock ${filePath}: ${String(error)}. Verify the writer before removing it.`,
+        [],
+        metaName,
+      );
     }
 
-    if (typeof lock.schemaVersion !== 'number' || !lock.pid) {
-      try {
-        fs.rmSync(filePath, { force: true });
-      } catch {
-        // best-effort
-      }
-      continue;
+    if (
+      !lock ||
+      !Number.isSafeInteger(lock.schemaVersion) ||
+      !Number.isSafeInteger(lock.pid) ||
+      lock.pid <= 0 ||
+      !Number.isFinite(lock.processStartedAt)
+    ) {
+      throw new DevServerLockError(
+        'EUNSUPPORTED_LEASE',
+        `Invalid lock identity in ${filePath}. Verify the writer before removing it.`,
+        [],
+        metaName,
+      );
     }
     if (lock.schemaVersion > LOCK_SCHEMA_VERSION) {
       // Written by a newer CLI: never delete what we cannot understand.
@@ -962,6 +969,7 @@ export function registerBuildWorker(
   const file = path.join(session.lockDir, `${pid}.lock`);
   const record = {
     ...session.current,
+    sessionId: randomUUID(),
     pid,
     processStartedAt: getProcessStartTime(pid) ?? Date.now(),
   };
@@ -979,10 +987,7 @@ export function registerBuildWorker(
   return () => {
     try {
       const current = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (
-        current.pid === pid &&
-        current.processStartedAt === record.processStartedAt
-      ) {
+      if (current.sessionId === record.sessionId) {
         fs.rmSync(file, { force: true });
       }
     } catch {
@@ -996,11 +1001,13 @@ const removeOwnLock = (session: DevLockSession) => {
   if (!session.current) {
     return;
   }
+  const owner = session.current.sessionId;
   session.current = undefined;
   try {
-    // Only ever delete our own <pid>.lock; identity re-check is implicit in
-    // the filename (pid) plus the fact that we wrote it in this process.
-    fs.rmSync(session.lockFile, { force: true });
+    const current = JSON.parse(fs.readFileSync(session.lockFile, 'utf8'));
+    if (owner && current.sessionId === owner) {
+      fs.rmSync(session.lockFile, { force: true });
+    }
   } catch {
     // best-effort
   }
@@ -1106,6 +1113,7 @@ export const acquireCommandLock = async ({
     writeLockFile(session, {
       // Hot restart in the same process: reuse (rewrite) our existing file.
       ...(self ?? {}),
+      sessionId: randomUUID(),
       schemaVersion: LOCK_SCHEMA_VERSION,
       operation,
       mode,

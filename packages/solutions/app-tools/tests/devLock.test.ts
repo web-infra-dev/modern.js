@@ -267,6 +267,49 @@ describe('output.lockDistPath & command lock', () => {
     await hooks.onBeforeExit.call();
   });
 
+  it('keeps unverified lock records and degrades only in warn mode', async () => {
+    const appDir = trackDir(createTempApiApp());
+    const dir = getLockDir(appDir);
+    fs.mkdirSync(dir, { recursive: true });
+    const broken = path.join(dir, 'unknown.lock');
+    fs.writeFileSync(broken, '{');
+    const init = (lockDistPath: 'strict' | 'warn') =>
+      runCliInit({
+        appDir,
+        argv: 'node modern build',
+        config: { output: { lockDistPath } },
+      });
+    await expect(init('strict')).rejects.toMatchObject({
+      code: 'EUNSUPPORTED_LEASE',
+    });
+    expect(
+      fs.readFileSync(path.join(appDir, 'dist', 'marker.txt'), 'utf8'),
+    ).toBe('existing-dist');
+    const { hooks } = await init('warn');
+    await hooks.onBeforeExit.call();
+    expect(fs.readFileSync(broken, 'utf8')).toBe('{');
+  });
+
+  it('leaves a replacement session intact when an older command exits', async () => {
+    const appDir = trackDir(createTempApiApp());
+    const { hooks } = await runCliInit({
+      appDir,
+      argv: 'node modern build',
+      config: { output: { lockDistPath: 'strict' } },
+    });
+    const file = path.join(getLockDir(appDir), `${process.pid}.lock`);
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(record.sessionId).toBeTruthy();
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ ...record, sessionId: 'replacement' }),
+    );
+    await hooks.onBeforeExit.call();
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).sessionId).toBe(
+      'replacement',
+    );
+  });
+
   it('strict mode rejects duplicate dev after port selection and before cleaning dist', async () => {
     const appDir = trackDir(createTempApiApp());
     const holder = trackChild(spawnSleeper());
