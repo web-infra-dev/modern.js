@@ -161,7 +161,7 @@ import DeployCommand from '@site-docs/components/deploy-command';
 
 Modern.js 会在项目级锁目录（`node_modules/.cache/<metaName>/locks/v1/`）记录正在运行的 CLI 命令，用于发现并防止多个命令并发写入同一套输出目录。
 
-冲突判断基于命令的**写集合**：框架生成文件目录（[`output.tempDir`](/configure/app/output/temp-dir)，默认 `node_modules/.modern-js`）与产物目录（[`output.distPath`](/configure/app/output/dist-path)，默认 `dist`）——**任一目录相交即视为冲突**；两者完全不同的命令组合互不影响，无告警直接并行。
+在同一应用、同一 CLI 命名空间内，Modern.js 会比较命令要清理或写入的目录，包括 [`output.tempDir`](/configure/app/output/temp-dir)、[`output.distPath`](/configure/app/output/dist-path) 和框架清理时使用的目录。路径相同或互为父子就会冲突，跨配置项和软链接也会参与判断。例如 `dist` 会覆盖 `dist/sg`。多区域并行构建时，可使用独立的临时目录和同级产物目录 `dist/sg`、`dist/us`。仅改变端口仍会共享写入目录。
 
 ### 三档锁模式
 
@@ -173,14 +173,14 @@ Modern.js 会在项目级锁目录（`node_modules/.cache/<metaName>/locks/v1/`�
 
 写集合相交时的具体行为：
 
-| 已运行的命令                   | 新命令                         | `warn`（默认）                            | `strict`                            |
-| ------------------------------ | ------------------------------ | ----------------------------------------- | ----------------------------------- |
-| `dev` / `start`                | `dev` / `start`                | 输出 `[EDEV_SERVER_RUNNING]` 告警后继续   | 快速报错（`EDEV_SERVER_RUNNING`）   |
-| `dev` / `start`                | `dev --allow-multiple`         | 静默放行，不输出重复告警                  | 自动递增端口并存                    |
-| `dev` / `start`                | `build` / `deploy` / `inspect` | 输出 `[EBUILD_BLOCKED_BY_DEV]` 告警后继续 | 快速报错（`EBUILD_BLOCKED_BY_DEV`） |
-| `build` / `deploy` / `inspect` | `dev` / `start`                | 输出 `[EDEV_BLOCKED_BY_BUILD]` 告警后继续 | 快速报错（`EDEV_BLOCKED_BY_BUILD`） |
-| `build --watch`                | `build` / `deploy` / `inspect` | 输出 `[EBUILD_IN_PROGRESS]` 告警后继续    | 快速报错（`EBUILD_IN_PROGRESS`）    |
-| `build` / `deploy` / `inspect` | `build` / `deploy` / `inspect` | 输出 `[EBUILD_IN_PROGRESS]` 告警后继续    | **自动排队**，等待前一个完成后继续  |
+| 已运行的命令                   | 新命令                         | `warn`（默认）                            | `strict`                                 |
+| ------------------------------ | ------------------------------ | ----------------------------------------- | ---------------------------------------- |
+| `dev` / `start`                | `dev` / `start`                | 输出 `[EDEV_SERVER_RUNNING]` 告警后继续   | 快速报错（`EDEV_SERVER_RUNNING`）        |
+| `dev` / `start`                | `dev --allow-multiple`         | 静默放行，不输出重复告警                  | 自动递增端口并存                         |
+| `dev` / `start`                | `build` / `deploy` / `inspect` | 输出 `[EBUILD_BLOCKED_BY_DEV]` 告警后继续 | 快速报错（`EBUILD_BLOCKED_BY_DEV`）      |
+| `build` / `deploy` / `inspect` | `dev` / `start`                | 输出 `[EDEV_BLOCKED_BY_BUILD]` 告警后继续 | 快速报错（`EDEV_BLOCKED_BY_BUILD`）      |
+| `build --watch`                | `build` / `deploy` / `inspect` | 输出 `[EBUILD_IN_PROGRESS]` 告警后继续    | 快速报错（`EBUILD_IN_PROGRESS`）         |
+| `build` / `deploy` / `inspect` | `build` / `deploy` / `inspect` | 输出 `[EBUILD_IN_PROGRESS]` 告警后继续    | 等待完成，超时返回 `ELOCK_QUEUE_TIMEOUT` |
 
 `serve`、帮助参数（`--help` / `-h`）和版本参数（`--version` / `-V`）不参与锁。`strict` 的防互踩保证仅在同工作区所有竞争命令都处于 `strict` 模式时成立；后启动的进程若以 `warn` 或 `off` 运行仍会继续执行。
 

@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { createCli } from '@modern-js/plugin/cli';
 import {
   type AppTools,
@@ -274,9 +273,7 @@ describe('output.lockDistPath & command lock', () => {
 
     // Occupy a real TCP port to exercise the original port selection order.
     const occupied = net.createServer();
-    await new Promise<void>(resolve =>
-      occupied.listen(0, '127.0.0.1', resolve),
-    );
+    await new Promise<void>(resolve => occupied.listen(0, resolve));
     const occupiedPort = (occupied.address() as net.AddressInfo).port;
 
     writeExternalLock(appDir, {
@@ -298,13 +295,22 @@ describe('output.lockDistPath & command lock', () => {
 
     process.env.NODE_ENV = 'development';
     process.env.PORT = String(occupiedPort);
-    const logSpy = rstest.spyOn(console, 'log').mockImplementation(() => {});
-    const infoSpy = rstest.spyOn(console, 'info').mockImplementation(() => {});
+    let pluginPort: number | undefined;
+    const capturePort: CliPlugin<AppTools> = {
+      name: 'observe-port-before-prepare',
+      setup(api) {
+        api.modifyResolvedConfig(resolved => {
+          pluginPort = api.getAppContext().port;
+          return resolved;
+        });
+      },
+    };
     try {
       await expect(
         runCliInit({
           appDir,
           argv: 'node modern dev',
+          extraPlugins: [capturePort],
           config: { output: { lockDistPath: 'strict' } },
         }),
       ).rejects.toMatchObject({
@@ -316,14 +322,9 @@ describe('output.lockDistPath & command lock', () => {
       expect(
         fs.readFileSync(path.join(appDir, 'dist', 'marker.txt'), 'utf-8'),
       ).toBe('existing-dist');
-      const output = [
-        ...logSpy.mock.calls.map(c => c.join(' ')),
-        ...infoSpy.mock.calls.map(c => c.join(' ')),
-      ].join('\n');
-      expect(output).toMatch(/is in use/i);
+      expect(pluginPort).toBeGreaterThan(0);
+      expect(pluginPort).not.toBe(occupiedPort);
     } finally {
-      logSpy.mockRestore();
-      infoSpy.mockRestore();
       await new Promise<void>(resolve => occupied.close(() => resolve()));
     }
   });
@@ -804,14 +805,11 @@ describe('output.lockDistPath & command lock', () => {
     const errSpy = rstest.spyOn(console, 'error').mockImplementation(() => {});
     const originalProcessArgv = process.argv;
     try {
-      const appToolsEntry = path.resolve(
-        __dirname,
-        '../dist/esm-node/index.mjs',
-      );
+      const appToolsEntry = path.resolve(__dirname, '../dist/cjs/index.js');
       const runConfigBase = path.join(appDir, 'modern.run.config');
       fs.writeFileSync(
         `${runConfigBase}.mjs`,
-        `import { appTools } from ${JSON.stringify(pathToFileURL(appToolsEntry).href)};\nexport default { plugins: [appTools()], output: { lockDistPath: 'strict' } };\n`,
+        `import { createRequire } from 'node:module';\nconst { appTools } = createRequire(import.meta.url)(${JSON.stringify(appToolsEntry)});\nexport default { plugins: [appTools()], output: { lockDistPath: 'strict' } };\n`,
       );
       process.argv = ['node', 'edenx', 'dev'];
       process.env.MODERN_ARGV = 'node edenx dev';
