@@ -273,7 +273,7 @@ describe('output.lockDistPath & command lock', () => {
 
     // Occupy a real TCP port to exercise the original port selection order.
     const occupied = net.createServer();
-    await new Promise<void>(resolve => occupied.listen(0, resolve));
+    await new Promise<void>(resolve => occupied.listen(0, '0.0.0.0', resolve));
     const occupiedPort = (occupied.address() as net.AddressInfo).port;
 
     writeExternalLock(appDir, {
@@ -805,11 +805,16 @@ describe('output.lockDistPath & command lock', () => {
     const errSpy = rstest.spyOn(console, 'error').mockImplementation(() => {});
     const originalProcessArgv = process.argv;
     try {
-      const appToolsEntry = path.resolve(__dirname, '../dist/cjs/index.js');
+      // The unit job only builds workspace dependencies. Supply the same
+      // appTools plugin used by cli.init without importing an absent dist.
       const runConfigBase = path.join(appDir, 'modern.run.config');
+      const fixture = globalThis as typeof globalThis & {
+        __modernLockTestPlugin?: CliPlugin<AppTools>;
+      };
+      fixture.__modernLockTestPlugin = appTools();
       fs.writeFileSync(
         `${runConfigBase}.mjs`,
-        `import { createRequire } from 'node:module';\nconst { appTools } = createRequire(import.meta.url)(${JSON.stringify(appToolsEntry)});\nexport default { plugins: [appTools()], output: { lockDistPath: 'strict' } };\n`,
+        `export default { plugins: [globalThis.__modernLockTestPlugin], output: { lockDistPath: 'strict' } };`,
       );
       process.argv = ['node', 'edenx', 'dev'];
       process.env.MODERN_ARGV = 'node edenx dev';
@@ -828,6 +833,7 @@ describe('output.lockDistPath & command lock', () => {
       expect(errOut).toContain('edenx dev --allow-multiple');
       expect(errOut).not.toContain('modern dev --allow-multiple');
     } finally {
+      Reflect.deleteProperty(globalThis, '__modernLockTestPlugin');
       process.argv = originalProcessArgv;
       errSpy.mockRestore();
     }
