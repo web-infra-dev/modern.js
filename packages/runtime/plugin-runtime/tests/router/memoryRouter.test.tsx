@@ -7,7 +7,7 @@ import {
 } from '@modern-js/runtime-utils/router';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import React from 'react';
-import { Stage } from '../../src/exports/progressive';
+import { Stage, useEarlyAction } from '../../src/exports/progressive';
 import { NoSSR } from '../../src/core/server';
 import {
   InternalRuntimeContext,
@@ -389,5 +389,51 @@ it('creates a delayed route on navigation without waiting for a click on missing
   const list = await view.findByText('Client list');
   fireEvent.click(button);
   expect(view.getByText('Client list')).toBe(list);
+  view.unmount();
+});
+
+it('cancels a pending delivery lookup on edit, escape, denial or a change of product', async () => {
+  const calls: string[] = [];
+  function Delivery({ id, ready }: { id: string; ready: boolean | 'denied' }) {
+    const action = useEarlyAction({
+      scope: id,
+      enter: 'enter',
+      when: ready,
+      onAction: ({ value }) => {
+        calls.push(id + ':' + value);
+      },
+    });
+    return (
+      <div {...action.scopeProps}>
+        <input {...action.fieldProps} defaultValue="Paris" />
+        <button {...action.buttonProps}>Lookup</button>
+        <output>{action.phase}</output>
+      </div>
+    );
+  }
+  const view = render(<Delivery id="A" ready={false} />);
+  const lookup = () => fireEvent.click(view.getByText('Lookup'));
+  const field = view.getByRole('textbox');
+  lookup();
+  expect(view.getByText('pending')).toBeTruthy();
+  fireEvent.input(field, { target: { value: 'Berlin' } });
+  expect(view.getByText('idle')).toBeTruthy();
+  fireEvent.keyDown(field, { key: 'Enter' });
+  fireEvent.keyDown(field, { key: 'Escape' });
+  expect(view.getByText('idle')).toBeTruthy();
+  lookup();
+  view.rerender(<Delivery id="A" ready="denied" />);
+  expect(view.getByText('denied')).toBeTruthy();
+  view.rerender(<Delivery id="A" ready={false} />);
+  lookup();
+  view.rerender(<Delivery id="B" ready />);
+  expect(calls).toEqual([]);
+  view.rerender(<Delivery id="B" ready={false} />);
+  lookup();
+  lookup();
+  expect(calls).toEqual([]);
+  view.rerender(<Delivery id="B" ready />);
+  await view.findByText('done');
+  expect(calls).toEqual(['B:Berlin']);
   view.unmount();
 });

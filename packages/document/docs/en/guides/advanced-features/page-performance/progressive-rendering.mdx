@@ -3,7 +3,7 @@
 A product page can show a size guide button in the first HTML and load its behavior on interaction. Keep the reviews heading visible and create the list when it reaches the viewport. Neither component needs to wait for the other.
 
 :::warning Experimental
-Delayed hydration targets React streaming SSR. Components must still render on the server. Dynamically import browser-only modules inside `NoSSR`. Hydrate editable fields immediately.
+Delayed hydration targets React streaming SSR. String SSR hydrates immediately and warns in development if you set a delay. Components must still render on the server. Dynamically import browser-only modules inside `NoSSR`. Hydrate editable fields immediately.
 :::
 
 ## Configuration
@@ -34,11 +34,11 @@ import { stagedImport } from '@modern-js/runtime/resources';
 const SizeGuide = lazy(() => import('./SizeGuide'));
 const Reviews = lazy(stagedImport.idle(() => import('./Reviews')));
 
-export function Product() {
+export function Product({ productId }: { productId: string }) {
   return (
     <>
-      <Stage hydrateOn="interaction" renderOn="idle">
-        <SizeGuide />
+      <Stage key={productId} hydrateOn="interaction" renderOn="idle">
+        <SizeGuide productId={productId} />
       </Stage>
       <section style={{ minHeight: 180 }}>
         <h2>Reviews</h2>
@@ -55,16 +55,17 @@ export function Product() {
 
 ```tsx title="SizeGuide.tsx"
 import { useState } from 'react';
+import { useEarlyAction } from '@modern-js/runtime/progressive';
 
-export default function SizeGuide() {
+export default function SizeGuide({ productId }: { productId: string }) {
   const [open, setOpen] = useState(false);
+  const action = useEarlyAction({
+    scope: 'size-' + productId,
+    onAction: () => setOpen(true),
+  });
   return (
     <>
-      <button
-        type="button"
-        data-modern-replay="click"
-        onClick={() => setOpen(true)}
-      >
+      <button {...action.scopeProps} {...action.buttonProps}>
         Size guide
       </button>
       {open && <p>Size M · 96 cm</p>}
@@ -78,14 +79,16 @@ export default function SizeGuide() {
 | Direct visit      | The server renders the button. Interaction starts loading and hydrating it. | The heading and an observation marker are in the HTML. Scrolling to the marker mounts the list. |
 | Client navigation | The browser creates the button when idle.                                   | The list mounts when it reaches the viewport.                                                   |
 
-- `Stage` renders a `div` that accepts an `id` or `className`. It uses only `hydrateOn` when hydrating and only `renderOn` on a fresh client mount. The default is immediate.
+- `Stage` defaults to a `div`. Inside `tbody` use `<Stage as="tr"><td>…</td></Stage>` to keep valid table markup. It uses only `hydrateOn` when hydrating and only `renderOn` on a fresh client mount. The default is immediate.
 - Both accept `"idle"`, `"viewport"`, or a boolean. `hydrateOn` also accepts `"interaction"`. Interaction can advance hydration scheduled for idle or viewport. A boolean activates once per instance. Switching back to false will keep the subtree mounted. Use a new `key` to reset it.
 - `NoSSR` mounts its children in the browser. Omit `renderOn` to retain the default mount behavior. Reserve space to avoid layout shifts. Suspense handles suspension once loading starts.
 - `stagedImport.idle` can prefetch the list. An earlier scroll loads it on demand immediately. Static imports still run with the importing module.
 
 ## Handle the first action
 
-Only marked plain buttons inside a `Stage` support click replay. Clicks on a pending button coalesce. Replay checks the URL, element identity, opt-in attribute and disabled state. It calls `button.click()` after commit, which cannot grant user activation. Mark a button hydrated directly by its owning boundary. Avoid intervening Suspense boundaries and submit actions.
+Click or focus starts hydration of the target and its ancestors even with `eventReplay` disabled. To retain a click before the entry loads, enable the option and register `useEarlyAction` in the component that owns the button. The action waits for that component, including any nested `Suspense`. Actions requiring user activation, such as opening a file picker, still need a fresh gesture.
+
+When migrating from the preview, replace `data-modern-replay="click"` and `onClick` with the bindings and `onAction` shown above. Use the product ID in both the `Stage` key and the action scope so that changing products discards pending work.
 
 Use `useEarlyAction` for an explicit command. This search field hydrates immediately and can wait for the search service.
 

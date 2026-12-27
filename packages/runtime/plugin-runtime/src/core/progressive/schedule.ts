@@ -2,6 +2,30 @@
 export type RenderTrigger = 'idle' | 'viewport' | boolean;
 export type HydrationTrigger = RenderTrigger | 'interaction';
 
+// Without requestIdleCallback a timer per instance is typically batched by
+// React into one large update. Let the browser present a frame between starts.
+const waiting = new Set<() => void>();
+let scheduled = false;
+
+function scheduleFrame() {
+  if (scheduled || !waiting.size) return;
+  scheduled = true;
+  const next = () => {
+    scheduled = false;
+    const [start] = waiting;
+    if (start) {
+      waiting.delete(start);
+      scheduleFrame();
+      start();
+    }
+  };
+  if (typeof window.requestAnimationFrame === 'function' && !document.hidden) {
+    window.requestAnimationFrame(next);
+  } else {
+    window.setTimeout(next, 16);
+  }
+}
+
 export function schedule(
   trigger: HydrationTrigger,
   element: HTMLElement | null,
@@ -16,8 +40,12 @@ export function schedule(
       );
       return () => window.cancelIdleCallback(id);
     }
-    const id = window.setTimeout(() => start('timer'), 1);
-    return () => window.clearTimeout(id);
+    const run = () => start('timer');
+    waiting.add(run);
+    scheduleFrame();
+    return () => {
+      waiting.delete(run);
+    };
   }
   if (
     trigger === 'viewport' &&

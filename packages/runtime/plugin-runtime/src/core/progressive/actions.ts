@@ -56,7 +56,6 @@ type Actions = {
   cancel: (root: HTMLElement) => void;
   request: (root: HTMLElement) => void;
   activated: (root: HTMLElement) => boolean;
-  commit: (stage: HTMLElement) => void;
   snapshot: (root: HTMLElement) => {
     phase: ActionPhase;
     composing: boolean;
@@ -74,37 +73,14 @@ declare global {
 
 // The CLI also serializes this function into the HTML head. Keep it free of
 // imports, build-time defines, emitted helpers and application data.
-export function installActions(replayClicks = false): Actions {
+export function installActions(bootstrap = false): Actions {
   if (window.__MODERN_ACTIONS_V1__) {
     return window.__MODERN_ACTIONS_V1__;
   }
 
   const records = new WeakMap<HTMLElement, RecordState>();
   const activated = new WeakSet<HTMLElement>();
-  const committed = new WeakSet<HTMLElement>();
-  let clicks = new WeakMap<HTMLElement, Map<HTMLButtonElement, string>>();
   const marker = '[data-modern-interaction]';
-  const replayable =
-    'button[type="button"][data-modern-replay="click"]:not([data-modern-button]):not([data-modern-cancel]):not(:disabled):not([aria-disabled="true"])';
-
-  function commit(stage: HTMLElement) {
-    committed.add(stage);
-    const pending = clicks.get(stage);
-    if (!pending) return;
-    // Claim before invoking handlers. StrictMode, re-entry and navigation must
-    // never deliver this click a second time or to a replacement element.
-    clicks.delete(stage);
-    pending.forEach((url, button) => {
-      if (
-        url === location.href &&
-        button.isConnected &&
-        button.closest(marker) === stage &&
-        button.matches(replayable)
-      ) {
-        button.click();
-      }
-    });
-  }
   // A terminal line break in a plaintext editing host may leave an extra
   // newline for the caret. Never trim a real blank line or a pasted value.
   const terminalBreaks = new WeakSet<HTMLElement>();
@@ -151,7 +127,11 @@ export function installActions(replayClicks = false): Actions {
     record.phase = phase;
     if (phase === 'pending' || phase === 'running') {
       if (!active.size) {
-        observer.observe(document, { childList: true, subtree: true });
+        observer.observe(document, {
+          childList: true,
+          subtree: true,
+          attributeFilter: ['data-modern-updating'],
+        });
       }
       active.add(root);
     } else {
@@ -179,10 +159,18 @@ export function installActions(replayClicks = false): Actions {
     }
   }
 
-  const observer = new MutationObserver(() => {
+  const observer = new MutationObserver(changes => {
     active.forEach(root => {
       if (!root.isConnected) {
         cancel(root, true);
+      } else if (
+        changes.some(
+          change =>
+            change.type === 'attributes' && change.target.contains(root),
+        )
+      ) {
+        // A memoized owner need not re-bind when its stage catches up.
+        drain(root, state(root));
       }
     });
   });
@@ -202,6 +190,7 @@ export function installActions(replayClicks = false): Actions {
       cancel(root);
       return;
     }
+    if (root.closest('[data-modern-updating]')) return;
     if (owner.when === 'denied') {
       cancel(root);
       update(root, record, 'denied');
@@ -232,7 +221,11 @@ export function installActions(replayClicks = false): Actions {
       ) {
         return;
       }
-      if (read(root, owner) !== intent.value) {
+      if (
+        (intent.trigger === 'button' &&
+          root.matches('button:disabled,button[aria-disabled="true"]')) ||
+        read(root, owner) !== intent.value
+      ) {
         cancel(root);
         return;
       }
@@ -287,32 +280,11 @@ export function installActions(replayClicks = false): Actions {
     }
     const type = event.type;
     if (type === 'click' || type === 'focusin') {
-      // A nested stage cannot hydrate until its ancestors do. A click before
-      // the entry loads is an intent for the entire path, not its siblings.
-      const owner = target.closest<HTMLElement>(marker);
-      let stage = owner;
+      // Remember the path for boundaries whose entry has not loaded yet.
+      let stage = target.closest<HTMLElement>(marker);
       while (stage) {
-        if (!committed.has(stage)) {
-          activated.add(stage);
-          // Capturing a click stops React from seeing the original event.
-          // Wake already mounted ancestors as well as future descendants.
-          stage.dispatchEvent(new Event('modern:activate'));
-        }
+        activated.add(stage);
         stage = stage.parentElement?.closest<HTMLElement>(marker) ?? null;
-      }
-      if (replayClicks && type === 'click' && owner && !committed.has(owner)) {
-        const button = target.closest<HTMLButtonElement>(replayable);
-        if (button && button.closest(marker) === owner) {
-          event.preventDefault();
-          // Later document-capture handlers (including analytics) should see
-          // only the eventual click, just like handlers on the button.
-          event.stopImmediatePropagation();
-          const pending =
-            clicks.get(owner) ?? new Map<HTMLButtonElement, string>();
-          pending.set(button, location.href);
-          clicks.set(owner, pending);
-          return;
-        }
       }
     }
     const root = target.closest<HTMLElement>(selector);
@@ -324,7 +296,11 @@ export function installActions(replayClicks = false): Actions {
       const button = target.closest<HTMLButtonElement>(
         'button[data-modern-button],button[data-modern-cancel]',
       );
-      if (button && button.closest(selector) === root && !button.disabled) {
+      if (
+        button &&
+        button.closest(selector) === root &&
+        !button.matches(':disabled,[aria-disabled="true"]')
+      ) {
         event.preventDefault();
         if (button.hasAttribute('data-modern-cancel')) {
           cancel(root);
@@ -418,7 +394,7 @@ export function installActions(replayClicks = false): Actions {
     }
   }
 
-  for (const type of [
+  const types = [
     'click',
     'focusin',
     'submit',
@@ -427,19 +403,15 @@ export function installActions(replayClicks = false): Actions {
     'keydown',
     'compositionstart',
     'compositionend',
-  ]) {
-    document.addEventListener(type, handle, true);
-  }
-  for (const type of ['pagehide', 'popstate', 'hashchange']) {
-    window.addEventListener(type, () => {
-      clicks = new WeakMap();
-      active.forEach(root => cancel(root, true));
-    });
-  }
+  ];
+  const reset = () => active.forEach(root => cancel(root, true));
+  const navigation = ['pagehide', 'popstate', 'hashchange'];
+  for (const type of types) document.addEventListener(type, handle, true);
+  for (const type of navigation) window.addEventListener(type, reset);
+  let owners = 0;
 
   const actions: Actions = {
     activated: root => activated.has(root),
-    commit,
     snapshot(root) {
       const record = state(root);
       return {
@@ -453,6 +425,7 @@ export function installActions(replayClicks = false): Actions {
     cancel: root => cancel(root),
     bind(root, owner) {
       const record = state(root);
+      owners++;
       record.owner = owner;
       if (record.scope !== owner.scope) {
         cancel(root, true);
@@ -469,12 +442,26 @@ export function installActions(replayClicks = false): Actions {
       owner.notify(record.phase);
       drain(root, record);
       return () => {
+        owners--;
         if (record.owner === owner) {
           record.owner = undefined;
           // Effects can rebind immediately in StrictMode and on every commit.
           queueMicrotask(() => {
             if (!record.owner) {
               cancel(root, true);
+            }
+            // Only the head script has to survive between page entries.
+            if (
+              !bootstrap &&
+              !owners &&
+              window.__MODERN_ACTIONS_V1__ === actions
+            ) {
+              reset();
+              for (const type of types)
+                document.removeEventListener(type, handle, true);
+              for (const type of navigation)
+                window.removeEventListener(type, reset);
+              delete window.__MODERN_ACTIONS_V1__;
             }
           });
         }

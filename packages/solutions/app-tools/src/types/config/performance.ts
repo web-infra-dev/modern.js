@@ -24,7 +24,7 @@ export type PerformanceUserConfig = UnwrapBuilderConfig<
    */
   resourceStages?: boolean | ResourceStagesUserConfig;
   /**
-   * Capture opted-in Stage clicks and useEarlyAction intents before hydration.
+   * Capture actions registered with useEarlyAction before hydration.
    * Pass entries to limit the inline bootstrap to selected entry points.
    * @experimental
    * @default false

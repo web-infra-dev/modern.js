@@ -26,4 +26,34 @@ describe('component timing', () => {
     expect(html).toContain('Reviews');
     expect(html).not.toContain('Client list');
   });
+
+  it('preserves a table row and keeps viewport markers legal in a table body', () => {
+    const html = ReactDOM.renderToString(
+      <table>
+        <tbody>
+          <Stage as="tr" hydrateOn="interaction">
+            <td>Size</td>
+          </Stage>
+          <NoSSR renderOn="viewport">
+            <tr>
+              <td>Review</td>
+            </tr>
+          </NoSSR>
+          <NoSSR
+            fallback={
+              <tr>
+                <td>Loading</td>
+              </tr>
+            }
+          >
+            Client list
+          </NoSSR>
+        </tbody>
+      </table>,
+    );
+    expect(html).toContain('<tbody><tr');
+    expect(html).toContain('<td>Size</td>');
+    expect(html).toContain('<tr><td>Loading</td></tr>');
+    expect(html).not.toMatch(/<(?:div|span)\b|Review|Client list/);
+  });
 });

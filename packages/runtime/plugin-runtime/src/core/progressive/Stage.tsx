@@ -1,15 +1,15 @@
-import {
+import React, {
   type HTMLAttributes,
   type ReactNode,
   lazy,
   Suspense,
-  useDeferredValue,
   useEffect,
-  useMemo,
+  useLayoutEffect,
   useRef,
+  useMemo,
   useState,
-  useSyncExternalStore,
 } from 'react';
+import { interacted, listen } from './activation';
 import {
   type HydrationTrigger,
   type RenderTrigger,
@@ -17,7 +17,9 @@ import {
   schedule,
 } from './schedule';
 
-export type StageProps = HTMLAttributes<HTMLDivElement> & {
+export type StageProps = HTMLAttributes<HTMLElement> & {
+  /** Pick a legal host in a table, list or other constrained container. */
+  as?: keyof HTMLElementTagNameMap;
   /** Only when adopting server markup. Never suppresses server rendering. */
   hydrateOn?: HydrationTrigger;
   /** Only when mounting without server markup, e.g. after client navigation. */
@@ -27,25 +29,18 @@ export type StageProps = HTMLAttributes<HTMLDivElement> & {
 const subscribe = () => () => {};
 const client = () => false;
 const server = () => true;
-const gestures = [
-  'pointerdown',
-  'focusin',
-  'click',
-  'keydown',
-  'modern:activate',
-];
+const useCommit = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
-type ContentProps = {
-  host: { readonly current: HTMLElement | null };
+function Content({
+  children,
+  onReady,
+}: {
   children?: ReactNode;
-};
-
-function Content({ children, host }: ContentProps) {
-  // Run inside Suspense: a parent effect can fire before the lazy child is
-  // hydrated. Passive effects also run after refs on ancestors are attached.
-  useEffect(() => {
-    if (host.current) window.__MODERN_ACTIONS_V1__?.commit(host.current);
-  }, [host]);
+  onReady?: (done: null) => void;
+}) {
+  useCommit(() => {
+    if (onReady) React.startTransition(() => onReady(null));
+  }, [onReady]);
   return <>{children}</>;
 }
 
@@ -61,35 +56,51 @@ function createGate() {
 
 /** Schedule one instance. Its first activation is permanent until unmount. */
 export function Stage({
+  as = 'div',
   hydrateOn = true,
   renderOn = true,
   children,
   ...props
 }: StageProps) {
-  // getServerSnapshot runs on the server and during hydration. Latch it once:
-  // a client navigation in the same document must use renderOn instead.
-  const snapshot = useSyncExternalStore(subscribe, client, server);
+  if (!React.useSyncExternalStore) {
+    throw new Error(
+      'Stage requires React 18 or newer. Check the runtime peer dependencies.',
+    );
+  }
+  // Latch the hydration snapshot. Client navigation in the same document
+  // creates a fresh instance that uses renderOn.
+  const snapshot = React.useSyncExternalStore(subscribe, client, server);
   const [fromServer] = useState(snapshot);
   const when = fromServer ? hydrateOn : renderOn;
-  const host = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLElement>(null);
   const [immediate] = useState(when === true);
   const [mounted, mount] = useState(immediate);
-  const [gate] = useState(() =>
-    fromServer && !immediate && typeof window !== 'undefined'
-      ? createGate()
-      : null,
-  );
-  const activated = useRef(immediate);
+  const [gate] = useState(() => {
+    if (!fromServer || immediate || typeof window === 'undefined') return null;
+    // Keep the Suspense markup on both sides. String SSR must hydrate as
+    // usual, even for false: there is no independently streamed boundary.
+    if (window._SSR_DATA && window._SSR_DATA.mode !== 'stream') {
+      if (process.env.NODE_ENV !== 'production') {
+        console.warn(
+          'Stage: hydrateOn needs streaming SSR. Hydrating immediately for string SSR.',
+        );
+      }
+      return null;
+    }
+    return createGate();
+  });
+  const activated = useRef(immediate || (fromServer && !gate));
 
-  useEffect(() => {
+  useCommit(() => {
     const node = host.current;
     if (!node || activated.current || when === false) return;
     let disposed = false;
     let cancel: (() => void) | undefined;
+    let unlisten: (() => void) | undefined;
     const cleanup = () => {
       disposed = true;
       cancel?.();
-      for (const event of gestures) node.removeEventListener(event, interact);
+      unlisten?.();
     };
     function start(reason: string) {
       if (disposed || activated.current) return;
@@ -99,37 +110,44 @@ export function Stage({
       if (gate) gate.open();
       else mount(true);
     }
-    function interact() {
-      start('interaction');
-    }
-    if (fromServer && when !== true) {
-      if (
-        window.__MODERN_ACTIONS_V1__?.activated(node) ||
-        node.contains(document.activeElement)
-      ) {
-        interact();
+    if (gate && when !== true) {
+      if (interacted(node)) {
+        start('interaction');
         return;
       }
-      for (const event of gestures) node.addEventListener(event, interact);
+      unlisten = listen(node, () => start('interaction'));
+      if (!unlisten) {
+        start('unsupported');
+        return;
+      }
     }
     cancel = schedule(when, node, start);
     return cleanup;
-  }, [fromServer, gate, when]);
+  }, [as, fromServer, gate, when]);
 
+  // Until hydration commits, even a parent render with identical JSX can
+  // force React to discard the server nodes. Keep the server snapshot stable.
+  const [initial, release] = useState(() => (gate ? { children } : null));
+  const visible = initial ? initial.children : children;
   const region = useMemo(() => {
-    if (!fromServer) return null;
+    if (!fromServer || immediate) return null;
     const View = gate ? gate.View : Content;
-    const body = <View host={host}>{children}</View>;
-    return immediate ? body : <Suspense fallback={null}>{body}</Suspense>;
-  }, [children, fromServer, gate, immediate]);
-  const deferred = useDeferredValue(region);
-  return (
-    <div
-      {...props}
-      ref={host}
-      data-modern-interaction={fromServer ? '' : undefined}
-    >
-      {fromServer ? (immediate ? region : deferred) : mounted ? children : null}
-    </div>
+    return (
+      <Suspense fallback={null}>
+        <View onReady={gate ? release : undefined}>{visible}</View>
+      </Suspense>
+    );
+  }, [visible, fromServer, gate, immediate]);
+  const content = fromServer && !immediate ? region : mounted ? children : null;
+  return React.createElement(
+    as,
+    {
+      ...props,
+      ref: host,
+      // Do not invoke handlers belonging to a superseded server snapshot.
+      'data-modern-updating': visible !== children ? '' : undefined,
+      'data-modern-interaction': fromServer && !immediate ? '' : undefined,
+    },
+    content,
   );
 }

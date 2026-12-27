@@ -1401,3 +1401,147 @@ export default function Page() {
     });
   },
 );
+
+describe('progressive product page', () => {
+  let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>>;
+  let app: ChildProcess | undefined;
+  let browser: Browser;
+  let url: string;
+
+  beforeAll(async () => {
+    fixture = await createIsolatedTestApp(fixtureDir);
+    const { appDir } = fixture;
+    const { enabled } = await readControl(appDir);
+    await writeFile(
+      path.join(appDir, 'modern.config.ts'),
+      `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
+export default applyBaseConfig({
+  server: { ssr: { mode: 'stream' } },
+  performance: { eventReplay: ${enabled} },
+});`,
+    );
+    const dir = path.join(appDir, 'src/routes/product');
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      path.join(dir, 'page.tsx'),
+      `
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { Stage, useEarlyAction } from '@modern-js/runtime/progressive';
+import { NoSSR } from '@modern-js/runtime/ssr';
+
+function Guide({ product }) {
+  const [count, setCount] = useState(0);
+  const [bound, setBound] = useState(false);
+  useEffect(() => setBound(true), []);
+  const action = useEarlyAction({ scope: product, onAction: () => setCount(n => n + 1) });
+  return <button {...action.scopeProps} {...action.buttonProps} id="guide" data-bound={bound}>{product}:{count}</button>;
+}
+const DelayedGuide = lazy(async () => {
+  if (typeof window !== 'undefined') {
+    await new Promise(resolve => { window.showGuide = resolve; });
+  }
+  return { default: Guide };
+});
+function Delivery() {
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => setLoaded(true), []);
+  return <button id="delivery" type="button">{loaded ? 'available' : 'loading'}</button>;
+}
+export default function Product() {
+  const [product, select] = useState('A');
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
+  return <>
+    <button type="button" id="switch" disabled={!ready} onClick={() => select('B')}>Switch</button>
+    <Stage key={product} hydrateOn="interaction">
+      <Suspense fallback={null}><DelayedGuide product={product}/></Suspense>
+    </Stage>
+    <Stage hydrateOn="interaction"><Delivery/></Stage>
+    <div style={{height:'200vh'}} />
+    <table><tbody><NoSSR renderOn="viewport"><tr><td id="review">Review</td></tr></NoSSR></tbody></table>
+  </>;
+}`,
+    );
+    const result = await modernBuild(appDir);
+    expect(result.code, result.stderr || result.stdout).toBe(0);
+    const port = await getPort();
+    app = await modernServe(appDir, port);
+    url = `http://127.0.0.1:${port}/product`;
+    browser = await puppeteer.launch(launchOptions as any);
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+    if (app) await killApp(app);
+    await fixture?.cleanup?.();
+  });
+
+  test('keeps one early click until the nested button binds', async () => {
+    const page = await browser.newPage();
+    try {
+      // Hold external JS until the user has clicked the server-rendered button.
+      let release!: () => void;
+      const scripts = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      await page.setRequestInterception(true);
+      page.on('request', async request => {
+        if (request.resourceType() === 'script') await scripts;
+        await request.continue();
+      });
+      const navigation = page.goto(url);
+      try {
+        await page.waitForSelector('#guide');
+        await page.click('#guide');
+        await page.click('#guide');
+      } finally {
+        release();
+      }
+      await navigation;
+      await page.waitForSelector('#switch:enabled');
+      expect(await page.$eval('#delivery', el => el.textContent)).toBe(
+        'loading',
+      );
+      // Focus also starts hydration if no click was captured.
+      await page.focus('#guide');
+      await page.waitForFunction(
+        () => typeof (window as any).showGuide === 'function',
+      );
+      await page.evaluate(() => (window as any).showGuide());
+      await page.waitForSelector('#guide[data-bound="true"]');
+      expect(await page.$eval('#guide', el => el.textContent)).toBe('A:1');
+      await page.focus('#delivery');
+      await page.waitForFunction(
+        () => document.querySelector('#delivery')?.textContent === 'available',
+      );
+      expect(await page.$('#review')).toBeNull();
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await page.waitForSelector('tbody > tr > #review');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('discards a pending action when the selected product changes without navigation', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(url);
+      await page.waitForSelector('#switch:enabled');
+      await page.click('#guide');
+      await page.waitForFunction(
+        () => typeof (window as any).showGuide === 'function',
+      );
+      await page.click('#switch');
+      await page.evaluate(() => (window as any).showGuide());
+      await page.waitForFunction(
+        () => document.querySelector('#guide')?.textContent === 'B:0',
+      );
+      await page.click('#guide');
+      await page.waitForFunction(
+        () => document.querySelector('#guide')?.textContent === 'B:1',
+      );
+    } finally {
+      await page.close();
+    }
+  });
+});

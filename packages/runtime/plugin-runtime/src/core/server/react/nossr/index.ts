@@ -15,7 +15,7 @@ export const NoSSR = (
 ): ReactElement | null => {
   const { children, fallback = null, renderOn } = props || {};
   const [isMounted, setMounted] = useState(false);
-  const marker = useRef<HTMLSpanElement>(null);
+  const marker = useRef<HTMLTemplateElement>(null);
   useEffect(() => {
     if (isMounted) return;
     if (renderOn === undefined) {
@@ -36,14 +36,15 @@ export const NoSSR = (
   }, [isMounted, renderOn]);
 
   if (!isMounted && renderOn === 'viewport') {
-    // Observe the position of an empty region without reserving extra space.
+    // A template is valid even inside tbody. Give the empty marker a box to observe.
     return React.createElement(
       React.Fragment,
       null,
-      React.createElement('span', {
+      React.createElement('template', {
         ref: marker,
         'aria-hidden': true,
         style: {
+          display: 'block',
           position: 'absolute',
           width: 1,
           height: 1,

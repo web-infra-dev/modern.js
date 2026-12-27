@@ -3,7 +3,7 @@
 商品页可以先显示尺码按钮，用户第一次点它时再加载交互代码。评论标题随页面显示，评论列表滚进视口才创建。两块内容互不等待。
 
 :::warning 实验性功能
-延后水合适用于 React 流式 SSR。服务端仍然要能渲染组件。依赖浏览器的模块应通过动态导入放在 `NoSSR` 内。输入框等需要立刻交互的元素建议正常水合。
+延后水合适用于 React 流式 SSR。字符串 SSR 会正常水合，开发环境会提示 `hydrateOn` 不生效。服务端仍然要能渲染组件。依赖浏览器的模块应通过动态导入放在 `NoSSR` 内。输入框等需要立刻交互的元素建议正常水合。
 :::
 
 ## 配置
@@ -34,11 +34,11 @@ import { stagedImport } from '@modern-js/runtime/resources';
 const SizeGuide = lazy(() => import('./SizeGuide'));
 const Reviews = lazy(stagedImport.idle(() => import('./Reviews')));
 
-export function Product() {
+export function Product({ productId }: { productId: string }) {
   return (
     <>
-      <Stage hydrateOn="interaction" renderOn="idle">
-        <SizeGuide />
+      <Stage key={productId} hydrateOn="interaction" renderOn="idle">
+        <SizeGuide productId={productId} />
       </Stage>
       <section style={{ minHeight: 180 }}>
         <h2>Reviews</h2>
@@ -55,16 +55,17 @@ export function Product() {
 
 ```tsx title="SizeGuide.tsx"
 import { useState } from 'react';
+import { useEarlyAction } from '@modern-js/runtime/progressive';
 
-export default function SizeGuide() {
+export default function SizeGuide({ productId }: { productId: string }) {
   const [open, setOpen] = useState(false);
+  const action = useEarlyAction({
+    scope: 'size-' + productId,
+    onAction: () => setOpen(true),
+  });
   return (
     <>
-      <button
-        type="button"
-        data-modern-replay="click"
-        onClick={() => setOpen(true)}
-      >
+      <button {...action.scopeProps} {...action.buttonProps}>
         Size guide
       </button>
       {open && <p>Size M · 96 cm</p>}
@@ -78,14 +79,16 @@ export default function SizeGuide() {
 | 直接打开商品页       | 服务端输出按钮。浏览器检测到操作后加载代码并水合 | 服务端只输出标题和用于观察位置的标记。滚到列表所在位置时创建列表 |
 | 站内跳转，新建商品页 | 没有可接管的 HTML，按 `renderOn` 等空闲后创建    | 同样等到滚入视口                                                 |
 
-- `Stage` 添加一个 `div`，可传入 `id` 和 `className`。有服务端 HTML 时只使用 `hydrateOn`，没有时只使用 `renderOn`。省略对应属性时立即执行。
+- `Stage` 默认渲染 `div`。在 `tbody` 中用 `<Stage as="tr"><td>…</td></Stage>` 保持表格结构。有服务端 HTML 时只使用 `hydrateOn`，没有时只使用 `renderOn`。省略对应属性时立即执行。
 - 两者都接受 `"idle"`、`"viewport"` 和布尔值。`hydrateOn` 还支持 `"interaction"`。等待空闲或可见的服务端内容遇到操作可以提前水合。布尔条件为真后一直生效，变回假不会卸载，切换对象时可换 `key`。
 - `NoSSR` 只在浏览器创建子树。省略 `renderOn` 时保留原有挂载行为。预留高度可避免布局移动。组件开始加载后由 React 的 `Suspense` 处理暂停。
 - `stagedImport.idle` 可以提前下载评论代码。如果用户先滚到列表，按需加载立即开始。静态导入的依赖仍会随原模块执行。
 
 ## 处理首次操作
 
-只有在 `Stage` 中明确标记的普通按钮才支持补点。接管前同一个按钮的点击合并为一次。页面变化、节点替换、禁用或移除标记都会使补点失效。补点通过 `button.click()` 执行，无法获得浏览器要求的真实用户激活。把标记放在该边界直接水合的按钮上，避免和独立的嵌套 Suspense、提交操作混用。
+点击或键盘聚焦可以启动目标组件及其父组件。仅需启动组件时可以关闭 `eventReplay`。要保留入口脚本加载前的点击，请打开它，并在按钮所在的组件里调用 `useEarlyAction`。内层 `Suspense` 仍在等待时，操作会保留到按钮就绪。浏览器要求真实用户手势的操作（例如打开文件选择器）仍需用户再点一次。
+
+从早期实验版迁移时，删除 `data-modern-replay="click"` 和原来的 `onClick`，把逻辑移到 `onAction`，像上面一样绑定按钮。切换商品时同时更新 `Stage` 的 `key` 和操作的 `scope`，避免把上一个商品的操作用于当前商品。
 
 提交操作使用 `useEarlyAction`。下面的搜索框立即接管，搜索逻辑可以晚点就绪。
 
