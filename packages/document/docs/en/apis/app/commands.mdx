@@ -168,7 +168,7 @@ Conflict detection is based on each command's **write set**: the framework gener
 Configure [`output.lockDistPath`](/configure/app/output/lock-dist-path) (or override via `MODERN_LOCK_MODE=warn|strict|off`):
 
 - **`warn` (default)**: Non-breaking for existing workflows. Writes the lock file and cleans confirmed-dead same-host locks; on write-set conflict, logs a structured warning with the error code, holder PID/URL, heartbeat age, and actionable hints, then continues without blocking, queueing, or changing the exit code. Does not prevent concurrent overwrites.
-- **`strict`**: Enforces conflict handling before probing the dev port or cleaning output directories. Persistent conflicts fail fast; conflicting finite builds queue automatically.
+- **`strict`**: After port selection and before cleanup, persistent conflicts fail fast. Conflicting finite builds wait up to 30 minutes by default. Set `MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS` to a positive integer in milliseconds to adjust the wait.
 - **`off`**: Skips the lock subsystem completely (zero disk IO).
 
 When commands share either write-set directory:

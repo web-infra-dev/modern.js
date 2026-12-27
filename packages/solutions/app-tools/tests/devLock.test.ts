@@ -13,12 +13,6 @@ import {
   resolveModernRsbuildConfig,
 } from '../src';
 import { run } from '../src/run';
-import {
-  acquireCommandLock,
-  registerBuildWorker,
-  releaseCommandLock,
-} from '../src/utils/devLock';
-
 const getLockDir = (appDir: string, metaName = 'modern-js') =>
   path.join(appDir, 'node_modules', '.cache', metaName, 'locks', 'v1');
 
@@ -334,44 +328,40 @@ describe('output.lockDistPath & command lock', () => {
     }
   });
 
-  it('keeps a live worker visible after parent release and bounds the queue', async () => {
-    const appDirectory = trackDir(createTempApiApp());
-    const worker = trackChild(spawnSleeper());
-    const options = {
-      appDirectory,
-      metaName: 'modern-js',
+  it('bounds strict waits without removing an active writer', async () => {
+    const appDir = trackDir(createTempApiApp());
+    const holder = trackChild(spawnSleeper());
+    const file = writeExternalLock(appDir, {
+      schemaVersion: 1,
       operation: 'build',
-      lockMode: 'strict',
-    } as const;
-    const originalTimeout = process.env.MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS;
-    await acquireCommandLock(options);
-    const cleanup = registerBuildWorker(
-      appDirectory,
-      options.metaName,
-      worker.pid!,
-    );
+      mode: 'exclusive',
+      state: 'running',
+      persistent: false,
+      hostname: os.hostname(),
+      pid: holder.pid!,
+      processStartedAt: getProcessStartTimeForTest(holder.pid!),
+      appDirectory: appDir,
+      internalDirectory: path.join(appDir, 'tmp'),
+      distDirectory: path.join(appDir, 'dist'),
+    });
+    const previous = process.env.MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS;
     try {
-      releaseCommandLock(appDirectory, options.metaName);
       process.env.MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS = '80';
-      await expect(acquireCommandLock(options)).rejects.toMatchObject({
+      await expect(
+        runCliInit({
+          appDir,
+          argv: 'node modern build',
+          config: { output: { lockDistPath: 'strict' } },
+        }),
+      ).rejects.toMatchObject({
         code: 'ELOCK_QUEUE_TIMEOUT',
-        instances: [{ pid: worker.pid }],
+        instances: [{ pid: holder.pid }],
       });
-      await killChild(worker);
-      await acquireCommandLock(options);
-      expect(
-        fs
-          .readdirSync(getLockDir(appDirectory))
-          .filter(f => f.endsWith('.lock')),
-      ).toEqual([`${process.pid}.lock`]);
+      expect(fs.existsSync(file)).toBe(true);
     } finally {
-      cleanup?.();
-      releaseCommandLock(appDirectory, options.metaName);
-      if (originalTimeout === undefined) {
+      if (previous === undefined)
         delete process.env.MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS;
-      } else {
-        process.env.MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS = originalTimeout;
-      }
+      else process.env.MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS = previous;
     }
   });
 
@@ -394,28 +384,29 @@ describe('output.lockDistPath & command lock', () => {
       internalDirectory: path.join(appDirectory, 'tmp-a'),
       distDirectory: dist,
     });
-    const options = {
-      appDirectory,
-      metaName: 'modern-js',
-      operation: 'build',
-      lockMode: 'strict',
-      internalDirectory: path.join(alias, 'sg'),
-      distDirectory: path.join(appDirectory, 'dist2'),
-    } as const;
-    await expect(acquireCommandLock(options)).rejects.toMatchObject({
+    const init = (tempDir: string, lockDistPath: 'strict' | 'off') => {
+      fs.writeFileSync(
+        path.join(appDirectory, 'modern.config.mjs'),
+        `export default { output: { tempDir: ${JSON.stringify(tempDir)} } };`,
+      );
+      return runCliInit({
+        appDir: appDirectory,
+        argv: 'node modern build',
+        config: { output: { lockDistPath, distPath: { root: 'dist2' } } },
+      });
+    };
+    await expect(init(path.join(alias, 'sg'), 'strict')).rejects.toMatchObject({
       code: 'EBUILD_BLOCKED_BY_DEV',
     });
-    await acquireCommandLock({
-      ...options,
-      internalDirectory: path.join(appDirectory, 'tmp-b'),
-    });
+    await init('tmp-b', 'strict');
     const own = path.join(getLockDir(appDirectory), `${process.pid}.lock`);
     expect(fs.existsSync(own)).toBe(true);
-    await acquireCommandLock({ ...options, lockMode: 'off' });
+    const next = await init('tmp-b', 'off');
     expect(fs.existsSync(own)).toBe(false);
     expect(
       fs.existsSync(path.join(getLockDir(appDirectory), `${holder.pid}.lock`)),
     ).toBe(true);
+    await next.hooks.onBeforeExit.call();
   });
 
   it('strict mode queues finite builds and runs disjoint tempDir+distPath builds in parallel', async () => {

@@ -168,7 +168,7 @@ Modern.js 会在项目级锁目录（`node_modules/.cache/<metaName>/locks/v1/`�
 通过 [`output.lockDistPath`](/configure/app/output/lock-dist-path) 配置，或使用环境变量 `MODERN_LOCK_MODE=warn|strict|off` 覆盖：
 
 - **`warn`（默认）**：对存量项目零破坏。正常写入锁文件并清理同主机已确认退出的死锁；命中写集合冲突时输出带固定错误码、持有者 PID/URL、心跳耗时与处置建议的告警，随后继续执行，不阻断、不排队、不改变退出码，也不阻止并发写盘互踩。
-- **`strict`**：强约束模式，在开发端口探测与目录清理之前生效。长驻冲突快速报错，可结束的同类构建自动排队。
+- **`strict`**：选定端口后、清理目录前检查冲突。遇到常驻进程立即报错，遇到冲突的有限构建默认最多等待 30 分钟。可用 `MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS` 设置等待上限，单位为毫秒，取正整数。
 - **`off`**：完全跳过锁子系统，零磁盘 IO。
 
 写集合相交时的具体行为：
