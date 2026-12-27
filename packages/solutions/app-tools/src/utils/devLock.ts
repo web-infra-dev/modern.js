@@ -14,7 +14,7 @@ const START_TIME_TOLERANCE_MS = 5000;
 // period so we never race a writer from a different (non tmp+rename) source.
 const BAD_JSON_GRACE_MS = 5000;
 const STRICT_MUTEX_WAIT_TOTAL_MS = 10_000;
-const WARN_MUTEX_WAIT_TOTAL_MS = 400;
+const WARN_MUTEX_WAIT_TOTAL_MS = 0;
 // How often a queued command re-enters the mutex to re-evaluate, and how
 // often it reminds the user it is still waiting.
 const QUEUE_POLL_MS = 1_000;
@@ -46,6 +46,7 @@ export interface DevLockInfo {
    * older writers may miss these fields — the safe reading of an unknown
    * write set is "the whole app".
    */
+  additionalDirectories?: string[];
   internalDirectory?: string;
   distDirectory?: string;
   /**
@@ -690,8 +691,31 @@ const collectLiveLocks = async (lockDir: string, metaName: string) => {
 };
 
 interface WriteSet {
+  additionalDirectories?: string[];
   internalDirectory?: string;
   distDirectory?: string;
+}
+
+function physicalPath(directory: string): string {
+  let current = path.resolve(directory);
+  const tail: string[] = [];
+  while (true) {
+    try {
+      return path.join(fs.realpathSync.native(current), ...tail);
+    } catch (error) {
+      const parent = path.dirname(current);
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === current) {
+        throw error;
+      }
+      tail.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+function contains(parent: string, child: string): boolean {
+  const relative = path.relative(parent, child);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 const writeSetsIntersect = (a: WriteSet, b: WriteSet): boolean => {
@@ -704,10 +728,11 @@ const writeSetsIntersect = (a: WriteSet, b: WriteSet): boolean => {
     // Unknown write set (an older writer): assume it spans the whole app.
     return true;
   }
-  return (
-    a.internalDirectory === b.internalDirectory ||
-    a.distDirectory === b.distDirectory
-  );
+  const roots = (set: WriteSet) =>
+    [set.internalDirectory!, set.distDirectory!, ...(set.additionalDirectories ?? [])].map(physicalPath);
+  const left = roots(a);
+  const right = roots(b);
+  return left.some(x => right.some(y => contains(x, y) || contains(y, x)));
 };
 
 type ConflictDecision =
@@ -968,6 +993,7 @@ export interface AcquireOptions {
   /** `build --watch`: marks the lock persistent so nobody queues behind it. */
   watch?: boolean;
   /** Write set of this command; missing values fall back to app defaults. */
+  additionalDirectories?: string[];
   internalDirectory?: string;
   distDirectory?: string;
 }
@@ -990,17 +1016,20 @@ export const acquireCommandLock = async ({
   lockMode,
   allowMultiple = false,
   watch = false,
+  additionalDirectories = [],
   internalDirectory,
   distDirectory,
 }: AcquireOptions): Promise<void> => {
   const effectiveMode = resolveLockMode(lockMode);
   if (effectiveMode === 'off') {
+    releaseCommandLock(appDirectory, metaName);
     return;
   }
 
   // Fall back to the app defaults so programmatic callers that do not pass
   // the write set still participate with the standard directories.
   const mine: Required<WriteSet> = {
+    additionalDirectories,
     internalDirectory:
       internalDirectory ??
       path.join(appDirectory, 'node_modules', `.${metaName}`),
@@ -1028,6 +1057,7 @@ export const acquireCommandLock = async ({
       pid: process.pid,
       processStartedAt: selfStartedAt(),
       appDirectory,
+      additionalDirectories,
       internalDirectory: mine.internalDirectory,
       distDirectory: mine.distDirectory,
       allowMultiple: operation === 'dev' ? effectiveAllowMultiple : undefined,

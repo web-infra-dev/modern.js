@@ -625,15 +625,19 @@ describe('output.lockDistPath & command lock', () => {
       },
     };
 
-    // Because the plugin redirected BOTH tempDir and distPath in modifyResolvedConfig,
-    // devLockPlugin (in onPrepare) sees the final write set and sees NO conflict.
-    const { hooks } = await runCliInit({
-      appDir,
-      argv: 'node modern build',
-      config: { output: { lockDistPath: 'strict' } },
-      extraPlugins: [redirectDirsPlugin],
-    });
-    await hooks.onBeforeExit.call();
+    // The existing cleanup still targets the context directory.
+    const marker = path.join(appDir, 'dist', 'live.txt');
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, 'live');
+    await expect(
+      runCliInit({
+        appDir,
+        argv: 'node modern build',
+        config: { output: { lockDistPath: 'strict', cleanDistPath: true } },
+        extraPlugins: [redirectDirsPlugin],
+      }),
+    ).rejects.toMatchObject({ code: 'EBUILD_BLOCKED_BY_DEV' });
+    expect(fs.readFileSync(marker, 'utf8')).toBe('live');
 
     // Now lock the redirected dist-custom directory: strict build MUST detect it.
     writeExternalLock(appDir, {
@@ -724,7 +728,7 @@ describe('output.lockDistPath & command lock', () => {
         run({
           cwd: appDir,
           metaName: 'edenx',
-          configFile: runConfigBase,
+          configFile: `${runConfigBase}.mjs`,
           version: '3.18.0',
         }),
       ).rejects.toMatchObject({

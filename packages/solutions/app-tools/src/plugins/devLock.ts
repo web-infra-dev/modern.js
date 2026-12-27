@@ -19,9 +19,7 @@ import { isHelpOnlyCommand } from './analyze/utils';
 /**
  * Registers the project operation lock. Runs first in `onPrepare` — after
  * every plugin's `modifyResolvedConfig` has finalized `internalDirectory` and
- * `distDirectory`, and strictly before `initialize`'s dev port probe (which
- * otherwise logs "Port X is in use, using port Y" before a strict rejection)
- * and before any destructive cleanup (`emptyDir(distDirectory)` in app-tools,
+ * `distDirectory`, after port selection and before destructive cleanup (`emptyDir(distDirectory)` in app-tools,
  * `emptydirSync(internalDirectory)` in analyze, and downstream hooks).
  */
 export default (): CliPlugin<AppTools> => ({
@@ -105,6 +103,10 @@ export default (): CliPlugin<AppTools> => ({
         // `build --watch` seen on argv marks the lock persistent up front;
         // programmatic watch is upgraded in the build action itself.
         watch: operation === 'build' && Boolean(args.watch),
+        additionalDirectories: [appContext.internalDirectory, appContext.distDirectory]
+          .filter((dir): dir is string => Boolean(dir))
+          .map(dir => ensureAbsolutePath(appDirectory, dir))
+          .filter(dir => dir !== internalDirectory && dir !== distDirectory),
         internalDirectory,
         distDirectory,
       });
