@@ -9,8 +9,8 @@ import { Readable } from 'node:stream';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { expect, it } from '@rstest/core';
 import { SSRPublicPathPlugin } from '@module-federation/rsbuild-plugin/utils';
-import { createBridgeServiceHandler } from '@module-federation/bridge-react/service-node';
-import type { BridgeSSRMessage } from '@module-federation/bridge-react/ssr';
+import { createBridgeServiceHandler } from '@module-federation/react/service';
+import type { BridgeSSRMessage } from '@module-federation/react/ssr';
 
 const nodeRequire = createRequire(__filename);
 const { rspack } = nodeRequire('@rspack/core') as typeof import('@rspack/core');

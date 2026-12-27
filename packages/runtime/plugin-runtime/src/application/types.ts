@@ -1,4 +1,4 @@
-import type { BridgeNavigation } from '@module-federation/bridge-react/base';
+import type { BridgeNavigation } from '@module-federation/react';
 import type { RouterSSRData } from '../core/types';
 import type { MemoryRouterConfig } from '../router/runtime/types';
 import type { APPLICATION_SNAPSHOT_PROTOCOL } from './constants';

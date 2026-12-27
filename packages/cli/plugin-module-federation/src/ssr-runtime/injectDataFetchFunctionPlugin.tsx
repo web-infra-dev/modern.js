@@ -1,7 +1,4 @@
-import {
-  callDataFetch,
-  setSSREnv,
-} from '@module-federation/bridge-react/data-fetch';
+import { callDataFetch, setSSREnv } from '@module-federation/react';
 
 import type { RuntimePlugin, RuntimePluginExtends } from '@modern-js/plugin';
 

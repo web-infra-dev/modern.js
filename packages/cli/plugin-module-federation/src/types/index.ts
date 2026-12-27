@@ -1,4 +1,4 @@
-import type { BridgeServicePolicy } from '@module-federation/bridge-react/service-node';
+import type { BridgeServicePolicy } from '@module-federation/react/service';
 import type { StatsAssetResource } from '@module-federation/rsbuild-plugin/utils';
 import type {
   ProjectModuleInfoOptions,

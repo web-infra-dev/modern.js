@@ -109,15 +109,15 @@ export default defineConfig({
 });
 ```
 
-You can also call `prefetchBridgeService` from `@module-federation/bridge-react` inside `source.preEntry` or before client route transitions (see [API](/guides/advanced-features/module-federation/api#prefetchbridgeservice-and-clearprefetchedbridgeservices)).
+You can also call `prefetchBridgeService` from `@module-federation/react` inside `source.preEntry` or before client route transitions (see [API](/guides/advanced-features/module-federation/api#prefetchbridgeservice-and-clearprefetchedbridgeservices)).
 
 ## Consume Service Apps
 
-Consumer code is identical to ordinary application modules — use `createReactRemote` from `@modern-js/runtime/mf` (or `<ReactRemote>` from `@module-federation/bridge-react`):
+Consumer code is identical to ordinary application modules — use `createReactRemote` from `@modern-js/runtime/mf` (or `<ReactRemote>` from `@module-federation/react`):
 
 ```tsx title="src/routes/page.tsx"
 import { createReactRemote } from '@modern-js/runtime/mf';
-import { ReactRemote } from '@module-federation/bridge-react';
+import { ReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
 const loadWeather = () => loadRemote('weather/App');

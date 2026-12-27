@@ -107,7 +107,7 @@ export function writeEarlyDiscoveryAfterInit(options: {
     ? `import * as __resolver from ${JSON.stringify(normalizedResolver)};\n`
     : 'const __resolver = undefined;\n';
   const sdkImport = `import { findModuleInfoKey as __findModuleInfoKey, mergeGlobalModuleInfo as __mergeGlobalModuleInfo } from '@module-federation/sdk';\n`;
-  const prefetchImport = `import { prefetch } from '@module-federation/bridge-react/prefetch';\n`;
+  const prefetchImport = `import { prefetch } from '@module-federation/react/prefetch';\n`;
 
   const content = `${sdkImport}${prefetchImport}${resolverImport}
 function __isUrlLike(value) {

@@ -2,7 +2,7 @@ import {
   type ModuleFederation,
   getInstance,
 } from '@module-federation/enhanced/runtime';
-import { prefetch as prefetchRemote } from '@module-federation/bridge-react/prefetch';
+import { prefetch as prefetchRemote } from '@module-federation/react/prefetch';
 import { normalizeBasename } from '../location';
 import {
   type DynamicServiceRemoteRecord,

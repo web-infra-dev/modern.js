@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { createInstance } from '@module-federation/enhanced/runtime';
-import { createBridgeServiceHandler } from '@module-federation/bridge-react/service-node';
+import { createBridgeServiceHandler } from '@module-federation/react/service';
 import {
   hasServiceConfig,
   registerServiceConfig,

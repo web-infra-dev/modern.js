@@ -100,7 +100,7 @@ By default, `createReactRemote` handles two things automatically:
 
 :::note Native Escape Hatch and Explicit Overrides
 
-Pass `autoInject: false` (or granular `autoInject: { instance?: boolean, router?: boolean, ssr?: boolean }`) to bypass Modern.js context/router/SSR wrappers and delegate directly to `@module-federation/bridge-react`'s native `createReactRemote`. Explicit `instance`, `basename`, `navigation`, `memoryRoute`, `ssr`, and `noSSR` options always override auto-inferred values.
+Pass `autoInject: false` (or granular `autoInject: { instance?: boolean, router?: boolean, ssr?: boolean }`) to bypass Modern.js context/router/SSR wrappers and delegate directly to `@module-federation/react`'s native `createReactRemote`. Explicit `instance`, `basename`, `navigation`, `memoryRoute`, `ssr`, and `noSSR` options always override auto-inferred values.
 
 :::
 

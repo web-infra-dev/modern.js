@@ -100,7 +100,7 @@ export default createReactRemote({
 
 :::note 退回原生模式与显式参数覆盖
 
-如需跳过 Modern.js 的自动上下文、路由与 SSR 注入，可传入 `autoInject: false`（或按维度传入 `autoInject: { instance?: boolean, router?: boolean, ssr?: boolean }`）退回 `@module-federation/bridge-react` 原生 `createReactRemote` 行为。无论开关状态如何，显式传入的 `instance`、`basename`、`navigation`、`memoryRoute` 与 `ssr` / `noSSR` 参数始终优先于自动推导值。
+如需跳过 Modern.js 的自动上下文、路由与 SSR 注入，可传入 `autoInject: false`（或按维度传入 `autoInject: { instance?: boolean, router?: boolean, ssr?: boolean }`）退回 `@module-federation/react` 原生 `createReactRemote` 行为。无论开关状态如何，显式传入的 `instance`、`basename`、`navigation`、`memoryRoute` 与 `ssr` / `noSSR` 参数始终优先于自动推导值。
 
 :::
 

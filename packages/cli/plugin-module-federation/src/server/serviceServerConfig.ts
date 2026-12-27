@@ -1,9 +1,9 @@
-import type { BridgeServiceProxyOptions } from '@module-federation/bridge-react/service';
+import type { BridgeServiceProxyOptions } from '@module-federation/react/service';
 import type {
   BridgeServiceHandlerOptions,
   BridgeServicePolicy,
   BridgeServices,
-} from '@module-federation/bridge-react/service-edge';
+} from '@module-federation/react/service/edge';
 import type { ServiceRemote } from '../serviceRemotes';
 
 export type ServiceProducerServerOptions = Pick<

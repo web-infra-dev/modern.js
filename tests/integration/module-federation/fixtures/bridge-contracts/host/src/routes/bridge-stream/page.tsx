@@ -1,6 +1,6 @@
 // Test-only streaming and cancellation consumer.
 import { useState } from 'react';
-import { ReactRemote } from '@module-federation/bridge-react';
+import { ReactRemote } from '@module-federation/react';
 import { useLocation } from '@modern-js/runtime/router';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 const loadProduct = () => loadRemote('provider/ProductApp');

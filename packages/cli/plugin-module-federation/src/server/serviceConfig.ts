@@ -1,4 +1,4 @@
-import type { BridgeServices } from '@module-federation/bridge-react/service-node';
+import type { BridgeServices } from '@module-federation/react/service';
 
 import type { ServiceRemote } from '../serviceRemotes';
 

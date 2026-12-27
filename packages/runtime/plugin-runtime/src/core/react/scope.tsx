@@ -1,6 +1,6 @@
 import { disposeResources } from '../application/cleanup';
 import { createBrowserRequestContext } from '../browser/data';
-import { useBridgeRouter } from '@module-federation/bridge-react/base';
+import { useBridgeRouter } from '@module-federation/react';
 import {
   createBrowserRouterConnector,
   createMountWindow,

@@ -315,6 +315,8 @@ function isBridgeProviderFactoryExport(
   exportName: string,
 ): boolean {
   if (
+    moduleSource === '@module-federation/react' ||
+    moduleSource.startsWith('@module-federation/react/') ||
     moduleSource === '@module-federation/bridge-react' ||
     moduleSource.startsWith('@module-federation/bridge-react/') ||
     /^@module-federation\/modern-js(?:-v3)?\/react(?:-v18|-v19)?$/.test(
@@ -708,9 +710,9 @@ function resolveGeneratedRscRuntimeSpecifiers(
   const runtimeRscClientSpec = `${runtimePkg}/rsc/client`;
   const hasRuntimePkg =
     hasAppNodeModules && hasPackageInNodeModulesChain(targetDir, runtimePkg);
-  const hasBridgeReactPkg =
+  const hasMfReactPkg =
     hasAppNodeModules &&
-    hasPackageInNodeModulesChain(targetDir, '@module-federation/bridge-react');
+    hasPackageInNodeModulesChain(targetDir, '@module-federation/react');
   const hasRscDomPkg =
     hasAppNodeModules &&
     hasPackageInNodeModulesChain(targetDir, 'react-server-dom-rspack');
@@ -738,19 +740,19 @@ function resolveGeneratedRscRuntimeSpecifiers(
         ? runtimeRscClientSpec
         : 'react-server-dom-rspack/client.browser',
     bridgeRscServerSpec:
-      !hasAppNodeModules || hasBridgeReactPkg
-        ? '@module-federation/bridge-react/rsc-server'
+      !hasAppNodeModules || hasMfReactPkg
+        ? '@module-federation/react/rsc-server'
         : (resolvePackageEsmSubpathFromSelf(
-            '@module-federation/bridge-react',
+            '@module-federation/react',
             'dist/rsc-server.mjs',
-          ) ?? '@module-federation/bridge-react/rsc-server'),
+          ) ?? '@module-federation/react/rsc-server'),
     bridgeRscClientSpec:
-      !hasAppNodeModules || hasBridgeReactPkg
-        ? '@module-federation/bridge-react/rsc-client'
+      !hasAppNodeModules || hasMfReactPkg
+        ? '@module-federation/react/rsc-client'
         : (resolvePackageEsmSubpathFromSelf(
-            '@module-federation/bridge-react',
+            '@module-federation/react',
             'dist/rsc-client.mjs',
-          ) ?? '@module-federation/bridge-react/rsc-client'),
+          ) ?? '@module-federation/react/rsc-client'),
     rscHelpersSpec: resolveUniversalInternalPlugin(
       '../ssr-runtime/rscServiceHelpers',
     ).replaceAll('\\', '/'),

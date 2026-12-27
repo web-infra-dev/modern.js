@@ -1,4 +1,4 @@
-import { createBridgeComponent } from '@module-federation/bridge-react/v18';
+import { createBridgeComponent } from '@module-federation/react';
 import { render, hydrate, renderStream } from './callbacks';
 import type { ModernBridgeComponentOptions } from './types';
 

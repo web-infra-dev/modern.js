@@ -71,6 +71,7 @@ import {
 import { attachModernRouteDataAggregators } from './routeDataAggregators';
 import {
   resolveExportTarget,
+  resolveMfReactPackage,
   resolveRuntimePackageJson,
 } from './BridgeSSRPlugin';
 
@@ -854,9 +855,16 @@ export const moduleFederationConfigPlugin = (
         ssrConfig.runtimePlugins,
       );
       csrConfig.runtimePlugins ||= [];
+      const mfReactPkg = resolveMfReactPackage([appDirectory, __dirname]);
+      const browserServicePluginPath =
+        resolveExportTarget(
+          mfReactPkg.packageDir,
+          mfReactPkg.exports['./service/plugin'],
+          { allowNode: false },
+        ) ?? require.resolve('@module-federation/react/service/plugin');
       injectRuntimePlugins(
         [
-          require.resolve('@module-federation/bridge-react/service-runtime-plugin'),
+          browserServicePluginPath,
           {
             ingressPath: SERVICE_INGRESS_PREFIX,
             services: browserServices,

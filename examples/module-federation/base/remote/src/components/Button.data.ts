@@ -1,4 +1,4 @@
-import type { DataFetchParams } from '@module-federation/bridge-react';
+import type { DataFetchParams } from '@module-federation/react';
 
 export type Data = {
   data: string;

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { createReactRemote } from '@modern-js/runtime/mf';
-import { ReactRemote } from '@module-federation/bridge-react';
+import { ReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 const loadStation = () => loadRemote('provider/BridgeCard');
 const Station = createReactRemote<{ label: string }>({

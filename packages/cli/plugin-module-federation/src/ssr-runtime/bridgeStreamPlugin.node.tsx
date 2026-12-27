@@ -4,7 +4,7 @@ import type { RuntimePlugin, RuntimePluginExtends } from '@modern-js/plugin';
 import {
   BridgeSSRContext,
   createBridgeSSRController,
-} from '@module-federation/bridge-react/ssr';
+} from '@module-federation/react/ssr';
 import {
   buildNextConsumedSnapshotScript,
   ensureRequestConsumedState,

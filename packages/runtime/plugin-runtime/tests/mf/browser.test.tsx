@@ -16,7 +16,7 @@ import { routerPlugin } from '../../src/router/internal';
 import {
   clearPrefetchedBridgeServices,
   prefetchBridgeService,
-} from '@module-federation/bridge-react/base';
+} from '@module-federation/react';
 import { helpers, init } from '@module-federation/enhanced/runtime';
 import { createReactRemote } from '../../src/mf';
 import { hydrate, render } from '../../src/mf/callbacks';
@@ -329,7 +329,7 @@ it.each([
   'claims prefetched Service App streams for encoded dynamic params ($pathname) on mount with a single POST',
   async ({ pathname, expectedBasename }) => {
     const { default: bridgeServicePlugin } =
-      await import('@module-federation/bridge-react/service-runtime-plugin');
+      await import('@module-federation/react/service/plugin');
     clearPrefetchedBridgeServices();
     const originalUrl = window.location.href;
     window.history.replaceState(null, '', pathname);

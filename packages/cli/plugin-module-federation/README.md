@@ -54,7 +54,7 @@ Applications use `createReactRemote` from `@modern-js/runtime/mf`,
 `useDiscovery` from `@modern-js/runtime/mf/discovery`. Modern supplies Bridge,
 while applications install Enhanced. Direct Bridge imports (`ReactRemote`,
 `createBridgeComponent`, `prefetchBridgeService`) from
-`@module-federation/bridge-react` remain supported for existing integrations.
+`@module-federation/react` remain supported for existing integrations.
 
 The package exports root CLI registration, config-plugin, ssr-plugin, data-fetch-server-plugin, Service HTTP middleware through service, configuration types and package metadata. Injected server and runtime files resolve within the adapter. Runtime aliases use the app context metaName.
 The framework MF entry also provides Modern application renderer callbacks and a provider helper.
@@ -242,6 +242,6 @@ Service producers, and is never serialized into Service requests or responses.
 
 ### Local Core preview integration
 
-For development against an unpublished Core change, build `@module-federation/bridge-react`, `@module-federation/sdk`, and `@module-federation/node` in the Core checkout. Install Modern with its frozen lockfile in an independent worktree. Overlay each matching package's Core `package.json` and built `dist` in that worktree's `node_modules/.pnpm` virtual store, retaining the surrounding pnpm dependency links (including all Bridge peer variants). Move the installed package directory aside before copying so pnpm's hardlinked store files are never modified in place. This verifies actual package exports and declarations without committing machine-local paths or changing package versions. Remove the overlay by restoring the original directories or using a fresh install. When a synchronized preview is available, update the `@module-federation/*` preview pins together and regenerate the lockfile instead.
+For development against an unpublished Core change, build `@module-federation/react`, `@module-federation/sdk`, and `@module-federation/node` in the Core checkout. Install Modern with its frozen lockfile in an independent worktree. Overlay each matching package's Core `package.json` and built `dist` in that worktree's `node_modules/.pnpm` virtual store, retaining the surrounding pnpm dependency links (including all Bridge peer variants). Move the installed package directory aside before copying so pnpm's hardlinked store files are never modified in place. This verifies actual package exports and declarations without committing machine-local paths or changing package versions. Remove the overlay by restoring the original directories or using a fresh install. When a synchronized preview is available, update the `@module-federation/*` preview pins together and regenerate the lockfile instead.
 
 Use a `TMPDIR` outside any application with `"type": "module"` when running fixtures that generate `.js` CommonJS containers.

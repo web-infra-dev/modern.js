@@ -115,7 +115,7 @@ export default function Host() {
           : `
 import { useState } from 'react';
 import { useLocation } from '@modern-js/runtime/router';
-import { ReactRemote } from '@module-federation/bridge-react';
+import { ReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 const load = () => loadRemote('remote/App');
 export default function Host() {

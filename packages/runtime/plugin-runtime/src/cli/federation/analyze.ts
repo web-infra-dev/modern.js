@@ -96,6 +96,7 @@ export function analyzeRootExport(
         `@${metaName}/runtime/mf/provider`,
         `@${metaName}/runtime/internal/mf/provider`,
         `@${metaName}/runtime/mf`,
+        '@module-federation/react',
         '@module-federation/bridge-react',
         '@module-federation/bridge-react/v18',
         '@module-federation/bridge-react/v19',

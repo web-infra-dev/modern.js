@@ -43,11 +43,11 @@ Add the type path mapping to `tsconfig.json` to receive automatic type hints fro
 
 ## Unified Consumer API
 
-Import `createReactRemote` from `@modern-js/runtime/mf` (or `<ReactRemote>` from `@module-federation/bridge-react`) and pair it with `loadRemote` from `@module-federation/enhanced/runtime`:
+Import `createReactRemote` from `@modern-js/runtime/mf` (or `<ReactRemote>` from `@module-federation/react`) and pair it with `loadRemote` from `@module-federation/enhanced/runtime`:
 
 ```tsx title="src/routes/remote/page.tsx"
 import { createReactRemote } from '@modern-js/runtime/mf';
-import { ReactRemote } from '@module-federation/bridge-react';
+import { ReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
 const loadButton = () =>

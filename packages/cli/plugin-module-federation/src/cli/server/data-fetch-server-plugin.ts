@@ -1,4 +1,4 @@
-import dataFetchMiddleWare from '@module-federation/bridge-react/data-fetch-server-middleware';
+import dataFetchMiddleWare from './dataFetchMiddleware';
 
 import type { ServerPlugin } from '@modern-js/server-runtime';
 

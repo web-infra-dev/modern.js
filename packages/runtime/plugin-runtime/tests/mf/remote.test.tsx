@@ -7,14 +7,15 @@ import {
   RouterProvider,
 } from '@modern-js/runtime-utils/router';
 import { helpers, init } from '@module-federation/enhanced/runtime';
-import { createBridgeComponent } from '@module-federation/bridge-react/v18';
 import {
+  createBridgeComponent,
   ReactRemote as ActualCoreReactRemote,
   useBridgeRouter,
   type BridgeNavigation,
+  type CreateReactRemoteFactoryConfig,
   type CreateReactRemoteOptions,
   type ReactRemoteProps,
-} from '@module-federation/bridge-react/base';
+} from '@module-federation/react';
 import * as mfPublicExports from '../../src/mf';
 import { createReactRemote } from '../../src/mf';
 import { ReactRemote, useRemoteBasename } from '../../src/mf/remote';
@@ -28,30 +29,38 @@ const { spyProps } = rstest.hoisted(() => ({
   },
 }));
 
-rstest.mock('@module-federation/bridge-react/base', () => {
-  const actual = rstest.requireActual('@module-federation/bridge-react/base');
+rstest.mock('@module-federation/react', () => {
+  const actual = rstest.requireActual('@module-federation/react');
+  const spiedCreateReactRemote = (options: CreateReactRemoteOptions) => {
+    spyProps.nativeCreateCalls.push(options);
+    if (spyProps.intercept) {
+      return function MockNativeRemote(props: Record<string, unknown>) {
+        spyProps.nativeRenderCount += 1;
+        spyProps.last = { ...options, props } as ReactRemoteProps;
+        return React.createElement(
+          'div',
+          { 'data-testid': 'native-remote' },
+          String(props.label ?? ''),
+        );
+      };
+    }
+    return actual.createReactRemote(options);
+  };
+  const spiedReactRemote = (props: ReactRemoteProps) => {
+    spyProps.last = props;
+    if (spyProps.intercept) return null;
+    return React.createElement(actual.ReactRemote, props);
+  };
   return {
     ...actual,
-    createReactRemote: (options: CreateReactRemoteOptions) => {
-      spyProps.nativeCreateCalls.push(options);
-      if (spyProps.intercept) {
-        return function MockNativeRemote(props: Record<string, unknown>) {
-          spyProps.nativeRenderCount += 1;
-          spyProps.last = { ...options, props } as ReactRemoteProps;
-          return React.createElement(
-            'div',
-            { 'data-testid': 'native-remote' },
-            String(props.label ?? ''),
-          );
-        };
-      }
-      return actual.createReactRemote(options);
-    },
-    ReactRemote: (props: ReactRemoteProps) => {
-      spyProps.last = props;
-      if (spyProps.intercept) return null;
-      return React.createElement(actual.ReactRemote, props);
-    },
+    createReactRemote: spiedCreateReactRemote,
+    ReactRemote: spiedReactRemote,
+    createReactRemoteFactory: (config: CreateReactRemoteFactoryConfig = {}) =>
+      actual.createReactRemoteFactory({
+        ...config,
+        createReactRemote: config.createReactRemote ?? spiedCreateReactRemote,
+        ReactRemote: config.ReactRemote ?? spiedReactRemote,
+      }),
   };
 });
 

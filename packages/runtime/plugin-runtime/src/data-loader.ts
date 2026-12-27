@@ -1,7 +1,7 @@
 import {
   type DataLoaderCallable,
   defineDataLoader,
-} from '@module-federation/bridge-react/data-loader';
+} from '@module-federation/react/data-loader';
 
 export {
   canonicalJson,
@@ -10,7 +10,7 @@ export {
   type DataLoaderExecuteContext,
   type DefineDataLoaderObjectOptions,
   type DefineDataLoaderOptions,
-} from '@module-federation/bridge-react/data-loader';
+} from '@module-federation/react/data-loader';
 
 const ROUTE_LOADER_WRAPPERS_SYMBOL = Symbol.for(
   '__modern_route_loader_wrappers__',

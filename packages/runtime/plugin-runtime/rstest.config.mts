@@ -103,7 +103,7 @@ export default {
         bundleDependencies: [
           '@modern-js/render',
           'react-server-dom-rspack',
-          '@module-federation/bridge-react',
+          '@module-federation/react',
         ],
       },
       include: [

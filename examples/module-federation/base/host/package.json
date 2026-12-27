@@ -18,7 +18,7 @@
     "react-dom": "^19.2.8",
     "react-router-dom": "^7.15.1",
     "@module-federation/enhanced": "0.0.0-feat-enhanced-runtime-unification-20261225134243",
-    "@module-federation/bridge-react": "0.0.0-feat-enhanced-runtime-unification-20261225134243"
+    "@module-federation/react": "0.0.0-feat-enhanced-runtime-unification-20261225134243"
   },
   "devDependencies": {
     "@modern-js/app-tools": "latest",

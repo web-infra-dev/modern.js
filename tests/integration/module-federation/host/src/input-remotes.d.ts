@@ -21,19 +21,19 @@ declare module 'provider/Forecast' {
 }
 
 declare module 'provider/ProductApp' {
-  import type { BridgeProvider } from '@module-federation/bridge-react/base';
+  import type { BridgeProvider } from '@module-federation/react';
   const ProductApp: BridgeProvider<{ label?: string }>;
   export default ProductApp;
 }
 
 declare module 'provider/AirQualityApp' {
-  import type { BridgeProvider } from '@module-federation/bridge-react/base';
+  import type { BridgeProvider } from '@module-federation/react';
   const App: BridgeProvider<{ label?: string }>;
   export default App;
 }
 
 declare module 'provider/WeatherForecastApp' {
-  import type { BridgeProvider } from '@module-federation/bridge-react/base';
+  import type { BridgeProvider } from '@module-federation/react';
   const App: BridgeProvider<{ label?: string }>;
   export default App;
 }

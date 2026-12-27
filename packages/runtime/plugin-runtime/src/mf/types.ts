@@ -3,7 +3,7 @@ import type {
   BridgeMemoryRoute,
   BridgeNavigation,
   ProviderFnParams,
-} from '@module-federation/bridge-react/base';
+} from '@module-federation/react';
 
 /** Structural Bridge contracts keep the framework independent of an MF runtime. */
 export interface BridgeRenderInfo {

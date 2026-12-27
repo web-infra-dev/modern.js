@@ -161,7 +161,7 @@ export function createScopeRuntime(
 export type PreparedScope = ReturnType<typeof createScopeRuntime> & {
   setNavigation?: (
     navigation:
-      | import('@module-federation/bridge-react/base').BridgeNavigation
+      | import('@module-federation/react').BridgeNavigation
       | undefined,
   ) => void;
 };

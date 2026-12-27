@@ -3,7 +3,7 @@ import {
   type Manifest,
   type Stats,
 } from '@module-federation/sdk';
-import type { BridgeServiceCacheOptions } from '@module-federation/bridge-react/service-node';
+import type { BridgeServiceCacheOptions } from '@module-federation/react/service';
 
 export type ServiceProviderCorsOptions = boolean | string | string[];
 
