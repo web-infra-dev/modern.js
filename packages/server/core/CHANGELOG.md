@@ -1,5 +1,31 @@
 # @modern-js/server-plugin
 
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- bbf4a8a: fix(server): preserve the request context when Connect middleware resumes a request after compilation
+
+  fix(server): 修复 Connect 中间件在编译完成后继续处理请求时丢失请求上下文的问题
+
+- c41cdee: fix(server): read development SSR client manifests from the compiler output filesystem
+
+  fix(server): 开发时从编译器输出文件系统读取 SSR 所需的客户端资源清单
+
+- fc0cd34: perf(server): Load prerendered SSG pages on demand to reduce production server memory usage.
+
+  perf(server): 生产服务器按需读取 SSG 预渲染页面，减少常驻内存占用。
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [3f36fb1]
+  - @modern-js/plugin@3.18.0
+  - @modern-js/runtime-utils@3.18.0
+  - @modern-js/utils@3.18.0
+
 ## 3.17.0
 
 ### Patch Changes

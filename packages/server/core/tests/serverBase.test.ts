@@ -1,4 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { EventEmitterAsyncResource } from 'node:events';
 import { createServerBase, useHonoContext } from '../src';
+import {
+  connectMid2HonoMid,
+  connectMockMid2HonoMid,
+} from '../src/adapters/node';
 import {
   createDefaultServer,
   getDefaultAppContext,
@@ -86,22 +92,39 @@ describe('server base', () => {
     expect(response.status).toBe(404);
   });
 
-  it('should keep request contexts isolated across concurrent handlers', async () => {
-    const server = createDefaultServer();
-    server.get('/:id', async c => {
-      expect(useHonoContext()).toBe(c);
-      await Promise.resolve();
-      expect(useHonoContext()).toBe(c);
-      return c.text(c.req.param('id'));
-    });
+  it.each([
+    ['Connect', connectMid2HonoMid],
+    ['mock Connect', connectMockMid2HonoMid],
+  ] as const)(
+    'keeps concurrent request contexts when %s middleware resumes after compilation',
+    async (_name, adapt) => {
+      const server = createDefaultServer();
+      // The compiler notifies both requests from outside either request's scope.
+      const compiler = new EventEmitterAsyncResource({ name: 'compiler' });
+      const requestId = new AsyncLocalStorage<string>();
+      server.use(
+        '*',
+        adapt((_req, _res, next) => {
+          const id = useHonoContext().req.path;
+          compiler.once('done', () => requestId.run(id, next));
+          if (compiler.listenerCount('done') === 2) compiler.emit('done');
+        }),
+      );
+      server.get('/:id', async c => {
+        expect(useHonoContext()).toBe(c);
+        await Promise.resolve();
+        expect(requestId.getStore()).toBe(c.req.path);
+        return c.text(useHonoContext().req.param('id'));
+      });
 
-    const responses = await Promise.all([
-      server.request('/first'),
-      server.request('/second'),
-    ]);
-
-    expect(
-      await Promise.all(responses.map(response => response.text())),
-    ).toEqual(['first', 'second']);
-  });
+      const responses = await Promise.all(
+        ['/first', '/second'].map(path =>
+          server.request(path, {}, { node: {} }),
+        ),
+      );
+      expect(
+        await Promise.all(responses.map(response => response.text())),
+      ).toEqual(['first', 'second']);
+    },
+  );
 });

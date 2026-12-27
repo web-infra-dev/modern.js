@@ -5,7 +5,7 @@ import {
   logger,
   readTsConfigWithExtends,
 } from '@modern-js/utils';
-import type { CompileFunc } from '../../common';
+import type { CompilerOverrides, CompileFunc } from '../../common';
 import { copyFiles } from '../swc';
 import { listRootFiles } from '../swc/files';
 import {
@@ -21,6 +21,83 @@ import { shiftInlineSourceMap, shiftSourceMapFile } from './sourcemap';
 
 const JS_OUTPUT = /\.[cm]?js$/;
 const DECLARATION_OUTPUT = /\.d\.[cm]?ts$/;
+// JavaScript entries need `allowJs` to be part of the program.
+const JS_ENTRY = /\.(c|m)?jsx?$/;
+
+// tsconfig `files` only understands forward slashes.
+const toPosix = (file: string) => file.split(path.sep).join(path.posix.sep);
+
+/**
+ * Resolve the required entries to absolute files that exist on disk,
+ * deduplicated. app-tools passes absolute paths; relative ones resolve
+ * against `appDirectory`.
+ */
+const resolveRequiredEntries = (
+  entries: string[] | undefined,
+  appDirectory: string,
+): string[] => {
+  const resolved = new Set<string>();
+  for (const entry of entries ?? []) {
+    const absolute = path.resolve(appDirectory, entry);
+    if (fs.existsSync(absolute)) {
+      resolved.add(absolute);
+    }
+  }
+  return [...resolved];
+};
+
+/**
+ * The JavaScript path tsc emits for a source entry whose `rootDir` is
+ * `appDirectory` and `outDir` is `distDir`, mirroring the source tree.
+ */
+export const getEmittedPath = (
+  entry: string,
+  appDirectory: string,
+  distDir: string,
+) =>
+  path
+    .join(distDir, path.relative(appDirectory, entry))
+    .replace(/\.(ts|tsx|js|jsx)$/, '.js')
+    .replace(/\.(mts|mjs)$/, '.mjs')
+    .replace(/\.(cts|cjs)$/, '.cjs');
+
+const findMissingEntries = (
+  entries: string[],
+  appDirectory: string,
+  distDir: string,
+  emitted: string[],
+) => {
+  const emittedFiles = new Set(emitted.map(file => path.normalize(file)));
+  return entries
+    .map(entry => ({
+      entry,
+      output: getEmittedPath(entry, appDirectory, distDir),
+    }))
+    .filter(({ output }) => {
+      const normalizedOutput = path.normalize(output);
+      return (
+        !emittedFiles.has(normalizedOutput) && !fs.existsSync(normalizedOutput)
+      );
+    });
+};
+
+const formatMissingEntriesError = (
+  missing: { entry: string; output: string }[],
+  appDirectory: string,
+  tsconfigPath: string,
+) =>
+  `Required server ${missing.length === 1 ? 'entry was' : 'entries were'} not emitted by TypeScript: ${missing
+    .map(
+      ({ entry, output }) =>
+        `${toPosix(path.relative(appDirectory, output))} (from ${toPosix(
+          path.relative(appDirectory, entry),
+        )})`,
+    )
+    .join(
+      ', ',
+    )}. Check the TypeScript diagnostics above, if any, and the tsconfig at ${toPosix(
+    path.relative(appDirectory, tsconfigPath),
+  )}. Use \`server.tsconfigPath\` to compile the server with a separate tsconfig.`;
 
 /**
  * Compile `api/`, `server/` and `shared/` with the project's own `tsc`
@@ -52,14 +129,25 @@ export const compileByTsc: CompileFunc = async (
     distDir,
     allowJs: Boolean(compilerOptions.allowJs),
   });
+  // Required entries such as `server/<meta>.server.ts` and `server/cache.ts`
+  // may be excluded by the project tsconfig `include`; append the ones that
+  // exist so the temp config's `files` keeps them in the emit program. Their
+  // imports join the program as usual.
+  const entries = resolveRequiredEntries(compileOptions.entries, appDirectory);
+  const rootFiles = [...new Set([...programFiles, ...entries].map(toPosix))];
+  const overrides: CompilerOverrides | undefined = entries.some(entry =>
+    JS_ENTRY.test(entry),
+  )
+    ? { ...compilerOverrides, allowJs: true }
+    : compilerOverrides;
   const jsx = String(compilerOptions.jsx ?? '').toLowerCase();
   const check = runTypeCheck({
     appDirectory,
     tsconfigPath,
     sourceDirs,
     distDir,
-    programFiles,
-    compilerOverrides,
+    programFiles: rootFiles,
+    compilerOverrides: overrides,
     declaration: Boolean(
       compilerOptions.declaration || compilerOptions.composite,
     ),
@@ -128,6 +216,23 @@ export const compileByTsc: CompileFunc = async (
     throwErrorInsteadOfExit: compileOptions.throwErrorInsteadOfExit,
     tsconfigUpgradeHint: compileOptions.tsconfigUpgradeHint,
   });
+
+  // A successful tsc run must have emitted every required entry. When tsc
+  // reported diagnostics, reportTypeCheck already exits or throws (or logs
+  // for opt-in BFF builds), so the missing-entry check only runs on success.
+  if (check.ok && entries.length > 0) {
+    const missing = findMissingEntries(
+      entries,
+      appDirectory,
+      distDir,
+      check.emitted,
+    );
+    if (missing.length > 0) {
+      throw new Error(
+        formatMissingEntriesError(missing, appDirectory, tsconfigPath),
+      );
+    }
+  }
 
   logger.info('Server code compiled');
 };

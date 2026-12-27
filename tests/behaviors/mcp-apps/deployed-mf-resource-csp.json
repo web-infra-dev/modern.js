@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "publishes the deployed MF manifest URL and per-card CSP"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "process.env.MCP_VIEWS_FILE ?? ",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "flat-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

@@ -6,8 +6,8 @@ const Page = () => {
 
   return (
     <div>
-      <span>profile page</span>
-      <output>{name}</output>
+      <h2>Profile</h2>
+      <output>{name ?? 'No profile saved'}</output>
       <fetcher.Form method="post">
         <label>
           Profile name <input name="name" />

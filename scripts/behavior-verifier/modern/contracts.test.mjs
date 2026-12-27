@@ -1025,6 +1025,42 @@ it.each([
   }),
 );
 
+it.each([
+  ['launchApp(producer.appDir); launchApp(consumer.appDir);', true],
+  ['launchApp(consumer.appDir); modernServe(consumer.appDir);', false],
+  ['launchApp(producer.appDir); launchApp(unknown.appDir);', false],
+])('traces isolated lifecycle app paths in %s', (calls, multiApp) =>
+  temporary(root => {
+    const { write } = sample(root);
+    write('tests/behaviors/README.md', 'Empty suite');
+    for (const name of ['client-a', 'client-b'])
+      write(
+        `${fixture}/fixtures/${name}/modern.config.ts`,
+        'export default {}',
+      );
+    write(
+      testFile,
+      `import { createIsolatedTestApp as copy } from '../../../utils/modernTestUtils';
+       beforeAll(async () => {
+         const first = path.resolve(__dirname, '../fixtures/client-a');
+         const second = path.resolve(__dirname, '../fixtures/client-b');
+         const app = useFirst ? first : second;
+         const producer = await copy(path.resolve(__dirname, '../fixtures/app'));
+         const consumer = await copy(app);
+         const unknown = await arbitraryCopy(app);
+         ${calls}
+       });`,
+    );
+    const findings = scanIntegrationCompatibility(root).redlineE2eFix.flatMap(
+      item =>
+        item.redlineE2eFix.filter(finding => finding.code === 'MULTI_APP'),
+    );
+    expect(findings.map(finding => finding.message)).toEqual(
+      multiApp ? ['app, client-a, client-b'] : [],
+    );
+  }),
+);
+
 it('resolves stable let paths for sharing and MULTI_APP but skips reassigned paths', () =>
   temporary(root => {
     const { write } = sample(root);

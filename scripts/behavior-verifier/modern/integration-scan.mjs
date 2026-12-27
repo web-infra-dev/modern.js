@@ -127,7 +127,43 @@ export function referencesApp(file, app) {
   return found;
 }
 
-function testPatterns(ast, file, apps, edge, redline) {
+function appOrigins(arg, dir, copyHelper, depth = 0) {
+  if (!arg?.node || depth > 5) return [];
+  const direct = appArgument(arg, dir);
+  if (direct) return [direct];
+  if (arg.isIdentifier()) {
+    const binding = arg.scope.getBinding(arg.node.name);
+    if (binding?.constant && binding.path.isVariableDeclarator())
+      return appOrigins(binding.path.get('init'), dir, copyHelper, depth + 1);
+  }
+  if (arg.isConditionalExpression()) {
+    const branches = ['consequent', 'alternate'].map(branch =>
+      appOrigins(arg.get(branch), dir, copyHelper, depth + 1),
+    );
+    return branches.every(branch => branch.length) ? branches.flat() : [];
+  }
+  if (!arg.isMemberExpression() || member(arg.node) !== 'appDir') return [];
+
+  // Follow the known fixture copy helper, not arbitrary appDir properties or
+  // runtime path selection. Use the source fixture as the app's identity.
+  let copy = arg.get('object').resolve();
+  if (copy.isAwaitExpression()) copy = copy.get('argument');
+  if (!copy.isCallExpression()) return [];
+  const callee = copy.get('callee');
+  if (!callee.isIdentifier()) return [];
+  const specifier = callee.scope.getBinding(callee.node.name)?.path;
+  if (
+    !specifier?.isImportSpecifier() ||
+    specifier.node.imported.name !== 'createIsolatedTestApp' ||
+    path.resolve(dir, specifier.parent.source.value).replace(/\.js$/, '') !==
+      copyHelper
+  )
+    return [];
+  return appOrigins(copy.get('arguments')[0], dir, copyHelper, depth + 1);
+}
+
+function testPatterns(ast, file, apps, copyHelper, edge, redline) {
+  const dir = path.dirname(file);
   const launched = [];
   const closed = new Set();
   const used = new Map();
@@ -168,24 +204,35 @@ function testPatterns(ast, file, apps, edge, redline) {
       }
       if (method === 'close') closed.add(binding(callee.object));
       if (['launchApp', 'modernServe', 'modernBuild'].includes(callee.name)) {
-        const app = appArgument(p.get('arguments')[0], path.dirname(file));
-        if (apps.has(app)) {
+        const origins = appOrigins(p.get('arguments')[0], dir, copyHelper);
+        if (origins.length && origins.every(app => apps.has(app))) {
           const owner = p.getFunctionParent()?.node ?? ast.program;
-          if (!used.has(owner)) used.set(owner, new Set());
-          used.get(owner).add(app);
+          if (!used.has(owner)) used.set(owner, []);
+          used.get(owner).push(new Set(origins));
         }
       }
     },
   });
   for (const [browser, node] of launched)
     if (!browser || !closed.has(browser)) redline('BROWSER_NOT_CLOSED', node);
-  for (const [node, projects] of used)
+  for (const [node, calls] of used) {
+    // A call that selects one of several fixtures is still just one app.
+    const projects = new Set(
+      calls.flatMap((origins, i) =>
+        calls.some(
+          (other, j) => i !== j && [...origins].every(app => !other.has(app)),
+        )
+          ? [...origins]
+          : [],
+      ),
+    );
     if (projects.size > 1)
       redline(
         'MULTI_APP',
         node,
         [...projects].map(app => path.basename(app)).join(', '),
       );
+  }
 }
 
 // The framework runner intentionally excludes separate runner projects. A
@@ -215,6 +262,7 @@ export function runnerExcludes(repoRoot) {
 export function scanIntegrationCompatibility(repoRoot, options = {}) {
   const { behaviors, bindings } = loadSuite({ ...options, repoRoot });
   const root = path.resolve(repoRoot, 'tests/integration');
+  const copyHelper = path.resolve(repoRoot, 'tests/utils/modernTestUtils');
   const relative = file => path.relative(root, file);
   const excluded = runnerExcludes(repoRoot);
   const coverage = Object.entries(bindings).map(([behavior, { modern }]) => ({
@@ -310,7 +358,7 @@ export function scanIntegrationCompatibility(repoRoot, options = {}) {
               ast.program,
               `Not a framework E2E: ${pattern}`,
             );
-          testPatterns(ast, file, apps, edge, redline);
+          testPatterns(ast, file, apps, copyHelper, edge, redline);
         } else configEdges(ast, edge);
       } catch (error) {
         item.redlineE2eFix.push({

@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming-inline",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/streaming-inline.test.ts",
+    "testNamePattern": "delivers completed data to the document and client for"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/routes/user/[id]/page.loader.ts",
+    "from": "return defer({ data: user });",
+    "to": "return { data: await user };"
+  },
+  "matrix": [
+    {
+      "name": "executable-initial-data",
+      "configAppend": "server: { useJsonScript: false }"
+    }
+  ]
+}

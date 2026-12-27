@@ -1,9 +1,11 @@
 {
   "name": "ssr-base-test",
-  "version": "2.66.14",
+  "version": "2.66.15",
   "private": true,
   "scripts": {
-    "dev": "modern dev"
+    "dev": "modern dev",
+    "build": "modern build",
+    "serve": "modern serve"
   },
   "dependencies": {
     "@modern-js/runtime": "workspace:*",

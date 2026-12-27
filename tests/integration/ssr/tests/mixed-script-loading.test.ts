@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import puppeteer, { type Browser } from 'puppeteer';
 import {
@@ -38,54 +38,18 @@ describe.each([
         path.resolve(__dirname, '../fixtures/streaming'),
         { exclude: ['src'] },
       );
+      const configSource = (
+        await readFile(
+          path.join(fixture.appDir, 'mixed-script-loading.config.ts'),
+          'utf-8',
+        )
+      )
+        .replace('__IMPLEMENTATION__', implementation)
+        .replace('__NATIVE__', String(implementation === 'native'))
+        .replace('__MERGED__', String(!separateRuntime));
       await writeFile(
         path.join(fixture.appDir, 'modern.config.ts'),
-        `
-import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
-export default applyBaseConfig({
-  source: {
-    disableDefaultEntries: true,
-    preEntry: ['./src/probe.ts'],
-    entries: {
-      csr: './src/csr/routes',
-      string: './src/string/routes',
-      stream: './src/stream/routes',
-    },
-  },
-  server: {
-    ssr: true,
-    ssrByEntries: {
-      csr: false,
-      string: { mode: 'string' },
-    },
-  },
-  html: {
-    inject: 'body',
-    template: './template.html',
-  },
-  builderPlugins: [
-    {
-      name: 'test-html-implementation',
-      setup(api) {
-        api.modifyRsbuildConfig(config => {
-          config.html = {
-            ...config.html,
-            implementation: '${implementation}',
-          };
-        });
-      },
-    },
-  ],
-  tools: {
-    // Native HTML accepts a boolean, not Modern's JS minifier callback.
-    ...(${implementation === 'native'} ? { htmlPlugin: { minify: false } } : {}),
-    rspack(config, { isServer }) {
-      if (!isServer && !${separateRuntime}) {
-        config.optimization.runtimeChunk = false;
-      }
-    },
-  },
-});`,
+        configSource,
       );
       await writeFile(
         path.join(fixture.appDir, 'template.html'),
@@ -148,29 +112,52 @@ export default function App() {
         expect(response.status).toBe(200);
         const html = await response.text();
         expect(html.includes('id="counter"')).toBe(entry !== 'csr');
+        const headEnd = html.indexOf('</head>');
+        const bodyStart = html.indexOf('<body>');
         const scripts = [
           ...html.matchAll(/<script\b[^>]*\ssrc="([^"]+)"[^>]*>/g),
-        ].filter(match => match[1].startsWith('/static/'));
+        ]
+          .filter(match => match[1].startsWith('/static/'))
+          .map(match => ({
+            tag: match[0],
+            src: match[1],
+            index: match.index!,
+          }));
         expect(scripts.length).toBeGreaterThan(0);
         for (const script of scripts) {
-          const isRuntime =
-            /\/builder-runtime(?:\.|\.js)/.test(script[1]) ||
-            (!separateRuntime && /\/stream\./.test(script[1]));
           if (entry === 'stream') {
-            expect(script[0]).toMatch(/\sasync(?:[\s=>])/);
-            expect(script[0]).not.toMatch(/\sdefer(?:[\s=>])/);
-            if (!isRuntime)
-              expect(script.index).toBeLessThan(html.indexOf('</head>'));
+            expect(script.tag).toMatch(/\sasync(?:[\s=>])/);
+            expect(script.tag).not.toMatch(/\sdefer(?:[\s=>])/);
           } else {
-            expect(script[0]).toMatch(/\sdefer(?:[\s=>])/);
-            expect(script[0]).not.toMatch(/\sasync(?:[\s=>])/);
-            expect(script.index).toBeGreaterThan(html.indexOf('<body>'));
+            expect(script.tag).toMatch(/\sdefer(?:[\s=>])/);
+            expect(script.tag).not.toMatch(/\sasync(?:[\s=>])/);
+            expect(script.index).toBeGreaterThan(bodyStart);
+          }
+        }
+        if (entry === 'stream') {
+          const headScripts = scripts.filter(script => script.index < headEnd);
+          const bodyScripts = scripts.filter(
+            script => script.index > bodyStart,
+          );
+          expect(headScripts.length).toBeGreaterThan(0);
+          if (!separateRuntime) {
+            // The merged stream entry is the only external script moved to
+            // the body; every other initial script stays in the head.
+            expect(bodyScripts).toHaveLength(1);
+            expect(bodyScripts[0].src).toMatch(/\/stream\./);
+          } else {
+            expect(bodyScripts).toEqual([]);
           }
         }
         if (!separateRuntime && entry !== 'stream') {
-          expect(html).not.toMatch(
-            /<link[^>]+rel="(?:module)?preload"[^>]+(?:csr|string)\./,
-          );
+          const preloads = [...html.matchAll(/<link\b[^>]*>/g)]
+            .map(match => match[0])
+            .filter(
+              link =>
+                /\brel="(?:module)?preload"/.test(link) &&
+                /\bhref="[^"]*\/(?:csr|string)\./.test(link),
+            );
+          expect(preloads).toEqual([]);
         }
       },
     );

@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base-async-pre-entry",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/base-async-pre-entry.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "enableAsyncPreEntry: true",
+    "to": "enableAsyncPreEntry: false"
+  },
+  "matrix": [
+    {
+      "name": "custom-mount-id",
+      "configAppend": "html: { mountId: 'async-app' }"
+    }
+  ]
+}

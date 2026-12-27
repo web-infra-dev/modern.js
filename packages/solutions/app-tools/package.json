@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.17.0",
+  "version": "3.18.0",
   "types": "./src/index.ts",
   "main": "./dist/cjs/index.js",
   "exports": {
@@ -94,9 +94,9 @@
     "test": "rstest"
   },
   "dependencies": {
-    "@babel/parser": "^7.29.15",
-    "@babel/traverse": "^7.29.15",
-    "@babel/types": "^7.29.15",
+    "@babel/parser": "^7.29.21",
+    "@babel/traverse": "^7.29.20",
+    "@babel/types": "^7.29.20",
     "@modern-js/builder": "workspace:*",
     "@modern-js/i18n-utils": "workspace:*",
     "@modern-js/plugin": "workspace:*",
@@ -108,8 +108,9 @@
     "@modern-js/types": "workspace:*",
     "@modern-js/utils": "workspace:*",
     "@rsbuild/core": "2.3.9",
+    "@rspack/core": "~2.3.7",
     "@swc/core": "1.16.22",
-    "@swc/helpers": "^0.5.17",
+    "@swc/helpers": "^0.5.24",
     "es-module-lexer": "^1.7.0",
     "flatted": "^3.4.4",
     "import-meta-resolve": "^4.2.0",

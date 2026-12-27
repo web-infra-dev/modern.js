@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/app-document",
+    "testFile": "tests/integration/app-document/tests/index.test.ts",
+    "testNamePattern": "keeps the custom Document usable and scoped to its entry"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/sub/Document.tsx"
+  },
+  "matrix": [
+    {
+      "name": "unminified-html",
+      "configAppend": "output: { minify: false }"
+    }
+  ]
+}

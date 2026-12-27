@@ -1,5 +1,28 @@
 # @modern-js/server
 
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- 3b7571b: fix(server): keep dev server reloads working when consecutive edits are observed during file truncation
+
+  fix(server): 修复连续编辑时文件监听器两次读到空文件导致开发服务器漏掉热重载的问题
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [bbf4a8a]
+- Updated dependencies [c41cdee]
+- Updated dependencies [3f36fb1]
+- Updated dependencies [fc0cd34]
+  - @modern-js/runtime-utils@3.18.0
+  - @modern-js/server-core@3.18.0
+  - @modern-js/server-utils@3.18.0
+  - @modern-js/utils@3.18.0
+  - @modern-js/types@3.18.0
+
 ## 3.17.0
 
 ### Patch Changes

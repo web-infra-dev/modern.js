@@ -1,21 +1,14 @@
-import type { Page } from 'puppeteer';
+import type { Browser, Page } from 'puppeteer';
 
-// Skip flaky tests on CI, but run them locally
+// Kept for the existing mf integration tests, which are not part of this migration.
 export const conditionalTest =
   process.env.LOCAL_TEST === 'true' ? test : test.skip;
 
-/**
- * Clear all cookies, localStorage, and reset Accept-Language header
- * This ensures a clean state before each test
- */
 export async function clearI18nTestState(page: Page): Promise<void> {
-  // Clear cookies before each test to ensure clean state
   const cookies = await page.cookies();
   for (const cookie of cookies) {
     await page.deleteCookie(cookie);
   }
-
-  // Clear localStorage to ensure clean state (only if page is loaded)
   try {
     await page.evaluate(() => {
       if (typeof localStorage !== 'undefined') {
@@ -23,77 +16,117 @@ export async function clearI18nTestState(page: Page): Promise<void> {
       }
     });
   } catch {
-    // Ignore SecurityError if page is not loaded yet
+    // Ignore SecurityError if the page is not loaded yet.
   }
-
-  // Reset header to English to ensure clean state
   await page.setExtraHTTPHeaders({
     'Accept-Language': 'en-US,en;q=0.9',
   });
 }
 
-/**
- * Navigate to a URL and retry if SSR fallback is detected.
- * During dev server rebuilds, the HTML template may be temporarily unavailable,
- * causing SSR to fall back to CSR. This helper retries navigation until SSR
- * succeeds or the maximum number of retries is reached.
- *
- * @returns The response body text from the final successful navigation
- */
-export async function gotoWithSSRRetry(
-  page: Page,
-  url: string,
-  options?: { maxRetries?: number; retryDelay?: number },
-): Promise<string | undefined> {
-  const { maxRetries = 5, retryDelay = 2000 } = options ?? {};
-
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const response = await page.goto(url, {
-      waitUntil: ['networkidle0'],
-    });
-    const body = await response?.text();
-
-    // If SSR succeeded (no fallback marker), return immediately
-    if (body && !body.includes('__modern_ssr_fallback_reason__')) {
-      return body;
-    }
-
-    // On last attempt, return whatever we got
-    if (attempt === maxRetries) {
-      return body;
-    }
-
-    // Wait before retrying to allow dev server rebuild to complete
-    await new Promise(resolve => setTimeout(resolve, retryDelay));
-  }
-
-  return undefined;
+export async function newCleanPage(
+  browser: Browser,
+  origin: string,
+  acceptLanguage = 'en-US,en;q=0.9',
+): Promise<Page> {
+  const page = await browser.newPage();
+  const client = await page.createCDPSession();
+  await client.send('Storage.clearDataForOrigin', {
+    origin,
+    storageTypes: 'all',
+  });
+  await client.detach();
+  await page.setExtraHTTPHeaders({ 'Accept-Language': acceptLanguage });
+  return page;
 }
 
-/**
- * Wait for React hydration to complete on a target element.
- * After SSR, the HTML is rendered but React event handlers are not attached
- * until hydration finishes. This helper checks for React internal fiber
- * properties on the element, which are set during hydration.
- */
-export async function waitForHydration(
+export async function waitForText(
   page: Page,
   selector: string,
-  timeout = 15000,
+  expectedText: string,
+  timeout?: number,
 ): Promise<void> {
   await page.waitForFunction(
-    (sel: string) => {
-      const el = document.querySelector(sel);
-      if (!el) return false;
-      // React attaches __reactFiber$ or __reactProps$ during hydration
-      return Object.keys(el).some(
-        key =>
-          key.startsWith('__reactFiber$') ||
-          key.startsWith('__reactProps$') ||
-          key.startsWith('__reactInternalInstance$'),
-      );
-    },
-    { timeout },
+    (sel, text) => document.querySelector(sel)?.textContent?.trim() === text,
+    timeout === undefined ? {} : { timeout },
     selector,
+    expectedText,
   );
+}
+
+export async function waitForTextIncludes(
+  page: Page,
+  selector: string,
+  expectedText: string,
+  timeout?: number,
+): Promise<void> {
+  await page.waitForFunction(
+    (sel, text) =>
+      document.querySelector(sel)?.textContent?.includes(text) ?? false,
+    timeout === undefined ? {} : { timeout },
+    selector,
+    expectedText,
+  );
+}
+
+export async function waitForPath(
+  page: Page,
+  pathname: string,
+  timeout?: number,
+): Promise<void> {
+  await page.waitForFunction(
+    path => window.location.pathname === path,
+    timeout === undefined ? {} : { timeout },
+    pathname,
+  );
+}
+
+export async function clickUntilText(
+  page: Page,
+  buttonSelector: string,
+  selector: string,
+  expectedText: string,
+  timeout = 10_000,
+): Promise<void> {
+  const deadline = Date.now() + timeout;
+  let lastError: unknown;
+  while (Date.now() < deadline) {
+    const remaining = deadline - Date.now();
+    try {
+      await page.click(buttonSelector);
+      await page.waitForFunction(
+        (sel, text) =>
+          document.querySelector(sel)?.textContent?.trim() === text,
+        { timeout: Math.min(2_000, remaining) },
+        selector,
+        expectedText,
+      );
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`Timed out waiting for ${selector} to show ${expectedText}`);
+}
+
+export async function waitForIdle(page: Page): Promise<void> {
+  try {
+    await page.waitForNetworkIdle({ idleTime: 500, timeout: 5_000 });
+  } catch {
+    // Navigation or a failing assertion may leave no idle window.
+  }
+}
+
+export async function sameDocument(
+  page: Page,
+  action: () => Promise<void>,
+): Promise<boolean> {
+  const documentHandle = await page.evaluateHandle(() => window.document);
+  try {
+    await action();
+    return await documentHandle.evaluate(node => node === window.document);
+  } finally {
+    await documentHandle.dispose();
+  }
 }

@@ -1,0 +1,20 @@
+{
+  "runtime": "browser",
+  "modern": {
+    "appDir": "tests/integration/entries/fixtures/app-server-entry",
+    "fixtureRoot": "tests/integration/entries",
+    "testFile": "tests/integration/entries/tests/entries.test.ts",
+    "testNamePattern": "opens a nested page from root file routes without a custom entry"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "routes: { entriesDir: './src/routes-root' },",
+    "to": "routes: { entriesDir: './src/routes-root', disableDefaultEntries: true, entries: { index: './src/app-root/App.tsx' } },"
+  },
+  "matrix": [
+    {
+      "name": "flat-html-output",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}
