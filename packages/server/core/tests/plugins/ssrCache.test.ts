@@ -194,6 +194,144 @@ describe('public SSR cache', () => {
     expect(results).toEqual(cacheStatus.map((status, i) => [status, htmls[i]]));
     expect(counter).toBe(meta ? 3 : 1);
   });
+
+  it.each([
+    ['miss', 0],
+    ['expired', 400_000],
+  ])(
+    'does not share %s renders when singleFlight is false',
+    async (_, expiredAfter) => {
+      const container = new MyContainer();
+      let counter = 0;
+      let blocked = false;
+      let finish!: () => void;
+      const rendering = new Promise<void>(resolve => {
+        finish = resolve;
+      });
+      const { render } = await createCachedRender(
+        {
+          strategy: { ...strategy, singleFlight: false },
+          container,
+        },
+        async () => {
+          const html = `Hello_${counter++}`;
+          if (blocked) await rendering;
+          return new Response(html);
+        },
+      );
+      const req = new Request('http://localhost/single-flight-off');
+
+      if (expiredAfter) {
+        expect(await read(await render(req))).toEqual(['miss', 'Hello_0']);
+        await expect.poll(() => container.has('/single-flight-off')).toBe(true);
+        elapsed += expiredAfter;
+      }
+
+      blocked = true;
+      const responses = Promise.all(
+        Array.from({ length: 3 }, () => render(req)),
+      );
+      // Every request renders independently instead of waiting for the first.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(counter).toBe(expiredAfter ? 4 : 3);
+      finish();
+
+      const first = expiredAfter ? 1 : 0;
+      const cacheStatus = expiredAfter ? 'expired' : 'miss';
+      const results = await Promise.all(
+        (await responses).map(async response => [
+          response.headers.get('x-render-cache'),
+          await response.text(),
+        ]),
+      );
+      expect(results).toEqual(
+        [0, 1, 2].map(i => [cacheStatus, `Hello_${first + i}`]),
+      );
+    },
+  );
+
+  it('stops waiting for a shared render at the configured timeout', async () => {
+    let counter = 0;
+    const finish: Array<() => void> = [];
+    const { render } = await createCachedRender(
+      {
+        strategy: { ...strategy, singleFlight: { timeout: 100 } },
+        container: new MyContainer(),
+      },
+      async () => {
+        const html = `Hello_${counter++}`;
+        await new Promise<void>(resolve => finish.push(resolve));
+        return new Response(html);
+      },
+    );
+    const req = new Request('http://localhost/single-flight-timeout');
+
+    const first = render(req);
+    await expect.poll(() => counter).toBe(1);
+    const waiting = render(req);
+    try {
+      // The second request first joins the render, then starts its own render
+      // when the 100 ms wait elapses instead of waiting for the default 5 s.
+      await expect.poll(() => counter, { timeout: 1000 }).toBe(2);
+    } finally {
+      finish.splice(0).forEach(resolve => resolve());
+    }
+
+    const responses = await Promise.all([first, waiting]);
+    expect(await read(responses[0])).toEqual(['miss', 'Hello_0']);
+    expect(await read(responses[1])).toEqual(['miss', 'Hello_1']);
+  });
+
+  it('keeps stale responses immediate and revalidation deduplicated when singleFlight is false', async () => {
+    const container = new MyContainer();
+    let counter = 0;
+    let revalidating = false;
+    let finish!: () => void;
+    let markStarted!: () => void;
+    const rendering = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    const started = new Promise<void>(resolve => {
+      markStarted = resolve;
+    });
+    const { render } = await createCachedRender(
+      {
+        strategy: { ...strategy, singleFlight: false },
+        container,
+      },
+      async () => {
+        const html = `Hello_${counter++}`;
+        if (revalidating) {
+          markStarted();
+          await rendering;
+        }
+        return new Response(html);
+      },
+    );
+    const req = new Request('http://localhost/single-flight-stale');
+
+    expect(await read(await render(req))).toEqual(['miss', 'Hello_0']);
+    await expect
+      .poll(async () => read(await render(req)))
+      .toEqual(['hit', 'Hello_0']);
+
+    elapsed += 60_000;
+    revalidating = true;
+    const stale = await Promise.all([render(req), render(req)]);
+    expect(await Promise.all(stale.map(read))).toEqual([
+      ['stale', 'Hello_0'],
+      ['stale', 'Hello_0'],
+    ]);
+    await started;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(counter).toBe(2);
+
+    finish();
+    await expect
+      .poll(async () => read(await render(req)))
+      .toEqual(['hit', 'Hello_1']);
+    expect(counter).toBe(2);
+  });
 });
 
 describe('public SSR cache strategy matching', () => {

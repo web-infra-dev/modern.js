@@ -100,6 +100,16 @@ export type CacheControl = {
    * The custom key will override the key used by default.
    */
   customKey?: string | ((pathname: string) => string);
+
+  /**
+   * Share one render between concurrent GET requests that miss the cache or
+   * find it expired. Enabled by default with a 5000 ms waiting timeout.
+   *
+   * Set to false to render those requests independently, or configure a
+   * shorter timeout to limit how long they wait for the shared render. Stale
+   * responses still return immediately and deduplicate background revalidation.
+   */
+  singleFlight?: boolean | { timeout?: number };
 };
 
 export type CacheOptionProvider = (

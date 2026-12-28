@@ -42,10 +42,13 @@ export interface CacheControl {
   maxAge: number;
   staleWhileRevalidate: number;
   customKey?: string | ((pathname: string) => string);
+  singleFlight?: boolean | { timeout?: number };
 }
 ```
 
 其中 `customKey` 为自定义缓存 key。默认情况下 Modern.js 将会把请求 `pathname` 作为 key 进行缓存，但在某些情况下这不能满足你的需求，开发者可以进行自定义。
+
+`singleFlight` 控制缓存未命中或已过期时的并发渲染合并，默认为 `true`。对象形式可以通过 `timeout` 配置等待上限，单位为毫秒，默认 `5000`。设为 `false` 只关闭上述前台请求的合并，不会关闭 stale 状态下的后台刷新去重。详见[并发请求与 singleFlight](#并发请求与-singleflight)。
 
 **Function 类型**
 
@@ -210,10 +213,49 @@ export const cacheOption: CacheOption = {
 | expired | 缓存命中，重新渲染后返回渲染结果                   |
 | miss    | 缓存未命中                                         |
 
-## 并发请求
+## 并发请求与 singleFlight
 
-在同一个服务端进程中，缓存 key 相同的并发请求会共享一次渲染：
+当缓存未命中或已经过期时，如果大量请求同时到达同一个缓存 key，每个请求都重新渲染页面，就可能瞬间放大服务端负载，这种现象称为“惊群”。single-flight 会把同一个进程中相同 key 的并发 GET 渲染从 N 次合并为 1 次，让后续请求复用正在进行的渲染结果。
 
-- 缓存处于 stale 状态时，同一时间只有一个请求会在后台重新渲染页面，其余请求继续返回缓存内容。
-- 缓存未命中或已过期时，在页面渲染期间到达的 GET 请求会等待这次渲染，而不是重复渲染同一页面。渲染结果写入缓存后，这些请求会一次性获得完整的页面，响应头为 `x-render-cache: hit`。因此在流式渲染的页面上（例如使用了 deferred 数据的页面），这些请求要等这次渲染完成后才会收到首字节。
-- 如果这次渲染没有写入缓存（例如返回了不缓存的状态码、渲染失败，或客户端在页面渲染完成前断开连接），或者在 5 秒内没有完成，等待的请求会各自渲染页面。
+默认行为如下：
+
+- 缓存未命中或已过期时，首个 GET 请求开始渲染，渲染期间到达的请求等待这次渲染，而不是重复渲染。结果写入缓存后，等待的请求获得完整页面，响应头为 `x-render-cache: hit`。
+- 等待上限默认为 5 秒，从这次共享渲染开始时计算，而不是从每个等待请求到达时计算。超时后，等待请求会各自渲染。调小 `timeout` 不会中止原来的渲染，只会减少等待时间，因此可能增加重复渲染。
+- 如果这次渲染没有写入缓存，例如返回了不缓存的状态码、包含禁止缓存的标记、渲染失败，或客户端在页面渲染完成前断开连接，等待的请求会各自渲染，无需继续等到超时。
+- 非 GET 请求不参与渲染合并。
+
+### stale 为什么不需要等待首字节
+
+在 `maxAge` 之后、`maxAge + staleWhileRevalidate` 之前，缓存处于 stale 状态。此时请求会立即拿到旧缓存，不需要等待后台重新渲染，所以不会产生上述“等完整页面写完才能返回首字节”的等待。同一时间只有一个请求触发后台渲染，其余 stale 请求继续返回旧缓存。
+
+`singleFlight: false` 不会关闭 stale 的后台刷新去重。无论是否关闭 miss/expired 合并，stale 请求都直接返回旧缓存，后台仍只进行一次刷新。
+
+### Streaming SSR 与慢 deferred loader 的代价
+
+首个请求在 Streaming SSR 中可以一边渲染一边发送 HTML 分片，即使页面底部的 deferred loader 很慢，也可能已经返回首屏内容。但等待复用结果的请求不会接收这些实时分片，它们要等整页渲染完成并写入缓存后才拿到完整页面。因此，一个不影响首个请求首屏的慢 deferred loader，可能让后续等待请求延迟收到首字节，最长等到配置的 `timeout`。
+
+可以按路由调整这个取舍：
+
+```ts title="server/cache.ts"
+import type { CacheOption } from '@modern-js/server-runtime';
+
+export const cacheOption: CacheOption = {
+  '^/products': {
+    maxAge: 30_000,
+    staleWhileRevalidate: 300_000,
+    // 等待最多 200 ms，超时后独立渲染
+    singleFlight: { timeout: 200 },
+  },
+  '^/realtime': {
+    maxAge: 5_000,
+    staleWhileRevalidate: 30_000,
+    // miss/expired 请求各自渲染，stale 后台刷新仍去重
+    singleFlight: false,
+  },
+};
+```
+
+- 内容可以短暂使用旧版本，且首字节延迟敏感时，优先配置足够的 `staleWhileRevalidate`。stale 请求直接返回旧缓存，同时保留后台刷新去重。
+- Streaming SSR 页面包含慢 deferred loader，且不能使用旧缓存时，可以调小 `singleFlight.timeout`。这样既保留短时间内的惊群保护，又能限制首字节等待。
+- 如果每个请求尽快独立返回首屏比减少重复渲染更重要，可以设置 `singleFlight: false`。缓存本身仍然启用，每个 miss/expired 请求都会独立渲染并按原规则尝试写入缓存，但并发 N 个请求可能产生 N 次渲染。
+- 对渲染结果稳定、流量可能突然增加的页面，建议保留默认配置，以获得最大程度的惊群保护。

@@ -265,8 +265,8 @@ async function processCache({
 }
 
 /**
- * Concurrent requests of a key share its render in flight until this long
- * (ms) after the render started.
+ * By default, concurrent requests of a key share its render in flight until
+ * this long (ms) after the render started.
  */
 const SINGLE_FLIGHT_TIMEOUT = 5_000;
 
@@ -307,13 +307,16 @@ function getFlight(flights: Map<string, Flight>, key: string) {
  * Registers a render of `key`, and returns the `onSettled` callback of its
  * `processCache()`, which may also be called to settle it with nothing.
  */
-function startFlight(flights: Map<string, Flight>, key: string) {
+function startFlight(
+  flights: Map<string, Flight>,
+  key: string,
+  timeout = SINGLE_FLIGHT_TIMEOUT,
+) {
   const now = performance.now();
-  // Flights are kept in the order of their deadlines. Drop the expired ones,
-  // such as renders that never finished, so they don't pile up.
-  for (const [expiredKey, expired] of flights) {
-    if (expired.deadline > now) break;
-    flights.delete(expiredKey);
+  // Drop expired flights, such as renders that never finished, so they don't
+  // pile up. Deadlines are not ordered because routes can configure timeouts.
+  for (const [flightKey, flight] of flights) {
+    if (flight.deadline <= now) flights.delete(flightKey);
   }
   let resolve!: (body?: CacheBody) => void;
   const body = new Promise<CacheBody | undefined>(done => {
@@ -324,7 +327,7 @@ function startFlight(flights: Map<string, Flight>, key: string) {
     if (flights.get(key) === flight) flights.delete(key);
   };
   const flight: Flight = {
-    deadline: now + SINGLE_FLIGHT_TIMEOUT,
+    deadline: now + timeout,
     settled: false,
     wait: () => {
       timer ??= setTimeout(() => {
@@ -358,13 +361,24 @@ function startFlight(flights: Map<string, Flight>, key: string) {
  * for the render of the key in flight and get the page it stored as a cache
  * hit, or render on their own if it stored nothing before the deadline.
  */
-async function renderOnce(options: ProcessCacheOptions): Promise<Response> {
+async function renderOnce(
+  options: ProcessCacheOptions,
+  singleFlight: CacheControl['singleFlight'],
+): Promise<Response> {
   // Only GET requests share renders: other methods may not get the same page.
-  if (options.request.method !== 'GET') return processCache(options);
+  // Opting out applies only to foreground misses and expired entries. The SWR
+  // branch always uses a flight to deduplicate its background revalidation.
+  if (options.request.method !== 'GET' || singleFlight === false) {
+    return processCache(options);
+  }
+  const timeout =
+    typeof singleFlight === 'object'
+      ? (singleFlight.timeout ?? SINGLE_FLIGHT_TIMEOUT)
+      : SINGLE_FLIGHT_TIMEOUT;
   const flights = getFlights(options.container);
   const flight = getFlight(flights, options.key);
   if (!flight) {
-    const settle = startFlight(flights, options.key);
+    const settle = startFlight(flights, options.key, timeout);
     try {
       return await processCache({ ...options, onSettled: settle });
     } catch (error) {
@@ -566,25 +580,31 @@ export async function getCacheResult(
       });
     } else {
       // the cache is invalidate
-      return renderOnce({
+      return renderOnce(
+        {
+          key,
+          request,
+          requestHandler,
+          requestHandlerOptions,
+          ttl,
+          container,
+          cacheStatus: 'expired',
+        },
+        cacheControl.singleFlight,
+      );
+    }
+  } else {
+    return renderOnce(
+      {
         key,
         request,
         requestHandler,
         requestHandlerOptions,
         ttl,
         container,
-        cacheStatus: 'expired',
-      });
-    }
-  } else {
-    return renderOnce({
-      key,
-      request,
-      requestHandler,
-      requestHandlerOptions,
-      ttl,
-      container,
-      cacheStatus: 'miss',
-    });
+        cacheStatus: 'miss',
+      },
+      cacheControl.singleFlight,
+    );
   }
 }
