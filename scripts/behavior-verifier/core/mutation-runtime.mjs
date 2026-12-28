@@ -19,7 +19,7 @@ export function omitPropertyExpression(expression, property, record = '') {
 }
 
 // Loading a transformed module is not a hit. Automatic candidates count
-// evaluations, while the explicit omission counts actual property removals.
+// evaluations, while a spread omission counts actual property removals.
 export function wrapMutation(source, spec) {
   const { filePath, start, end, before, after } = spec;
   if (source.slice(start, end) !== before)

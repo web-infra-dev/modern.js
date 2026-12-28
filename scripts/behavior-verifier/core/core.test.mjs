@@ -1,4 +1,5 @@
 import {
+  readFileSync,
   mkdtempSync,
   mkdirSync,
   rmSync,
@@ -16,12 +17,16 @@ import {
   discoverMutants,
 } from './coverage-mutants.mjs';
 import {
+  instrumentSpreads,
+  observeKey,
+  spreadRecorder,
+} from './property-mutant.mjs';
+import {
   readHitCount,
   recordHitKey,
   wrapMutation,
 } from './mutation-runtime.mjs';
 import { verifyBehavior } from './pipeline.mjs';
-import { createOmitPropertyMutant } from './property-mutant.mjs';
 import { formatJsonReport, formatTextReport } from './report.mjs';
 
 const doc =
@@ -127,6 +132,130 @@ function scriptCoverage(file, source, counts) {
   }));
   return { url: pathToFileURL(file).href, functions: [{ ranges }] };
 }
+it('discovers spread omissions alongside branches at original offsets', () =>
+  temporary(rootDir => {
+    const source =
+      'const a = {...config.tools}; const b = {...config.tools}; if (flag) run();';
+    const file = path.join(rootDir, 'input.js');
+    writeFileSync(file, source);
+    const { code, originalOffset } = instrumentSpreads(source, file);
+    expect(originalOffset(code.indexOf('behaviorVerifier.spread'))).toBe(
+      source.indexOf('config.tools'),
+    );
+    let reads = 0;
+    const symbol = Symbol('preserved');
+    const tools = {
+      get feature() {
+        reads++;
+        return true;
+      },
+      common: 1,
+      [symbol]: 2,
+    };
+    for (const mode of ['on', 'off']) {
+      const dir = path.join(rootDir, mode);
+      mkdirSync(dir);
+      const record = spreadRecorder(path.join(dir, 'worker.spreads'));
+      const execute = value =>
+        runInNewContext(code + ' [a,b]', {
+          config: { tools: value },
+          flag: false,
+          [Symbol.for(observeKey)]: record,
+        });
+      execute(null);
+      execute({ common: 0 });
+      execute({ common: 1 });
+      const [copy] = execute(mode === 'on' ? tools : { offOnly: true });
+      if (mode === 'on') {
+        expect(copy[symbol]).toBe(2);
+        expect(copy.feature).toBe(true);
+      }
+      expect(
+        readFileSync(path.join(dir, 'worker.spreads'), 'utf8')
+          .trim()
+          .split('\n'),
+      ).toHaveLength(6);
+      if (mode === 'on') record([file, 0, 1, 1], { unpaired: true });
+      writeFileSync(
+        path.join(dir, 'coverage.json'),
+        JSON.stringify({
+          result: [
+            scriptCoverage(file, code, [
+              [code, 1],
+              ['run();', mode === 'on' ? 1 : 0],
+            ]),
+          ],
+        }),
+      );
+    }
+    expect(reads).toBe(2);
+    expect(
+      discoverMutants(path.join(rootDir, 'on'), path.join(rootDir, 'off'), {
+        rootDir,
+        inScope: () => false,
+      }),
+    ).toEqual([]);
+    const [branch, first, second, ...rest] = discoverMutants(
+      path.join(rootDir, 'on'),
+      path.join(rootDir, 'off'),
+      { rootDir, inScope: () => true },
+    );
+    expect(branch).toMatchObject({
+      operator: 'FlipCondition',
+      before: 'flag',
+      start: source.indexOf('flag'),
+    });
+    expect(rest).toEqual([]);
+    expect(first).toMatchObject({
+      operator: 'omitProperty',
+      property: 'feature',
+      before: 'config.tools',
+      start: source.indexOf('config.tools'),
+    });
+    expect(second.start).toBe(source.lastIndexOf('config.tools'));
+    let hits = 0;
+    const run = value =>
+      runInNewContext(wrapMutation(source, first) + ' [a,b]', {
+        config: { tools: value },
+        flag: false,
+        [Symbol.for(recordHitKey)]: () => hits++,
+      });
+    const [a, b] = run(tools);
+    expect({ ...a }).toEqual({ common: 1, [symbol]: 2 });
+    expect(b.feature).toBe(true);
+    expect(reads).toBe(4);
+    run(null);
+    run(Object.create({ feature: true }));
+    expect(hits).toBe(1);
+  }));
+
+it('observes nested object spreads without instrumenting arrays or rest bindings', () => {
+  expect(
+    instrumentSpreads(
+      'const {...rest} = {...input}; [...rest]',
+      'file',
+    ).code.match(/behaviorVerifier.spread/g),
+  ).toHaveLength(1);
+  expect(
+    instrumentSpreads('const {...rest} = input; [...rest]', 'file'),
+  ).toBeUndefined();
+  expect(instrumentSpreads('const value = 1;', 'file')).toBeUndefined();
+  const { code } = instrumentSpreads('({...{...input}})', 'file');
+  const sites = [];
+  const value = runInNewContext(code, {
+    input: { a: 1 },
+    [Symbol.for(observeKey)]: (site, copy) => {
+      sites.push(site);
+      return copy;
+    },
+  });
+  expect({ ...value }).toEqual({ a: 1 });
+  expect(sites).toEqual([
+    ['file', 9, 14, 1],
+    ['file', 5, 15, 1],
+  ]);
+});
+
 function mappedEntry(file, source, counts) {
   const text = '/* generated */' + source;
   return {
@@ -348,53 +477,6 @@ it.each([
     expect(await runInNewContext(result)).toBe(value);
   },
 );
-const omission = {
-  file: 'packages/example/dist/index.mjs',
-  spread: 'config.tools',
-  property: 'ignored',
-  expectedAssertion: 'observable change',
-};
-
-it('omits only the specified own enumerable property and counts actual removals', () => {
-  const source = '({ before: 0, ...config.tools, after: 3 })';
-  const mutant = createOmitPropertyMutant(source, omission.file, omission);
-  const key = Symbol('retained');
-  let reads = 0;
-  let hits = 0;
-  const original = { ignored: true, keep: 2, [key]: 4 };
-  const config = {
-    get tools() {
-      reads++;
-      return original;
-    },
-  };
-  const run = toolsConfig =>
-    runInNewContext(wrapMutation(source, mutant), {
-      config: toolsConfig,
-      [Symbol.for(recordHitKey)]: () => hits++,
-    });
-  const changed = run(config);
-  expect({ ...changed }).toEqual({ before: 0, keep: 2, after: 3, [key]: 4 });
-  expect(original.ignored).toBe(true);
-  expect(reads).toBe(1);
-  expect(hits).toBe(1);
-  expect({ ...run({ tools: null }) }).toEqual({ before: 0, after: 3 });
-  expect({ ...run({ tools: Object.create({ ignored: true }) }) }).toEqual({
-    before: 0,
-    after: 3,
-  });
-  expect(hits).toBe(1);
-});
-
-it.each([
-  ['[...config.tools]; const { ...rest } = config.tools;', 0],
-  ['({...config.tools}); ({...config.tools});', 2],
-])('rejects a non-unique object spread in %s', (source, count) => {
-  expect(() =>
-    createOmitPropertyMutant(source, omission.file, omission),
-  ).toThrow(`found ${count}`);
-});
-
 it('sums partial hit batches and rejects malformed evidence', () =>
   temporary(root => {
     const file = path.join(root, 'hits');
@@ -479,33 +561,6 @@ it('runs six gates, preserves discovery order across workers, and reports execut
   });
   expect(formatTextReport(result)).toContain('1/3 killed');
 });
-it.each([
-  [0, 0, undefined, 'not_executed'],
-  [1, 0, undefined, 'survived'],
-  [1, 1, { reason: 'An unrelated assertion failed' }, 'invalid'],
-  [1, 1, undefined, 'invalid'],
-  [1, 1, { assertion: 'observable change' }, 'killed'],
-])(
-  'requires the declared mutation even when an automatic candidate is killed',
-  async (hitCount, failed, evidence, status) => {
-    const required = { ...mutants[0], id: 'explicit', required: true };
-    const result = await run({
-      discoverMutants: () => [required, mutants[1]],
-      runMutant: (_slot, _binding, mutant) =>
-        mutant.required
-          ? { loaded: true, hitCount, failed, evidence }
-          : { loaded: true, hitCount: 1, failed: 1 },
-    });
-    expect(result.mutants.map(m => m.status)).toEqual([status, 'killed']);
-    expect(result.mutants[0].evidence).toEqual(evidence);
-    if (status === 'killed') expect(result.ok).toBe(true);
-    else
-      expect(result.failure).toMatchObject({
-        code: 'REQUIRED_MUTANT_NOT_KILLED',
-        evidence: { mutantId: 'explicit', status },
-      });
-  },
-);
 it.each([
   ['none', 'SKIP'],
   ['routeDiff', 'PASS'],

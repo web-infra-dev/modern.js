@@ -1,49 +1,112 @@
-import assert from 'node:assert/strict';
+import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { omitPropertyExpression } from './mutation-runtime.mjs';
 
-const { parseSync, types } = createRequire(
+const require = createRequire(
   new URL('../../../package.json', import.meta.url),
-)('@babel/core');
+);
+export const observeKey = 'behaviorVerifier.spread';
 
-function memberChain(node) {
-  if (types.isIdentifier(node)) return node.name;
-  if (!types.isMemberExpression(node, { computed: false })) return;
-  const prefix = memberChain(node.object);
-  if (prefix && types.isIdentifier(node.property))
-    return `${prefix}.${node.property.name}`;
-}
-
-export function createOmitPropertyMutant(source, filePath, mutation) {
-  const { file, spread, property, expectedAssertion } = mutation;
-  const ast = parseSync(source, { babelrc: false, configFile: false });
-  const matches = [];
+// Insert wrappers without replacing any original tokens. Nested spreads are
+// independent sites. Copy once before observing so getters run only once.
+export function instrumentSpreads(source, file) {
+  if (!source.includes('...')) return;
+  const { parseSync, types } = require('@babel/core');
+  const ast = parseSync(source, {
+    babelrc: false,
+    configFile: false,
+    sourceType: 'unambiguous',
+    parserOpts: { plugins: ['jsx'], allowReturnOutsideFunction: true },
+  });
+  const edits = [];
   types.traverseFast(ast, node => {
     if (!types.isObjectExpression(node)) return;
     for (const item of node.properties) {
-      if (types.isSpreadElement(item) && memberChain(item.argument) === spread)
-        matches.push(item.argument);
+      if (!types.isSpreadElement(item)) continue;
+      const { start, end, loc } = item.argument;
+      const site = JSON.stringify([file, start, end, loc.start.line]);
+      edits.push(
+        [start, `globalThis[Symbol.for("${observeKey}")](${site},{...(`],
+        [end, ')})'],
+      );
     }
   });
-  assert.equal(
-    matches.length,
-    1,
-    `Expected one object spread of ${spread} in ${file}, found ${matches.length}`,
-  );
-  const { start, end, loc } = matches[0];
-  const before = source.slice(start, end);
+  if (!edits.length) return;
+  let code = '';
+  let cursor = 0;
+  const offsets = [];
+  for (const [at, insert] of edits.sort((a, b) => a[0] - b[0])) {
+    code += source.slice(cursor, at);
+    offsets.push([code.length, insert.length]);
+    code += insert;
+    cursor = at;
+  }
+  code += source.slice(cursor);
   return {
-    id: `${file}:${start}-${end}:omitProperty=${property}`,
-    operator: 'omitProperty',
-    targetRuntime: 'node',
-    required: true,
-    filePath,
-    start,
-    end,
-    line: loc.start.line,
-    before,
-    after: omitPropertyExpression(before, property),
-    property,
-    expectedAssertion,
+    code,
+    originalOffset(offset) {
+      let original = offset;
+      for (const [at, length] of offsets) {
+        if (at >= offset) break;
+        original -= Math.min(length, offset - at);
+      }
+      return original;
+    },
   };
+}
+
+export function spreadRecorder(log) {
+  const seen = new Set();
+  return (site, copy) => {
+    const row = JSON.stringify([site, Object.keys(copy).sort()]);
+    if (!seen.has(row)) {
+      seen.add(row);
+      appendFileSync(log, row + '\n');
+    }
+    return copy;
+  };
+}
+
+function readSites(dir) {
+  const sites = new Map();
+  for (const name of readdirSync(dir).filter(n => n.endsWith('.spreads'))) {
+    for (const row of readFileSync(path.join(dir, name), 'utf8')
+      .split('\n')
+      .filter(Boolean)) {
+      const [[file, start, end, line], keys] = JSON.parse(row);
+      const id = JSON.stringify([file, start, end]);
+      const site = sites.get(id) ?? { file, start, end, line, keys: new Set() };
+      for (const key of keys) site.keys.add(key);
+      sites.set(id, site);
+    }
+  }
+  return sites;
+}
+
+export function discoverOmissions(onDir, offDir, { rootDir, inScope }) {
+  const off = readSites(offDir);
+  const result = [];
+  for (const [id, site] of readSites(onDir)) {
+    const other = off.get(id);
+    const { file: filePath, start, end, line, keys } = site;
+    if (!other || !inScope(filePath)) continue;
+    for (const property of keys) {
+      if (other.keys.has(property)) continue;
+      const before = readFileSync(filePath, 'utf8').slice(start, end);
+      result.push({
+        id: `${path.relative(rootDir, filePath)}:${start}-${end}:omitProperty=${property}`,
+        operator: 'omitProperty',
+        targetRuntime: 'node',
+        filePath,
+        start,
+        end,
+        line,
+        before,
+        after: omitPropertyExpression(before, property),
+        property,
+      });
+    }
+  }
+  return result.sort((a, b) => a.id.localeCompare(b.id));
 }

@@ -33,7 +33,7 @@ export function instrumentBuilder(source, file) {
   );
 }
 
-export function findBuildFailure(dir) {
+export function checkControlBuild(dir, { modern: { testFile }, control }) {
   for (const name of readdirSync(dir).sort()) {
     if (!/^modern-(build|dev)-\d+\.log$/.test(name)) continue;
     const lines = stripVTControlCharacters(
@@ -51,13 +51,11 @@ export function findBuildFailure(dir) {
     );
     if (failure) {
       const detail = lines.find(line => /^[×✖]\s+\S/.test(line));
-      return [failure, detail].filter(Boolean).join('\n').slice(0, 600);
+      throw gateError('CONTROL_OFF_UNBUILDABLE', {
+        testFile,
+        control,
+        message: [failure, detail].filter(Boolean).join('\n').slice(0, 600),
+      });
     }
   }
-}
-
-export function checkControlBuild(dir, { modern: { testFile }, control }) {
-  const message = findBuildFailure(dir);
-  if (message)
-    throw gateError('CONTROL_OFF_UNBUILDABLE', { testFile, control, message });
 }

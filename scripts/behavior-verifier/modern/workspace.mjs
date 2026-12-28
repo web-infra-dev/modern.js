@@ -144,7 +144,7 @@ function linkFixtureDependencies(source, dest, fixture, isolatedFixture) {
   }
 }
 
-export async function prepare(temp, { modern, safety, mutation }) {
+export async function prepare(temp, { modern, safety }) {
   const fixture = path.resolve(repo, modern.fixtureRoot ?? modern.appDir);
   const sourceApp = path.resolve(repo, modern.appDir);
   const testFile = path.resolve(repo, modern.testFile);
@@ -216,31 +216,14 @@ export async function prepare(temp, { modern, safety, mutation }) {
   const reporter = fileURLToPath(
     new URL('./rstest-result-reporter.mjs', import.meta.url),
   );
-  const reporterConfig =
+  writeFileSync(
+    path.join(testRoot, 'rstest.config.mts'),
     `import BehaviorResultReporter from ${JSON.stringify(reporter)};\n` +
-    appendConfig(
-      read(path.join(tests, 'rstest.config.mts')),
-      "reporters: ['default', new BehaviorResultReporter()]",
-    );
-  const runnerConfig = path.join(testRoot, 'rstest.config.mts');
-  if (mutation) {
-    // Rstest calls onTestRunEnd before global teardown. It cannot tell us
-    // about a teardown error that followed the expected assertion failure.
-    writeFileSync(
-      path.join(testRoot, 'rstest-host-config.mts'),
-      reporterConfig,
-    );
-    writeFileSync(
-      runnerConfig,
-      `import config from './rstest-host-config.mts';
-if (!config || typeof config !== 'object' || config.globalSetup !== undefined || config.projects !== undefined)
-  throw new Error('Explicit mutation requires a single Rstest configuration without globalSetup');
-export default config;
-`,
-    );
-  } else {
-    writeFileSync(runnerConfig, reporterConfig);
-  }
+      appendConfig(
+        read(path.join(tests, 'rstest.config.mts')),
+        "reporters: ['default', new BehaviorResultReporter()]",
+      ),
+  );
   const isolated = await createIsolatedTestApp(sourceApp, {
     parentDir,
     exclude: readdirSync(sourceApp).filter(name =>

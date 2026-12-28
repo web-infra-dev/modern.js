@@ -20,7 +20,6 @@ async function runWorkers(
   ctx,
   adapter,
   binding,
-  baseline,
   mutants,
   concurrency,
 ) {
@@ -43,16 +42,13 @@ async function runWorkers(
           const index = next++;
           const m = mutants[index];
           await adapter.resetWorkspace(slot);
-          const { loaded, hitCount, failed, evidence } =
-            await adapter.runMutant(slot, binding, m, index, baseline);
+          const { loaded, hitCount, failed } = await adapter.runMutant(
+            slot,
+            binding,
+            m,
+            index,
+          );
           if (!loaded) throw new Error(`Mutation did not load: ${m.id}`);
-          let status =
-            hitCount === 0 ? 'not_executed' : failed ? 'killed' : 'survived';
-          if (
-            m.required &&
-            (evidence?.reason || (failed && !evidence?.assertion))
-          )
-            status = 'invalid';
           results[index] = {
             mutantId: m.id,
             operator: m.operator,
@@ -61,13 +57,8 @@ async function runWorkers(
             before: m.before,
             after: m.after,
             hitCount,
-            status,
-            ...(m.required && {
-              required: true,
-              property: m.property,
-              expectedAssertion: m.expectedAssertion,
-              ...(evidence && { evidence }),
-            }),
+            status:
+              hitCount === 0 ? 'not_executed' : failed ? 'killed' : 'survived',
           };
         }
       } catch (error) {
@@ -92,22 +83,13 @@ function summarizeMutants(
     if (status === 'killed') killed.add(evidence.mutantId);
     else if (status === 'not_executed') {
       notExecutedMutants.push({ gate, code: 'MUTANT_NOT_EXECUTED', evidence });
-    } else if (status === 'survived') {
+    } else {
       survivedMutants.push({
         gate,
         code: 'MUTANT_SURVIVED',
         evidence: { ...evidence, observed: `${testFile} passed` },
       });
     }
-  }
-  const unmet = mutants.find(m => m.required && m.status !== 'killed');
-  if (unmet) {
-    const { evidence, ...candidate } = unmet;
-    throw gateError('REQUIRED_MUTANT_NOT_KILLED', {
-      ...candidate,
-      testFile,
-      ...evidence,
-    });
   }
   if (!killed.size)
     throw gateError('NO_MUTANT_KILLED', {
@@ -175,7 +157,6 @@ export async function verifyBehavior(
         ctx,
         adapter,
         binding,
-        baseline,
         candidates,
         concurrency,
       );

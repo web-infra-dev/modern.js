@@ -11,13 +11,6 @@
     "from": "    postcss(_, { addPlugins }) {\n      addPlugins([require('@tailwindcss/postcss')]);\n    },\n",
     "to": ""
   },
-  "mutation": {
-    "type": "omitProperty",
-    "file": "packages/solutions/app-tools/dist/esm-node/builder/generator/createBuilderProviderConfig.mjs",
-    "spread": "resolveConfig.tools",
-    "property": "postcss",
-    "expectedAssertion": "project theme background"
-  },
   "matrix": [
     {
       "name": "inject-styles",

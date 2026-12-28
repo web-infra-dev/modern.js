@@ -32,6 +32,12 @@ node scripts/behavior-verifier/verify.mjs --behavior builder/clean-dist-path
 - Gate 2 只在基线运行时检查多个测试文件共用的应用。验证器比较运行前后的文件快照，并在平台支持时递归监听写入。快照包含 `node_modules/.modern-js` 和 `node_modules/.cache`，忽略其他依赖。遇到 `SHARED_APP_MUTATION` 时查看 `mutatedPaths`，用 `createIsolatedTestApp` 启动独立副本，结束后清理。
 - Gate 6 在基线启动或连接过浏览器时恢复原始应用，保留安全检查并重跑测试。CPU 降速至四分之一，每页的脚本、XHR 和 Fetch 请求依次延迟 1200 至 2950 毫秒，每次递增 350 毫秒，六次后循环。遇到 `TIMING_PERTURBATION_FAILED` 时检查断言和页面错误，例如首屏按钮出现时水合可能尚未完成。
 
+## Gate 4 如何发现对象展开时漏传的字段
+
+Node 端采集 ON/OFF 覆盖率时，验证器同时记录工作区模块中对象展开的自有可枚举字符串键，不记录字段值。对两边都执行到的同一处展开，分别合并各次观察到的键。每个只在 ON 出现的键生成一个 `omitProperty` 候选。例如，若 `...config.tools` 仅在 ON 包含 `postcss`，变异运行会从展开副本里移除该字段，原对象保持不变。只有实际删除字段才计为命中。
+
+这些候选和覆盖率候选一起参与判定，至少一个被测试检出即可通过。查看报告中的 `mutantId`、`hitCount` 和 `status` 确认具体字段是否被检出。键名相同但值不同、浏览器脚本和仅通过打包产物加载的模块不在这项观察范围内。
+
 ## 失败排查与判断
 
 先预检绑定，再单独运行目标行为。从回执中第一个失败的门禁和对应证据入手，区分对照是否有效、测试是否触发路径、断言能否区分结果：
@@ -40,27 +46,6 @@ node scripts/behavior-verifier/verify.mjs --behavior builder/clean-dist-path
 - `MUTANT_NOT_EXECUTED`：先按回执位置核对测试是否真的访问了对应路由、执行了交互或启动了相应阶段。路径没走到时，增加断言也不会命中。
 - `MUTANT_SURVIVED`：对照行为表判断这处变化是否影响用户可见结果。若影响，补上能区分前后结果的断言，否则不要为了杀死变异而锁定实现细节。
 - `IMPLICIT_SAFETY_VIOLATION`：先定位页面异常、请求错误或水合报错。Chromium 的 `pageErrors` 会为未处理的 Promise 拒绝显示原因、所在 URL，以及“随后已处理”或“截至观察结束仍未处理”。前者也会导致门禁失败，后者只描述观察期间的状态。`allowErrors` 仍匹配原始 Puppeteer 错误文本，不匹配新增的诊断说明。只有负向测试明确预期该事件时才配置最小范围的例外，不要屏蔽其他错误。
-
-## 验证同一条转交路径是否漏传配置字段
-
-有的功能开关只改变配置对象里的字段，不改变 Modern.js 经过的代码路径。此时可用可选的 `mutation` 声明补充 Gate 4 的自动发现，例如：
-
-```json
-{
-  "mutation": {
-    "type": "omitProperty",
-    "file": "packages/example/dist/index.mjs",
-    "spread": "resolved.tools",
-    "property": "feature",
-    "expectedAssertion": "configured style is applied"
-  }
-}
-```
-
-- `file` 是实际加载的工作区 JavaScript 模块，路径相对于仓库根目录。先构建目标包。`spread` 是模块内唯一一个对象展开的参数，例如 `{ ...resolved.tools }`。只支持标识符或点分成员链。文件移动或展开变更后需更新绑定，不按行号或模糊匹配回退。
-- 每条行为最多声明一项，只支持 `runtime: node` 和 `configReplace` 或 `removeFile` 对照。Node 构建期变异仍可用浏览器断言。候选只改隔离 ON 运行中内存里的模块，复制原展开对象，仅省略指定字段，不改用户配置或磁盘产物。只有实际从副本移除自有可枚举字段才计一次命中。
-- `expectedAssertion` 必须是绑定测试文件内一处直接写在 `test` 或 `it` 回调中的 `expect(value, 'label').matcher(...)` 字面量标签。用 Rstest 的结构化错误与栈位置确认失败来自该断言，不把构建、导航、其他断言或清理失败算作检出。Rstest 的报告早于全局清理，故显式变异仅支持无 `globalSetup` 的单一 Rstest 配置。
-- 声明后，此候选必须命中且被指定断言检出。其他自动候选的结果不能代替它。未声明 `mutation` 时，仍按原自动变异规则判断。
 
 ## 用变异实验改进单测
 
