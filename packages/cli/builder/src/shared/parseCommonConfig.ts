@@ -2,7 +2,6 @@ import {
   type ResolveConfig,
   type RsbuildConfig,
   type RsbuildPlugin,
-  type ToolsConfig,
   mergeRsbuildConfig,
 } from '@rsbuild/core';
 import { pluginCssMinimizer } from '@rsbuild/plugin-css-minimizer';
@@ -84,7 +83,7 @@ export async function parseCommonConfig(
     } = {},
     dev = {},
     server = {},
-    security: { checkSyntax, sri, ...securityConfig } = {},
+    security: { checkSyntax, sri: _sri, ...securityConfig } = {},
     tools: {
       devServer,
       tsChecker,
@@ -93,7 +92,7 @@ export async function parseCommonConfig(
       sass,
       svgr,
       htmlPlugin,
-      autoprefixer,
+      autoprefixer: _autoprefixer,
       ...toolsConfig
     } = {},
     environments = {},
@@ -129,7 +128,13 @@ export async function parseCommonConfig(
     environments,
   };
 
-  rsbuildConfig.tools!.htmlPlugin = htmlPlugin as ToolsConfig['htmlPlugin'];
+  // In a merged config chain, a bare `true` would replace the HTML options
+  // from earlier plugins instead of keeping them for the next callback.
+  const normalizeHtmlPluginOption = <T>(option: T) =>
+    option === true ? {} : option;
+  rsbuildConfig.tools!.htmlPlugin = Array.isArray(htmlPlugin)
+    ? htmlPlugin.map(normalizeHtmlPluginOption)
+    : normalizeHtmlPluginOption(htmlPlugin);
 
   rsbuildConfig.tools!.lightningcssLoader ??= false;
 
@@ -155,7 +160,7 @@ export async function parseCommonConfig(
     output.sourceMap.css ??= process.env.NODE_ENV !== 'production';
   }
 
-  const { server: _server, worker, ...rsbuildDistPath } = distPath;
+  const { server: _server, worker: _worker, ...rsbuildDistPath } = distPath;
 
   output.distPath = rsbuildDistPath;
   output.distPath.html ??= 'html';
@@ -247,6 +252,11 @@ export async function parseCommonConfig(
       pluginTypeCheck({
         tsCheckerOptions: tsChecker,
       }),
+    );
+    const { pluginTsconfigUpgradeHint } =
+      await import('../plugins/tsconfigUpgradeHint');
+    rsbuildPlugins.push(
+      pluginTsconfigUpgradeHint(options?.tsconfigUpgradeHint),
     );
   }
 

@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-csr-routes",
+    "testFile": "tests/integration/rsc-csr-routes/tests/index.test.ts",
+    "testNamePattern": "replaces async server content on a round trip between component routes"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/component/routes/user/page.tsx",
+    "from": "const userDataPromise = fetchUserData();",
+    "to": "const userDataPromise = Promise.resolve('User data unavailable');"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

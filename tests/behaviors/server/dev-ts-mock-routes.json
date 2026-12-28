@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/dev-server",
+    "testFile": "tests/integration/dev-server/tests/index.test.ts",
+    "testNamePattern": "serves only matching methods and paths"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "mockDir: process.env.MODERN_TEST_MOCK_DIR",
+    "to": "mockDir: undefined"
+  },
+  "matrix": [
+    {
+      "name": "in-memory-app",
+      "configAppend": "dev: { writeToDisk: false }"
+    }
+  ]
+}

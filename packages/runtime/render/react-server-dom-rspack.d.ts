@@ -35,7 +35,7 @@ declare module 'react-server-dom-rspack' {
   };
 
   type ClientManifest = {
-    [id: string]: ImportManifestEntry;
+    [id: string]: ImportManifestEntry & { cssFiles?: string[] };
   };
 
   type RscManifest = {

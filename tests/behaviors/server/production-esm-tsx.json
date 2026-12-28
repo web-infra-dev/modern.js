@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/server-esm-tsx",
+    "testFile": "tests/integration/server-esm-tsx/tests/index.test.ts",
+    "testNamePattern": "delivers a runnable ESM custom server with TSX and shared imports"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "server/modern.server.ts"
+  },
+  "matrix": [
+    {
+      "name": "without-ssr",
+      "configAppend": "server: { ssr: false }"
+    }
+  ]
+}

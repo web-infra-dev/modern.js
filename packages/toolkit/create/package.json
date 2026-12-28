@@ -19,7 +19,7 @@
   "engines": {
     "node": ">=20"
   },
-  "version": "3.11.3",
+  "version": "3.18.0",
   "main": "./dist/index.js",
   "bin": {
     "create": "./bin/run.js"
@@ -41,10 +41,11 @@
   },
   "devDependencies": {
     "@modern-js/i18n-utils": "workspace:*",
+    "@modern-js/mcp-apps": "workspace:*",
     "@modern-js/rslib": "workspace:*",
     "@scripts/rstest-config": "workspace:*",
     "@types/node": "^20",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   },
   "publishConfig": {

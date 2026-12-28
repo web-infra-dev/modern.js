@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/dev-server",
+    "testFile": "tests/integration/dev-server/tests/index.test.ts",
+    "testNamePattern": "only the allowed origin can read"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "cors: corsOptions",
+    "to": "cors: undefined"
+  },
+  "matrix": [
+    {
+      "name": "in-memory-app",
+      "configAppend": "dev: { writeToDisk: false }"
+    }
+  ]
+}

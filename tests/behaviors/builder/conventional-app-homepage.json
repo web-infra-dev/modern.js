@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/basic-app",
+    "testFile": "tests/integration/basic-app/tests/index.test.ts",
+    "testNamePattern": "renders the conventional app at the root URL"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "applyBaseConfig({})",
+    "to": "applyBaseConfig({ server: { baseUrl: '/preview' } })"
+  },
+  "matrix": [
+    {
+      "name": "flat-html-output",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

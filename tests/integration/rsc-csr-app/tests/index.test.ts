@@ -1,7 +1,9 @@
-import path from 'path';
-import { isVersionAtLeast18 } from '@modern-js/utils';
-import type { Browser, Page } from 'puppeteer';
-import puppeteer from 'puppeteer';
+import path from 'node:path';
+import puppeteer, {
+  type Browser,
+  type LaunchOptions,
+  type Page,
+} from 'puppeteer';
 import {
   getPort,
   killApp,
@@ -11,187 +13,214 @@ import {
   modernServe,
 } from '../../../utils/modernTestUtils';
 
-const appDir = path.resolve(__dirname, '../');
+const appDir = path.resolve(__dirname, '..');
+const poll = { timeout: 15_000 };
 
-interface TestConfig {
-  mode: 'dev' | 'build';
+interface HomeFrame {
+  title: string;
+  text: string;
+  background: string;
+  border: string;
 }
 
-interface TestOptions {
-  baseUrl: string;
-  appPort: number;
-  page: Page;
-}
-
-function skipForLowerNodeVersion() {
-  if (!isVersionAtLeast18()) {
-    test('should skip in lower node version', () => {
-      expect(true).toBe(true);
-    });
-    return true;
+declare global {
+  interface Window {
+    firstHomeFrame: HomeFrame;
   }
-  return false;
 }
 
-function runTests({ mode }: TestConfig) {
-  describe(`${mode}`, () => {
-    let app: any;
-    let appPort: number;
-    let page: Page;
-    let browser: Browser;
-    const errors: string[] = [];
+async function visitFirstHomeFrame(page: Page, url: string) {
+  await page.setCacheEnabled(false);
+  // Install before navigation: sampling after network idle can hide an unstyled first frame.
+  await page.evaluateOnNewDocument(() => {
+    // ResizeObserver runs after animation callbacks and layout, before paint.
+    // An rAF poll can miss a main mounted by a later callback in the same frame.
+    const layout = new ResizeObserver(() => {
+      const main = document.querySelector('main');
+      if (
+        !main?.checkVisibility({
+          checkVisibilityCSS: true,
+          checkOpacity: true,
+        }) ||
+        !main.innerText.trim()
+      ) {
+        return;
+      }
+      const style = getComputedStyle(main);
+      window.firstHomeFrame = {
+        title: document.title,
+        text: main.innerText,
+        background: style.backgroundColor,
+        border: style.borderTop,
+      };
+      layout.disconnect();
+      mount.disconnect();
+    });
+    const mount = new MutationObserver(() => {
+      const main = document.querySelector('main');
+      if (main) layout.observe(main);
+    });
+    mount.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  const frame = await page.waitForFunction(() => window.firstHomeFrame);
+  return frame.jsonValue();
+}
 
-    if (skipForLowerNodeVersion()) {
-      return;
-    }
+function visibleCount(page: Page, selector: string) {
+  return page.$eval(selector, el =>
+    el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      ? el.textContent?.trim()
+      : null,
+  );
+}
+
+for (const mode of ['dev', 'build']) {
+  describe(`CSR with RSC in ${mode}`, () => {
+    let app: unknown;
+    let url: string;
+    let browser: Browser;
+    let page: Page;
 
     beforeAll(async () => {
-      appPort = await getPort();
-
+      const port = await getPort();
+      url = `http://localhost:${port}/`;
       if (mode === 'dev') {
-        app = await launchApp(appDir, appPort);
+        app = await launchApp(appDir, port);
       } else {
         await modernBuild(appDir);
-        app = await modernServe(appDir, appPort, {
-          cwd: appDir,
-        });
+        app = await modernServe(appDir, port);
       }
+      browser = await puppeteer.launch(launchOptions as LaunchOptions);
+    });
 
-      browser = await puppeteer.launch(launchOptions as any);
+    beforeEach(async () => {
       page = await browser.newPage();
+    });
 
-      if (mode === 'build') {
-        page.on('pageerror', error => {
-          errors.push((error as Error).message);
-        });
-      }
+    afterEach(async () => {
+      await page?.close();
     });
 
     afterAll(async () => {
-      await killApp(app);
-      await page.close();
-      await browser.close();
+      try {
+        await browser?.close();
+      } finally {
+        if (app) await killApp(app);
+      }
     });
 
-    describe('csr and rsc', () => {
-      const baseUrl = `/`;
-
-      it('should render page correctly', () =>
-        renderServerRootPageCorrectly({ baseUrl, appPort, page }));
-
-      it('should run custom src entry before render', () =>
-        supportCustomEntryBeforeRender({ baseUrl, appPort, page }));
-
-      it(`should support ${mode === 'dev' ? 'client and ' : ''}server actions`, () =>
-        supportServerAction({ baseUrl, appPort, page }));
-
-      it('support inject first screen css', () =>
-        supportInjectCssFirstScreen({ baseUrl, appPort, page }));
+    it('shows the server and client content on a direct visit', async () => {
+      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('main', { visible: true });
+      const visibleHomepage = () =>
+        page.$$eval('main *', elements => {
+          const visible = elements.filter(el =>
+            el.checkVisibility({
+              checkOpacity: true,
+              checkVisibilityCSS: true,
+            }),
+          );
+          // innerText on an ancestor still includes descendants with opacity: 0.
+          const text = visible.flatMap(el =>
+            Array.from(el.childNodes)
+              .filter(node => node.nodeType === Node.TEXT_NODE)
+              .map(node => node.textContent?.trim())
+              .filter(Boolean),
+          );
+          return {
+            text,
+            loading: text.some(line => /loading\.\.\./i.test(line!)),
+            serverCount: visible.find(el => el.matches('output'))?.textContent,
+            localButton: visible.some(el =>
+              el.matches('button.client-increment'),
+            ),
+            formInput: visible.some(el => el.matches('form input')),
+            submitButton: visible.some(el => el.matches('form button')),
+          };
+        });
+      await expect.poll(visibleHomepage, poll).toMatchObject({
+        text: expect.arrayContaining([
+          'Client State',
+          'Server State',
+          'Suspended',
+          'Dynamic Message Component',
+          'countStateFromServer:',
+        ]),
+        loading: false,
+        serverCount: expect.stringMatching(/^\d+$/),
+        localButton: true,
+        formInput: true,
+        submitButton: true,
+      });
     });
-  });
-}
 
-async function renderServerRootPageCorrectly({
-  baseUrl,
-  appPort,
-  page,
-}: TestOptions) {
-  await page.goto(`http://localhost:${appPort}${baseUrl}`, {
-    waitUntil: ['networkidle0', 'domcontentloaded'],
-  });
-
-  // Check for expected content on the page
-  const elementsToCheck = [
-    { name: 'Client State', selector: 'body' },
-    { name: 'Server State', selector: 'body' },
-    { name: 'Dynamic Message', selector: 'body' },
-    { name: 'countStateFromServer', selector: 'body' },
-  ];
-
-  for (const { name, selector } of elementsToCheck) {
-    const elementExists = await page.$eval(
-      selector,
-      (el, name) => {
-        return el.textContent?.includes(name);
-      },
-      name,
-    );
-    expect(elementExists).toBe(true);
-  }
-}
-
-async function supportServerAction({ baseUrl, appPort, page }: TestOptions) {
-  await page.goto(`http://localhost:${appPort}${baseUrl}`, {
-    waitUntil: ['networkidle0', 'domcontentloaded'],
-  });
-
-  let clientCount = await page.$eval('.client-count', el => el.textContent);
-  let serverCount = await page.$eval('.server-count', el => el.textContent);
-  expect(clientCount).toBe('0');
-  expect(serverCount).toBe('0');
-
-  await page.click('.client-increment');
-  clientCount = await page.$eval('.client-count', el => el.textContent);
-  expect(clientCount).toBe('1');
-
-  await page.click('.server-increment');
-  await page.waitForFunction(
-    () =>
-      !document.querySelector('.server-increment')?.hasAttribute('disabled'),
-  );
-  serverCount = await page.$eval('.server-count', el => el.textContent);
-  expect(serverCount).toBe('1');
-}
-
-async function supportCustomEntryBeforeRender({
-  baseUrl,
-  appPort,
-  page,
-}: TestOptions) {
-  await page.goto(`http://localhost:${appPort}${baseUrl}`, {
-    waitUntil: ['networkidle0', 'domcontentloaded'],
-  });
-
-  await page.waitForFunction(() => {
-    return document.body.textContent?.includes('Client State');
-  });
-
-  const marker = await page.evaluate(() => window.__ENTRY_BEFORE_RENDER__);
-  expect(marker).toBe('executed');
-}
-
-async function supportInjectCssFirstScreen({
-  baseUrl,
-  appPort,
-  page,
-}: TestOptions) {
-  await page.goto(`http://localhost:${appPort}${baseUrl}`, {
-    waitUntil: ['networkidle0', 'domcontentloaded'],
-  });
-
-  // Wait for page content to load (RSC stream processing)
-  await page.waitForFunction(
-    () => {
-      return (
-        document.body.textContent?.includes('Client State') &&
-        document.body.textContent?.includes('countStateFromServer')
+    it('uses the custom entry title when the homepage first appears', async () => {
+      const store = 'Bookshop';
+      const firstView = await visitFirstHomeFrame(
+        page,
+        `${url}?store=${store}`,
       );
-    },
-    { timeout: 10000 },
-  );
+      expect(firstView.title).toBe(store);
+      expect(firstView.text).toMatch(/countStateFromServer: \d+/);
+    });
 
-  // Get the background color
-  const backgroundColor = await page.$eval('[class*="root"]', el => {
-    const styles = window.getComputedStyle(el);
-    return styles.backgroundColor;
+    it('keeps local clicks independent of submitted server state', async () => {
+      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      const local = () => visibleCount(page, '.client-count');
+      const submitted = () => visibleCount(page, '.server-count');
+      await page.waitForSelector('.client-increment', { visible: true });
+      expect(await local()).toBe('0');
+      expect(await submitted()).toBe('0');
+      await page.click('.client-increment');
+      await expect.poll(local, poll).toBe('1');
+      expect(await submitted()).toBe('0');
+      const reader = await browser.newPage();
+      try {
+        await reader.goto(url, { waitUntil: 'domcontentloaded' });
+        await reader.waitForSelector('main output', { visible: true });
+        expect(await visibleCount(reader, 'main output')).toBe('0');
+      } finally {
+        await reader.close();
+      }
+
+      let total = 0;
+      // Submit the untouched default once before editing the field.
+      for (const amount of [1, 3, 2]) {
+        if (amount !== 1)
+          await page.locator('form input[name="count"]').fill(String(amount));
+        await page.click('form button');
+        total += amount;
+        await expect.poll(submitted, poll).toBe(String(total));
+        expect(await local()).toBe('1');
+        await page.waitForSelector('form button:enabled', { visible: true });
+      }
+
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.client-count', { visible: true });
+      expect(await visibleCount(page, 'main output')).toBe(String(total));
+      expect(await local()).toBe('0');
+    });
+
+    it('paints the first visible homepage with its server component styles', async () => {
+      const firstView = await visitFirstHomeFrame(page, url);
+      const styles = {
+        background: 'rgb(195, 255, 0)',
+        border: '3px dashed rgb(255, 0, 0)',
+      };
+      expect(firstView).toMatchObject(styles);
+      await expect
+        .poll(() => page.$eval('main', el => el.innerText), poll)
+        .toContain('Dynamic Message Component');
+      await expect
+        .poll(() => page.$eval('main', el => el.innerText), poll)
+        .toContain('Suspended');
+      expect(
+        await page.$eval('main', el => {
+          const style = getComputedStyle(el);
+          return { background: style.backgroundColor, border: style.borderTop };
+        }),
+      ).toEqual(styles);
+    });
   });
-
-  // Check if the background color matches the CSS (rgb(195, 255, 0))
-  const isCorrectColor =
-    backgroundColor === 'rgb(195, 255, 0)' ||
-    backgroundColor === 'rgba(195, 255, 0, 1)';
-  expect(isCorrectColor).toBe(true);
 }
-
-runTests({ mode: 'dev' });
-runTests({ mode: 'build' });

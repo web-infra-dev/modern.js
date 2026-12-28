@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/streaming-runtime.test.ts",
+    "testNamePattern": "waits for split initial data before hydrating with cached entry scripts",
+    "configFile": "modern.runtime.config.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssr: true,",
+    "to": "ssr: { mode: 'string' },"
+  },
+  "matrix": [
+    {
+      "name": "custom-mount-id",
+      "configAppend": "html: { mountId: 'stream-runtime-shell' }"
+    }
+  ]
+}

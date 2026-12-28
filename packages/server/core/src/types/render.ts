@@ -1,7 +1,4 @@
-import type { IncomingMessage } from 'node:http';
 import type {
-  Logger,
-  Metrics,
   Monitors,
   Reporter,
   ClientManifest as RscClientManifest,
@@ -9,7 +6,7 @@ import type {
   ServerManifest as RscServerManifest,
 } from '@modern-js/types';
 import type { NodeRequest } from '@modern-js/types/server';
-import type { ServerManifest } from './server';
+import type { LoadSsgHtml, ServerManifest } from './server';
 
 // TODO: combine some field with RequestHandlerOptions
 export interface RenderOptions {
@@ -19,6 +16,9 @@ export interface RenderOptions {
 
   /** ssr render html templates */
   templates: Record<string, string>;
+
+  /** Read a matched prerendered page without retaining it in templates. */
+  loadSsgHtml?: LoadSsgHtml;
 
   /** Communicating with custom server hook & modern ssr runtime. */
   locals?: Record<string, any>;

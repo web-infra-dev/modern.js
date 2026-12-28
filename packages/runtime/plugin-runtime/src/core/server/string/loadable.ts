@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import {
   attributesToString,
   checkIsNode,
-  hasStylesheetLink,
+  createStylesheetLinkChecker,
   readAssetWithCache,
 } from '../utils';
 import type { ChunkSet, Collector } from './types';
@@ -112,7 +112,7 @@ export class LoadableCollector implements Collector {
     if (config.enableAsyncEntry) {
       try {
         asyncChunks.push(...extractor.getChunkAssets([`async-${entryName}`]));
-      } catch (e) {
+      } catch {
         // TODO add log, now runtime not inject logger instance
       }
     }
@@ -207,11 +207,13 @@ export class LoadableCollector implements Collector {
   }
 
   private async emitStyleAssets(chunks: Chunk[]) {
-    const { template, chunkSet, config, entryName } = this.options;
+    const { template, chunkSet, config } = this.options;
 
     const { inlineStyles } = config;
 
     const atrributes = attributesToString(this.generateAttributes());
+
+    const hasStylesheetLink = createStylesheetLinkChecker(template);
 
     const css = await Promise.all(
       chunks
@@ -220,7 +222,7 @@ export class LoadableCollector implements Collector {
           // stylesheet we are about to inject. A `<link rel="prefetch">` for the
           // same css URL (e.g. from `performance.prefetch`) must not block it.
           return (
-            !hasStylesheetLink(template, chunk.url) &&
+            !hasStylesheetLink(chunk.url) &&
             !this.existsAssets?.includes(chunk.path)
           );
         })

@@ -1,16 +1,13 @@
-import { existsSync } from 'fs';
-import path from 'path';
-import { modernBuild } from '../../../utils/modernTestUtils';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { builtHomepage } from './homepage';
 
-const fixtures = path.resolve(__dirname, '../fixtures');
+const appDir = path.resolve(__dirname, '../fixtures/async-config-function');
 
-describe('local config', () => {
-  test(`should allow config file to export an async function`, async () => {
-    const appDir = path.resolve(fixtures, 'async-config-function');
-    await modernBuild(appDir);
-
-    expect(
-      existsSync(path.join(appDir, 'dist/foo/html/index/index.html')),
-    ).toBeTruthy();
-  });
+test('build publishes the asynchronously titled homepage only under the configured root', async () => {
+  const home = await builtHomepage(appDir, 'dist/handbook');
+  expect(home.titles).toEqual(['Contributor handbook']);
+  expect(existsSync(path.join(appDir, 'dist/html/index/index.html'))).toBe(
+    false,
+  );
 });

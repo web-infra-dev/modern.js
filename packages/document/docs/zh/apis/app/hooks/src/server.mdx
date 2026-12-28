@@ -6,3 +6,5 @@ sidebar_position: 8
 # \*.[server|node].tsx
 
 应用项目中使用，用于放置服务端代码，当 `*.tsx` 和 `*.[server|node].tsx` 共存时，SSR 在服务端执行渲染时，会优先使用 `*.[server|node].tsx` 文件，而不是 `*.tsx` 文件。
+
+Web 构建会正常编译显式导入的 `./example.server` 和 `./example.node` 模块，包括其中的顶层副作用。如果模块依赖 Node.js 专属 API，请从服务端入口引入它。需要为两端提供不同实现时，可以创建 `example.tsx` 和 `example.server.tsx`，并在共享代码中导入 `./example`。

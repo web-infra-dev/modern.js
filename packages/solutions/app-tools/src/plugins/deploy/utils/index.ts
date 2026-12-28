@@ -69,7 +69,12 @@ export const resolveESMDependency = async (entry: string) => {
         false,
       ).pathname.replace(/^\/(\w)\:/, '$1:'),
     );
-  } catch (err) {
+  } catch {
     // ignore
   }
 };
+
+export const createCopyWholePackage =
+  (copyWholePackages: string[] = []) =>
+  (pkgName: string) =>
+    pkgName === '@modern-js/utils' || copyWholePackages.includes(pkgName);

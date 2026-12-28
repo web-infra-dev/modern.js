@@ -134,7 +134,10 @@ export const renderNestedRoute = (
   return routeElement;
 };
 
-function isPlainObject(value: any): value is Record<string, any> {
+// Whether a loader result is an object literal. `createLoader` below registers
+// such a result in `activeDeferreds`, and the data loader runtime uses the same
+// check to decide whether to respond with deferred data.
+export function isPlainObject(value: any): value is Record<string, any> {
   return (
     value != null &&
     typeof value === 'object' &&

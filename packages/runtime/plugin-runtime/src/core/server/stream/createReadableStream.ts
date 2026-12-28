@@ -1,3 +1,4 @@
+import { isUtf8 } from 'buffer';
 import { PassThrough, Readable, Transform } from 'stream';
 import { StringDecoder } from 'string_decoder';
 import { storage } from '@modern-js/runtime-utils/node';
@@ -22,6 +23,15 @@ const defaultExtender = {
   getStyleTags: () => '',
   processStream: (stream: NodeJS.ReadWriteStream) => stream,
 };
+
+/**
+ * A `StringDecoder` holds no bytes of an incomplete character after it has
+ * decoded a non-empty, valid UTF-8 chunk: the chunk's first byte can't
+ * continue an earlier character, and its last character is complete. A false
+ * result doesn't mean that the decoder holds any bytes.
+ */
+const leavesDecoderEmpty = (chunk: Buffer): boolean =>
+  chunk.length > 0 && isUtf8(chunk);
 
 export const createReadableStreamFromElement: CreateReadableStreamFromElement =
   async (request, rootElement, options) => {
@@ -95,6 +105,13 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
                 coordinator?: DeferredScriptOutputCoordinator;
               } = {};
               let deferredResolversComplete = Promise.resolve();
+              let noDeferredResolvers = false;
+              /**
+               * Whether a React chunk may skip the decode -> string -> encode
+               * round trip: the shell has been written, no resolver script can
+               * be inserted, and the decoder holds no bytes of an earlier chunk.
+               */
+              let forwardChunks = false;
 
               const writeReact = (content: string) => {
                 if (!outputState.coordinator) {
@@ -106,6 +123,9 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
               const body = new Transform({
                 transform(chunk, _encoding, callback) {
                   try {
+                    const bytes: Buffer = Buffer.isBuffer(chunk)
+                      ? chunk
+                      : Buffer.from(chunk);
                     if (shellChunkStatus !== ShellChunkStatus.FINISH) {
                       /**
                        * The shell content of App may be splitted by multiple chunks to transform,
@@ -121,11 +141,7 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
                        * shellAfter; everything after goes out as-is so it lands past the
                        * closing `</html>` instead of being swallowed inside it.
                        */
-                      const shell = splitAtShellEndMark(
-                        decoder.write(
-                          Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk),
-                        ),
-                      );
+                      const shell = splitAtShellEndMark(decoder.write(bytes));
                       if (shell) {
                         const { beforeMark, afterMark } = shell;
 
@@ -144,12 +160,29 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
                           }
                           pendingScripts.length = 0;
                         }
+                        forwardChunks =
+                          noDeferredResolvers && leavesDecoderEmpty(bytes);
+                      }
+                    } else if (forwardChunks && isUtf8(bytes)) {
+                      // The coordinator would emit the decoded string as is,
+                      // and a complete, valid UTF-8 chunk encodes back to the
+                      // same bytes, so push the chunk itself. Output chunks
+                      // still end on character boundaries, which consumers
+                      // that decode chunk by chunk rely on.
+                      if (bytes.length > 0) {
+                        // Copy a small view (e.g. a partial flush of React's
+                        // 4 KB buffer) so that a stalled consumer doesn't keep
+                        // the whole backing buffer alive while it's queued.
+                        body.push(
+                          bytes.length * 2 < bytes.buffer.byteLength
+                            ? Buffer.from(bytes)
+                            : bytes,
+                        );
                       }
                     } else {
-                      const decodedChunk = decoder.write(
-                        Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk),
-                      );
-                      writeReact(decodedChunk);
+                      writeReact(decoder.write(bytes));
+                      forwardChunks =
+                        noDeferredResolvers && leavesDecoderEmpty(bytes);
                     }
                     callback();
                   } catch (e) {
@@ -261,6 +294,7 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
                   );
                 } else {
                   coordinator.markNoResolvers();
+                  noDeferredResolvers = true;
                 }
               } catch (err) {
                 const monitors = getMonitors();

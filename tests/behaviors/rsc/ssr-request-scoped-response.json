@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-app",
+    "testFile": "tests/integration/rsc-ssr-app/tests/index.test.ts",
+    "testNamePattern": "applies document headers and status only to the requesting entry and request"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/client-component-root/App.tsx",
+    "from": "setStatus(418);",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

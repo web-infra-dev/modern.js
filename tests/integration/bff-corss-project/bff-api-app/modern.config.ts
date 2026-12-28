@@ -7,9 +7,6 @@ export default applyBaseConfig({
     crossProject: true,
   },
   plugins: [bffPlugin()],
-  server: {
-    port: 3399,
-  },
   output: {
     distPath: {
       root: 'dist-1',

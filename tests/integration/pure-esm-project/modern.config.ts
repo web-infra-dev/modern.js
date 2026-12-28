@@ -1,4 +1,3 @@
-import { appTools, defineConfig } from '@modern-js/app-tools';
 import { bffPlugin } from '@modern-js/plugin-bff';
 import { applyBaseConfig } from '../../utils/applyBaseConfig';
 
@@ -25,6 +24,9 @@ export default applyBaseConfig({
     distPath: {
       root: process.env.TEST_DIST || 'dist',
     },
+  },
+  performance: {
+    parallelBuild: process.env.TEST_PARALLEL_BUILD === 'true',
   },
   plugins: [bffPlugin()],
 });

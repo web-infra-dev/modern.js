@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/app-document",
+    "testFile": "tests/integration/app-document/tests/index.test.ts",
+    "testNamePattern": "preserves Document comments in the head without exposing their text"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/sub/Document.tsx",
+    "from": "{comments}",
+    "to": "{null}"
+  },
+  "matrix": [
+    {
+      "name": "unminified-html",
+      "configAppend": "output: { minify: false }"
+    }
+  ]
+}

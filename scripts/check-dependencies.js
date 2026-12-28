@@ -1,3 +1,41 @@
+const { execSync, spawnSync } = require('node:child_process');
+const { createRequire } = require('node:module');
+const path = require('node:path');
+
+const exampleCheck = spawnSync(
+  process.execPath,
+  [path.join(__dirname, 'check-dependencies/check-examples.mjs')],
+  { stdio: 'inherit' },
+);
+if (exampleCheck.error) console.error(exampleCheck.error);
+let failed = exampleCheck.status !== 0;
+
+// Matching installed versions alone can hide different peer resolutions in consumer lockfiles.
+const appToolsFile = 'packages/solutions/app-tools/package.json';
+try {
+  const requireFromAppTools = createRequire(path.resolve(appToolsFile));
+  const appTools = requireFromAppTools('./package.json');
+  const rsbuild = requireFromAppTools('@rsbuild/core/package.json');
+  for (const name of ['@rspack/core', '@swc/helpers']) {
+    const actual = appTools.dependencies?.[name];
+    const expected = rsbuild.dependencies?.[name];
+    if (!expected) {
+      console.error(
+        `@rsbuild/core@${rsbuild.version} does not declare dependencies.${name}`,
+      );
+      failed = true;
+    } else if (actual !== expected) {
+      console.error(
+        `${appToolsFile}: dependencies.${name} is ${actual ?? 'missing'}, expected ${expected} from @rsbuild/core@${rsbuild.version}`,
+      );
+      failed = true;
+    }
+  }
+} catch (error) {
+  console.error(`Failed to check app-tools against Rsbuild: ${error.message}`);
+  failed = true;
+}
+
 const ignoreDeps = [
   'fs-extra',
   'react-router-dom',
@@ -6,8 +44,6 @@ const ignoreDeps = [
   'typescript',
   'lru-cache',
   'tsx',
-  // MCP SDK requires zod >=4.2, while existing BFF APIs still use zod 3.
-  'zod',
 ];
 
 // examples/ intentionally track the published packages (`latest`) and mirror
@@ -19,8 +55,8 @@ const command = `npx check-dependency-version-consistency . ${ignoreDeps
 console.log(`> ${command}`);
 
 try {
-  require('child_process').execSync(command, { stdio: 'inherit' });
-} catch (e) {
-  // eslint-disable-next-line no-process-exit
-  process.exit(1);
+  execSync(command, { stdio: 'inherit' });
+} catch {
+  failed = true;
 }
+if (failed) process.exitCode = 1;

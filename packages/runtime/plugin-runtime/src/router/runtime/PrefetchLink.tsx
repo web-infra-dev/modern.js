@@ -8,6 +8,7 @@ import {
   type NavLinkProps as RouterNavLinkProps,
   matchRoutes,
   useHref,
+  useLocation,
   useMatches,
   useResolvedPath,
 } from '@modern-js/runtime-utils/router';
@@ -18,6 +19,7 @@ import type {
   TouchEventHandler,
 } from 'react';
 import { InternalRuntimeContext } from '../../core/context';
+import { asRoutePrefetch } from '../../core/resources/requestSource';
 import type { RouteAssets, RouteManifest } from './types';
 
 interface PrefetchHandlers {
@@ -146,7 +148,11 @@ async function loadRouteModule(
     await Promise.all(
       chunkIds.map(chunkId => {
         // @ts-ignore
-        return WEBPACK_CHUNK_LOAD?.(chunkId);
+        const load = () => WEBPACK_CHUNK_LOAD?.(chunkId);
+        // Recorded as a route prefetch, not a request of the application.
+        return process.env.MODERN_RESOURCE_STAGES
+          ? asRoutePrefetch(load)
+          : load();
       }),
     );
   } catch (error) {
@@ -211,6 +217,7 @@ const PrefetchDataLinks: React.FC<{
 }> = ({ matches, path, routeManifest }) => {
   const { pathname, search, hash } = path;
   const currentMatches = useMatches();
+  const currentLocation = useLocation();
   const basename = useHref('/');
   const dataHrefs = useMemo(() => {
     return matches
@@ -225,7 +232,9 @@ const PrefetchDataLinks: React.FC<{
 
         if (match.route.shouldRevalidate) {
           const currentUrl = new URL(
-            location.pathname + location.search + location.hash,
+            currentLocation.pathname +
+              currentLocation.search +
+              currentLocation.hash,
             window.origin,
           );
           const nextUrl = new URL(pathname + search + hash, window.origin);

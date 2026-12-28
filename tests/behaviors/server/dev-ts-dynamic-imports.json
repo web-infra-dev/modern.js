@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/dev-server",
+    "testFile": "tests/integration/dev-server/tests/serverReload.test.ts",
+    "testNamePattern": "serves the results of dynamic ESM"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "shared/esmImport.ts",
+    "from": "import('dev-server-esm-only')",
+    "to": "require('dev-server-esm-only')"
+  },
+  "matrix": [
+    {
+      "name": "in-memory-app",
+      "configAppend": "dev: { writeToDisk: false }"
+    }
+  ]
+}

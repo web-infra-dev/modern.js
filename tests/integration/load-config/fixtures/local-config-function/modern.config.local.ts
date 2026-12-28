@@ -1,11 +1,5 @@
 import { defineConfig } from '@modern-js/app-tools';
 
-export default defineConfig(function () {
-  return {
-    output: {
-      distPath: {
-        root: 'dist/bar',
-      },
-    },
-  };
-});
+export default defineConfig(({ env }) => ({
+  html: { title: `Handbook (${env})` },
+}));

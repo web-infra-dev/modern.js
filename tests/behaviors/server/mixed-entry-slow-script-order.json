@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "configFile": "mixed-script-loading.config.ts",
+    "testFile": "tests/integration/ssr/tests/mixed-script-loading.test.ts",
+    "testNamePattern": "preserves SDK order and DOMContentLoaded"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "preEntry: ['./src/probe.ts'],",
+    "to": "preEntry: [],"
+  }
+}

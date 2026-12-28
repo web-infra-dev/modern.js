@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssg/fixtures/nested-routes",
+    "fixtureRoot": "tests/integration/ssg",
+    "configFile": "modern.params.config.ts",
+    "testFile": "tests/integration/ssg/tests/nested-routes.test.ts",
+    "testNamePattern": "combines explicit and generated paths"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "output: 'custom/hello.html'",
+    "to": "output: undefined"
+  },
+  "matrix": [
+    {
+      "name": "async-entry",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}

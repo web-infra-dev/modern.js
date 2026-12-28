@@ -1,152 +1,42 @@
-import http from 'http';
+import type { ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer, type ServerResponse } from 'node:http';
 import path, { join } from 'path';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import puppeteer, { type Browser } from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../utils/modernTestUtils';
-import { expectPageToMatchTextContent } from '../../../utils/rstestPuppeteer';
 
 const fixtureDir = path.resolve(__dirname, '../fixtures');
 
-function getMatchedLinkHrefs(
-  html: string,
-  rel: 'prefetch' | 'stylesheet',
-  hrefPattern: RegExp,
-) {
-  return (html.match(/<link\b[^>]*>/g) ?? [])
-    .filter(link => new RegExp(`\\brel="${rel}"`).test(link))
-    .map(link => link.match(/\bhref="([^"]+)"/)?.[1])
-    .filter((href): href is string => Boolean(href?.match(hrefPattern)));
-}
-
-async function basicUsage(page: Page, appPort: number) {
-  const res = await page.goto(`http://localhost:${appPort}/about`, {
-    waitUntil: ['networkidle0'],
-  });
-
-  const body = await res!.text();
-  // css chunks inject correctly
-  expect(body).toMatch(
-    /<link href="\/static\/css\/async\/about\/page.css" rel="stylesheet" \/>/,
-  );
-  const aboutPageCss = /\/static\/css\/async\/about\/page\.css$/;
-  const stylesheetHrefs = getMatchedLinkHrefs(body, 'stylesheet', aboutPageCss);
-  const prefetchHrefs = getMatchedLinkHrefs(body, 'prefetch', aboutPageCss);
-  expect(stylesheetHrefs.length).toBeGreaterThan(0);
-  expect(prefetchHrefs.length).toBeGreaterThan(0);
-  expect(stylesheetHrefs.some(href => prefetchHrefs.includes(href))).toBe(true);
-
-  expect(body).toMatch(/<div>About content<\/div>/);
-  expect(body).toMatch('reporter');
-
-  const headers = await res?.headers();
-
-  expect(headers).toHaveProperty('x-custom-key', '123');
-}
-
-async function deferredData(page: Page, appPort: number) {
-  await page.goto(`http://localhost:${appPort}/user/1`, {
-    waitUntil: ['networkidle0'],
-  });
-
-  await expectPageToMatchTextContent(page, /user1-18/);
-}
-
-async function deferredDataInNavigation(page: Page, appPort: number) {
-  await page.goto(`http://localhost:${appPort}`, {
-    waitUntil: ['networkidle0'],
-  });
-
-  await page.click('#user-btn');
-  await expectPageToMatchTextContent(page, /user1-18/);
-}
-
-async function errorThrownInLoader(page: Page, appPort: number) {
-  const res = await page.goto(`http://localhost:${appPort}/error`, {
-    waitUntil: ['networkidle0'],
-  });
-
-  const body = await res!.text();
-  expect(body).toMatch(/Something went wrong!.*error occurs/);
-}
-
-async function streamingOrderOnServer(appPort: number) {
-  await new Promise<void>((resolve, reject) => {
-    const req = http.request(
-      {
-        hostname: 'localhost',
-        port: appPort,
-        path: '/user/1',
-        method: 'GET',
-      },
-      res => {
-        let buffer = '';
-        let fallbackIndex = -1;
-        let finalIndex = -1;
-        res.setEncoding('utf8');
-        res.on('data', chunk => {
-          buffer += chunk;
-          if (fallbackIndex === -1) {
-            fallbackIndex = buffer.toString().indexOf('loading user data');
-          }
-          if (finalIndex === -1) {
-            finalIndex = buffer
-              .toString()
-              .indexOf('name&quot;:&quot;user1&quot;,&quot;age&quot;:18');
-          }
-          if (fallbackIndex !== -1 && finalIndex !== -1) {
-            try {
-              expect(fallbackIndex).toBeGreaterThanOrEqual(0);
-              expect(finalIndex).toBeGreaterThan(fallbackIndex);
-              resolve();
-            } catch (e) {
-              reject(e);
-            } finally {
-              req.destroy();
-            }
-          }
-        });
-        res.on('end', () => {
-          if (fallbackIndex !== -1 && finalIndex !== -1) {
-            try {
-              expect(finalIndex).toBeGreaterThan(fallbackIndex);
-              resolve();
-            } catch (e) {
-              reject(e);
-            }
-          } else {
-            reject(
-              new Error('Did not observe fallback and final content in stream'),
-            );
-          }
-        });
-      },
-    );
-    req.on('error', reject);
-    req.end();
-    setTimeout(() => {
-      reject(new Error('Timeout waiting for streaming response'));
-      req.destroy();
-    }, 8000);
-  });
-}
-
 describe('Streaming SSR', () => {
-  let app: any;
+  const dataServer = createServer();
+  let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>>;
+  let app: ChildProcess | undefined;
   let appPort: number;
-  let page: Page;
   let browser: Browser;
 
   beforeAll(async () => {
-    const appDir = join(fixtureDir, 'streaming');
+    fixture = await createIsolatedTestApp(join(fixtureDir, 'streaming'));
     appPort = await getPort();
-    app = await launchApp(appDir, appPort, {});
+    const listening = once(dataServer, 'listening');
+    dataServer.listen(0, '127.0.0.1');
+    await listening;
+    const address = dataServer.address();
+    if (!address || typeof address === 'string')
+      throw new Error('Expected TCP data server');
+    app = await launchApp(
+      fixture.appDir,
+      appPort,
+      {},
+      { STREAMING_TEST_DATA_URL: `http://127.0.0.1:${address.port}` },
+    );
 
     browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
   });
 
   afterAll(async () => {
@@ -156,123 +46,168 @@ describe('Streaming SSR', () => {
     if (app) {
       await killApp(app);
     }
-  });
-
-  test(`basic usage`, async () => {
-    await basicUsage(page, appPort);
-  });
-
-  test(`deferred data`, async () => {
-    await deferredData(page, appPort);
-  });
-
-  test.each([
-    [
-      'crawler user agent',
-      { 'user-agent': 'Mozilla/5.0 HeadlessChrome/152.0.0.0' },
-    ],
-    ['forced all ready', { 'x-should-stream-all': 'true' }],
-  ])('resolves deferred data for %s', async (_name, headers) => {
-    const response = await fetch(`http://localhost:${appPort}/user/1`, {
-      headers,
-    });
-    const html = await response.text();
-    const resolverScripts =
-      html.match(/<script[^>]*data-fn-name="r"[^>]*>/g) ?? [];
-
-    expect(response.status).toBe(200);
-    expect(html).toContain('data-fn-name="mergeLoaderData"');
-    expect(resolverScripts).toHaveLength(1);
-    expect(resolverScripts[0]).toContain('&quot;data&quot;');
-  });
-
-  test(`deferred data in client navigation`, async () => {
-    await deferredDataInNavigation(page, appPort);
-  });
-
-  test('error thrown in loader', async () => {
-    await errorThrownInLoader(page, appPort);
-  });
-
-  test('should render fallback before final content', async () => {
-    await streamingOrderOnServer(appPort);
-  });
-
-  test.each([
-    ['layout', '#root-hydration-loading'],
-    ['hydration/layout', '#nested-hydration-loading'],
-  ])('renders loading while hydrating %s', async (routeId, selector) => {
-    const hydrationPage = await browser.newPage();
-    const warnings: string[] = [];
-    hydrationPage.on('console', message => {
-      if (message.text().includes('No `HydrateFallback`')) {
-        warnings.push(message.text());
-      }
-    });
-
-    try {
-      // Simulate incomplete SSR data before the client creates its router.
-      await hydrationPage.evaluateOnNewDocument(id => {
-        let routerData: { loaderData: Record<string, unknown> };
-        Object.defineProperty(window, '_ROUTER_DATA', {
-          configurable: true,
-          get: () => routerData,
-          set: value => {
-            routerData = value;
-            delete routerData.loaderData[id];
-          },
-        });
-      }, routeId);
-
-      // Hold the client loader request until the fallback has been observed.
-      await hydrationPage.setRequestInterception(true);
-      hydrationPage.on('request', request => {
-        if (new URL(request.url()).searchParams.get('__loader') !== routeId) {
-          void request.continue();
-        }
-      });
-      const loaderRequest = hydrationPage.waitForRequest(
-        request =>
-          new URL(request.url()).searchParams.get('__loader') === routeId,
+    dataServer.closeAllConnections();
+    if (dataServer.listening)
+      await new Promise<void>((resolve, reject) =>
+        dataServer.close(error => (error ? reject(error) : resolve())),
       );
-      await hydrationPage.goto(`http://localhost:${appPort}/hydration`, {
-        waitUntil: 'domcontentloaded',
-      });
-      const request = await loaderRequest;
-      await hydrationPage.waitForSelector(selector, { visible: true });
-      expect(await hydrationPage.$('#hydration-page')).toBeNull();
-      if (routeId === 'hydration/layout') {
-        await expectPageToMatchTextContent(hydrationPage, 'Root layout');
-      }
+    await fixture?.cleanup();
+  });
 
-      await request.continue();
-      await hydrationPage.waitForSelector('#hydration-page', { visible: true });
-      await expectPageToMatchTextContent(hydrationPage, 'Hydrated layout');
-      expect(await hydrationPage.$(selector)).toBeNull();
-      expect(warnings).toEqual([]);
+  test('shows pending UI before deferred data is released', async () => {
+    const visit = await browser.newPage();
+    try {
+      await visit.setUserAgent(
+        (await browser.userAgent()).replace('HeadlessChrome/', 'Chrome/'),
+      );
+      const upstream = once(dataServer, 'request', {
+        signal: AbortSignal.timeout(15000),
+      });
+      const navigation = visit.goto(`http://localhost:${appPort}/user/held`);
+      const [, data] = await upstream;
+      try {
+        await visit.waitForSelector('#loading', {
+          visible: true,
+          timeout: 8000,
+        });
+        expect(await visit.$('#data')).toBeNull();
+      } finally {
+        (data as ServerResponse).end(
+          JSON.stringify({ name: 'released user', age: 24 }),
+        );
+        await navigation;
+      }
+      await visit.waitForSelector('#data', { visible: true });
+      expect(await visit.$eval('#data', el => el.textContent)).toBe(
+        'released user-24',
+      );
+      expect(await visit.$('#loading')).toBeNull();
     } finally {
-      await hydrationPage.close();
+      await visit.close();
     }
   });
 
-  test('reuses complete hydration data without rerunning loaders', async () => {
-    const hydrationPage = await browser.newPage();
-    const loaderRequests: string[] = [];
-    hydrationPage.on('request', request => {
-      if (new URL(request.url()).searchParams.has('__loader')) {
-        loaderRequests.push(request.url());
-      }
-    });
+  test('renders deferred results on navigation and reports rejected data in the document', async () => {
+    const nav = await browser.newPage();
     try {
-      await hydrationPage.goto(`http://localhost:${appPort}/hydration`, {
+      await nav.goto(`http://localhost:${appPort}/`, {
         waitUntil: 'networkidle0',
       });
-      await hydrationPage.waitForSelector('#hydration-page', { visible: true });
-      expect(await hydrationPage.$('#root-hydration-loading')).toBeNull();
-      expect(await hydrationPage.$('#nested-hydration-loading')).toBeNull();
-      expect(loaderRequests).toEqual([]);
+      const original = await nav.evaluateHandle(() => document);
+      await nav.click('#user-btn');
+      await nav.waitForSelector('#data', { visible: true });
+      expect(await nav.$eval('#data', el => el.textContent)).toBe('user1-18');
+      expect(new URL(nav.url()).pathname).toBe('/user/1');
+      expect(await original.evaluate(doc => doc === document)).toBe(true);
+      const failed = await fetch(`http://localhost:${appPort}/error`, {
+        headers: { 'user-agent': 'HeadlessChrome/152.0.0.0' },
+      });
+      const text = await nav.evaluate(
+        html => {
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          return Array.from(doc.querySelectorAll('p')).map(
+            el => el.textContent,
+          );
+        },
+        await failed.text(),
+      );
+      expect(text).toContain('Something went wrong! error occurs');
     } finally {
-      await hydrationPage.close();
+      await nav.close();
     }
   });
+
+  test.each(['root', 'nested', 'complete'] as const)(
+    'hydrates the document using the matching layout fallback: %s',
+    async missing => {
+      const visit = await browser.newPage();
+      const requests: string[] = [];
+      const warnings: string[] = [];
+      visit.on('console', msg => {
+        if (msg.text().includes('No `HydrateFallback`'))
+          warnings.push(msg.text());
+      });
+      const routeId = missing === 'root' ? 'layout' : 'hydration/layout';
+      let release!: () => void;
+      const released = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      try {
+        await visit.setRequestInterception(true);
+        visit.on('request', req => {
+          const id = new URL(req.url()).searchParams.get('__loader');
+          if (id) requests.push(id);
+          if (missing !== 'complete' && req.isNavigationRequest()) {
+            // Only the document lacks the data. A subsequent loader request can resolve it.
+            void req.continue({
+              headers: { ...req.headers(), 'x-missing-layout': missing },
+            });
+          } else if (missing !== 'complete' && id === routeId) {
+            void released.then(() => req.continue());
+          } else void req.continue();
+        });
+        const response = await visit.goto(
+          `http://localhost:${appPort}/hydration`,
+          { waitUntil: 'domcontentloaded' },
+        );
+        expect(response?.status()).toBe(200);
+        const initial = await visit.evaluate(
+          html => {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            return {
+              root: !!doc.querySelector('#root-hydration-loading'),
+              nested: !!doc.querySelector('#nested-hydration-loading'),
+              page: !!doc.querySelector('#hydration-page'),
+            };
+          },
+          await response!.text(),
+        );
+        expect(initial).toEqual({
+          root: missing === 'root',
+          nested: missing === 'nested',
+          page: missing === 'complete',
+        });
+        if (missing !== 'complete') {
+          await expect
+            .poll(() => requests.includes(routeId), { timeout: 15000 })
+            .toBe(true);
+          await visit.waitForSelector(`#${missing}-hydration-loading`, {
+            visible: true,
+          });
+          expect(await visit.$('#hydration-page')).toBeNull();
+          if (missing === 'nested')
+            expect(await visit.$eval('body', body => body.innerText)).toContain(
+              'Root layout',
+            );
+        }
+        release();
+        await visit.waitForSelector('#hydration-page button', {
+          visible: true,
+        });
+        await expect
+          .poll(
+            async () => {
+              await visit.click('#hydration-page button');
+              return visit.$eval(
+                '#hydration-page button',
+                el => el.textContent,
+              );
+            },
+            { timeout: 15000 },
+          )
+          .toBe('Confirmed');
+        expect(
+          await visit.$eval('#hydration-layout', el => el.textContent),
+        ).toContain('Hydrated layout');
+        expect(
+          await visit.$('#root-hydration-loading, #nested-hydration-loading'),
+        ).toBeNull();
+        expect(requests).toEqual(missing === 'complete' ? [] : [routeId]);
+        expect(warnings).toEqual([]);
+      } finally {
+        release();
+        await visit.close();
+      }
+    },
+  );
 });

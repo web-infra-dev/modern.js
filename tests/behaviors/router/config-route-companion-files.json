@@ -1,0 +1,22 @@
+{
+  "modern": {
+    "appDir": "tests/integration/routes",
+    "testFile": "tests/integration/routes/tests/index.test.ts",
+    "testNamePattern": "loads product data and handles its failure with the configured page companions"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/three/routes/Product.error.tsx"
+  },
+  "safety": {
+    "allowErrors": [
+      "/^500 http:\\/\\/localhost:\\d+\\/three\\/product\\/error\\?__loader=[^&]+&__ssrDirect=true$/"
+    ]
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

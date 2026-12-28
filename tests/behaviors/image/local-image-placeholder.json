@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/image-component",
+    "testFile": "tests/integration/image-component/tests/index.test.ts",
+    "testNamePattern": "displays a local image with a blur placeholder without changing its layout"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "from": "thumbnail: true",
+    "to": "thumbnail: false"
+  },
+  "matrix": [
+    {
+      "name": "hashed-image-filename",
+      "configAppend": "output: { filenameHash: true }"
+    }
+  ]
+}

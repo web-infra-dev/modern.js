@@ -1,17 +1,5 @@
 import type { CacheControl, Container } from '@modern-js/types';
-import type { NodeRequest } from '@modern-js/types/server';
-import {
-  getCacheResult,
-  matchCacheControl,
-} from '../../src/plugins/render/ssrCache';
-
-function sleep(timeout: number) {
-  return new Promise(resolve => {
-    setTimeout(() => {
-      resolve(null);
-    }, timeout);
-  });
-}
+import { createCachedRender } from '../helpers';
 
 class MyContainer implements Container {
   cache: Map<string, string> = new Map();
@@ -22,7 +10,6 @@ class MyContainer implements Container {
 
   async set(key: string, value: string) {
     this.cache.set(key, value);
-
     return this;
   }
 
@@ -35,216 +22,199 @@ class MyContainer implements Container {
   }
 }
 
-const container = new MyContainer();
+let elapsed = 0;
+beforeEach(() => {
+  elapsed = 0;
+  const now = Date.now.bind(Date);
+  rstest.spyOn(Date, 'now').mockImplementation(() => now() + elapsed);
+});
 
-describe('test cacheManager', () => {
-  it('should return cache', async () => {
+afterEach(() => {
+  rstest.restoreAllMocks();
+});
+
+const strategy: CacheControl = {
+  maxAge: 30_000,
+  staleWhileRevalidate: 300_000,
+};
+
+describe('public SSR cache', () => {
+  it('returns cached HTML without rendering again', async () => {
+    const container = new MyContainer();
     let counter = 0;
-    const cacheControl: CacheControl = {
-      maxAge: 120,
-      staleWhileRevalidate: 100,
-    };
-    const req = new Request('http://localhost:8080/a', {
-      headers: { ua: 'mock_ua' },
-    });
+    const { render } = await createCachedRender(
+      { strategy, container },
+      async () => new Response(`Hello_${counter++}`),
+    );
+    const req = new Request('http://localhost/a');
 
-    const requestHandler = () =>
-      Promise.resolve(new Response(`Hello_${counter++}`));
+    const first = await render(req);
+    expect(first.headers.get('x-render-cache')).toBe('miss');
+    expect(await first.text()).toBe('Hello_0');
+    await expect.poll(() => container.has('/a')).toBe(true);
 
-    const result1 = await getCacheResult(req, {
-      cacheControl,
-      requestHandler,
-      requestHandlerOptions: {} as any,
-      container,
-    });
-
-    const html1 = await result1.text();
-
-    expect(html1).toEqual(`Hello_0`);
-
-    await sleep(50);
-    const result2 = await getCacheResult(req, {
-      cacheControl,
-      requestHandler,
-      requestHandlerOptions: {} as any,
-      container,
-    });
-
-    const html2 = await result2.text();
-
-    expect(html2).toEqual(`Hello_0`);
-
-    await sleep(100);
-    const result3 = await getCacheResult(req, {
-      cacheControl,
-      requestHandler,
-      requestHandlerOptions: {} as any,
-      container,
-    });
-
-    const html3 = await result3.text();
-
-    expect(html3).toEqual(`Hello_0`);
-
-    expect(html3).toEqual(`Hello_0`);
+    for (let i = 0; i < 2; i++) {
+      const cached = await render(req);
+      expect(cached.headers.get('x-render-cache')).toBe('hit');
+      expect(await cached.text()).toBe('Hello_0');
+    }
+    expect(counter).toBe(1);
   });
 
-  it('should revalidate the cache', async () => {
+  it('serves stale HTML while revalidating the cache', async () => {
+    const container = new MyContainer();
     let counter = 0;
-    const cacheControl: CacheControl = {
-      maxAge: 100,
-      staleWhileRevalidate: 100,
-    };
-    const req = new Request('http://localhost:8080/b', {
-      headers: { ua: 'mock_ua' },
-    });
-    const requestHandler = () =>
-      Promise.resolve(new Response(`Hello_${counter++}`));
+    const { render } = await createCachedRender(
+      { strategy, container },
+      async () => new Response(`Hello_${counter++}`),
+    );
+    const req = new Request('http://localhost/b');
+    expect(await (await render(req)).text()).toBe('Hello_0');
+    await expect.poll(() => container.has('/b')).toBe(true);
+    const previous = await container.get('/b');
 
-    const result1 = await getCacheResult(req, {
-      cacheControl,
-      requestHandler,
-      requestHandlerOptions: {} as any,
-      container,
-    });
+    elapsed += 60_000;
+    const stale = await render(req);
+    expect(stale.headers.get('x-render-cache')).toBe('stale');
+    expect(await stale.text()).toBe('Hello_0');
+    await expect.poll(() => container.get('/b')).not.toBe(previous);
 
-    const html1 = await result1.text();
-
-    expect(html1).toEqual(`Hello_0`);
-
-    await sleep(150);
-    const result2 = await getCacheResult(req, {
-      cacheControl,
-      requestHandler,
-      requestHandlerOptions: {} as any,
-      container,
-    });
-
-    const html2 = await result2.text();
-
-    expect(html2).toEqual(`Hello_0`);
-
-    await sleep(50);
-    const result3 = await getCacheResult(req, {
-      cacheControl,
-      requestHandler,
-      requestHandlerOptions: {} as any,
-      container,
-    });
-    const html3 = await result3.text();
-
-    expect(html3).toEqual(`Hello_1`);
+    const fresh = await render(req);
+    expect(fresh.headers.get('x-render-cache')).toBe('hit');
+    expect(await fresh.text()).toBe('Hello_1');
+    expect(counter).toBe(2);
   });
 
-  it('should invalidate the ssr, then render on next req', async () => {
+  it('renders again after the cache expires', async () => {
+    const container = new MyContainer();
     let counter = 0;
-    const cacheControl: CacheControl = {
-      maxAge: 500,
-      staleWhileRevalidate: 20,
-    };
-    const req = new Request('http://localhost:8080/c', {
-      headers: { ua: 'mock_ua' },
-    });
+    const { render } = await createCachedRender(
+      { strategy, container },
+      async () => new Response(`Hello_${counter++}`),
+    );
+    const req = new Request('http://localhost/c');
 
-    const requestHandler = () =>
-      Promise.resolve(new Response(`Hello_${counter++}`));
+    for (let i = 0; i < 3; i++) {
+      const previous = await container.get('/c');
+      const response = await render(req);
+      expect(response.headers.get('x-render-cache')).toBe(
+        i === 0 ? 'miss' : 'expired',
+      );
+      expect(await response.text()).toBe(`Hello_${i}`);
+      await expect.poll(() => container.get('/c')).not.toBe(previous);
+      elapsed += 400_000;
+    }
+    expect(counter).toBe(3);
+  });
 
-    const result1 = await getCacheResult(req, {
-      cacheControl,
-      requestHandler,
-      requestHandlerOptions: {} as any,
-      container,
-    });
+  it('does not cache HTML that leaves deferred loader data to the browser', async () => {
+    const container = new MyContainer();
+    const pages = [
+      // string SSR with `deferredDataTimeout`: one source was late for this request
+      '<script>window._ROUTER_DATA = {"loaderData":{"page":{}},"errors":null,"deferredPending":{"page":["slow"]}}</script>',
+      '<script>window._ROUTER_DATA = {"loaderData":{"page":{"slow":"x"}},"errors":null}</script>',
+    ];
+    let counter = 0;
+    const { render } = await createCachedRender(
+      { strategy, container },
+      async () => new Response(pages[Math.min(counter++, 1)]),
+    );
+    const req = new Request('http://localhost/d');
 
-    const html1 = await result1.text();
+    const first = await render(req);
+    expect(first.headers.get('x-render-cache')).toBe('miss');
+    expect(await first.text()).toBe(pages[0]);
 
-    expect(html1).toEqual(`Hello_0`);
+    const second = await render(req);
+    expect(second.headers.get('x-render-cache')).toBe('miss');
+    expect(await second.text()).toBe(pages[1]);
+    await expect.poll(() => container.has('/d')).toBe(true);
 
-    await sleep(600);
-    const result2 = await getCacheResult(req, {
-      cacheControl,
-      requestHandler,
-      requestHandlerOptions: {} as any,
-      container,
-    });
-
-    const html2 = await result2.text();
-
-    expect(html2).toEqual(`Hello_1`);
-
-    await sleep(600);
-    const result3 = await getCacheResult(req, {
-      cacheControl,
-      requestHandler,
-      requestHandlerOptions: {} as any,
-      container,
-    });
-
-    const html3 = await result3.text();
-
-    expect(html3).toEqual(`Hello_2`);
+    const third = await render(req);
+    expect(third.headers.get('x-render-cache')).toBe('hit');
+    expect(await third.text()).toBe(pages[1]);
+    expect(counter).toBe(2);
   });
 });
 
-describe('matchCacheControl', () => {
-  const createReq = (url: string) =>
-    ({ url, headers: {} }) as unknown as NodeRequest;
-  const user: CacheControl = { maxAge: 1, staleWhileRevalidate: 1 };
-  const blog: CacheControl = { maxAge: 2, staleWhileRevalidate: 2 };
-  const other: CacheControl = { maxAge: 3, staleWhileRevalidate: 3 };
-
-  it('returns the option of the first matched pattern', () => {
+describe('public SSR cache strategy matching', () => {
+  it('uses the first matching pattern, providers and wildcard fallback', async () => {
+    const container = new MyContainer();
+    const user = { ...strategy, customKey: 'user' };
+    const blog = { ...strategy, customKey: 'blog' };
+    const other = { ...strategy, customKey: 'other' };
     const getBlog = rstest.fn(() => blog);
-    const options = {
-      '^/user/\\d+$': user,
-      '^/blog': getBlog,
-      '*': other,
-    };
-
-    // Run twice to also match with compiled patterns.
-    for (let i = 0; i < 2; i++) {
-      expect(matchCacheControl(options, createReq('/user/42'))).toBe(user);
-      const blogReq = createReq('/blog/post');
-      expect(matchCacheControl(options, blogReq)).toBe(blog);
-      expect(getBlog).toHaveBeenLastCalledWith(blogReq);
-      expect(matchCacheControl(options, createReq('/user/me'))).toBe(other);
-    }
-    expect(
-      matchCacheControl({ '^/user/\\d+$': user }, createReq('/user/me')),
-    ).toBeUndefined();
-  });
-
-  it('throws for an invalid pattern on every request', () => {
-    for (let i = 0; i < 2; i++) {
-      expect(() =>
-        matchCacheControl({ '/user/(': user }, createReq('/user/1')),
-      ).toThrow(SyntaxError);
-    }
-  });
-
-  it('compiles each pattern only once', () => {
-    const compiled: string[] = [];
-    const OriginalRegExp = globalThis.RegExp;
-    globalThis.RegExp = new Proxy(OriginalRegExp, {
-      construct(target, args) {
-        compiled.push(String(args[0]));
-        return Reflect.construct(target, args);
+    const { render } = await createCachedRender(
+      {
+        strategy: { '^/user/\\d+$': user, '^/blog': getBlog, '*': other },
+        container,
       },
-    });
-    try {
-      const options = { '^/compile-once/a': user, '^/compile-once/b': blog };
-      for (let i = 0; i < 3; i++) {
-        expect(matchCacheControl(options, createReq('/compile-once/b'))).toBe(
-          blog,
-        );
-      }
-    } finally {
-      globalThis.RegExp = OriginalRegExp;
-    }
+      async req => new Response(new URL(req.url).pathname),
+    );
 
-    expect(compiled.filter(source => source.includes('compile-once'))).toEqual([
-      '^/compile-once/a',
-      '^/compile-once/b',
-    ]);
+    // Repeated requests also exercise previously compiled patterns.
+    for (const cacheStatus of ['miss', 'hit']) {
+      for (const [pathname, key] of [
+        ['/user/42', 'user'],
+        ['/blog/post', 'blog'],
+        ['/user/me', 'other'],
+      ]) {
+        const response = await render(
+          new Request(`http://localhost${pathname}`, {
+            headers: { 'x-custom': 'strategy' },
+          }),
+        );
+        expect(response.headers.get('x-render-cache')).toBe(cacheStatus);
+        expect(await response.text()).toBe(pathname);
+        await expect.poll(() => container.has(key)).toBe(true);
+      }
+    }
+    expect(getBlog).toHaveBeenCalledTimes(2);
+    expect(getBlog).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        url: '/blog/post',
+        method: 'GET',
+        headers: expect.objectContaining({ 'x-custom': 'strategy' }),
+      }),
+    );
+  });
+
+  it('does not cache a request when no pattern matches', async () => {
+    const container = new MyContainer();
+    let counter = 0;
+    const { render } = await createCachedRender(
+      { strategy: { '^/user/\\d+$': strategy }, container },
+      async () => new Response(`Hello_${counter++}`),
+    );
+    for (let i = 0; i < 2; i++) {
+      const response = await render(new Request('http://localhost/user/me'));
+      expect(response.headers.get('x-render-cache')).toBeNull();
+      expect(await response.text()).toBe(`Hello_${i}`);
+    }
+    expect(container.cache.size).toBe(0);
+  });
+
+  it('reports an invalid pattern and falls back to CSR on every request', async () => {
+    const requestHandler = rstest.fn(async () => new Response('SSR'));
+    const { render, monitors } = await createCachedRender(
+      { strategy: { '/user/(': strategy }, container: new MyContainer() },
+      requestHandler,
+    );
+    for (let i = 0; i < 2; i++) {
+      const response = await render(new Request('http://localhost/user/1'));
+      expect(response.headers.get('x-modern-ssr-fallback')).toBe(
+        '1;reason=error',
+      );
+      expect(response.headers.get('x-modernjs-render')).toBe('client');
+      expect(await response.text()).toContain('<body>CSR</body>');
+    }
+    expect(monitors.error).toHaveBeenCalledTimes(2);
+    expect(monitors.error).toHaveBeenCalledWith(
+      expect.stringContaining('SSR Error'),
+      expect.stringContaining('SyntaxError'),
+      '/user/1',
+      {},
+    );
+    expect(requestHandler).not.toHaveBeenCalled();
   });
 });

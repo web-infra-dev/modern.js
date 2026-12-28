@@ -4,6 +4,6 @@ declare global {
   }
 }
 
-window.__pre_entry_flag = 1;
+window.__pre_entry_flag = (window.__pre_entry_flag ?? 0) + 1;
 
 export {};

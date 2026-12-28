@@ -1,10 +1,11 @@
 import path from 'path';
-import { castArray } from '@modern-js/builder';
+import { pathToFileURL } from 'node:url';
 import { getLocaleLanguage } from '@modern-js/i18n-utils/language-detector';
 import { createAsyncHook } from '@modern-js/plugin';
 import {
   cleanRequireCache,
   deprecatedCommands,
+  dynamicImport,
   emptyDir,
   getArgv,
   getCommand,
@@ -21,12 +22,12 @@ import { compatPlugin } from './compat';
 import { DEFAULT_RUNTIME_CONFIG_FILE } from './constants';
 import { i18n } from './locale';
 import analyzePlugin from './plugins/analyze';
+import { isHelpOnlyCommand } from './plugins/analyze/utils';
 import deployPlugin from './plugins/deploy';
 import initializePlugin from './plugins/initialize';
 import serverBuildPlugin from './plugins/serverBuild';
 import type { AppTools, CliPlugin } from './types';
 import type {
-  AddRuntimeExportsFn,
   AfterPrepareFn,
   BeforeGenerateRoutesFn,
   BeforePrintInstructionsFn,
@@ -38,8 +39,18 @@ import type {
   ModifyFileSystemRoutesFn,
 } from './types/plugin';
 import { generateWatchFiles } from './utils/generateWatchFiles';
+import { getBuildWorkerPayload } from './builder/parallel';
 import { initAppContext } from './utils/initAppContext';
 import { restart } from './utils/restart';
+import type { ResolveModernRsbuildConfigOptions } from './rsbuild';
+
+// Avoid pulling the builder into the CLI startup graph for this small helper.
+const castArray = <T>(arr?: T | T[]): T[] => {
+  if (arr === undefined) {
+    return [];
+  }
+  return Array.isArray(arr) ? arr : [arr];
+};
 
 export * from './defineConfig';
 
@@ -96,6 +107,10 @@ export const appTools = (): CliPlugin<AppTools> => ({
     });
 
     api.onPrepare(async () => {
+      // The main process cleaned dist; a build worker writes into it.
+      if (getBuildWorkerPayload()) {
+        return;
+      }
       const command = getCommand();
 
       // CLI `deploy --skip-build` reuses the previous build output, so it must
@@ -113,7 +128,10 @@ export const appTools = (): CliPlugin<AppTools> => ({
       // `onPrepare` (before the analyze plugin's `generateEntryCode`, which
       // writes `nestedRoutes.json` into dist), NOT in the `build`/`dev`
       // commands which run afterwards and would delete it.
-      if (['dev', 'start', 'build', 'deploy'].includes(command)) {
+      if (
+        ['dev', 'start', 'build', 'deploy'].includes(command) &&
+        !isHelpOnlyCommand()
+      ) {
         const resolvedConfig = api.getNormalizedConfig();
         if (resolvedConfig.output.cleanDistPath) {
           const appContext = api.getAppContext();
@@ -171,10 +189,24 @@ export { serve } from './commands/serve';
 export { closeServer } from './utils/createServer';
 export type { DeployOptions, DevOptions } from './utils/types';
 export { generateWatchFiles } from './utils/generateWatchFiles';
-export {
-  resolveModernRsbuildConfig,
-  type ResolveModernRsbuildConfigOptions,
-} from './rsbuild';
+export async function resolveModernRsbuildConfig(
+  options: ResolveModernRsbuildConfigOptions,
+) {
+  // Keep the public API lazy so production-only CLI commands do not statically
+  // include the builder or Rsbuild's optional Rsdoctor HTML integration.
+  // Preserve loader-native TypeScript resolution for modern:source consumers.
+  if (!process.env.MODERN_LIB_FORMAT) {
+    const { resolveModernRsbuildConfig } = await import('./rsbuild.js');
+    return resolveModernRsbuildConfig(options);
+  }
+  const ext = process.env.MODERN_LIB_FORMAT === 'esm' ? 'mjs' : 'js';
+  const modulePath = path.join(__dirname, `rsbuild.${ext}`);
+  const { resolveModernRsbuildConfig: resolve } = (await dynamicImport(
+    pathToFileURL(modulePath).href,
+  )) as typeof import('./rsbuild');
+  return resolve(options);
+}
+export type { ResolveModernRsbuildConfigOptions };
 
 export * from './types';
 

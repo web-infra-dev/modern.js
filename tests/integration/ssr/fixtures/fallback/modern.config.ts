@@ -3,7 +3,7 @@ import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 export default applyBaseConfig({
   server: {
     ssr: {
-      forceCSR: true,
+      forceCSR: process.env.ALLOW_EXTERNAL_FALLBACK !== 'false',
     },
   },
   tools: {

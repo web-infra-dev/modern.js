@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/app-document",
+    "testFile": "tests/integration/app-document/tests/index.test.ts",
+    "testNamePattern": "injects ordered HTML partials only into the selected entry"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "plugins: [documentPartials()],",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "unminified-html",
+      "configAppend": "output: { minify: false }"
+    }
+  ]
+}

@@ -1,6 +1,2 @@
-import fs from 'fs/promises';
-
-export const loader = () => {
-  typeof fs;
-  return 'PageB Data';
-};
+export const loader = () =>
+  `PageB Data (${typeof document === 'undefined' ? 'server' : 'browser'})`;

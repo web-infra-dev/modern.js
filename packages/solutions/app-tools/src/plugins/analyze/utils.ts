@@ -1,10 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import {
-  JS_EXTENSIONS,
-  getCommand,
-  normalizeToPosixPath,
-} from '@modern-js/utils';
+import { JS_EXTENSIONS, getArgv, getCommand } from '@modern-js/utils';
 import { transform } from '@swc/core';
 import { parse } from 'es-module-lexer';
 
@@ -26,20 +22,6 @@ export const walkDirectory = (dir: string): string[] => {
   };
   walk(dir);
   return files;
-};
-
-export const replaceWithAlias = (
-  base: string,
-  filePath: string,
-  alias: string,
-) => {
-  if (filePath.includes(base)) {
-    return normalizeToPosixPath(
-      path.join(alias, path.relative(base, filePath)),
-    );
-  } else {
-    return filePath;
-  }
 };
 
 export const parseModule = async ({
@@ -74,11 +56,15 @@ export const parseModule = async ({
   return await parse(content);
 };
 
-export const getServerCombinedModuleFile = (
-  internalDirectory: string,
-  entryName: string,
-) => {
-  return path.join(internalDirectory, entryName, 'server-loader-combined.js');
+/**
+ * `build --help` and `dev -h` only print help, so they are not a build and
+ * must not clean or generate any output.
+ */
+export const isHelpOnlyCommand = () => {
+  const [, ...options] = getArgv();
+  return (
+    options.length === 1 && (options[0] === '--help' || options[0] === '-h')
+  );
 };
 
 export const checkIsBuildCommands = () => {
@@ -92,7 +78,7 @@ export const checkIsBuildCommands = () => {
   ];
   const command = getCommand();
 
-  return buildCommands.includes(command);
+  return buildCommands.includes(command) && !isHelpOnlyCommand();
 };
 
 export const checkIsServeCommand = () => {

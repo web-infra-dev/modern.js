@@ -1,0 +1,15 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "configFile": "resource-stages.control.json",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "testNamePattern": "writes the final crossorigin settings onto the actual prefetch link"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "\"enabled\": true",
+    "to": "\"enabled\": false"
+  },
+  "runtime": "browser"
+}

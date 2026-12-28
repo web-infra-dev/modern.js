@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/base.test.ts",
+    "testNamePattern": "renders dynamic loader data on direct visits and in-document navigation"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/routes/user/[id]/page.loader.ts"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

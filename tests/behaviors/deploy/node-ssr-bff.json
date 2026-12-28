@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/deploy",
+    "buildInRepo": true,
+    "testFile": "tests/integration/deploy/tests/index.test.ts",
+    "testNamePattern": "serves SSR navigation and BFF from a standalone Node deployment"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssr: server",
+    "to": "ssr: false"
+  },
+  "matrix": [
+    {
+      "name": "string-rendering",
+      "configAppend": "server: { ssr: { mode: 'string' } }"
+    }
+  ]
+}

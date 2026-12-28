@@ -1,0 +1,21 @@
+{
+  "modern": {
+    "appDir": "tests/integration/builder-plugins",
+    "testFile": "tests/integration/builder-plugins/tests/index.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "builderPlugins: [loadReleasePreset()]",
+    "to": "builderPlugins: []"
+  },
+  "matrix": [
+    {
+      "name": "direct-plugin-list",
+      "configAppend": "builderPlugins: releasePlugins"
+    },
+    {
+      "name": "custom-script-directory",
+      "configAppend": "output: { distPath: { js: 'assets/release-js' } }"
+    }
+  ]
+}
