@@ -2,6 +2,6 @@
 '@modern-js/builder': patch
 ---
 
-fix(builder): wait for CSS Modules declarations before running type checker
+fix(builder): bump @rsbuild/plugin-typed-css-modules to 1.3.2 and wait for CSS Modules declarations before type checking
 
-fix(builder): 开启 CSS Modules 类型声明生成时，等待声明生成完成后再启动类型检查以避免并发竞态
+fix(builder): 升级 @rsbuild/plugin-typed-css-modules 到 1.3.2，并在开启 CSS Modules 类型声明生成时等待声明落盘后再启动类型检查
