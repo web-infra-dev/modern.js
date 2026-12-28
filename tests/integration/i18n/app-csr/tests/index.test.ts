@@ -127,7 +127,7 @@ describe('app-csr-i18n switching', () => {
   test('renders localized pages and switches language on the current page', async () => {
     const indexPage = await openPage();
     try {
-      await indexPage.goto(`${origin}/`, { waitUntil: ['networkidle0'] });
+      await indexPage.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
       await waitForText(indexPage, '#key', 'Hello World');
       expect(
         await sameDocument(indexPage, async () => {
@@ -142,7 +142,7 @@ describe('app-csr-i18n switching', () => {
     const aboutPage = await openPage();
     try {
       await aboutPage.goto(`${origin}/about`, {
-        waitUntil: ['networkidle0'],
+        waitUntil: 'domcontentloaded',
       });
       await waitForText(aboutPage, '#about', 'About');
       expect(
@@ -158,7 +158,7 @@ describe('app-csr-i18n switching', () => {
     const langPage = await openPage();
     try {
       await langPage.goto(`${origin}/lang/en`, {
-        waitUntil: ['networkidle0'],
+        waitUntil: 'domcontentloaded',
       });
       await waitForText(langPage, '#key', 'Hello World');
 
@@ -197,7 +197,9 @@ describe('app-csr-i18n switching', () => {
     } finally {
       await langPage.close();
     }
+  });
 
+  test('renders localized pages and switches language with a legacy HttpOnly cookie', async () => {
     // Older releases left a server-owned English cookie in the browser.
     const returningPage = await openPage(true);
     try {
