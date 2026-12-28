@@ -20,9 +20,6 @@ export const DEFAULT_I18NEXT_DETECTION_OPTIONS = {
   lookupHeader: 'accept-language',
 };
 
-// An older server may still own the primary cookie as HttpOnly.
-export const csrLanguageCookie = (name: string) => `${name}-modern-csr`;
-
 export function mergeDetectionOptions(
   cliOptions?: LanguageDetectorOptions,
   userOptions?: LanguageDetectorOptions,

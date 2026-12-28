@@ -83,6 +83,7 @@ describe('app-csr-i18n redirects', () => {
     });
     expect(response.status).toBe(302);
     expect(response.headers.get('location')).toBe('/lang/en');
+    expect(response.headers.get('set-cookie') ?? '').not.toContain('i18next=');
 
     for (const url of ['/', '/about']) {
       response = await redirect(url, { cookie: 'i18next=zh' });
@@ -220,8 +221,8 @@ describe('app-csr-i18n switching', () => {
       expect(await returningPage.cookies()).toContainEqual(
         expect.objectContaining({
           name: 'i18next',
-          value: 'en',
-          httpOnly: true,
+          value: 'zh',
+          httpOnly: false,
         }),
       );
     } finally {

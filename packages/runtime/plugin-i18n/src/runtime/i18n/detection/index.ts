@@ -6,10 +6,7 @@ import type {
   LanguageDetectorOptions,
 } from '../instance';
 import { isI18nWrapperInstance } from '../instance';
-import {
-  csrLanguageCookie,
-  mergeDetectionOptions as mergeDetectionOptionsUtil,
-} from './config';
+import { mergeDetectionOptions as mergeDetectionOptionsUtil } from './config';
 import {
   cacheUserLanguage,
   detectLanguage,
@@ -642,58 +639,5 @@ export const mergeDetectionOptions = (
     );
   }
 
-  if (
-    i18nextDetector &&
-    localePathRedirect &&
-    isBrowser() &&
-    !getLanguageFromSSRData(window) &&
-    usesLanguageCookie(mergedDetection)
-  ) {
-    const fallback = csrLanguageCookie(mergedDetection.lookupCookie);
-    if (hasCookie(fallback)) {
-      return { ...mergedDetection, lookupCookie: fallback };
-    }
-  }
   return mergedDetection;
 };
-
-function usesLanguageCookie(
-  options: LanguageDetectorOptions,
-): options is LanguageDetectorOptions & { lookupCookie: string } {
-  return Boolean(
-    options.lookupCookie &&
-    Array.isArray(options.caches) &&
-    options.caches.includes('cookie') &&
-    options.order?.includes('cookie'),
-  );
-}
-
-function hasCookie(name: string) {
-  try {
-    return document.cookie
-      .split(';')
-      .some(item => item.trim().startsWith(`${name}=`));
-  } catch {
-    return false;
-  }
-}
-
-// A browser silently rejects writes to a legacy HttpOnly cookie. Only
-// persist a separate preference when a user switch couldn't write it.
-export function cacheCsrLanguage(
-  instance: I18nInstance,
-  language: string,
-  options: LanguageDetectorOptions,
-) {
-  if (!usesLanguageCookie(options) || hasCookie(options.lookupCookie)) return;
-  cacheUserLanguage(
-    instance,
-    language,
-    {
-      ...options,
-      lookupCookie: csrLanguageCookie(options.lookupCookie),
-      caches: ['cookie'],
-    },
-    true,
-  );
-}

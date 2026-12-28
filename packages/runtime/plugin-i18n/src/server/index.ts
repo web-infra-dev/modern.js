@@ -2,7 +2,6 @@ import * as honoPkg from '@modern-js/server-core/hono';
 const { languageDetector } = honoPkg;
 import type { Context, Next, ServerPlugin } from '@modern-js/server-runtime';
 import {
-  csrLanguageCookie,
   DEFAULT_I18NEXT_DETECTION_OPTIONS,
   mergeDetectionOptions,
 } from '../runtime/i18n/detection/config.js';
@@ -273,21 +272,13 @@ export const i18nServerPlugin = (options: I18nPluginOptions): ServerPlugin => ({
             );
             const detectorHandler = languageDetector({
               ...detectorOptions,
-              // Let the browser own CSR caching: Hono's HttpOnly cookie
-              // cannot be read or updated by the browser detector.
-              caches: route.isSSR ? detectorOptions.caches : false,
+              // Language switches in the browser must update the same cookie.
+              cookieOptions: { httpOnly: false },
             });
-            const fallbackCookie = csrLanguageCookie(
-              detectorOptions.lookupCookie,
-            );
-            const csrDetector =
-              !route.isSSR && detectorOptions.caches
-                ? languageDetector({
-                    ...detectorOptions,
-                    lookupCookie: fallbackCookie,
-                    caches: false,
-                  })
-                : undefined;
+            const detectWithoutCaching = languageDetector({
+              ...detectorOptions,
+              caches: false,
+            });
             middlewares.push({
               name: 'i18n-language-detector',
               path: urlPath,
@@ -317,12 +308,15 @@ export const i18nServerPlugin = (options: I18nPluginOptions): ServerPlugin => ({
                   }
                 }
 
-                // Keep query/header precedence and leave the original cookie intact for SSR.
+                // Late loader/action responses must not overwrite a newer choice.
+                // On first CSR visits, a header-derived cookie would also
+                // outrank a preference already stored in localStorage.
                 if (
-                  csrDetector &&
-                  languages.includes(honoPkg.getCookie(c, fallbackCookie) ?? '')
+                  url.searchParams.has('__loader') ||
+                  (!route.isSSR &&
+                    !honoPkg.getCookie(c, detectorOptions.lookupCookie))
                 ) {
-                  return csrDetector(c, next);
+                  return detectWithoutCaching(c, next);
                 }
                 return detectorHandler(c, next);
               },

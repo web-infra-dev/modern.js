@@ -24,8 +24,6 @@ import { getI18nInstance } from './i18n';
 import { mergeBackendOptions } from './i18n/backend';
 import { useI18nextBackend } from './i18n/backend/middleware';
 import {
-  cacheCsrLanguage,
-  getLanguageFromSSRData,
   detectLanguageWithPriority,
   exportServerLngToWindow,
   mergeDetectionOptions,
@@ -178,14 +176,6 @@ export const i18nPlugin = (options: I18nPluginOptions): RuntimePlugin => ({
         await changeI18nLanguage(i18nInstance, newLang, {
           detectionOptions: mergedDetection,
         });
-        if (
-          localePathRedirect &&
-          i18nextDetector &&
-          isBrowser() &&
-          !getLanguageFromSSRData(window)
-        ) {
-          cacheCsrLanguage(i18nInstance, newLang, mergedDetection);
-        }
       };
     });
 

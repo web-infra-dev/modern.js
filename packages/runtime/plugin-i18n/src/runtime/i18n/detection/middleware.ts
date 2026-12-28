@@ -190,7 +190,6 @@ export const cacheUserLanguage = (
   i18nInstance: I18nInstance,
   language: string,
   detectionOptions?: any,
-  manual = false,
 ): void => {
   if (typeof window === 'undefined') {
     return;
@@ -207,11 +206,7 @@ export const cacheUserLanguage = (
     const detector =
       actualInstance?.services?.languageDetector ||
       i18nInstance.services?.languageDetector;
-    if (
-      !manual &&
-      detector &&
-      typeof detector.cacheUserLanguage === 'function'
-    ) {
+    if (detector && typeof detector.cacheUserLanguage === 'function') {
       try {
         detector.cacheUserLanguage(language);
         return;

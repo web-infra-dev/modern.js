@@ -6,7 +6,6 @@ export const cacheUserLanguage = (
   _i18nInstance: I18nInstance,
   _language: string,
   _detectionOptions?: any,
-  _manual = false,
 ): void => {
   return;
 };
