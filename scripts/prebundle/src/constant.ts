@@ -1,6 +1,12 @@
-import { join } from 'path';
+import { dirname, join } from 'path';
 import glob from 'fast-glob';
-import { copyFileSync } from 'fs-extra';
+import {
+  copyFileSync,
+  outputFileSync,
+  readFileSync,
+  readJsonSync,
+  writeJsonSync,
+} from 'fs-extra';
 import { replaceFileContent } from './helper';
 import type { TaskConfig } from './types';
 
@@ -74,7 +80,52 @@ export const TASKS: TaskConfig[] = [
         },
       },
       // some dependencies
-      'glob',
+      {
+        name: 'glob',
+        emitDts: false,
+        beforeBundle(task) {
+          // Bundle the same matcher as glob/raw for legacy Glob.minimatch.
+          const adapter = join(__dirname, '../wrappers/glob.cjs');
+          const matcher = dirname(
+            require.resolve('minimatch/package.json', {
+              paths: [task.depPath],
+            }),
+          );
+          // ncc replaces this entry with the self-contained CommonJS bundle.
+          task.depEntry = join(task.distPath, 'index.js');
+          outputFileSync(
+            task.depEntry,
+            `module.exports = require(${JSON.stringify(adapter)})(require(${JSON.stringify(matcher)}).Minimatch);`,
+          );
+          task.depEsmEntry = undefined;
+        },
+        afterBundle(task) {
+          // Keep the public callback declarations and their matching minimatch types.
+          const types = require.resolve('@types/glob/index.d.ts');
+          const matcherTypes = require.resolve('@types/minimatch/index.d.ts', {
+            paths: [dirname(types)],
+          });
+          outputFileSync(
+            join(task.distPath, 'index.d.ts'),
+            readFileSync(types, 'utf8')
+              .replace('require("minimatch")', 'require("./minimatch")')
+              .replace(/require\("([^"]+)"\)/g, "require('$1')"),
+          );
+          outputFileSync(
+            join(task.distPath, 'minimatch/index.d.ts'),
+            readFileSync(matcherTypes),
+          );
+          copyFileSync(
+            join(task.depPath, 'LICENSE.md'),
+            join(task.distPath, 'license'),
+          );
+          const manifest = join(task.distPath, 'package.json');
+          writeJsonSync(manifest, {
+            ...readJsonSync(manifest),
+            types: 'index.d.ts',
+          });
+        },
+      },
       'chalk',
       {
         name: 'signale',
