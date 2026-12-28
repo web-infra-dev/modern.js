@@ -3,9 +3,10 @@
   extends: ['config:recommended'],
   baseBranchPatterns: ['main'],
   rangeStrategy: 'bump',
-  // Default cadence for non-core dependencies: once a month (1st day of the month).
+  // Default cadence for non-core dependencies: monthly window (days 1-7 of the month)
+  // so queued updates behind the concurrent limit can drain within the first week.
   // Core toolchain packages override this to weekly below.
-  schedule: ['* * 1 * *'],
+  schedule: ['* * 1-7 * *'],
   ignorePaths: [
     '**/node_modules/**',
     'packages/toolkit/utils/tests/fixtures/plugin',
@@ -47,8 +48,6 @@
         'react-server-dom-rspack',
         '@rslib/**',
         '@rstest/**',
-        '@rspress/**',
-        'rspress',
         '@rsdoctor/**',
         '@swc/**',
       ],
@@ -56,6 +55,11 @@
       groupName: 'rstack and swc toolchain',
       groupSlug: 'rstack-swc-toolchain',
       schedule: ['every weekend'],
+    },
+    {
+      matchPackageNames: ['@rspress/**'],
+      groupName: 'rspress monorepo',
+      groupSlug: 'rspress',
     },
     {
       matchPackageNames: ['@modern-js/codesmith', '@modern-js/codesmith-**'],
@@ -97,10 +101,11 @@
   vulnerabilityAlerts: {
     enabled: true,
   },
-  // One PR per non-core dependency is intentional. Bound the number of open
-  // Renovate branches instead: every open branch has to be rebased (lockfile
-  // regenerated, about a minute each on the hosted runner) whenever main
-  // changes, and the hosted job is killed after 30 minutes.
+  // Non-core dependencies keep their existing grouping (types, modern, changesets,
+  // rspress, etc., and one PR per ungrouped dependency) on the monthly cadence.
+  // Bound the number of open Renovate branches: every open branch has to be
+  // rebased (lockfile regenerated, about a minute each on the hosted runner)
+  // whenever main changes, and the hosted job is killed after 30 minutes.
   prConcurrentLimit: 12,
   branchConcurrentLimit: 12,
   ignoreDeps: [
