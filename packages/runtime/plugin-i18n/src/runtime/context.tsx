@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useMemo } from 'react';
 import type { FC, ReactNode } from 'react';
 import type { I18nInstance } from './i18n';
 import type { SdkBackend } from './i18n/backend/sdk-backend';
-import { cacheUserLanguage } from './i18n/detection';
+import { changeI18nLanguage } from './i18n/utils';
 import {
   buildLocalizedUrl,
   detectLanguageFromPath,
@@ -20,6 +20,7 @@ export interface ModernI18nContextValue {
   languages?: string[];
   localePathRedirect?: boolean;
   ignoreRedirectRoutes?: string[] | ((pathname: string) => boolean);
+  changeInstanceLanguage?: (lang: string) => Promise<void>;
   // Callback to update language in context
   updateLanguage?: (newLang: string) => void;
 }
@@ -77,6 +78,7 @@ export const useModernI18n = (): UseModernI18nReturn => {
     languages,
     localePathRedirect,
     ignoreRedirectRoutes,
+    changeInstanceLanguage,
     updateLanguage,
   } = context;
 
@@ -105,12 +107,10 @@ export const useModernI18n = (): UseModernI18nReturn => {
           throw new Error('Language must be a non-empty string');
         }
 
-        await i18nInstance?.setLang?.(newLang);
-        await i18nInstance?.changeLanguage?.(newLang);
-
-        if (isBrowser()) {
-          const detectionOptions = i18nInstance.options?.detection;
-          cacheUserLanguage(i18nInstance, newLang, detectionOptions);
+        if (changeInstanceLanguage) {
+          await changeInstanceLanguage(newLang);
+        } else {
+          await changeI18nLanguage(i18nInstance, newLang);
         }
 
         if (
@@ -203,6 +203,7 @@ export const useModernI18n = (): UseModernI18nReturn => {
     },
     [
       i18nInstance,
+      changeInstanceLanguage,
       updateLanguage,
       localePathRedirect,
       ignoreRedirectRoutes,

@@ -72,6 +72,8 @@ i18nPlugin({
 });
 ```
 
+With locale path redirects and cookie caching enabled, the browser saves the selected language for CSR entries. If a legacy `HttpOnly` cookie prevents updates, switching languages saves the preference in `<lookupCookie>-modern-csr`. On the next visit to an unprefixed URL, CSR redirects prefer this value during cookie detection. SSR continues to use the original cookie.
+
 ### backend Options
 
 ```ts

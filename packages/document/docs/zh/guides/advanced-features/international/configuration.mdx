@@ -72,6 +72,8 @@ i18nPlugin({
 });
 ```
 
+开启语言路径重定向和 Cookie 缓存时，CSR 入口由浏览器保存选择的语言。如果旧版本留下的 `HttpOnly` Cookie 无法更新，用户切换语言后，浏览器会用 `<lookupCookie>-modern-csr` 保存新选择。再次访问无语言前缀的入口时，CSR 重定向会在检测 Cookie 时优先使用新选择。SSR 仍读取原来的 Cookie。
+
 ### backend 选项
 
 ```ts

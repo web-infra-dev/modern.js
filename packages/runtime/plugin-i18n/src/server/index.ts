@@ -2,6 +2,7 @@ import * as honoPkg from '@modern-js/server-core/hono';
 const { languageDetector } = honoPkg;
 import type { Context, Next, ServerPlugin } from '@modern-js/server-runtime';
 import {
+  csrLanguageCookie,
   DEFAULT_I18NEXT_DETECTION_OPTIONS,
   mergeDetectionOptions,
 } from '../runtime/i18n/detection/config.js';
@@ -270,7 +271,23 @@ export const i18nServerPlugin = (options: I18nPluginOptions): ServerPlugin => ({
               fallbackLanguage,
               detection,
             );
-            const detectorHandler = languageDetector(detectorOptions);
+            const detectorHandler = languageDetector({
+              ...detectorOptions,
+              // Let the browser own CSR caching: Hono's HttpOnly cookie
+              // cannot be read or updated by the browser detector.
+              caches: route.isSSR ? detectorOptions.caches : false,
+            });
+            const fallbackCookie = csrLanguageCookie(
+              detectorOptions.lookupCookie,
+            );
+            const csrDetector =
+              !route.isSSR && detectorOptions.caches
+                ? languageDetector({
+                    ...detectorOptions,
+                    lookupCookie: fallbackCookie,
+                    caches: false,
+                  })
+                : undefined;
             middlewares.push({
               name: 'i18n-language-detector',
               path: urlPath,
@@ -300,6 +317,13 @@ export const i18nServerPlugin = (options: I18nPluginOptions): ServerPlugin => ({
                   }
                 }
 
+                // Keep query/header precedence and leave the original cookie intact for SSR.
+                if (
+                  csrDetector &&
+                  languages.includes(honoPkg.getCookie(c, fallbackCookie) ?? '')
+                ) {
+                  return csrDetector(c, next);
+                }
                 return detectorHandler(c, next);
               },
             });

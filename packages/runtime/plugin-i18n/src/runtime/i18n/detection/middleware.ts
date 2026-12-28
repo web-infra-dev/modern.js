@@ -190,6 +190,7 @@ export const cacheUserLanguage = (
   i18nInstance: I18nInstance,
   language: string,
   detectionOptions?: any,
+  manual = false,
 ): void => {
   if (typeof window === 'undefined') {
     return;
@@ -206,7 +207,11 @@ export const cacheUserLanguage = (
     const detector =
       actualInstance?.services?.languageDetector ||
       i18nInstance.services?.languageDetector;
-    if (detector && typeof detector.cacheUserLanguage === 'function') {
+    if (
+      !manual &&
+      detector &&
+      typeof detector.cacheUserLanguage === 'function'
+    ) {
       try {
         detector.cacheUserLanguage(language);
         return;
@@ -228,13 +233,10 @@ export const cacheUserLanguage = (
 
     if (isInitialized && servicesToUse && optionsToUse) {
       try {
-        const userOptions = detectionOptions || optionsToUse?.detection;
-        const mergedOptions = userOptions
-          ? { ...optionsToUse, detection: userOptions }
-          : optionsToUse;
-
-        const manualDetector = new LanguageDetector();
-        manualDetector.init(servicesToUse, mergedOptions as any);
+        const manualDetector = new LanguageDetector(
+          servicesToUse,
+          detectionOptions ?? optionsToUse.detection,
+        );
 
         if (typeof manualDetector.cacheUserLanguage === 'function') {
           manualDetector.cacheUserLanguage(language);

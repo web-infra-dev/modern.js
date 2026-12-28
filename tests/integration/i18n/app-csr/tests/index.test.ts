@@ -111,12 +111,14 @@ describe('app-csr-i18n switching', () => {
     }
   });
 
-  const openPage = async () => {
+  const openPage = async (httpOnly = false) => {
     const page = await newCleanPage(browser, origin);
     await page.setCookie({
       name: 'i18next',
       value: 'en',
       domain: 'localhost',
+      httpOnly,
+      secure: httpOnly,
       path: '/',
     });
     return page;
@@ -181,8 +183,47 @@ describe('app-csr-i18n switching', () => {
       await waitForPath(langPage, '/lang/zh');
       await waitForText(langPage, '#key', '你好，世界');
       expect(langPage.url()).toBe(`${origin}/lang/zh`);
+
+      expect(await langPage.cookies()).toContainEqual(
+        expect.objectContaining({
+          name: 'i18next',
+          value: 'zh',
+          httpOnly: false,
+        }),
+      );
+      await langPage.goto(`${origin}/lang`);
+      expect(langPage.url()).toBe(`${origin}/lang/zh`);
+      await waitForText(langPage, '#key', '你好，世界');
     } finally {
       await langPage.close();
+    }
+
+    // Older releases left a server-owned English cookie in the browser.
+    const returningPage = await openPage(true);
+    try {
+      await returningPage.goto(`${origin}/lang`);
+      expect(returningPage.url()).toBe(`${origin}/lang/en`);
+      await waitForText(returningPage, '#key', 'Hello World');
+      await clickUntilText(
+        returningPage,
+        'button:not([disabled])',
+        '#key',
+        '你好，世界',
+      );
+      await waitForPath(returningPage, '/lang/zh');
+
+      await returningPage.goto(`${origin}/lang`);
+      expect(returningPage.url()).toBe(`${origin}/lang/zh`);
+      await waitForText(returningPage, '#key', '你好，世界');
+      expect(await returningPage.cookies()).toContainEqual(
+        expect.objectContaining({
+          name: 'i18next',
+          value: 'en',
+          httpOnly: true,
+        }),
+      );
+    } finally {
+      await returningPage.close();
     }
   });
 });
