@@ -154,6 +154,16 @@ describe('streaming RSC routes in development', () => {
         } finally {
           await context.close();
         }
+
+        // A direct visit must keep the same layout color after hydration.
+        await page.goto(url, { waitUntil: 'networkidle0' });
+        if (url === home) {
+          await page.click('button[aria-expanded="false"]');
+          await page.waitForSelector('.home-details', { visible: true });
+        } else {
+          await page.waitForSelector('.user-layout[data-hydrated="true"]');
+        }
+        await expectLayoutColor(page, selector, text, color);
       }
     });
 
