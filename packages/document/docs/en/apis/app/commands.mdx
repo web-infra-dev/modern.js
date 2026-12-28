@@ -25,7 +25,6 @@ Options:
   -h, --help            show command help
   --web-only            only start web service
   --api-only            only start API service
-  --allow-multiple      allow running another dev server alongside an existing one in the same project
 ```
 
 After running `modern dev`, Modern.js will watch source file changes and apply hot module replacement.
@@ -161,7 +160,7 @@ import DeployCommand from '@site-docs-en/components/deploy-command';
 
 Modern.js tracks running CLI commands in a per-project lock directory (`node_modules/.cache/<metaName>/locks/v1/`) to surface and prevent concurrent writes to the same output directories.
 
-Within the same app and CLI namespace, Modern.js compares the directories it cleans or writes. These include [`output.tempDir`](/configure/app/output/temp-dir), [`output.distPath`](/configure/app/output/dist-path) and the framework paths used by cleanup hooks. Paths conflict when they are equal or one contains the other, even across different settings or through a symlink. For example, `dist` conflicts with `dist/sg`. To run two regions in parallel, use separate temporary directories and sibling outputs such as `dist/sg` and `dist/us`. Changing only the port does not isolate writes.
+Within the same app and CLI namespace, Modern.js compares the directories it cleans or writes. These include [`output.tempDir`](/configure/app/output/temp-dir), [`output.distPath`](/configure/app/output/dist-path) and the framework paths used by cleanup hooks. Paths conflict when they are equal or one contains the other, even across different settings or through a symlink. For example, `dist` conflicts with `dist/sg`.
 
 `inspect --output` also checks its destination. Relative paths resolve from the final output root.
 
@@ -178,20 +177,22 @@ When the directories overlap:
 | Running command                | New command                    | `warn` (default)                                     | `strict`                                                 |
 | ------------------------------ | ------------------------------ | ---------------------------------------------------- | -------------------------------------------------------- |
 | `dev` / `start`                | `dev` / `start`                | Logs `[EDEV_SERVER_RUNNING]` warning and continues   | Fails fast (`EDEV_SERVER_RUNNING`)                       |
-| `dev` / `start`                | `dev --allow-multiple`         | Runs silently without warning                        | Coexists on an incremented port                          |
 | `dev` / `start`                | `build` / `deploy` / `inspect` | Logs `[EBUILD_BLOCKED_BY_DEV]` warning and continues | Fails fast (`EBUILD_BLOCKED_BY_DEV`)                     |
 | `build` / `deploy` / `inspect` | `dev` / `start`                | Logs `[EDEV_BLOCKED_BY_BUILD]` warning and continues | Fails fast (`EDEV_BLOCKED_BY_BUILD`)                     |
 | `build --watch`                | `build` / `deploy` / `inspect` | Logs `[EBUILD_IN_PROGRESS]` warning and continues    | Fails fast (`EBUILD_IN_PROGRESS`)                        |
 | `build` / `deploy` / `inspect` | `build` / `deploy` / `inspect` | Logs `[EBUILD_IN_PROGRESS]` warning and continues    | Waits for completion or fails with `ELOCK_QUEUE_TIMEOUT` |
 
-`serve`, help flags (`--help` / `-h`), and version flags (`--version` / `-V`) do not take locks. `strict` protection holds when all competing commands in the same workspace run in `strict` mode; a newcomer started with `warn` or `off` will still proceed.
+`serve`, help flags (`--help` / `-h`) and version flags (`--version` / `-V`) skip locking. To prevent conflicting writes, run all commands that share directories in `strict` mode. A command started with `warn` or `off` can still overwrite files.
 
-If you intentionally need multiple development servers for one project root, pass:
+### Running two dev servers
 
-```bash
-modern dev --allow-multiple
-```
+Reuse the running server at the URL in the diagnostic when possible. To run two configurations side by side, give each one its own temporary and output directories. For example:
 
-`--allow-multiple` only permits concurrent development servers. It keeps the new server registered and still rejects a conflicting build in `strict` mode. To isolate files, set separate `output.tempDir` and `output.distPath.root` values per process.
+| Configuration | `output.tempDir` | `output.distPath.root` |
+| ------------- | ---------------- | ---------------------- |
+| China         | `tmp/cn`         | `dist/cn`              |
+| Singapore     | `tmp/sg`         | `dist/sg`              |
+
+Both servers can start in `strict` mode when their directories are disjoint. Use the URL printed by each server after startup. Switching ports alone leaves the files shared.
 
 Modern.js reclaims stale records only after confirming the original process has exited. If a record remains unreadable or invalid after a retry, `strict` stops before cleanup (`EUNSUPPORTED_LEASE`) and `warn` continues without protection. Check the reported path, permissions and CLI version. Verify that all writers have stopped before removing a damaged record.

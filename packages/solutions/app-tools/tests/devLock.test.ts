@@ -211,7 +211,9 @@ describe('output.lockDistPath & command lock', () => {
       expect(warnings).toContain(`PID: ${holder.pid}`);
       expect(warnings).toContain('http://localhost:8080');
       expect(warnings).toContain('last heartbeat');
-      expect(warnings).toContain('modern dev --allow-multiple');
+      expect(warnings).toContain('modern dev');
+      expect(warnings).toContain('output.tempDir');
+      expect(warnings).toContain('output.distPath.root');
       expect(warnings).toContain("output.lockDistPath = 'strict'");
       expect(warnings).toContain('MODERN_LOCK_MODE=strict');
       // Own lock file was still written so strict newcomers can observe it.
@@ -224,7 +226,7 @@ describe('output.lockDistPath & command lock', () => {
     }
   });
 
-  it('silences dev↔dev warning in warn mode when --allow-multiple is passed', async () => {
+  it('strict start needs both output and temporary directories isolated from dev', async () => {
     const appDir = trackDir(createTempApiApp());
     const holder = trackChild(spawnSleeper());
     writeExternalLock(appDir, {
@@ -242,18 +244,29 @@ describe('output.lockDistPath & command lock', () => {
       heartbeatAt: Date.now(),
     });
 
-    const warnSpy = rstest.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const { hooks } = await runCliInit({
+    const start = (tempDir: string, root: string) => {
+      fs.writeFileSync(
+        path.join(appDir, 'modern.config.mjs'),
+        `export default { output: { tempDir: ${JSON.stringify(tempDir)} } };`,
+      );
+      return runCliInit({
         appDir,
-        argv: 'node modern dev --allow-multiple',
+        argv: 'node modern start',
+        config: {
+          output: { lockDistPath: 'strict', tempDir, distPath: { root } },
+        },
       });
-      const warnings = warnSpy.mock.calls.map(c => c.join(' ')).join('\n');
-      expect(warnings).not.toContain('EDEV_SERVER_RUNNING');
-      await hooks.onBeforeExit.call();
-    } finally {
-      warnSpy.mockRestore();
-    }
+    };
+    const conflict = { code: 'EDEV_SERVER_RUNNING' };
+    await expect(
+      start('node_modules/.modern-js', 'dist-sg'),
+    ).rejects.toMatchObject(conflict);
+    await expect(start('tmp-sg', 'dist')).rejects.toMatchObject(conflict);
+    const { hooks } = await start('tmp-sg', 'dist-sg');
+    await hooks.onBeforeExit.call();
+    expect(
+      fs.readFileSync(path.join(appDir, 'dist', 'marker.txt'), 'utf8'),
+    ).toBe('existing-dist');
   });
 
   it('off mode skips the entire lock subsystem with zero disk IO', async () => {
@@ -996,8 +1009,9 @@ describe('output.lockDistPath & command lock', () => {
         metaName: 'edenx',
       });
       const warnOut = warnSpy.mock.calls.map(c => c.join(' ')).join('\n');
-      expect(warnOut).toContain('edenx dev --allow-multiple');
-      expect(warnOut).not.toContain('modern dev --allow-multiple');
+      expect(warnOut).toContain('edenx dev');
+      expect(warnOut).toContain('output.tempDir');
+      expect(warnOut).toContain('output.distPath.root');
       await hooks.onBeforeExit.call();
     } finally {
       delete process.env.MODERN_LOCK_MODE;
@@ -1033,8 +1047,9 @@ describe('output.lockDistPath & command lock', () => {
         code: 'EDEV_SERVER_RUNNING',
       });
       const errOut = errSpy.mock.calls.map(c => c.join(' ')).join('\n');
-      expect(errOut).toContain('edenx dev --allow-multiple');
-      expect(errOut).not.toContain('modern dev --allow-multiple');
+      expect(errOut).toContain('edenx dev');
+      expect(errOut).toContain('output.tempDir');
+      expect(errOut).toContain('output.distPath.root');
     } finally {
       Reflect.deleteProperty(globalThis, '__modernLockTestPlugin');
       process.argv = originalProcessArgv;

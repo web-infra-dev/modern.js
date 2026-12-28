@@ -3,7 +3,6 @@ export type DevOptions = {
   config?: string;
   apiOnly?: boolean;
   analyze?: boolean;
-  allowMultiple?: boolean;
 };
 
 export type BuildOptions = {

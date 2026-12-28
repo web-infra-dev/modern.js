@@ -9,7 +9,6 @@ import { getBuildWorkerPayload } from '../builder/parallel';
 import type { AppTools, CliPlugin } from '../types';
 import {
   acquireCommandLock,
-  getDevLockIntent,
   normalizeLockOperation,
   releaseAllLocks,
 } from '../utils/devLock';
@@ -57,18 +56,11 @@ export default (): CliPlugin<AppTools> => ({
         return;
       }
 
-      // The run entry (`createRunOptions`) parses `--allow-multiple` /
-      // `RunOptions.allowMultiple` and stores a run-scoped intent; raw argv
-      // is only a fallback for callers that drive `cli.init()` directly.
-      const intent = getDevLockIntent(appDirectory);
       const args = minimist(getArgv(), {
-        boolean: ['allow-multiple', 'watch'],
+        boolean: ['watch'],
         alias: { w: 'watch' },
         string: ['output'],
       });
-      const allowMultiple =
-        intent?.allowMultiple ?? Boolean(args['allow-multiple']);
-
       // Cleanup, entry generation and SSR consume the context paths. The
       // bundler can also target a different root after a late config hook.
       const internalDirectory = ensureAbsolutePath(
@@ -103,7 +95,6 @@ export default (): CliPlugin<AppTools> => ({
         metaName,
         operation,
         lockMode: resolved.output?.lockDistPath,
-        allowMultiple: operation === 'dev' && allowMultiple,
         // `build --watch` seen on argv marks the lock persistent up front;
         // programmatic watch is upgraded in the build action itself.
         watch: operation === 'build' && Boolean(args.watch),

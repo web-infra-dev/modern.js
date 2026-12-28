@@ -602,12 +602,10 @@ function readLockRecord(filePath: string, metaName: string) {
 
 /**
  * Enumerate lock files, delete stale ones (only when provably dead on this
- * host), and return the live locks held by other processes plus (when present)
- * our own lock for hot-restart reuse.
+ * host), and ignore our own record when rechecking on a hot restart.
  */
-const collectLiveLocks = async (lockDir: string, metaName: string) => {
+const collectLiveLocks = (lockDir: string, metaName: string) => {
   const others: DevLockInfo[] = [];
-  let self: DevLockInfo | undefined;
 
   // The registry directory exists while we own its mutex. A failed read
   // cannot establish that the directories are safe to clean.
@@ -619,12 +617,7 @@ const collectLiveLocks = async (lockDir: string, metaName: string) => {
     const filePath = path.join(lockDir, entry);
 
     const lock = readLockRecord(filePath, metaName);
-    if (!lock) {
-      continue;
-    }
-
-    if (isSelfRecord(lock)) {
-      self = lock;
+    if (!lock || isSelfRecord(lock)) {
       continue;
     }
 
@@ -645,7 +638,7 @@ const collectLiveLocks = async (lockDir: string, metaName: string) => {
     others.push(lock);
   }
 
-  return { others, self };
+  return others;
 };
 
 interface WriteSet {
@@ -721,7 +714,6 @@ type ConflictDecision =
 const decideConflict = (
   op: LockOperation,
   mine: WriteSet,
-  allowMultiple: boolean,
   others: DevLockInfo[],
   metaName: string,
 ): ConflictDecision => {
@@ -745,18 +737,15 @@ const decideConflict = (
         ),
       };
     }
-    if (shared.length > 0 && !allowMultiple) {
-      return {
-        kind: 'error',
-        error: new DevServerLockError(
-          'EDEV_SERVER_RUNNING',
-          'Another dev server is already running for this project.',
-          shared.map(toInstance),
-          metaName,
-        ),
-      };
-    }
-    return { kind: 'proceed' };
+    return {
+      kind: 'error',
+      error: new DevServerLockError(
+        'EDEV_SERVER_RUNNING',
+        'Another dev server is already running for this project.',
+        shared.map(toInstance),
+        metaName,
+      ),
+    };
   }
 
   // build / deploy / inspect
@@ -846,15 +835,9 @@ const formatLockDiagnosticLines = (
   }
 
   if (err.code === 'EDEV_SERVER_RUNNING') {
-    if (severity === 'warn') {
-      lines.push(
-        `${tag} To silence this warning when running multiple dev servers: ${chalk.cyan(`${cliName} dev --allow-multiple`)}`,
-      );
-    } else {
-      lines.push(
-        `${tag} To intentionally run another dev server: ${chalk.cyan(`${cliName} dev --allow-multiple`)}`,
-      );
-    }
+    lines.push(
+      `${tag} To run another ${cliName} dev server, use separate output.tempDir and output.distPath.root directories.`,
+    );
   }
 
   if (severity === 'warn') {
@@ -1005,7 +988,6 @@ export interface AcquireOptions {
   metaName: string;
   operation: LockOperation;
   lockMode?: LockDistPathMode;
-  allowMultiple?: boolean;
   /** `build --watch`: marks the lock persistent so nobody queues behind it. */
   watch?: boolean;
   /** Write set of this command; missing values fall back to app defaults. */
@@ -1030,7 +1012,6 @@ export const acquireCommandLock = async ({
   metaName,
   operation,
   lockMode,
-  allowMultiple = false,
   watch = false,
   additionalDirectories = [],
   internalDirectory,
@@ -1053,16 +1034,11 @@ export const acquireCommandLock = async ({
   };
   const persistent = operation === 'dev' || (operation === 'build' && watch);
 
-  const registerLock = (
-    session: DevLockSession,
-    self: DevLockInfo | undefined,
-    effectiveAllowMultiple: boolean,
-  ) => {
+  const registerLock = (session: DevLockSession) => {
     const mode: LockMode = operation === 'dev' ? 'shared' : 'exclusive';
     const state: LockState = operation === 'dev' ? 'starting' : 'running';
     writeLockFile(session, {
-      // Hot restart in the same process: reuse (rewrite) our existing file.
-      ...(self ?? {}),
+      // A restart gets a fresh session. Publish its URL only after listening.
       sessionId: randomUUID(),
       schemaVersion: LOCK_SCHEMA_VERSION,
       operation,
@@ -1077,7 +1053,6 @@ export const acquireCommandLock = async ({
       additionalDirectories,
       internalDirectory: mine.internalDirectory,
       distDirectory: mine.distDirectory,
-      allowMultiple: operation === 'dev' ? effectiveAllowMultiple : undefined,
       heartbeatAt: Date.now(),
     });
     session.strict = effectiveMode === 'strict';
@@ -1108,18 +1083,8 @@ export const acquireCommandLock = async ({
         metaName,
       });
       try {
-        const { others, self } = await collectLiveLocks(lockDir, metaName);
-        const effectiveAllowMultiple =
-          allowMultiple ||
-          (self?.operation === 'dev' && self.allowMultiple === true);
-
-        const decision = decideConflict(
-          operation,
-          mine,
-          effectiveAllowMultiple,
-          others,
-          metaName,
-        );
+        const others = collectLiveLocks(lockDir, metaName);
+        const decision = decideConflict(operation, mine, others, metaName);
 
         if (decision.kind === 'error') {
           printDevServerLockWarning(decision.error, metaName);
@@ -1135,7 +1100,7 @@ export const acquireCommandLock = async ({
           );
         }
 
-        registerLock(session, self, effectiveAllowMultiple);
+        registerLock(session);
       } finally {
         releaseMutex(lockDir, token);
       }
@@ -1180,28 +1145,14 @@ export const acquireCommandLock = async ({
     });
     let decision!: ConflictDecision;
     try {
-      const { others, self } = await collectLiveLocks(lockDir, metaName);
-
-      // A hot restart re-enters without the original CLI/run intent; the
-      // privilege granted at the first acquire is persisted in our own lock
-      // file, so a multi-instance dev survives config restarts.
-      const effectiveAllowMultiple =
-        allowMultiple ||
-        (self?.operation === 'dev' && self.allowMultiple === true);
-
-      decision = decideConflict(
-        operation,
-        mine,
-        effectiveAllowMultiple,
-        others,
-        metaName,
-      );
+      const others = collectLiveLocks(lockDir, metaName);
+      decision = decideConflict(operation, mine, others, metaName);
 
       if (decision.kind === 'error') {
         throw decision.error;
       }
       if (decision.kind === 'proceed') {
-        registerLock(session, self, effectiveAllowMultiple);
+        registerLock(session);
         return;
       }
     } finally {
@@ -1310,33 +1261,4 @@ export const releaseAllLocks = (): void => {
   for (const session of sessions.values()) {
     removeOwnLock(session);
   }
-};
-
-// ---- run-scoped intent (typed run options → guard plugin) ----
-
-export interface DevLockIntent {
-  allowMultiple?: boolean;
-}
-
-// Keyed by appDirectory so concurrent runs against different apps in one
-// process cannot cross-pollinate. The entry lives only for the duration of
-// the `run()` invocation that set it (cleared in its `finally`), so a stale
-// `allowMultiple: true` can never leak into a later `cli.init()` for the
-// same app. Hot restarts do not need this map: the privilege is persisted
-// in the process's own lock file and re-applied on self re-entry.
-const runIntents = new Map<string, DevLockIntent>();
-
-export const setDevLockIntent = (
-  appDirectory: string,
-  intent: DevLockIntent,
-): void => {
-  runIntents.set(appDirectory, intent);
-};
-
-export const getDevLockIntent = (
-  appDirectory: string,
-): DevLockIntent | undefined => runIntents.get(appDirectory);
-
-export const clearDevLockIntent = (appDirectory: string): void => {
-  runIntents.delete(appDirectory);
 };

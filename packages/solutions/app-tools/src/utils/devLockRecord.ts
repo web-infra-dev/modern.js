@@ -39,7 +39,6 @@ export interface DevLockInfo extends ProcessIdentity {
    * hang forever, so a conflicting command fails fast instead.
    */
   persistent?: boolean;
-  allowMultiple?: boolean;
   heartbeatAt?: number;
   /**
    * Runtime-only (never written to disk): whether the holder's identity was

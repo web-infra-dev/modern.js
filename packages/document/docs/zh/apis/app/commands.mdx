@@ -25,7 +25,6 @@ Options:
   -h, --help            显示命令帮助
   --web-only            仅启动 Web 服务
   --api-only            仅启动 API 接口服务
-  --allow-multiple      允许在同一项目目录中再启动一个开发服务器
 ```
 
 运行 `modern dev` 后，Modern.js 会监听源文件变化并进行模块热更新。
@@ -161,7 +160,7 @@ import DeployCommand from '@site-docs/components/deploy-command';
 
 Modern.js 会在项目级锁目录（`node_modules/.cache/<metaName>/locks/v1/`）记录正在运行的 CLI 命令，用于发现并防止多个命令并发写入同一套输出目录。
 
-在同一应用、同一 CLI 命名空间内，Modern.js 会比较命令要清理或写入的目录，包括 [`output.tempDir`](/configure/app/output/temp-dir)、[`output.distPath`](/configure/app/output/dist-path) 和框架清理时使用的目录。路径相同或互为父子就会冲突，跨配置项和软链接也会参与判断。例如 `dist` 会覆盖 `dist/sg`。多区域并行构建时，可使用独立的临时目录和同级产物目录 `dist/sg`、`dist/us`。仅改变端口仍会共享写入目录。
+在同一应用、同一 CLI 命名空间内，Modern.js 会比较命令要清理或写入的目录，包括 [`output.tempDir`](/configure/app/output/temp-dir)、[`output.distPath`](/configure/app/output/dist-path) 和框架清理时使用的目录。路径相同或互为父子就会冲突，跨配置项和软链接也会参与判断。例如 `dist` 会覆盖 `dist/sg`。
 
 `inspect --output` 还会检查指定的输出目录，相对路径以最终产物根目录为基准。
 
@@ -178,20 +177,22 @@ Modern.js 会在项目级锁目录（`node_modules/.cache/<metaName>/locks/v1/`�
 | 已运行的命令                   | 新命令                         | `warn`（默认）                            | `strict`                                 |
 | ------------------------------ | ------------------------------ | ----------------------------------------- | ---------------------------------------- |
 | `dev` / `start`                | `dev` / `start`                | 输出 `[EDEV_SERVER_RUNNING]` 告警后继续   | 快速报错（`EDEV_SERVER_RUNNING`）        |
-| `dev` / `start`                | `dev --allow-multiple`         | 静默放行，不输出重复告警                  | 自动递增端口并存                         |
 | `dev` / `start`                | `build` / `deploy` / `inspect` | 输出 `[EBUILD_BLOCKED_BY_DEV]` 告警后继续 | 快速报错（`EBUILD_BLOCKED_BY_DEV`）      |
 | `build` / `deploy` / `inspect` | `dev` / `start`                | 输出 `[EDEV_BLOCKED_BY_BUILD]` 告警后继续 | 快速报错（`EDEV_BLOCKED_BY_BUILD`）      |
 | `build --watch`                | `build` / `deploy` / `inspect` | 输出 `[EBUILD_IN_PROGRESS]` 告警后继续    | 快速报错（`EBUILD_IN_PROGRESS`）         |
 | `build` / `deploy` / `inspect` | `build` / `deploy` / `inspect` | 输出 `[EBUILD_IN_PROGRESS]` 告警后继续    | 等待完成，超时返回 `ELOCK_QUEUE_TIMEOUT` |
 
-`serve`、帮助参数（`--help` / `-h`）和版本参数（`--version` / `-V`）不参与锁。`strict` 的防互踩保证仅在同工作区所有竞争命令都处于 `strict` 模式时成立；后启动的进程若以 `warn` 或 `off` 运行仍会继续执行。
+`serve`、帮助参数（`--help` / `-h`）和版本参数（`--version` / `-V`）不参与锁。要防止并发覆盖文件，所有共用目录的命令都应使用 `strict`。以 `warn` 或 `off` 启动的命令仍可能覆盖文件。
 
-如果确实需要在同一项目根目录运行多个开发服务器，请使用：
+### 同时运行两个开发服务
 
-```bash
-modern dev --allow-multiple
-```
+如果只需访问正在运行的服务，直接使用提示中的地址。需要同时调试两套配置时，分别设置临时目录和产物目录。
 
-`--allow-multiple` 只允许开发服务之间多开。新服务仍会登记，`strict` 下遇到同目录构建仍会拒绝启动。多开不会隔离文件。要让构建互不干扰，请分别设置 `output.tempDir` 与 `output.distPath.root`。
+| 配置     | `output.tempDir` | `output.distPath.root` |
+| -------- | ---------------- | ---------------------- |
+| 国内版   | `tmp/cn`         | `dist/cn`              |
+| 新加坡版 | `tmp/sg`         | `dist/sg`              |
+
+写入目录互不重叠时，两个服务在 `strict` 下也能并行。验证时使用各自启动后打印的实际地址。只换端口仍会共用文件。
 
 框架只自动回收能确认原进程已退出的记录。重读后记录仍无效或不可读时，`strict` 会在清理前退出并报告 `EUNSUPPORTED_LEASE`，`warn` 会告警后继续，此时目录不受保护。请检查提示的文件路径、访问权限和 CLI 版本。确认相关进程都已停止写入后，才可移除损坏的记录。

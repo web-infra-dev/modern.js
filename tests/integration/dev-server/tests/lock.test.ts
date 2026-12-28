@@ -16,7 +16,7 @@ rstest.setConfig({ testTimeout: 1000 * 60 * 3, hookTimeout: 1000 * 60 * 3 });
 const sourceDir = path.resolve(__dirname, '..');
 const modernBin = path.resolve(
   __dirname,
-  '../../../../packages/solutions/app-tools/bin/modern.js',
+  '../../../node_modules/@modern-js/app-tools/bin/modern.js',
 );
 
 const spawnWatchBuild = (
@@ -156,9 +156,7 @@ describe('command lock end-to-end', () => {
         },
       );
       expect(helpRes.code).toBe(0);
-      expect(`${helpRes.stdout}${helpRes.stderr}`).toContain(
-        '--allow-multiple',
-      );
+      expect(`${helpRes.stdout}${helpRes.stderr}`).toContain('--config');
       expect(fs.readFileSync(markerPath, 'utf-8')).toBe('intact');
 
       // Strict build while dev is running fails fast without deleting dev's dist.
@@ -184,7 +182,7 @@ describe('command lock end-to-end', () => {
     }
   });
 
-  test('strict mode allows --allow-multiple coexistence and rejects concurrent build during build --watch', async () => {
+  test('strict mode allows isolated dev servers and blocks builds during build --watch', async () => {
     const { appDir, cleanup } = await createIsolatedTestApp(sourceDir);
     let firstDev: any;
     let secondDev: any;
@@ -194,18 +192,33 @@ describe('command lock end-to-end', () => {
         env: { MODERN_LOCK_MODE: 'strict' },
       });
 
+      const isolatedConfig = 'modern.isolated.config.ts';
+      fs.writeFileSync(
+        path.join(appDir, isolatedConfig),
+        `import { appTools, defineConfig } from '@modern-js/app-tools';
+export default defineConfig({
+  plugins: [appTools()],
+  output: { tempDir: 'tmp-sg', distPath: { root: 'dist-sg' } },
+});
+`,
+      );
+      const marker = path.join(appDir, 'dist', 'first-dev.txt');
+      fs.writeFileSync(marker, 'intact');
+      const secondPort = await getPort();
       secondDev = await runModernCommandDev(
-        ['start', '--allow-multiple'],
+        ['start', '--config', isolatedConfig],
         undefined,
         {
           cwd: appDir,
           env: {
-            PORT: String(await getPort()),
+            PORT: String(secondPort),
             MODERN_LOCK_MODE: 'strict',
           },
         },
       );
 
+      expect(fs.readFileSync(marker, 'utf8')).toBe('intact');
+      expect((await fetch(`http://127.0.0.1:${secondPort}`)).status).toBe(200);
       await killApp(secondDev);
       secondDev = undefined;
       await killApp(firstDev);
