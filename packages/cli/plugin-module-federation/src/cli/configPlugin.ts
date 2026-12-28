@@ -832,16 +832,27 @@ export const moduleFederationConfigPlugin = (
       });
     }
     const rawServicePrefetch = userConfig.originPluginOptions.servicePrefetch;
+    const prefetchOpts =
+      typeof rawServicePrefetch === 'object' && rawServicePrefetch !== null
+        ? rawServicePrefetch
+        : undefined;
+    const hasExplicitServicePrefetch =
+      rawServicePrefetch === true ||
+      Boolean(prefetchOpts && prefetchOpts.enabled !== false);
+    const hasExplicitServiceOption = Boolean(
+      userConfig.originPluginOptions.service,
+    );
+    const hasExplicitBrowserServices = Object.keys(browserServices).length > 0;
     const nodeServerConfig = appDirectory
       ? getEdgeServiceServerConfig(appDirectory, metaName)
       : undefined;
-    if (
-      remotes.length ||
-      Object.keys(browserServices).length ||
-      discovery.enabled ||
-      Boolean(rawServicePrefetch) ||
-      Boolean(nodeServerConfig)
-    ) {
+    const hasExplicitServiceConsumer = Boolean(
+      hasExplicitBrowserServices ||
+      hasExplicitServicePrefetch ||
+      nodeServerConfig ||
+      (hasExplicitServiceOption && (remotes.length > 0 || discovery.enabled)),
+    );
+    if (hasExplicitServiceConsumer) {
       const runtimePlugins = isEdgeWorkerOnly
         ? undefined
         : configureServiceRuntimePlugins(api, mfConfig.runtimePlugins);
@@ -1275,18 +1286,11 @@ export const moduleFederationConfigPlugin = (
         };
       }
 
-      const prefetchOpts =
-        typeof rawServicePrefetch === 'object' && rawServicePrefetch !== null
-          ? rawServicePrefetch
-          : undefined;
       const shouldInjectServicePrefetch =
         !enableSSR &&
         rawServicePrefetch !== false &&
         prefetchOpts?.enabled !== false &&
-        (Boolean(rawServicePrefetch) ||
-          remotes.length > 0 ||
-          Object.keys(browserServices).length > 0 ||
-          discovery.enabled);
+        hasExplicitServiceConsumer;
       const servicePrefetchTag = shouldInjectServicePrefetch
         ? {
             tag: 'script',

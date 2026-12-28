@@ -16,7 +16,7 @@ import { routerPlugin } from '../../src/router/internal';
 import {
   clearPrefetchedBridgeServices,
   prefetchBridgeService,
-} from '@module-federation/react';
+} from '@module-federation/react/service';
 import { helpers, init } from '@module-federation/enhanced/runtime';
 import { createReactRemote } from '../../src/mf';
 import { hydrate, render } from '../../src/mf/callbacks';

@@ -60,7 +60,7 @@ function createReactRemote<Props = Record<string, unknown>>(
 
 ### prefetchBridgeService 与 clearPrefetchedBridgeServices
 
-从 `@module-federation/react` 导入，用于在 CSR 宿主的 `source.preEntry` 或路由切换前提前发起 Service App 流式 `POST` 并缓冲首屏帧，待 `createReactRemote` 或 `<ReactRemote>` 挂载时直接认领：
+从 `@module-federation/react/service` 导入，用于在 CSR 宿主的 `source.preEntry` 或路由切换前提前发起 Service App 流式 `POST` 并缓冲首屏帧，待 `createReactRemote` 或 `<ReactRemote>` 挂载时直接认领：
 
 ```ts
 function prefetchBridgeService(

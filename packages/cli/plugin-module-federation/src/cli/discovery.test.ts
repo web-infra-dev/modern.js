@@ -21,7 +21,9 @@ afterEach(() => {
 
 async function runDiscoveryConfigPlugin(
   discovery: PluginOptions['discovery'],
-  options: { createResolverFile?: boolean } = { createResolverFile: true },
+  options: { createResolverFile?: boolean; service?: PluginOptions['service'] } = {
+    createResolverFile: true,
+  },
 ) {
   const dir = createTempApp();
   if (options.createResolverFile) {
@@ -38,6 +40,7 @@ async function runDiscoveryConfigPlugin(
     name: 'portal',
     config: { name: 'portal' },
     discovery,
+    ...(options.service !== undefined ? { service: options.service } : {}),
   };
 
   const configPlugin = moduleFederationConfigPlugin({
@@ -162,7 +165,16 @@ describe('moduleFederation.discovery public CLI setup', () => {
         expect(content).toContain('@modern-js/runtime/internal/mf/discovery');
         expect(content).toContain('export const mfDiscoveryPlugin');
 
-        const serviceServerPlugin = serverPlugins.find(item =>
+        // Discovery alone does not inject Service server/browser plugins unless service is explicitly enabled
+        expect(
+          serverPlugins.find(item => String(item.name).includes('servicePlugin')),
+        ).toBeUndefined();
+
+        const withService = await runDiscoveryConfigPlugin(discovery, {
+          createResolverFile: true,
+          service: true,
+        });
+        const serviceServerPlugin = withService.serverPlugins.find(item =>
           String(item.name).includes('servicePlugin'),
         );
         expect(serviceServerPlugin?.options?.allowDynamicRemotes).toBe(true);

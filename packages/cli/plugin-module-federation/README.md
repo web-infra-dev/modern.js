@@ -53,8 +53,9 @@ Applications use `createReactRemote` from `@modern-js/runtime/mf`,
 `createModernBridgeComponent` from `@modern-js/runtime/mf/provider`, and
 `useDiscovery` from `@modern-js/runtime/mf/discovery`. Modern supplies Bridge,
 while applications install Enhanced. Direct Bridge imports (`ReactRemote`,
-`createBridgeComponent`, `prefetchBridgeService`) from
-`@module-federation/react` remain supported for existing integrations.
+`createBridgeComponent`) from `@module-federation/react` and Service helpers
+(`serviceApp`, `prefetchBridgeService`) from `@module-federation/react/service`
+remain supported for existing integrations.
 
 The package exports root CLI registration, config-plugin, ssr-plugin, data-fetch-server-plugin, Service HTTP middleware through service, configuration types and package metadata. Injected server and runtime files resolve within the adapter. Runtime aliases use the app context metaName.
 The framework MF entry also provides Modern application renderer callbacks and a provider helper.

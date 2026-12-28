@@ -1,12 +1,10 @@
 import type { RuntimePlugin, RuntimePluginExtends } from '@modern-js/plugin';
-import { clearStore } from '@module-federation/react';
 import { SSRLiveReload } from './SSRLiveReload';
 
 function flushDataFetch(): void {
   const g = globalThis as Record<string, unknown>;
   g.__MF_DATA_FETCH_MAP__ = {};
   g.MF_SSR_DOWNGRADE = undefined;
-  clearStore();
 }
 
 export const mfSSRDevPlugin = (): RuntimePlugin<

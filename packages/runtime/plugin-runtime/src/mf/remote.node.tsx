@@ -16,8 +16,9 @@ export {
   type ModernReactRemoteComponent,
 } from './remote.routing';
 
-export const { createReactRemote, ReactRemote } = createReactRemoteFactory({
-  getInstance: resolveDefaultFederationInstance,
-  useHostRouter: useModernServerHostRouter,
-  defaultInferBasename: true,
-});
+export const { createReactRemote, ReactRemote, prefetch } =
+  createReactRemoteFactory({
+    getInstance: resolveDefaultFederationInstance,
+    useHostRouter: useModernServerHostRouter,
+    defaultInferBasename: true,
+  });

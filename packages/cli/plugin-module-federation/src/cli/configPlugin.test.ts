@@ -746,7 +746,25 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
     });
     expect(ssrHost.configCallbacks[0]().html).toBeUndefined();
 
-    // 2. CSR Host with servicePrefetch: false disables injection
+    // 2. CSR Host with ordinary remotes or discovery ONLY (no explicit Service config)
+    // must NOT inject @module-federation/react/service/plugin or <script data-mf-service-prefetch>
+    const plainRemotesCsr = await runConfigPluginSetup({
+      originPluginOptions: {
+        config: {
+          name: 'csr_plain_remotes',
+          remotes: {
+            orders: 'vmok_orders@https://cdn.test/vmok-manifest.json',
+          },
+        },
+      },
+    });
+    expect(plainRemotesCsr.configCallbacks[0]().html).toBeUndefined();
+    expect(
+      JSON.stringify(plainRemotesCsr.state.csrConfig.runtimePlugins || []),
+    ).not.toContain('service-plugin');
+    expect(plainRemotesCsr.serverPlugins).toHaveLength(0);
+
+    // 2b. CSR Host with servicePrefetch: false disables injection even with service enabled
     const optedOutCsr = await runConfigPluginSetup({
       originPluginOptions: {
         config: {
@@ -755,6 +773,7 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
             orders: 'vmok_orders@https://cdn.test/vmok-manifest.json',
           },
         },
+        service: true,
         servicePrefetch: false,
       },
     });
@@ -863,12 +882,25 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
     expect(mockWin.__MF_BRIDGE_PREFETCH__).toHaveLength(1);
     clearTimeout(mockWin.__MF_BRIDGE_PREFETCH__[0].timer);
 
-    // 4. Auto-identifies Service App routes from HTML-injected __MODERN_DISCOVERY_DATA__
+    // 4. Discovery alone does NOT inject <head> Service prefetch; enabling servicePrefetch
+    // auto-identifies Service App routes from HTML-injected __MODERN_DISCOVERY_DATA__
     // while skipping non-Service remote routes, and supports deferred readystatechange!
+    const discoveryOnlyCsr = await runConfigPluginSetup({
+      originPluginOptions: {
+        config: { name: 'discovery_only_csr_host' },
+        discovery: true,
+      },
+    });
+    expect(discoveryOnlyCsr.configCallbacks[0]().html).toBeUndefined();
+    expect(
+      JSON.stringify(discoveryOnlyCsr.state.csrConfig.runtimePlugins || []),
+    ).not.toContain('service-plugin');
+
     const autoDiscoveryCsr = await runConfigPluginSetup({
       originPluginOptions: {
         config: { name: 'discovery_csr_host' },
         discovery: true,
+        servicePrefetch: true,
       },
     });
     const autoScript: string =

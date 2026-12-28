@@ -94,8 +94,9 @@ function useModernBrowserHostRouter({
  * Built directly on `@module-federation/react`'s `createReactRemoteFactory`,
  * supplying only Modern.js's route context (`UNSAFE_*Context`).
  */
-export const { createReactRemote, ReactRemote } = createReactRemoteFactory({
-  getInstance: resolveDefaultFederationInstance,
-  useHostRouter: useModernBrowserHostRouter,
-  defaultInferBasename: true,
-});
+export const { createReactRemote, ReactRemote, prefetch } =
+  createReactRemoteFactory({
+    getInstance: resolveDefaultFederationInstance,
+    useHostRouter: useModernBrowserHostRouter,
+    defaultInferBasename: true,
+  });

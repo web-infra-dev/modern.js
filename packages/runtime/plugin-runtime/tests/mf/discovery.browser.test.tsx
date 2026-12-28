@@ -885,7 +885,7 @@ describe('MF applications browser integration', () => {
     const { default: bridgeServicePlugin } =
       await import('@module-federation/react/service/plugin');
     const { clearPrefetchedBridgeServices } =
-      await import('@module-federation/react');
+      await import('@module-federation/react/service');
     const { ReactRemote } = await import('../../src/mf/remote');
     const encoder = new TextEncoder();
     const fetchBodies: any[] = [];

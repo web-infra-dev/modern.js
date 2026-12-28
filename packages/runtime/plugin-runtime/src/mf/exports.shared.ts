@@ -13,14 +13,21 @@ export type {
   ReactRemoteProps,
   ReactRemoteErrorInfo,
   ReactRemoteComponent,
+  ReactRemoteBoundComponent,
+  ReactRemoteComponentPrefetchOptions,
+  ReactRemotePlugin,
+  FactoryPrefetchOptions,
   RemoteSource,
   RemoteExportName,
   InferRemoteProps,
   BridgeProvider,
+} from '@module-federation/react';
+export type {
   BridgeServicePrefetchRequest,
   BridgeServicePrefetchOptions,
   BridgeServicePrefetchHandle,
-} from '@module-federation/react';
+  ServiceAppPluginOptions,
+} from '@module-federation/react/service';
 export type {
   DataLoaderCallable,
   DataLoaderExecuteContext,
