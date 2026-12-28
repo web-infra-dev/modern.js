@@ -141,9 +141,46 @@ function mapIdentity({ map, mapPath }) {
   ]);
 }
 
+// createIsolatedTestApp uses mkdtemp, and some probes build under on/ and
+// off/. Preserve the fixture prefix and the entire relative output path.
+// This key can flag missing evidence, never supply a map for another script.
+function comparisonPaths(file, mode) {
+  if (!file) return [];
+  const parts = file.split(path.sep);
+  const paths = [];
+  for (let i = 0; i < parts.length - 1; i++) {
+    parts[i] = parts[i].replace(
+      /^(\.?isolated-.*-)[a-zA-Z0-9]{6}$/,
+      '$1<temp>',
+    );
+  }
+  // A fixed ancestor can itself be called "on" or "off". Always retain
+  // the original layout and vary only one mode directory at a time.
+  paths.push(parts.join(path.sep));
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (parts[i] === mode) paths.push(parts.with(i, '<mode>').join(path.sep));
+  }
+  return paths;
+}
+
 export function incompleteNodeBundleCoverage(modes) {
   const mapped = Object.values(modes).flatMap(mode => mode.entries);
   const files = new Set(mapped.flatMap(entry => [entry.file, entry.namedFile]));
+  const outputs = Object.fromEntries(
+    Object.entries(modes).map(([mode, { entries }]) => [
+      mode,
+      new Set(
+        entries.flatMap(({ file, namedFile }) => [
+          ...comparisonPaths(file, mode),
+          ...comparisonPaths(namedFile, mode),
+        ]),
+      ),
+    ]),
+  );
+  function missingCounterpart(file, mode) {
+    const other = outputs[mode === 'on' ? 'off' : 'on'];
+    return comparisonPaths(file, mode).some(key => other.has(key));
+  }
   const digests = new Set(mapped.map(entry => entry.digest));
   const duplicates = new Map();
   const conflicts = new Set();
@@ -176,6 +213,8 @@ export function incompleteNodeBundleCoverage(modes) {
               ({ namedFile, file, digest }) =>
                 files.has(namedFile) ||
                 files.has(file) ||
+                missingCounterpart(namedFile, mode) ||
+                missingCounterpart(file, mode) ||
                 (digest && digests.has(digest)),
             )
             .map(({ url }) => `${url} (no map for an observed bundle)`),

@@ -664,7 +664,16 @@ function miniSuite(dir, source, testFile = 'sample.test.js') {
   );
   writeFileSync(path.join(dir, testFile), source);
 }
-it.each(['none', 'record', 'worker', 'map', 'map-conflict'])(
+it.each([
+  'none',
+  'record',
+  'worker',
+  'map',
+  'isolated-map',
+  'mode-map',
+  'fixed-on-map',
+  'map-conflict',
+])(
   'joins captured bundles in the Node adapter and does not substitute zero for missing %s evidence',
   async missing =>
     temporary(async dir => {
@@ -720,26 +729,50 @@ it.each(['none', 'record', 'worker', 'map', 'map-conflict'])(
         testRoot,
         `
       import { spawnSync } from 'node:child_process';
-      import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+      import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
       import path from 'node:path';
       test('serves the same value', () => {
         const mode = readFileSync('app/mode', 'utf8');
-        const missing = mode === 'off' && ${JSON.stringify(missing)};
-        mkdirSync('output');
-        writeFileSync('output/bundle.cjs', ${JSON.stringify(text)});
-        if (missing !== 'map') writeFileSync('output/bundle.cjs.map', ${JSON.stringify(JSON.stringify(map))});
+        const scenario = ${JSON.stringify(missing)};
+        const missing = mode === 'off' && scenario;
+        const isolated = scenario === 'isolated-map' || scenario === 'none';
+        const perMode = scenario === 'mode-map';
+        let root = '.';
+        if (isolated) root = mkdtempSync('.isolated-demo-');
+        if (perMode) root = mode;
+        if (scenario === 'fixed-on-map') {
+          mkdirSync('on', { recursive: true });
+          root = mkdtempSync('on/isolated-dev-server-');
+        }
+        const output = path.join(root, 'output');
+        mkdirSync(output, { recursive: true });
+        const bundle = path.join(output, 'bundle.cjs');
+        const comment = root !== '.' ? '// ' + mode : '';
+        writeFileSync(bundle, ${JSON.stringify(text)} + comment);
+        if (!missing || !(missing === 'map' || missing.endsWith('-map')))
+          writeFileSync(bundle + '.map', ${JSON.stringify(JSON.stringify(map))});
         const source = (missing === 'map-conflict' ? ${JSON.stringify(replaceMapAtLoad)} : '') +
           "const {ensureArray} = require('./bundle.cjs'); console.log(JSON.stringify(ensureArray(" +
           (missing === 'none' ? '17' : '[17]') + ')));';
-        writeFileSync('output/worker.cjs', source);
-        writeFileSync('output/main.cjs', \`new (require('node:worker_threads').Worker)('./output/worker.cjs', {
+        writeFileSync(path.join(output, 'worker.cjs'), source);
+        writeFileSync(path.join(output, 'main.cjs'), \`new (require('node:worker_threads').Worker)('./output/worker.cjs', {
           env: { ...process.env, BEHAVIOR_NODE_BUNDLE_CAPTURE: \${JSON.stringify(
             missing === 'worker' ? '' : process.env.BEHAVIOR_NODE_BUNDLE_CAPTURE,
           )} },
         });\`);
-        const child = spawnSync(process.execPath, ['output/main.cjs'], { encoding: 'utf8' });
+        const child = spawnSync(process.execPath, ['output/main.cjs'], { cwd: root, encoding: 'utf8' });
         expect(child.status, child.stderr).toBe(0);
         expect(child.stdout.trim()).toBe('[17]');
+        // An unrelated app with the same output layout must not suppress
+        // the real branch difference in the complete pair.
+        if (missing === 'none') {
+          const other = mkdtempSync('.isolated-other-');
+          mkdirSync(path.join(other, 'output'));
+          writeFileSync(path.join(other, 'output/bundle.cjs'), 'console.log(17)');
+          const plain = spawnSync(process.execPath, ['output/bundle.cjs'], { cwd: other, encoding: 'utf8' });
+          expect(plain.stdout.trim()).toBe('17');
+          rmSync(other, { recursive: true });
+        }
         if (missing === 'record') {
           const { dir } = JSON.parse(process.env.BEHAVIOR_NODE_BUNDLE_CAPTURE);
           const records = readdirSync(dir).filter(name => name.startsWith(child.pid + '-'));
@@ -747,7 +780,7 @@ it.each(['none', 'record', 'worker', 'map', 'map-conflict'])(
           expect(bundle).toBeDefined();
           rmSync(path.join(dir, bundle));
         }
-        rmSync('output', { recursive: true });
+        rmSync(root === '.' ? output : root, { recursive: true });
       });
     `,
       );
