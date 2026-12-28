@@ -17,13 +17,15 @@ import { generateSnapshotFromManifest } from '@module-federation/sdk';
 import {
   createBridgeServiceHandler,
   createBridgeServiceProxyHandler,
-  type BridgeServiceAuthorizeOutcome,
-  type BridgeServiceAuthorizeResult,
-  type BridgeServiceCacheOptions,
-  type BridgeServiceHandlerOptions,
-  type BridgeServiceRequestContext,
-  type BridgeServices,
 } from '@module-federation/react/service';
+import type {
+  BridgeServiceAuthorizeOutcome,
+  BridgeServiceAuthorizeResult,
+  BridgeServiceCacheOptions,
+  BridgeServiceHandlerOptions,
+  BridgeServiceRequestContext,
+  BridgeServices,
+} from '@module-federation/react/service/edge';
 import {
   normalizeBridgeSSR,
   type BridgeProviderInstance,

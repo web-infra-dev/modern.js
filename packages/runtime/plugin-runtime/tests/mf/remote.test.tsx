@@ -763,6 +763,88 @@ describe('Modern ReactRemote routing & provider identity', () => {
     }
   });
 
+  it('keeps plain remote components unremounted without explicit instance prop when host router navigates', async () => {
+    helpers.global.resetFederationGlobalInfo();
+    const activeInstance = init({ name: 'plain_auto_host', remotes: [] });
+    (activeInstance as any).remoteHandler = {
+      ...((activeInstance as any).remoteHandler || {}),
+      getLoadedRemoteInfo: () => ({
+        id: 'plain/Badge',
+        isModule: true,
+        recovered: false,
+        remoteMatchInfo: {
+          expose: './Badge',
+          remoteSnapshot: {
+            modules: [{ modulePath: './Badge', render: 'component' }],
+          },
+        },
+      }),
+    };
+    const subscribeSpy = rstest.fn(() => () => {});
+    let mountCount = 0;
+    function PlainBadge({ label }: { label: string }) {
+      const [count, setCount] = React.useState(0);
+      React.useEffect(() => {
+        mountCount += 1;
+      }, []);
+      return (
+        <button
+          data-testid="plain-no-inst-counter"
+          onClick={() => setCount(c => c + 1)}
+        >
+          {label}:{count}
+        </button>
+      );
+    }
+
+    const PlainRemote = createReactRemote<{ label: string }>({
+      remote: async () => ({ default: PlainBadge }),
+      router: {
+        location: { pathname: '/admin/stores/100/inventory/a', search: '', hash: '' },
+        navigate: rstest.fn(),
+        subscribe: subscribeSpy,
+      },
+    });
+
+    const host = createMemoryRouter(
+      [
+        {
+          path: '/stores/:storeId/inventory/*',
+          Component: () => <PlainRemote label="auto" />,
+        },
+      ],
+      {
+        basename: '/admin',
+        initialEntries: ['/admin/stores/100/inventory/a'],
+      },
+    );
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<RouterProvider router={host} />);
+    });
+    try {
+      const btn = await view.findByTestId('plain-no-inst-counter');
+      expect(btn.textContent).toBe('auto:0');
+      act(() => btn.click());
+      expect(btn.textContent).toBe('auto:1');
+      expect(mountCount).toBe(1);
+      expect(subscribeSpy).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await host.navigate('/stores/200/inventory/b');
+      });
+      expect(view.getByTestId('plain-no-inst-counter').textContent).toBe(
+        'auto:1',
+      );
+      expect(mountCount).toBe(1);
+      expect(subscribeSpy).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => view.unmount());
+      host.dispose();
+      helpers.global.resetFederationGlobalInfo();
+    }
+  });
+
   it('slices %2F encoded slash pathname bases accurately without swallowing trailing segments', () => {
     expect(sliceRawPathnameBase('/shop/a%2Fb/details', '/shop/a/b')).toBe(
       '/shop/a%2Fb',
