@@ -1,5 +1,9 @@
 import React from 'react';
-import { renderToString } from 'react-dom/server';
+import { renderToReadableStream, renderToString } from 'react-dom/server';
+import {
+  BridgeSSRContext,
+  createBridgeSSRController,
+} from '@module-federation/react/ssr';
 import {
   createStaticHandler,
   createStaticRouter,
@@ -341,12 +345,49 @@ it('exports only createReactRemote from @modern-js/runtime/mf/server and support
   expect(Object.keys(mfNodePublicExports)).toEqual(['createReactRemote']);
   expect(typeof mfNodePublicExports.createReactRemote).toBe('function');
 
-  ssrSpy.intercept = true;
+  ssrSpy.intercept = false;
   ssrSpy.last = undefined;
   ssrSpy.nativeCreateCalls.length = 0;
   const activeInstance = init({ name: 'ssr_auto_inject_host', remotes: [] });
+  const observedBasenames: Array<string | undefined> = [];
+  const bridgeModule = {
+    default: () => ({
+      render() {},
+      destroy() {},
+      async renderStream(info: { basename?: string }) {
+        observedBasenames.push(info.basename);
+        return {
+          protocol: 'module-federation/bridge-ssr/producer/v1' as const,
+          hydration: 'progressive' as const,
+          abort() {},
+          messages: new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: 'html', html: '<span>ssr-ok</span>' });
+              controller.enqueue({ type: 'ready', snapshot: {} });
+              controller.enqueue({ type: 'done' });
+              controller.close();
+            },
+          }),
+        };
+      },
+    }),
+  };
+  (activeInstance.remoteHandler as any).getLoadedRemoteInfo = () => ({
+    id: 'ssr/App',
+    isModule: true,
+    recovered: false,
+    remoteMatchInfo: {
+      expose: './App',
+      remoteSnapshot: {
+        modules: [{ modulePath: './App', render: 'bridge' }],
+      },
+    },
+  });
 
-  const renderInStaticRouter = async (Component: React.ComponentType) => {
+  const renderInStaticRouter = async (
+    Component: React.ComponentType,
+    useStream = false,
+  ) => {
     const routes = [
       {
         path: '/stores/:storeId/inventory/*',
@@ -359,29 +400,54 @@ it('exports only createReactRemote from @modern-js/runtime/mf/server and support
     );
     if (context instanceof Response) throw new Error('Unexpected redirect');
     const router = createStaticRouter(handler.dataRoutes, context);
-    return renderToString(
-      <StaticRouterProvider router={router} context={context} />,
+    if (!useStream) {
+      return renderToString(
+        <StaticRouterProvider router={router} context={context} />,
+      );
+    }
+    const controller = createBridgeSSRController({
+      url: 'http://host.test/admin/stores/100/inventory/detail',
+      identifierPrefix: 'mf-ssr-',
+    });
+    const stream = await renderToReadableStream(
+      <BridgeSSRContext.Provider value={controller.context}>
+        <StaticRouterProvider router={router} context={context} />
+      </BridgeSSRContext.Provider>,
     );
+    await stream.allReady;
+    const reader = controller.processReadableStream(stream).getReader();
+    let html = '';
+    const decoder = new TextDecoder();
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      html += decoder.decode(next.value, { stream: true });
+    }
+    reader.releaseLock();
+    return html;
   };
 
   try {
-    // 1. Default auto-injects instance + inferred basename on SSR
-    const DefaultRemote = createReactRemote({ remote: () => null });
-    await renderInStaticRouter(DefaultRemote);
+    // 1. Default auto-injects instance + inferred basename on SSR Bridge stream
+    const DefaultRemote = createReactRemote({
+      remote: async () => bridgeModule,
+    });
+    await renderInStaticRouter(DefaultRemote, true);
     expect(ssrSpy.last?.instance).toBe(activeInstance);
-    expect(ssrSpy.last?.basename).toBe('/admin/stores/100/inventory');
+    expect(observedBasenames.at(-1)).toBe('/admin/stores/100/inventory');
 
     // 2. autoInject: { ssr: false } skips Modern SSR router context injection while keeping instance injection
     ssrSpy.last = undefined;
     const NoSsrAutoRemote = createReactRemote({
-      remote: () => null,
+      remote: async () => bridgeModule,
       autoInject: { ssr: false },
     });
-    await renderInStaticRouter(NoSsrAutoRemote);
+    await renderInStaticRouter(NoSsrAutoRemote, true);
     expect(ssrSpy.last?.instance).toBe(activeInstance);
-    expect(ssrSpy.last?.basename).toBeUndefined();
+    expect(observedBasenames.at(-1)).toBeUndefined();
 
-    // 3. autoInject: false delegates directly to native bridge-react createReactRemote
+    // 3. autoInject: false delegates directly to native createReactRemote
+    ssrSpy.intercept = true;
     ssrSpy.last = undefined;
     const remoteFn = () => null;
     const NativeSsrRemote = createReactRemote({

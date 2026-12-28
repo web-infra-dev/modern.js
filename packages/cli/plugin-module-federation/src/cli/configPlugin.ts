@@ -843,16 +843,28 @@ export const moduleFederationConfigPlugin = (
       userConfig.originPluginOptions.service,
     );
     const hasExplicitBrowserServices = Object.keys(browserServices).length > 0;
+    const hasConfiguredExposes = Boolean(
+      mfConfig.exposes &&
+        (Array.isArray(mfConfig.exposes)
+          ? mfConfig.exposes.length > 0
+          : Object.keys(mfConfig.exposes).length > 0),
+    );
+    // Client-side Service plugin and CSR <head> prefetch injection ONLY opt in
+    // via explicit `moduleFederation.service*` options in modern.config.*.
+    // Never couple client injection to the mere presence of `server/modern.server.*`.
+    const hasExplicitClientServiceConsumer = Boolean(
+      hasExplicitBrowserServices ||
+      hasExplicitServicePrefetch ||
+      (hasExplicitServiceOption &&
+        (remotes.length > 0 || discovery.enabled || !hasConfiguredExposes)),
+    );
     const nodeServerConfig = appDirectory
       ? getEdgeServiceServerConfig(appDirectory, metaName)
       : undefined;
-    const hasExplicitServiceConsumer = Boolean(
-      hasExplicitBrowserServices ||
-      hasExplicitServicePrefetch ||
-      nodeServerConfig ||
-      (hasExplicitServiceOption && (remotes.length > 0 || discovery.enabled)),
+    const hasServerServiceConsumer = Boolean(
+      hasExplicitClientServiceConsumer || nodeServerConfig,
     );
-    if (hasExplicitServiceConsumer) {
+    if (hasServerServiceConsumer) {
       const runtimePlugins = isEdgeWorkerOnly
         ? undefined
         : configureServiceRuntimePlugins(api, mfConfig.runtimePlugins);
@@ -865,6 +877,23 @@ export const moduleFederationConfigPlugin = (
         ],
         ssrConfig.runtimePlugins,
       );
+      if (!isEdgeWorkerOnly) {
+        api._internalServerPlugins(({ plugins }) => {
+          plugins.push({
+            name: resolveInternalPlugin('../server/servicePlugin'),
+            options: {
+              name: ssrConfig.name,
+              remotes,
+              allowDynamicRemotes: discovery.enabled,
+              runtimePluginsFile: runtimePlugins?.filename,
+              waitForRuntimePlugins: runtimePlugins?.waitForBuild,
+            },
+          });
+          return { plugins };
+        });
+      }
+    }
+    if (hasExplicitClientServiceConsumer) {
       csrConfig.runtimePlugins ||= [];
       const mfReactPkg = resolveMfReactPackage([appDirectory, __dirname]);
       const browserServicePluginPath =
@@ -883,21 +912,6 @@ export const moduleFederationConfigPlugin = (
         ],
         csrConfig.runtimePlugins,
       );
-      if (!isEdgeWorkerOnly) {
-        api._internalServerPlugins(({ plugins }) => {
-          plugins.push({
-            name: resolveInternalPlugin('../server/servicePlugin'),
-            options: {
-              name: ssrConfig.name,
-              remotes,
-              allowDynamicRemotes: discovery.enabled,
-              runtimePluginsFile: runtimePlugins?.filename,
-              waitForRuntimePlugins: runtimePlugins?.waitForBuild,
-            },
-          });
-          return { plugins };
-        });
-      }
     }
     userConfig.ssrConfig = ssrConfig;
     userConfig.csrConfig = csrConfig;
@@ -1290,7 +1304,7 @@ export const moduleFederationConfigPlugin = (
         !enableSSR &&
         rawServicePrefetch !== false &&
         prefetchOpts?.enabled !== false &&
-        hasExplicitServiceConsumer;
+        hasExplicitClientServiceConsumer;
       const servicePrefetchTag = shouldInjectServicePrefetch
         ? {
             tag: 'script',

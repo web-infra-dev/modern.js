@@ -764,6 +764,64 @@ describe('CSR Host early HTML <head> Service App prefetch bootstrap', () => {
     ).not.toContain('service-plugin');
     expect(plainRemotesCsr.serverPlugins).toHaveLength(0);
 
+    // 2a. Presence of ordinary server/modern.server.ts WITHOUT explicit moduleFederation.service
+    // must NOT inject @module-federation/react/service/plugin or <head> Service prefetch into client;
+    // explicitly enabling moduleFederation.service: true enables both client plugin and <head> script.
+    const serverFileAppDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'mf-ordinary-modern-server-'),
+    );
+    try {
+      const serverDir = path.join(serverFileAppDir, 'server');
+      fs.mkdirSync(serverDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(serverDir, 'modern.server.ts'),
+        'export default { middleware: [] };',
+      );
+      const withOrdinaryServerFile = await runConfigPluginSetup({
+        originPluginOptions: {
+          config: {
+            name: 'csr_with_ordinary_server_ts',
+            remotes: {
+              orders: 'vmok_orders@https://cdn.test/vmok-manifest.json',
+            },
+          },
+        },
+        appContext: { appDirectory: serverFileAppDir },
+      });
+      expect(withOrdinaryServerFile.configCallbacks[0]().html).toBeUndefined();
+      expect(
+        JSON.stringify(
+          withOrdinaryServerFile.state.csrConfig.runtimePlugins || [],
+        ),
+      ).not.toContain('service-plugin');
+
+      const withExplicitService = await runConfigPluginSetup({
+        originPluginOptions: {
+          config: {
+            name: 'csr_with_explicit_service',
+            remotes: {
+              orders: 'vmok_orders@https://cdn.test/vmok-manifest.json',
+            },
+          },
+          service: true,
+        },
+        appContext: { appDirectory: serverFileAppDir },
+      });
+      expect(
+        JSON.stringify(
+          withExplicitService.state.csrConfig.runtimePlugins || [],
+        ),
+      ).toContain('service-plugin');
+      expect(withExplicitService.configCallbacks[0]().html?.tags).toHaveLength(
+        1,
+      );
+      expect(
+        withExplicitService.configCallbacks[0]().html?.tags?.[0]?.attrs,
+      ).toEqual({ 'data-mf-service-prefetch': '' });
+    } finally {
+      fs.rmSync(serverFileAppDir, { recursive: true, force: true });
+    }
+
     // 2b. CSR Host with servicePrefetch: false disables injection even with service enabled
     const optedOutCsr = await runConfigPluginSetup({
       originPluginOptions: {

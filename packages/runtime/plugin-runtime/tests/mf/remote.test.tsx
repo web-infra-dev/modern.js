@@ -18,6 +18,7 @@ import {
 } from '@module-federation/react';
 import * as mfPublicExports from '../../src/mf';
 import { createReactRemote } from '../../src/mf';
+import { sliceRawPathnameBase } from '../../src/mf/location';
 import { ReactRemote, useRemoteBasename } from '../../src/mf/remote';
 
 const { spyProps } = rstest.hoisted(() => ({
@@ -144,19 +145,54 @@ describe('Modern ReactRemote routing & provider identity', () => {
   });
 
   it('supports explicit browser mounts outside Modern Router (including createHref), memory cards, and custom adapters', async () => {
-    spyProps.intercept = true;
     const original = window.location.href;
     window.history.replaceState(
       null,
       '',
       '/inventory/product?tab=stock#summary',
     );
-    const view = render(
-      <ReactRemote remote={() => null} basename="/inventory" />,
-    );
+    let capturedNavigation: BridgeNavigation | undefined;
+    let capturedBasename: string | undefined;
+    function Probe() {
+      const routing = useBridgeRouter();
+      capturedNavigation = routing?.navigation;
+      capturedBasename = routing?.routerBasename;
+      return <span data-testid="probe">{routing?.routerBasename ?? 'none'}</span>;
+    }
+    const producer = createBridgeComponent({ rootComponent: Probe });
+    const mockInstance = {
+      registerPlugins: rstest.fn(),
+      remoteHandler: {
+        getLoadedRemoteInfo: () => ({
+          id: 'probe/App',
+          isModule: true,
+          recovered: false,
+          remoteMatchInfo: {
+            expose: './App',
+            remoteSnapshot: {
+              modules: [{ modulePath: './App', render: 'bridge' }],
+            },
+          },
+        }),
+      },
+    } as unknown as NonNullable<CreateReactRemoteOptions['instance']>;
+    const loadProbe = async () => ({ default: producer });
+
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(
+        <ReactRemote
+          remote={loadProbe}
+          instance={mockInstance}
+          basename="/inventory"
+        />,
+      );
+    });
     try {
-      const navigation = spyProps.last!.navigation!;
+      await waitFor(() => expect(capturedNavigation).toBeDefined());
+      const navigation = capturedNavigation!;
       const listener = rstest.fn();
+      expect(capturedBasename).toBe('/inventory');
       expect(navigation.createHref?.('/inventory/product')).toBe(
         '/inventory/product',
       );
@@ -179,28 +215,37 @@ describe('Modern ReactRemote routing & provider identity', () => {
       stop();
       window.dispatchEvent(new PopStateEvent('popstate'));
       expect(listener).toHaveBeenCalledTimes(2);
+      await act(async () => view.unmount());
 
-      const card = render(<ReactRemote remote={() => null} />);
-      expect(spyProps.last!.navigation).toBeUndefined();
-      card.unmount();
+      capturedNavigation = undefined;
+      let card!: ReturnType<typeof render>;
+      await act(async () => {
+        card = render(<ReactRemote remote={loadProbe} instance={mockInstance} />);
+      });
+      await waitFor(() => expect(card.getByTestId('probe').textContent).toBe('/'));
+      expect(capturedNavigation).toBeUndefined();
+      await act(async () => card.unmount());
 
       const customNav = {
         getLocation: () => '/inventory/product',
         subscribe: () => () => {},
         navigate: rstest.fn(),
       };
-      const custom = render(
-        <ReactRemote
-          remote={() => null}
-          basename="/inventory"
-          navigation={customNav}
-        />,
-      );
-      expect(spyProps.last!.navigation).toBe(customNav);
-      custom.unmount();
+      capturedNavigation = undefined;
+      let custom!: ReturnType<typeof render>;
+      await act(async () => {
+        custom = render(
+          <ReactRemote
+            remote={loadProbe}
+            instance={mockInstance}
+            basename="/inventory"
+            navigation={customNav}
+          />,
+        );
+      });
+      await waitFor(() => expect(capturedNavigation).toBe(customNav));
+      await act(async () => custom.unmount());
     } finally {
-      spyProps.intercept = false;
-      view.unmount();
       window.history.replaceState(null, '', original);
     }
   });
@@ -360,13 +405,41 @@ describe('Modern ReactRemote routing & provider identity', () => {
     expect(typeof mfPublicExports.createReactRemote).toBe('function');
   });
 
-  it('auto-injects active MF instance, route basename, and BridgeNavigation by default', async () => {
-    spyProps.intercept = true;
+  it('auto-injects active MF instance, route basename, and BridgeNavigation by default for Bridge remotes', async () => {
+    spyProps.intercept = false;
     spyProps.last = undefined;
     spyProps.nativeCreateCalls.length = 0;
     const activeInstance = init({ name: 'auto_inject_host', remotes: [] });
+    let capturedBasename: string | undefined;
+    let capturedNav: BridgeNavigation | undefined;
+    let capturedLabel: string | undefined;
+    const producer = createBridgeComponent({
+      rootComponent: ({ label }: { label: string }) => {
+        const routing = useBridgeRouter();
+        capturedBasename = routing?.routerBasename;
+        capturedNav = routing?.navigation;
+        capturedLabel = label;
+        return <span data-testid="auto-bridge">{label}</span>;
+      },
+    });
+    const loadRemote = async () =>
+      Object.defineProperty({ default: producer }, Symbol.for('mf_module_id'), {
+        value: 'auto/App',
+      });
+    (activeInstance.remoteHandler as any).getLoadedRemoteInfo = () => ({
+      id: 'auto/App',
+      isModule: true,
+      recovered: false,
+      remoteMatchInfo: {
+        expose: './App',
+        remoteSnapshot: {
+          modules: [{ modulePath: './App', render: 'bridge' }],
+        },
+      },
+    });
+
     const Remote = createReactRemote<{ label: string }>({
-      remote: () => null,
+      remote: loadRemote,
     });
     const host = createMemoryRouter(
       [
@@ -380,19 +453,24 @@ describe('Modern ReactRemote routing & provider identity', () => {
         initialEntries: ['/admin/stores/100/inventory/detail/42'],
       },
     );
-    const view = render(<RouterProvider router={host} />);
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<RouterProvider router={host} />);
+    });
     try {
+      await waitFor(() =>
+        expect(view.getByTestId('auto-bridge').textContent).toBe('auto'),
+      );
       expect(spyProps.nativeCreateCalls).toHaveLength(0);
       expect(spyProps.last?.instance).toBe(activeInstance);
-      expect(spyProps.last?.basename).toBe('/admin/stores/100/inventory');
-      expect(spyProps.last?.navigation).toBeDefined();
-      expect(spyProps.last?.navigation?.getLocation()).toBe(
+      expect(capturedBasename).toBe('/admin/stores/100/inventory');
+      expect(capturedNav).toBeDefined();
+      expect(capturedNav?.getLocation()).toBe(
         '/admin/stores/100/inventory/detail/42',
       );
-      expect(spyProps.last?.props).toEqual({ label: 'auto' });
+      expect(capturedLabel).toBe('auto');
     } finally {
-      spyProps.intercept = false;
-      view.unmount();
+      await act(async () => view.unmount());
       host.dispose();
       helpers.global.resetFederationGlobalInfo();
     }
@@ -470,14 +548,44 @@ describe('Modern ReactRemote routing & provider identity', () => {
     }
   });
 
-  it('supports granular autoInject dimensions and always prioritizes explicit user options', () => {
-    spyProps.intercept = true;
+  it('supports granular autoInject dimensions and always prioritizes explicit user options', async () => {
+    spyProps.intercept = false;
     spyProps.last = undefined;
     spyProps.nativeCreateCalls.length = 0;
     const activeInstance = init({ name: 'override_host', remotes: [] });
+    let capturedBasename: string | undefined;
+    let capturedNav: BridgeNavigation | undefined;
+    const producer = createBridgeComponent({
+      rootComponent: () => {
+        const routing = useBridgeRouter();
+        capturedBasename = routing?.routerBasename;
+        capturedNav = routing?.navigation;
+        return <span data-testid="granular-bridge">ok</span>;
+      },
+    });
+    const attachBridgeMatch = (inst: any) => {
+      inst.remoteHandler = {
+        ...(inst.remoteHandler || {}),
+        getLoadedRemoteInfo: () => ({
+          id: 'granular/App',
+          isModule: true,
+          recovered: false,
+          remoteMatchInfo: {
+            expose: './App',
+            remoteSnapshot: {
+              modules: [{ modulePath: './App', render: 'bridge' }],
+            },
+          },
+        }),
+      };
+    };
+    attachBridgeMatch(activeInstance);
+    const loadRemote = async () => ({ default: producer });
     const explicitInstance = {
       name: 'explicit-instance',
+      registerPlugins: rstest.fn(),
     } as unknown as NonNullable<CreateReactRemoteOptions['instance']>;
+    attachBridgeMatch(explicitInstance);
     const explicitNav: BridgeNavigation = {
       getLocation: () => '/explicit-location',
       subscribe: () => () => {},
@@ -485,15 +593,15 @@ describe('Modern ReactRemote routing & provider identity', () => {
     };
 
     const NoRouterRemote = createReactRemote({
-      remote: () => null,
+      remote: loadRemote,
       autoInject: { router: false },
     });
     const NoInstanceRemote = createReactRemote({
-      remote: () => null,
+      remote: loadRemote,
       autoInject: { instance: false },
     });
     const ExplicitOverrideRemote = createReactRemote({
-      remote: () => null,
+      remote: loadRemote,
       instance: explicitInstance,
       basename: '/custom-base/',
       navigation: explicitNav,
@@ -505,7 +613,7 @@ describe('Modern ReactRemote routing & provider identity', () => {
       memoryRoute: { entryPath: '/card' },
     });
 
-    const renderInRouter = (element: React.ReactElement) => {
+    const renderInRouter = async (element: React.ReactElement) => {
       const host = createMemoryRouter(
         [
           {
@@ -518,46 +626,186 @@ describe('Modern ReactRemote routing & provider identity', () => {
           initialEntries: ['/admin/stores/100/inventory/detail'],
         },
       );
-      const view = render(<RouterProvider router={host} />);
-      return () => {
-        view.unmount();
+      let view!: ReturnType<typeof render>;
+      await act(async () => {
+        view = render(<RouterProvider router={host} />);
+      });
+      return async () => {
+        await act(async () => view.unmount());
         host.dispose();
       };
     };
 
-    let cleanup = renderInRouter(<NoRouterRemote />);
+    let cleanup = await renderInRouter(<NoRouterRemote />);
     try {
+      await waitFor(() => expect(capturedBasename).toBe('/'));
       expect(spyProps.last?.instance).toBe(activeInstance);
-      expect(spyProps.last?.basename).toBeUndefined();
-      expect(spyProps.last?.navigation).toBeUndefined();
-      cleanup();
+      expect(capturedNav).toBeUndefined();
+      await cleanup();
 
-      cleanup = renderInRouter(<NoInstanceRemote />);
+      capturedBasename = undefined;
+      capturedNav = undefined;
+      cleanup = await renderInRouter(<NoInstanceRemote />);
+      await waitFor(() =>
+        expect(capturedBasename).toBe('/admin/stores/100/inventory'),
+      );
       expect(spyProps.last?.instance).toBeUndefined();
-      expect(spyProps.last?.basename).toBe('/admin/stores/100/inventory');
-      expect(spyProps.last?.navigation).toBeDefined();
-      cleanup();
+      expect(capturedNav).toBeDefined();
+      await cleanup();
 
-      cleanup = renderInRouter(<ExplicitOverrideRemote />);
+      capturedBasename = undefined;
+      capturedNav = undefined;
+      cleanup = await renderInRouter(<ExplicitOverrideRemote />);
+      await waitFor(() => expect(capturedBasename).toBe('/custom-base'));
       expect(spyProps.last?.instance).toBe(explicitInstance);
-      expect(spyProps.last?.basename).toBe('/custom-base');
-      expect(spyProps.last?.navigation).toBe(explicitNav);
+      expect(capturedNav).toBe(explicitNav);
       expect(spyProps.last?.noSSR).toBe(true);
       expect('ssr' in (spyProps.last as Record<string, unknown>)).toBe(false);
       expect('autoInject' in (spyProps.last as Record<string, unknown>)).toBe(
         false,
       );
-      cleanup();
+      await cleanup();
 
-      cleanup = renderInRouter(<ExplicitNullInstanceRemote />);
+      spyProps.intercept = true;
+      cleanup = await renderInRouter(<ExplicitNullInstanceRemote />);
       expect(spyProps.last?.instance).toBeNull();
       expect(spyProps.last?.basename).toBeUndefined();
       expect(spyProps.last?.navigation).toBeUndefined();
       expect(spyProps.last?.memoryRoute).toEqual({ entryPath: '/card' });
     } finally {
       spyProps.intercept = false;
-      cleanup();
+      await cleanup();
       helpers.global.resetFederationGlobalInfo();
     }
+  });
+
+  it('keeps plain remote React components at zero router subscriptions and preserves state when outer Modern route basename changes', async () => {
+    const subscribeSpy = rstest.fn(() => () => {});
+    let mountCount = 0;
+    function PlainCounter({ title }: { title: string }) {
+      const [count, setCount] = useState(0);
+      useEffect(() => {
+        mountCount += 1;
+      }, []);
+      return (
+        <button
+          data-testid="plain-modern-counter"
+          onClick={() => setCount(v => v + 1)}
+        >
+          {title}:{count}
+        </button>
+      );
+    }
+
+    const mockInstance = {
+      registerPlugins: rstest.fn(),
+      remoteHandler: {
+        getLoadedRemoteInfo: () => ({
+          id: 'plain/Counter',
+          isModule: true,
+          recovered: false,
+          remoteMatchInfo: {
+            expose: './Counter',
+            remoteSnapshot: {
+              modules: [{ modulePath: './Counter', render: 'component' }],
+            },
+          },
+        }),
+      },
+    } as unknown as NonNullable<CreateReactRemoteOptions['instance']>;
+
+    const PlainRemote = createReactRemote<{ title: string }>({
+      remote: async () => ({ default: PlainCounter }),
+      instance: mockInstance,
+      router: {
+        location: { pathname: '/admin/stores/100/inventory/a', search: '', hash: '' },
+        navigate: rstest.fn(),
+        subscribe: subscribeSpy,
+      },
+    });
+
+    const host = createMemoryRouter(
+      [
+        {
+          path: '/stores/:storeId/inventory/*',
+          Component: () => <PlainRemote title="plain" />,
+        },
+      ],
+      {
+        basename: '/admin',
+        initialEntries: ['/admin/stores/100/inventory/a'],
+      },
+    );
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<RouterProvider router={host} />);
+    });
+    try {
+      const btn = await view.findByTestId('plain-modern-counter');
+      expect(btn.textContent).toBe('plain:0');
+      act(() => btn.click());
+      expect(btn.textContent).toBe('plain:1');
+      expect(mountCount).toBe(1);
+      expect(subscribeSpy).not.toHaveBeenCalled();
+
+      // Navigate across dynamic :storeId changing inferred mount basename
+      await act(async () => {
+        await host.navigate('/stores/200/inventory/b');
+      });
+      expect(view.getByTestId('plain-modern-counter').textContent).toBe(
+        'plain:1',
+      );
+      expect(mountCount).toBe(1);
+      expect(subscribeSpy).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => view.unmount());
+      host.dispose();
+    }
+  });
+
+  it('slices %2F encoded slash pathname bases accurately without swallowing trailing segments', () => {
+    expect(sliceRawPathnameBase('/shop/a%2Fb/details', '/shop/a/b')).toBe(
+      '/shop/a%2Fb',
+    );
+    expect(sliceRawPathnameBase('/shop/a%2Fb/details', '/shop/a%2Fb')).toBe(
+      '/shop/a%2Fb',
+    );
+    expect(sliceRawPathnameBase('/shop/a%2Fb/details', '/shop/a%252Fb')).toBe(
+      '/shop/a%2Fb',
+    );
+    expect(sliceRawPathnameBase('/shop/%2F/details', '/shop//')).toBe(
+      '/shop/%2F',
+    );
+    expect(sliceRawPathnameBase('/shop/%2F/details', '/shop/%2F')).toBe(
+      '/shop/%2F',
+    );
+
+    const encodedHost = createMemoryRouter(
+      [
+        {
+          path: '/shop/:store/*',
+          Component: () => <span data-testid="enc-base">{useRemoteBasename()}</span>,
+        },
+      ],
+      { initialEntries: ['/shop/a%2Fb/details'] },
+    );
+    const encView = render(<RouterProvider router={encodedHost} />);
+    expect(encView.getByTestId('enc-base').textContent).toBe('/shop/a%2Fb');
+    encView.unmount();
+    encodedHost.dispose();
+
+    const slashHost = createMemoryRouter(
+      [
+        {
+          path: '/shop/:store/*',
+          Component: () => <span data-testid="slash-base">{useRemoteBasename()}</span>,
+        },
+      ],
+      { initialEntries: ['/shop/%2F/details'] },
+    );
+    const slashView = render(<RouterProvider router={slashHost} />);
+    expect(slashView.getByTestId('slash-base').textContent).toBe('/shop/%2F');
+    slashView.unmount();
+    slashHost.dispose();
   });
 });
