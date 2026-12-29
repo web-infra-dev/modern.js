@@ -101,3 +101,4 @@ export default defineConfig({
 - tsconfig 中的 `"ts-node"` 配置段继续生效：`compilerOptions` 覆盖文件中的同名选项，`require` 中的模块会在服务端代码之前加载。
 - 项目没有安装 `typescript` 时，服务端代码照常编译，但跳过类型检查并给出提示。
 - 不希望采用新布局的项目可以改为继承 `@modern-js/tsconfig/legacy`（旧版 `commonjs` + `node` 配置），但这些选项在 TypeScript 6 中已被标记为废弃。
+- 自定义 Server 入口（`server/<meta>.server.ts|js` 和 `server/cache.ts|js`）总会被加入编译程序，与其导入的文件一起产出，即使 tsconfig 的 `include`/`files` 没有覆盖它们，或配置只做类型检查（`noEmit` / `emitDeclarationOnly`）。JavaScript 入口会在开启 `allowJs` 的情况下编译。成功编译后若必需入口仍没有对应的 JS 产物，构建会失败并给出期望产物路径与源文件路径。

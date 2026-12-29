@@ -171,6 +171,41 @@ it.each(['cjs', 'mjs'])(
       }
     }),
 );
+it('records object spreads in a registered Node loader during discovery', async () =>
+  temporary(async dir => {
+    writeFileSync(
+      path.join(dir, 'hook.mjs'),
+      `
+        export function resolve(specifier, context, nextResolve) {
+          if (specifier !== 'virtual:answer') return nextResolve(specifier, context);
+          const options = { shortCircuit: true };
+          return { ...options, url: 'data:text/javascript,export default 42' };
+        }
+      `,
+    );
+    writeFileSync(
+      path.join(dir, 'main.mjs'),
+      `
+        import { register } from 'node:module';
+        register('./hook.mjs', import.meta.url);
+        console.log('answer:', (await import('virtual:answer')).default);
+      `,
+    );
+    const res = await probe(dir, 'mutator-preload.mjs', ['main.mjs'], {
+      LAYER3_MUTATION_SPEC: JSON.stringify({
+        targetRuntime: 'node',
+        packages: realPath(dir) + path.sep,
+        spreadDir: dir,
+      }),
+    });
+    expect(res.code, res.output).toBe(0);
+    expect(res.output).toContain('answer: 42');
+    const logs = readdirSync(dir).filter(name => name.endsWith('.spreads'));
+    expect(logs).toHaveLength(1);
+    const [[file], keys] = JSON.parse(read(path.join(dir, logs[0])));
+    expect(file).toBe(path.join(realPath(dir), 'hook.mjs'));
+    expect(keys).toEqual(['shortCircuit']);
+  }));
 it('counts executions inside a registered Node loader, including loaded-only and interrupted runs', async () =>
   temporary(async dir => {
     const filePath = path.join(dir, 'hook.mjs');
