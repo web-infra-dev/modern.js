@@ -9,9 +9,10 @@ import {
   createReactRemoteFactory,
   type BridgeHostRouterHookContext,
   type BridgeHostRouterState,
+  type BridgeNavigationSnapshot,
 } from '@module-federation/react';
-import { useContext } from 'react';
-import { addBasename } from './location';
+import { useContext, useRef } from 'react';
+import { addBasename, normalizeBasename, removeBasename } from './location';
 import {
   resolveDefaultFederationInstance,
   useInferredMountBasename,
@@ -26,6 +27,21 @@ export {
   type ModernReactRemoteByIdProps,
   type ModernReactRemoteComponent,
 } from './remote.routing';
+
+function formatFullRouterLocation(
+  loc: { pathname: string; search?: string; hash?: string },
+  routerBasename?: string,
+): string {
+  const raw = `${loc.pathname || '/'}${loc.search || ''}${loc.hash || ''}`;
+  const normalizedBase = normalizeBasename(routerBasename);
+  if (
+    normalizedBase !== '/' &&
+    removeBasename(raw, normalizedBase) === undefined
+  ) {
+    return addBasename(raw, normalizedBase);
+  }
+  return raw;
+}
 
 /**
  * Thin Modern.js host router hook passed to `@module-federation/react`'s
@@ -47,6 +63,11 @@ function useModernBrowserHostRouter({
     inferBasename,
     hasMemoryRoute,
   );
+  const nonDataSnapshotRef = useRef<{
+    committedLocation: unknown;
+    routerBasename: string | undefined;
+    snapshot: BridgeNavigationSnapshot;
+  } | null>(null);
 
   if (!navigationContext) {
     // Outside a Modern Router: returning null lets @module-federation/react
@@ -59,11 +80,52 @@ function useModernBrowserHostRouter({
   }
 
   const dataRouter = dataRouterContext?.router;
+  if (!dataRouter) {
+    const committedLoc = locationContext.location;
+    if (
+      !nonDataSnapshotRef.current ||
+      nonDataSnapshotRef.current.committedLocation !== committedLoc ||
+      nonDataSnapshotRef.current.routerBasename !== navigationContext.basename
+    ) {
+      nonDataSnapshotRef.current = {
+        committedLocation: committedLoc,
+        routerBasename: navigationContext.basename,
+        snapshot: {
+          url: formatFullRouterLocation(
+            committedLoc,
+            navigationContext.basename,
+          ),
+          state: committedLoc.state,
+          ...(committedLoc.key !== undefined ? { key: committedLoc.key } : {}),
+        },
+      };
+    }
+  }
+
   const router = {
     location: locationContext.location,
     routerBasename: navigationContext.basename,
     basename,
     createHref: (to: string) => navigationContext.navigator.createHref(to),
+    getSnapshot: (): BridgeNavigationSnapshot => {
+      if (dataRouter) {
+        const loc = dataRouter.state.location;
+        return {
+          url: formatFullRouterLocation(loc, navigationContext.basename),
+          state: loc.state,
+          ...(loc.key !== undefined ? { key: loc.key } : {}),
+        };
+      }
+      if (nonDataSnapshotRef.current) {
+        return nonDataSnapshotRef.current.snapshot;
+      }
+      const loc = locationContext.location;
+      return {
+        url: formatFullRouterLocation(loc, navigationContext.basename),
+        state: loc.state,
+        ...(loc.key !== undefined ? { key: loc.key } : {}),
+      };
+    },
     go: (delta: number) =>
       dataRouter
         ? dataRouter.navigate(delta)
@@ -83,10 +145,18 @@ function useModernBrowserHostRouter({
         return;
       }
       const fullTarget = addBasename(to, navigationContext.basename);
+      const nextState =
+        options && 'state' in options ? options.state : undefined;
       if (options?.replace) {
-        navigationContext.navigator.replace(fullTarget, options?.state);
+        navigationContext.navigator.replace(fullTarget, nextState);
       } else {
-        navigationContext.navigator.push(fullTarget, options?.state);
+        navigationContext.navigator.push(fullTarget, nextState);
+      }
+      if (nonDataSnapshotRef.current) {
+        nonDataSnapshotRef.current.snapshot = {
+          url: fullTarget,
+          state: nextState ?? null,
+        };
       }
     },
   };

@@ -942,6 +942,12 @@ describe('Modern ReactRemote routing & provider identity', () => {
     try {
       await waitFor(() => expect(drNav).toBeDefined());
       expect(typeof drNav?.go).toBe('function');
+      expect(typeof drNav?.getSnapshot).toBe('function');
+      expect(drNav!.getSnapshot!()).toEqual({
+        url: '/admin/shop/start',
+        state: null,
+        key: hostDataRouter.state.location.key,
+      });
 
       await act(async () => {
         await drNav!.navigate('/admin/shop/detail', {
@@ -952,22 +958,38 @@ describe('Modern ReactRemote routing & provider identity', () => {
       expect(hostDataRouter.state.location.state).toEqual({
         from: 'modern-dr-push',
       });
+      expect(drNav!.getSnapshot!()).toEqual({
+        url: '/admin/shop/detail',
+        state: { from: 'modern-dr-push' },
+        key: hostDataRouter.state.location.key,
+      });
 
       await act(async () => {
         await drNav!.navigate('/admin/shop/detail', {
           replace: true,
-          state: { from: 'modern-dr-replace' },
+          state: { idx: 17, from: 'modern-dr-replace' },
         });
       });
       expect(hostDataRouter.state.location.pathname).toBe('/admin/shop/detail');
       expect(hostDataRouter.state.location.state).toEqual({
+        idx: 17,
         from: 'modern-dr-replace',
+      });
+      expect(drNav!.getSnapshot!()).toEqual({
+        url: '/admin/shop/detail',
+        state: { idx: 17, from: 'modern-dr-replace' },
+        key: hostDataRouter.state.location.key,
       });
 
       await act(async () => {
         await drNav!.go!(-1);
       });
       expect(hostDataRouter.state.location.pathname).toBe('/admin/shop/start');
+      expect(drNav!.getSnapshot!()).toEqual({
+        url: '/admin/shop/start',
+        state: null,
+        key: hostDataRouter.state.location.key,
+      });
     } finally {
       await act(async () => drView.unmount());
       hostDataRouter.dispose();
@@ -975,7 +997,7 @@ describe('Modern ReactRemote routing & provider identity', () => {
 
     // 2. Non-Data Router branch (<MemoryRouter> via UNSAFE_NavigationContext navigator)
     let nonDrNav: BridgeNavigation | undefined;
-    let latestMemLoc: { pathname: string; state: unknown } = {
+    let latestMemLoc: { pathname: string; state: unknown; key?: string } = {
       pathname: '',
       state: null,
     };
@@ -989,14 +1011,23 @@ describe('Modern ReactRemote routing & provider identity', () => {
     });
     function MemoryHostRoute() {
       const loc = useLocation();
-      latestMemLoc = { pathname: loc.pathname, state: loc.state };
+      latestMemLoc = {
+        pathname: loc.pathname,
+        state: loc.state,
+        key: loc.key,
+      };
       return <NonDrRemote />;
     }
 
     let memView!: ReturnType<typeof render>;
     await act(async () => {
       memView = render(
-        <MemoryRouter basename="/admin" initialEntries={['/admin/shop/start']}>
+        <MemoryRouter
+          basename="/admin"
+          initialEntries={[
+            { pathname: '/admin/shop/start', state: { init: true } },
+          ]}
+        >
           <Routes>
             <Route path="/shop/*" element={<MemoryHostRoute />} />
           </Routes>
@@ -1006,26 +1037,60 @@ describe('Modern ReactRemote routing & provider identity', () => {
     try {
       await waitFor(() => expect(nonDrNav).toBeDefined());
       expect(typeof nonDrNav?.go).toBe('function');
+      expect(typeof nonDrNav?.getSnapshot).toBe('function');
+      expect(nonDrNav!.getSnapshot!()).toEqual({
+        url: '/admin/shop/start',
+        state: { init: true },
+        key: latestMemLoc.key,
+      });
 
+      // Synchronous read immediately after push (before React commits re-render)
+      // AND committed read after React updates useLocation()
+      let syncPushSnap: ReturnType<NonNullable<BridgeNavigation['getSnapshot']>> | undefined;
       await act(async () => {
         await nonDrNav!.navigate('/admin/shop/detail', {
           state: { from: 'modern-mem-push' },
         });
+        syncPushSnap = nonDrNav!.getSnapshot!();
       });
+      expect(syncPushSnap?.url).toBe('/admin/shop/detail');
+      expect(syncPushSnap?.state).toEqual({ from: 'modern-mem-push' });
       await waitFor(() => {
         expect(latestMemLoc.pathname).toBe('/shop/detail');
         expect(latestMemLoc.state).toEqual({ from: 'modern-mem-push' });
+        expect(nonDrNav!.getSnapshot!()).toEqual({
+          url: '/admin/shop/detail',
+          state: { from: 'modern-mem-push' },
+          key: latestMemLoc.key,
+        });
       });
 
+      let syncReplaceSnap:
+        | ReturnType<NonNullable<BridgeNavigation['getSnapshot']>>
+        | undefined;
       await act(async () => {
         await nonDrNav!.navigate('/admin/shop/detail', {
           replace: true,
-          state: { from: 'modern-mem-replace' },
+          state: { idx: 17, from: 'modern-mem-replace' },
         });
+        syncReplaceSnap = nonDrNav!.getSnapshot!();
+      });
+      expect(syncReplaceSnap?.url).toBe('/admin/shop/detail');
+      expect(syncReplaceSnap?.state).toEqual({
+        idx: 17,
+        from: 'modern-mem-replace',
       });
       await waitFor(() => {
         expect(latestMemLoc.pathname).toBe('/shop/detail');
-        expect(latestMemLoc.state).toEqual({ from: 'modern-mem-replace' });
+        expect(latestMemLoc.state).toEqual({
+          idx: 17,
+          from: 'modern-mem-replace',
+        });
+        expect(nonDrNav!.getSnapshot!()).toEqual({
+          url: '/admin/shop/detail',
+          state: { idx: 17, from: 'modern-mem-replace' },
+          key: latestMemLoc.key,
+        });
       });
 
       await act(async () => {
@@ -1033,6 +1098,11 @@ describe('Modern ReactRemote routing & provider identity', () => {
       });
       await waitFor(() => {
         expect(latestMemLoc.pathname).toBe('/shop/start');
+        expect(nonDrNav!.getSnapshot!()).toEqual({
+          url: '/admin/shop/start',
+          state: { init: true },
+          key: latestMemLoc.key,
+        });
       });
     } finally {
       await act(async () => memView.unmount());
