@@ -666,12 +666,15 @@ it('partitions every real integration directory, reports evidence and counts eac
   ).toEqual(
     expect.arrayContaining([expect.objectContaining({ code: 'tempDir' })]),
   );
-  for (const name of ['bff-corss-project', 'i18n'])
-    expect(
-      r.redlineE2eFix.find(d => d.directory === name).redlineE2eFix,
-    ).toEqual(
-      expect.arrayContaining([expect.objectContaining({ code: 'MULTI_APP' })]),
-    );
+  expect(
+    r.redlineE2eFix.find(d => d.directory === 'bff-corss-project')
+      .redlineE2eFix,
+  ).toEqual(
+    expect.arrayContaining([expect.objectContaining({ code: 'MULTI_APP' })]),
+  );
+  expect(r.boundCoverage.bound.i18n.map(binding => binding.app)).toContain(
+    'i18n/mf/mf-component-provider',
+  );
   expect(active.flatMap(d => d.redlineE2eFix).map(f => f.code)).not.toContain(
     'SCAN_FAILED',
   );
