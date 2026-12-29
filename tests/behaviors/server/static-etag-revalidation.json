@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/server",
+    "testFile": "tests/integration/server/tests/index.test.ts",
+    "testNamePattern": "revalidates the delivered static representation"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "server/modern.server.ts",
+    "from": "  middlewares: [",
+    "to": "  middlewares: [{ name: 'serve-static-file-unconditionally', handler: async (c, next) => { c.req.raw.headers.delete('If-None-Match'); await next(); } },"
+  },
+  "matrix": [
+    {
+      "name": "etag-without-default-cache-control",
+      "configAppend": "server: { staticCacheControl: false }"
+    }
+  ]
+}

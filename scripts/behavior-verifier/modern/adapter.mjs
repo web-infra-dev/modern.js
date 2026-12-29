@@ -444,7 +444,7 @@ export class ModernHostAdapter {
             BEHAVIOR_BROWSER_COVERAGE_DIR: dir,
           }
         : {
-            ...mutationEnv({ targetRuntime: 'node' }),
+            ...mutationEnv({ targetRuntime: 'node', spreadDir: dir, packages }),
             NODE_V8_COVERAGE: dir,
           };
       if (!browser || mode === 'off')
