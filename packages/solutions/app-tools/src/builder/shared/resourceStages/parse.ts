@@ -1,4 +1,5 @@
 import { parseSync } from '@swc/core';
+import { STAGE_CHUNK_PREFIX, getStageChunkName } from './stageMacro';
 
 export interface StageDeclaration {
   stage: string;
@@ -13,17 +14,33 @@ export interface StageDeclaration {
   argumentEnd?: number;
 }
 
+export interface StageComponentDeclaration {
+  file: string;
+  line: number;
+  request: string;
+  hydrateOn?: string | boolean;
+  renderOn?: string | boolean;
+  prefetch?: string;
+  ssr?: boolean;
+  clientCode?: string;
+  name?: string;
+  chunkName: string;
+}
+
 export interface ComponentTiming {
   file: string;
   line: number;
   boundary: 'NoSSR' | 'Stage';
   component?: string;
+  /** Set when `<Stage>` directly wraps a statically imported unsplit component. */
+  staticChildRequest?: string;
   hydrateOn?: string | boolean;
   renderOn?: string | boolean;
 }
 
 export interface ParseResult {
   components?: ComponentTiming[];
+  stageComponents?: StageComponentDeclaration[];
   declarations: StageDeclaration[];
   /**
    * Declarations that are not prefetched, e.g. an unknown stage. They only
@@ -146,6 +163,45 @@ const getStageName = (property: Node | undefined): string | undefined => {
   return undefined;
 };
 
+const parseStageComponentOpts = (node: Node | undefined) => {
+  const res: {
+    hydrateOn?: string | boolean;
+    renderOn?: string | boolean;
+    prefetch?: string;
+    ssr?: boolean;
+    clientCode?: string;
+    name?: string;
+  } = {};
+  const obj = unwrap(node);
+  if (!obj || obj.type !== 'ObjectExpression') {
+    return res;
+  }
+  for (const prop of obj.properties as Node[]) {
+    if (prop.type !== 'KeyValueProperty') continue;
+    const key =
+      prop.key?.type === 'Identifier'
+        ? prop.key.value
+        : getStaticString(prop.key);
+    if (!key) continue;
+    const val = unwrap(prop.value);
+    if (val?.type === 'BooleanLiteral') {
+      if (key === 'hydrateOn') res.hydrateOn = val.value;
+      else if (key === 'renderOn') res.renderOn = val.value;
+      else if (key === 'ssr') res.ssr = val.value;
+    } else {
+      const str = getStaticString(val);
+      if (str !== undefined) {
+        if (key === 'hydrateOn') res.hydrateOn = str;
+        else if (key === 'renderOn') res.renderOn = str;
+        else if (key === 'prefetch') res.prefetch = str;
+        else if (key === 'clientCode') res.clientCode = str;
+        else if (key === 'name') res.name = str;
+      }
+    }
+  }
+  return res;
+};
+
 /**
  * Parse a source file. Every span is shifted by where this file starts in the
  * shared source map; a leading `;` gives a node at the first byte, whatever
@@ -167,10 +223,20 @@ export const parseSource = (source: string, filename: string) => {
   };
 };
 
+const isStageBoundarySource = (source: string) =>
+  /\/runtime\/(progressive|stage)$/.test(source) ||
+  /\/kit\/stage$/.test(source);
+
+const isNoSSRSource = (source: string) =>
+  /\/runtime\/(ssr|stage)$/.test(source) || /\/kit\/stage$/.test(source);
+
+const isStageObjSource = (source: string) =>
+  /\/runtime\/stage$/.test(source) || /\/kit\/stage$/.test(source);
+
 /**
- * Find `stagedImport.<stage>(() => import('...'))` in a source file. The name
- * `stagedImport` and any local alias imported under that name are recognized,
- * as well as `<namespace>.stagedImport.<stage>(...)`.
+ * Find `stagedImport.<stage>(() => import('...'))`,
+ * `stage.import.<stage>(() => import('...'))`, `stage.component(...)`, and
+ * `<Stage>` / `<NoSSR>` boundaries in a source file.
  */
 export const parseStageDeclarations = (
   source: string,
@@ -180,6 +246,7 @@ export const parseStageDeclarations = (
   const result: ParseResult = { declarations: [], warnings: [] };
   if (
     !source.includes(API_NAME) &&
+    !source.includes('stage') &&
     !source.includes('hydrateOn') &&
     !source.includes('renderOn')
   ) {
@@ -199,35 +266,56 @@ export const parseStageDeclarations = (
   const bytes = Buffer.from(source);
 
   const localNames = new Set([API_NAME]);
+  const stageObjNames = new Set<string>();
   const boundaries = new Map<string, ComponentTiming['boundary']>();
+  /** Static ESM import local binding -> module request (to flag `<Stage><StaticHeavy /></Stage>`). */
+  const staticImportBindings = new Map<string, string>();
+
   for (const item of program.body as Node[]) {
     if (item.type !== 'ImportDeclaration') {
       continue;
     }
+    const importSrc = item.source?.value as string | undefined;
+    if (!importSrc || item.typeOnly) {
+      continue;
+    }
     for (const specifier of item.specifiers as Node[]) {
+      if (specifier.isTypeOnly) continue;
       const imported = specifier.imported?.value ?? specifier.local?.value;
-      if (
-        specifier.type === 'ImportSpecifier' &&
-        ((imported === 'Stage' &&
-          /\/runtime\/progressive$/.test(item.source.value)) ||
-          (imported === 'NoSSR' && /\/runtime\/ssr$/.test(item.source.value)))
-      ) {
-        boundaries.set(specifier.local.value, imported);
+      const local = specifier.local?.value as string | undefined;
+      if (local && !importSrc.startsWith('react')) {
+        staticImportBindings.set(local, importSrc);
       }
       if (
         specifier.type === 'ImportSpecifier' &&
-        (specifier.imported?.value ?? specifier.local.value) === API_NAME
+        ((imported === 'Stage' && isStageBoundarySource(importSrc)) ||
+          (imported === 'NoSSR' && isNoSSRSource(importSrc)))
       ) {
+        boundaries.set(specifier.local.value, imported);
+      }
+      if (specifier.type === 'ImportSpecifier' && imported === API_NAME) {
         localNames.add(specifier.local.value);
+      }
+      if (
+        specifier.type === 'ImportSpecifier' &&
+        imported === 'stage' &&
+        isStageObjSource(importSrc)
+      ) {
+        stageObjNames.add(specifier.local.value);
       }
     }
   }
 
-  const isApi = (node: Node | undefined) =>
+  const isStagedImportApi = (node: Node | undefined) =>
     (node?.type === 'Identifier' && localNames.has(node.value)) ||
     (node?.type === 'MemberExpression' &&
       node.property?.type === 'Identifier' &&
-      node.property.value === API_NAME);
+      node.property.value === API_NAME) ||
+    (node?.type === 'MemberExpression' &&
+      node.object?.type === 'Identifier' &&
+      stageObjNames.has(node.object.value) &&
+      node.property?.type === 'Identifier' &&
+      node.property.value === 'import');
 
   // Only report explicit JSX. Dynamic expressions and spreads are runtime
   // decisions. They never change the resource planner or its budgets.
@@ -240,11 +328,17 @@ export const parseStageDeclarations = (
     while (child && child.opening.name.value === 'Suspense') {
       child = firstElement(child);
     }
+    const childName = child?.opening.name?.value as string | undefined;
+    const staticChildRequest =
+      boundary === 'Stage' && childName && /^[A-Z]/.test(childName)
+        ? staticImportBindings.get(childName)
+        : undefined;
     const timing: ComponentTiming = {
       file: filename,
       line: getLine(bytes, offsetOf(node.opening.span.start)),
       boundary,
-      component: child?.opening.name.value,
+      component: childName,
+      ...(staticChildRequest ? { staticChildRequest } : {}),
     };
     for (const prop of node.opening.attributes as Node[]) {
       const name = prop.name?.value;
@@ -281,10 +375,72 @@ export const parseStageDeclarations = (
     const current = node as Node;
     if (boundaries.size && current.type === 'JSXElement')
       collectTiming(current);
+
+    // 1. `stage.component(() => import('./X'), opts)`
+    if (
+      stageObjNames.size &&
+      current.type === 'CallExpression' &&
+      current.callee?.type === 'MemberExpression' &&
+      current.callee.object?.type === 'Identifier' &&
+      stageObjNames.has(current.callee.object.value) &&
+      current.callee.property?.type === 'Identifier' &&
+      current.callee.property.value === 'component'
+    ) {
+      const line = getLine(bytes, offsetOf(current.span?.start ?? 0));
+      const loaderArg = current.arguments?.[0]?.expression as Node | undefined;
+      const optsArg = current.arguments?.[1]?.expression as Node | undefined;
+      const request = getImportRequest(loaderArg);
+      const opts = parseStageComponentOpts(optsArg);
+      if (request) {
+        const isClientOnly = opts.ssr === false;
+        const isNever = !isClientOnly && opts.hydrateOn === 'never';
+        const chunkKind: keyof typeof STAGE_CHUNK_PREFIX = isClientOnly
+          ? 'clientOnly'
+          : isNever
+            ? 'never'
+            : opts.hydrateOn === 'viewport'
+              ? 'viewport'
+              : 'ssr';
+        (result.stageComponents ??= []).push({
+          file: filename,
+          line,
+          request,
+          hydrateOn: opts.hydrateOn,
+          renderOn: opts.renderOn,
+          prefetch: opts.prefetch,
+          ssr: opts.ssr,
+          clientCode: opts.clientCode,
+          name: opts.name,
+          chunkName: getStageChunkName(filename, request, chunkKind),
+        });
+        if (opts.prefetch) {
+          if (!knownStages.has(opts.prefetch)) {
+            result.warnings.push(
+              `${filename}:${line}: unknown prefetch stage "${opts.prefetch}" on stage.component(). Declare it in performance.resourceStages.stages.`,
+            );
+          } else {
+            result.declarations.push({
+              stage: opts.prefetch,
+              request,
+              line,
+            });
+          }
+        }
+      }
+      // Do not recurse into loaderArg if we already processed stage.component
+      for (const key of Object.keys(current)) {
+        if (key !== 'span' && key !== 'arguments') {
+          visit(current[key]);
+        }
+      }
+      return;
+    }
+
+    // 2. `stagedImport.<stage>(...)` or `stage.import.<stage>(...)`
     const stage =
       current.type === 'CallExpression' &&
       current.callee?.type === 'MemberExpression' &&
-      isApi(current.callee.object)
+      isStagedImportApi(current.callee.object)
         ? getStageName(current.callee.property)
         : undefined;
     if (stage !== undefined) {

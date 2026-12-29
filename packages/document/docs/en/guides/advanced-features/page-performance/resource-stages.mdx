@@ -38,23 +38,23 @@ When it is not enabled, neither the build nor the output contains any staged loa
 
 ### 2. Mark the stage
 
-Import `stagedImport` from `@modern-js/runtime/resources` and wrap your existing `() => import()`:
+Import `stage` from `@modern-js/runtime/stage` (or `stagedImport` from `@modern-js/runtime/resources`) and wrap your existing `() => import()`:
 
 ```tsx
 import { lazy } from 'react';
-import { stagedImport } from '@modern-js/runtime/resources';
+import { stage } from '@modern-js/runtime/stage';
 
 // Before: const Gallery = lazy(() => import('./Gallery'));
-const Gallery = lazy(stagedImport.critical(() => import('./Gallery')));
-const SpecDialog = lazy(stagedImport.interactive(() => import('./SpecDialog')));
-const ChatWindow = lazy(stagedImport.idle(() => import('./ChatWindow')));
+const Gallery = lazy(stage.import.critical(() => import('./Gallery')));
+const SpecDialog = lazy(stage.import.interactive(() => import('./SpecDialog')));
+const ChatWindow = lazy(stage.import.idle(() => import('./ChatWindow')));
 ```
 
-`stagedImport.<stage>(fn)` returns a function used exactly like `fn`: pass it to `React.lazy` or `loadable`, or call it directly.
+`stage.import.<stage>(fn)` is an alias for `stagedImport.<stage>(fn)` and returns a function used just like `fn`: pass it to `React.lazy` or `loadable`, or call it directly. For React components that also need delayed hydration, prefer [`stage.component()`](/guides/advanced-features/page-performance/progressive-rendering#declare-components-with-stagecomponent).
 
 ### 3. Build
 
-After a build, `dist/resource-stages.json` lists the files of each stage and their sizes. When a stage exceeds its budget the build prints a warning; it does not fail.
+After a build, `dist/resource-stages.json` lists the files of each stage and their sizes. Configure [`budgetMode`](/configure/app/performance/resource-stages#budgetmode), [`selectiveCss`](/configure/app/performance/resource-stages#selectivecss), [`leakCheck`](/configure/app/performance/resource-stages#leakcheck), and [`boundaryCheck`](/configure/app/performance/resource-stages#boundarycheck) to enforce critical budgets, selective CSS delivery, and route-scoped dependency leak checks.
 
 ### 4. Check in the browser
 

@@ -99,6 +99,14 @@ export const builderPluginAdapterSSR = (
         const isServiceWorker =
           environment.name === SERVICE_WORKER_ENVIRONMENT_NAME;
 
+        // Independent SWC macro loader for `stage.component()` runs on both
+        // server and client environments (fast-path skips untouched files).
+        applyStageComponentLoader(
+          chain,
+          options,
+          Boolean(isServer || target === 'node' || isServiceWorker),
+        );
+
         // Nothing is added to the build without `performance.resourceStages`.
         if (
           normalizedConfig.performance?.resourceStages &&
@@ -294,6 +302,39 @@ function applyRouterPlugin(
       },
     ]);
   }
+}
+
+function applyStageComponentLoader(
+  chain: RspackChain,
+  options: Readonly<BuilderOptions>,
+  isServer: boolean,
+) {
+  const { appContext, normalizedConfig } = options;
+  const userConfig = normalizedConfig.performance?.resourceStages;
+  const config = typeof userConfig === 'object' ? userConfig : {};
+  const include = config.include ?? [];
+  const depExt = process.env.MODERN_LIB_FORMAT === 'esm' ? 'mjs' : 'js';
+  chain.module
+    .rule('stage-component-macro')
+    .test(/\.[cm]?[jt]sx?$/)
+    .exclude.add(
+      (resource: string) =>
+        /[\\/]node_modules[\\/]/.test(resource) &&
+        !include.some(pattern =>
+          typeof pattern === 'string'
+            ? resource.includes(pattern)
+            : pattern.test(resource),
+        ),
+    )
+    .end()
+    .enforce('pre')
+    .use('stage-component-macro')
+    .loader(path.join(__dirname, `../loaders/stageComponentLoader.${depExt}`))
+    .options({
+      isServer,
+      appDirectory: appContext.appDirectory,
+      boundaryCheck: config.boundaryCheck,
+    });
 }
 
 function applyResourceStagesPlugin(

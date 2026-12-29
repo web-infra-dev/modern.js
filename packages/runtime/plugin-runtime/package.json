@@ -65,6 +65,10 @@
       "types": "./dist/types/exports/progressive.d.ts",
       "default": "./dist/esm/exports/progressive.mjs"
     },
+    "./stage": {
+      "types": "./dist/types/exports/stage.d.ts",
+      "default": "./dist/esm/exports/stage.mjs"
+    },
     "./resources": {
       "types": "./dist/types/exports/resources.d.ts",
       "default": "./dist/esm/exports/resources.mjs"
@@ -172,6 +176,9 @@
       ],
       "progressive": [
         "./dist/types/exports/progressive.d.ts"
+      ],
+      "stage": [
+        "./dist/types/exports/stage.d.ts"
       ],
       "resources": [
         "./dist/types/exports/resources.d.ts"

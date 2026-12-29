@@ -29,6 +29,7 @@ export default {
         'tests/router/memoryRouter.node.test.tsx',
         'tests/resources/scheduler.test.ts',
         'tests/router/deferredData.node.test.tsx',
+        'tests/progressive/stage.test.tsx',
       ],
       extends: commonConfig,
       plugins: [
@@ -88,6 +89,7 @@ export default {
         'tests/router/prefetch.test.tsx',
         'tests/router/memoryRouter.test.tsx',
         'tests/resources/scheduler.test.ts',
+        'tests/progressive/stage.test.tsx',
       ],
       extends: commonConfig,
       plugins: [

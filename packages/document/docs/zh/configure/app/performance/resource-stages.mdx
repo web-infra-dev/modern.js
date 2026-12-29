@@ -7,22 +7,26 @@ title: resourceStages
 - **类型：** `boolean | ResourceStagesConfig`
 - **默认值：** `false`
 
-[按阶段加载](/guides/advanced-features/page-performance/resource-stages)的配置。按阶段加载让 `import()` 拆出的代码在页面的某个阶段（首屏、可交互后、空闲时等）提前下载。
+[按阶段加载](/guides/advanced-features/page-performance/resource-stages)与[分阶段渲染](/guides/advanced-features/page-performance/progressive-rendering)构建治理的配置。用于控制 `import()` 拆出的代码按阶段提前下载，并在构建期提供预算校验、选择性 CSS 分类、依赖泄漏检测和边界契约校验。
 
 :::tip 默认关闭
-设为 `true` 即开启，使用内置阶段（`critical`、`visible`、`interactive`、`idle`、`viewport`、`interaction`）；需要下面的配置项时传入对象。没有开启时，构建和产物都不包含按阶段加载的代码，`stagedImport` 声明等同于它包住的 `import()`。
+设为 `true` 即开启，使用内置阶段（`critical`、`visible`、`interactive`、`idle`、`viewport`、`interaction`）；需要下面的配置项时传入对象。没有开启时，构建和产物都不包含按阶段预取代码，`stagedImport` / `stage.import` 声明等同于它包住的 `import()`。
 :::
 
 :::warning 实验性
 按阶段加载目前是实验性功能，配置项在后续版本中可能调整。
 :::
 
-| 需求                                          | 配置项                                            |
-| --------------------------------------------- | ------------------------------------------------- |
-| 按应用自己的时机加载，如「加入购物车后」      | [`stages`](#stages)                               |
-| 限制每个阶段的体积，超出时告警                | [`budget`](#budget)                               |
-| 流式 SSR 下让命中路由的 JS 和入口 JS 同时下载 | [`streamingRoutePreload`](#streamingroutepreload) |
-| 让 `node_modules` 中的声明也提前下载          | [`include`](#include)                             |
+| 需求                                                      | 配置项                                            |
+| --------------------------------------------------------- | ------------------------------------------------- |
+| 按应用自己的时机加载，如「加入购物车后」                  | [`stages`](#stages)                               |
+| 限制每个阶段的体积和文件数                                | [`budget`](#budget)                               |
+| 控制 `critical` 超预算时的处理策略（告警、报错或溢出）    | [`budgetMode`](#budgetmode)                       |
+| 流式 SSR 下让命中路由的 JS 和入口 JS 同时下载             | [`streamingRoutePreload`](#streamingroutepreload) |
+| 从 SSR `<head>` 剔除 `ssr: false` CSS 并延后屏外视口 CSS  | [`selectiveCss`](#selectivecss)                   |
+| 检测延迟加载组件被静态依赖拉回首屏或当前路由              | [`leakCheck`](#leakcheck)                         |
+| 构建期校验 `stage.component()` 写法与 `never` 边界契约    | [`boundaryCheck`](#boundarycheck)                 |
+| 让 `node_modules` 中的声明也参与扫描与预取                | [`include`](#include)                             |
 
 ## 示例
 
@@ -36,7 +40,16 @@ export default defineConfig({
       budget: {
         critical: { size: '200kB', requests: 6 },
       },
+      budgetMode: 'warn',
       streamingRoutePreload: true,
+      selectiveCss: {
+        deferViewportCss: true,
+      },
+      leakCheck: {
+        mode: 'warn',
+        allowlist: ['src/legacy/'],
+      },
+      boundaryCheck: 'warn',
     },
   },
 });
@@ -64,11 +77,11 @@ stages: {
 }
 ```
 
-应用在对应时机调用 `stagedImport.addedToCart.mark()`。
+应用在对应时机调用 `stage.import.addedToCart.mark()`（或 `stagedImport.addedToCart.mark()`）。
 
 这个阶段的文件在三个时机中最早的一个开始下载：应用调用 `mark()`、兜底时间到、页面空闲（`idle`）。页面空闲时没有其他下载，提前下载不会抢带宽；这时阶段本身仍未到来，`ready()` 和报告中的到达时间仍以 `mark()` 或兜底时间为准。不希望在页面空闲时下载的代码，请改用 `viewport` 或 `interaction`。
 
-配置后构建会在源码目录生成 `modern-resource-stages.d.ts`，为 `stagedImport.addedToCart` 提供类型提示。
+配置后构建会在源码目录生成 `modern-resource-stages.d.ts`，为自定义阶段提供类型提示。
 
 **由应用通知内置阶段**：只能配置 `visible`、`interactive`、`idle`，设置 `manual: true`。建议同时设置 `timeout`，否则应用一直不调用 `mark()` 时，这个阶段和后面的阶段要等到页面空闲才开始下载；`idle` 设为 `manual` 时会一直等待。
 
@@ -83,7 +96,7 @@ stages: {
 - **类型：** `Record<string, { size?: string | number; requests?: number; depth?: number }>`
 - **默认值：** `critical` 约 675 KB、8 个文件，其他阶段不限制
 
-每个阶段的上限，键名是阶段名。超出时构建告警，不会让构建失败。
+每个阶段的上限，键名是阶段名。
 
 | 字段       | 说明                                                                |
 | ---------- | ------------------------------------------------------------------- |
@@ -98,14 +111,25 @@ budget: {
 }
 ```
 
-一个页面的 `critical` 按「入口 + 各级 layout + page」合在一起计算，超出上限的文件改到 `visible` 阶段下载，并给出告警。
+一个页面的 `critical` 按「入口 + 各级 layout + page」合在一起计算，超限后的行为由 [`budgetMode`](#budgetmode) 控制。
+
+### budgetMode
+
+- **类型：** `'overflow' | 'warn' | 'error'`
+- **默认值：** `'overflow'`
+
+控制显式声明为 `critical` 的资源超出 `budget.critical` 上限时的处理策略：
+
+- `'overflow'`：保留原有兼容行为，构建告警并将超出预算的声明自动降级到 `visible` 阶段。
+- `'warn'`：保留显式声明的 `critical` 资源在 HTML preload 中，不静默降级，同时输出构建告警。
+- `'error'`：保留显式声明的 `critical` 资源并让构建失败，适合作为 CI 体积门禁。
 
 ### streamingRoutePreload
 
 - **类型：** `boolean | Record<string, 'critical' | 'visible' | 'interactive' | 'idle' | false>`
 - **默认值：** `false`
 
-只对流式 SSR 生效。开启后，命中路由的 JS 以低优先级 preload 写进 HTML，和入口 JS 同时下载；超出 `critical` 上限的部分放到 `visible` 阶段。字符串 SSR 已经会输出命中路由的 JS，客户端渲染不受影响。
+只对流式 SSR 生效。开启后，命中路由的 JS 以低优先级 preload 写进 HTML，和入口 JS 同时下载；被 `stage.component()` 标记为延后水合的组件 chunk 会自动豁免，不会被反推回首屏预加载。字符串 SSR 已经会输出命中路由的 JS，客户端渲染不受影响。
 
 ```ts
 streamingRoutePreload: true,
@@ -120,12 +144,68 @@ streamingRoutePreload: {
 }
 ```
 
+### selectiveCss
+
+- **类型：** `boolean | { deferViewportCss?: boolean }`
+- **默认值：** `false`
+
+开启后，构建期将页面关联的 CSS 自动划分为三类并写入 `dist/resource-stages.json` 的 `cssClassification`：
+
+- `criticalCss`：入口及当前路由首屏核心 CSS，保持阻塞加载。
+- `ssrAsyncCss`：SSR 延后水合组件关联的 CSS，拆分为 `visible`（保持首屏样式，防 FOUC）与 `viewport`（屏外视口组件样式）。
+- `clientOnlyAsyncCss`：`ssr: false` 或 `<NoSSR>` 仅客户端组件的 CSS，从流式 SSR `<head>` 中剔除，待客户端挂载时按需加载。
+
+传入 `true` 时等同于 `{ deferViewportCss: true }`，会将 `ssrAsyncCss.viewport` 以非阻塞 `<link rel="preload" as="style" onload="...">` + `<noscript>` 方式输出。如需关闭屏外视口 CSS 的非阻塞加载，可配置 `{ deferViewportCss: false }`。
+
+### leakCheck
+
+- **类型：** `boolean | 'warn' | 'error' | { mode?: 'warn' | 'error'; allowlist?: Array<string | RegExp>; baseline?: string }`
+- **默认值：** `false`
+
+基于构建期 `ChunkGraph` 与 `ModuleGraph` 执行路由级静态依赖泄漏检测：
+
+- 检查 `stage.component()`、`stage.import` / `stagedImport` 声明的延迟模块是否被其他路径静态导入，从而被拉入 `entry.initial` 或当前路由首屏 `route.chunks`。
+- 检查 `<Stage>` 内部是否包裹了未拆分的静态导入组件。
+- 诊断信息会输出最短纯静态依赖链（过滤动态 `import()` 边），并将仅在其他路由被静态使用的模块单独归类到 `otherRouteStaticUsages`，避免跨路由误报。
+
+```ts
+leakCheck: {
+  mode: 'error',
+  allowlist: [/legacy-widget/],
+  baseline: '.stage-leak-baseline.json',
+}
+```
+
+| 字段        | 说明                                                                   |
+| ----------- | ---------------------------------------------------------------------- |
+| `mode`      | `'warn'` 仅告警；`'error'` 存在新增泄漏时让构建失败（传 `true` 时默认 `'warn'`） |
+| `allowlist` | 豁免检测的模块路径字符串或正则                                         |
+| `baseline`  | 相对于项目根目录的 JSON 基线文件路径，用于渐进式治理存量泄漏           |
+
+### boundaryCheck
+
+- **类型：** `boolean | 'warn' | 'error' | { mode?: 'warn' | 'error'; allowlist?: Array<string | RegExp> }`
+- **默认值：** `false`
+
+构建期校验 `stage.component()` 的声明写法和边界契约：
+
+- 校验 `hydrateOn`、`ssr`、`clientCode`、`prefetch` 是否为静态字面量，以及 `ssr: false` 与 `hydrateOn` 冲突、`clientCode: 'omit'` 未搭配 `hydrateOn: 'never'` 等配置错误。
+- 对 `hydrateOn: 'never'` 的目标组件源码做直接静态检查，发现顶层 React Hooks（如 `useState`、`useEffect`）或 JSX 事件属性（如 `onClick`）时报错或告警。
+- 检测标为 `clientCode: 'omit'` 的组件被多路由复用时的潜在风险。
+
+```ts
+boundaryCheck: {
+  mode: 'warn',
+  allowlist: ['src/components/static-compat/'],
+}
+```
+
 ### include
 
 - **类型：** `Array<string | RegExp>`
 - **默认值：** `undefined`
 
-默认不扫描 `node_modules`，其中的 `stagedImport` 声明不会提前下载。需要扫描的包在这里列出：字符串表示路径包含该字符串，也可以用正则。
+默认不扫描 `node_modules`，其中的 `stage.component()` 和 `stagedImport` 声明不会被编译转换或提前下载。需要扫描的包在这里列出：字符串表示路径包含该字符串，也可以用正则。
 
 ```ts
 include: ['@my-org/product-widgets'],

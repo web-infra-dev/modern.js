@@ -4,7 +4,7 @@ import {
   type SizedResourcePreload,
   selectResourcePreloads,
 } from '@modern-js/utils/universal';
-import type { ComponentTiming } from './parse';
+import type { ComponentTiming, StageComponentDeclaration } from './parse';
 import {
   ELEMENT_STAGES,
   type NormalizedResourceStages,
@@ -16,6 +16,8 @@ export type ChunkId = string | number;
 
 export interface ChunkInfo {
   id: ChunkId;
+  /** Chunk name when assigned (e.g. `stage_ssr_xxx`, `stage_csr_xxx`). */
+  name?: string;
   /** JS files, with the public path. */
   js: string[];
   /** CSS files, with the public path. */
@@ -73,6 +75,9 @@ export interface DeclarationInfo {
 
 export interface Snapshot {
   components?: ComponentTiming[];
+  stageComponents?: StageComponentDeclaration[];
+  /** Non-prefetched deferred `stage.component()` chunks blocked from auto-preload. */
+  deferredComponentChunks?: Set<ChunkId>;
   chunks: Map<ChunkId, ChunkInfo>;
   entries: Map<string, EntryInfo>;
   routes: Map<string, RouteInfo>;
@@ -110,6 +115,8 @@ export interface TargetPlan {
 export interface Plan {
   targets: TargetPlan[];
   warnings: string[];
+  /** Hard build errors when `budgetMode: 'error'` is configured. */
+  errors: string[];
   /** Duplicate modules are filled in by the caller, which owns the module graph. */
   declarations: (DeclarationInfo & { level: string[] })[];
   /** Budget of the HTML preloads of a page. */
@@ -124,11 +131,6 @@ export const createStageRank = (order: string[]) => (stage: string) =>
     ? 0
     : order.indexOf(stage) + 1 || Number.MAX_SAFE_INTEGER;
 
-/**
- * Preloads of a chunk's files. The bundler runtime loads a chunk with
- * `integrity` when the build has Subresource Integrity hashes, and the browser
- * only reuses a preload whose `integrity` matches, so the hash goes with it.
- */
 const toPreloads = (
   chunk: ChunkInfo,
   { low = false, css = true }: { low?: boolean; css?: boolean } = {},
@@ -148,16 +150,10 @@ const toPreloads = (
       ...chunk.js.map(h => toItem(h, 'script')),
       ...(css ? chunk.css.map(h => toItem(h, 'style')) : []),
     ],
-    // Without CSS (route JS, whose CSS the router loads) a group that
-    // overflows to a later stage must not carry CSS into that stage either.
     ...(css && chunk.css.length ? { css: chunk.cssFiles ?? chunk.css } : {}),
   };
 };
 
-/**
- * Default `critical` budget: what the target network downloads in a third of
- * the first paint target, the rest is left to the entry files.
- */
 export const getCriticalBudget = (stages: NormalizedResourceStages) => {
   const configured = stages.config.budget?.critical;
   const derived = Math.round(
@@ -177,25 +173,6 @@ const compareDeclarations = (a: DeclarationInfo, b: DeclarationInfo) =>
   a.line - b.line ||
   (a.request < b.request ? -1 : a.request > b.request ? 1 : 0);
 
-/**
- * Work out, for each entry and each route, which files are preloaded from the
- * HTML (`critical`) and which chunk ids are prefetched at which stage.
- *
- * - A chunk declared in several stages takes the earliest one.
- * - The chunks of a stage are listed, and downloaded, in declaration order:
- *   fewer async levels from the entry first, then by file and line. The order
- *   the bundler iterates modules in changes between builds of the same code.
- * - Files the entry already loads are left out.
- * - A declaration belongs to the route whose chunks contain the declaring
- *   module; declarations in the entry's own chunks, or in chunks no single
- *   route owns, belong to the entry.
- * - Route JS (streaming SSR, when enabled): the route's own chunk is
- *   `critical`; its shared chunks fill the `critical` budget in group order,
- *   the rest goes to `visible`. Every route JS preload has a low fetch
- *   priority, so it does not compete with the entry scripts and stylesheets.
- *   Route CSS is not preloaded: streaming SSR already outputs it as
- *   `<link rel="stylesheet">`.
- */
 export const planResourceStages = (
   snapshot: Snapshot,
   stages: NormalizedResourceStages,
@@ -206,8 +183,11 @@ export const planResourceStages = (
   },
 ): Plan => {
   const warnings: string[] = [];
+  const errors: string[] = [];
   const rank = createStageRank(stages.order);
   const elementStages = new Set<string>(ELEMENT_STAGES);
+  const deferredProtected =
+    snapshot.deferredComponentChunks ?? new Set<ChunkId>();
 
   type Target = {
     plan: TargetPlan;
@@ -254,8 +234,6 @@ export const planResourceStages = (
       );
       continue;
     }
-    // Element stages are prefetched at runtime when the element triggers, so
-    // they only get a level for the report.
     const isElementStage = elementStages.has(declaration.stage);
 
     for (const [entryName, entry] of snapshot.entries) {
@@ -263,6 +241,14 @@ export const planResourceStages = (
         entry.reachable.has(id),
       );
       if (!declaring.length) {
+        continue;
+      }
+      // Report when every chunk of a staged declaration was statically pulled
+      // into `entry.initial` instead of silently skipping (`plan.ts:293`).
+      if (declaration.chunks.every(id => entry.initial.has(id))) {
+        warnings.push(
+          `${declaration.file}:${declaration.line}: import('${declaration.request}') is already bundled into initial entry "${entryName}" (likely via a static import), so stage "${declaration.stage}" has no effect.`,
+        );
         continue;
       }
       const inEntryChunks = declaring.some(id => entry.initial.has(id));
@@ -306,9 +292,6 @@ export const planResourceStages = (
     }
   }
 
-  // An entry level declaration applies to every route of the entry, so the
-  // route lists drop chunks the entry already handles at the same or an
-  // earlier stage.
   for (const target of targets.values()) {
     if (target.plan.kind !== 'route') {
       continue;
@@ -339,8 +322,6 @@ export const planResourceStages = (
         continue;
       }
       const entry = snapshot.entries.get(route.entry);
-      // Only streaming SSR outputs route JS from the rule; client rendering
-      // and string SSR load it as before.
       if (!entry?.serverRendered || !entry.streaming) {
         continue;
       }
@@ -352,9 +333,12 @@ export const planResourceStages = (
       ];
       for (const chunkId of ordered) {
         const chunk = snapshot.chunks.get(chunkId);
+        // Reverse preload guard: never auto-preload non-prefetched deferred
+        // `stage.component()` chunks via `streamingRoutePreload`.
         if (
           !chunk ||
           entry?.initial.has(chunkId) ||
+          deferredProtected.has(chunkId) ||
           target.declared.get(chunkId) === 'critical' ||
           entryTarget?.declared.get(chunkId) === 'critical'
         ) {
@@ -379,6 +363,9 @@ export const planResourceStages = (
     }
   }
 
+  const strictCriticalBudget =
+    stages.budgetMode === 'warn' || stages.budgetMode === 'error';
+
   for (const target of targets.values()) {
     const { plan } = target;
     const css: Record<string, string[]> = {};
@@ -399,12 +386,49 @@ export const planResourceStages = (
       byStage.set(stage, [...(byStage.get(stage) ?? []), chunkId]);
     }
 
-    // Entry preloads can be written directly into the template. Route plans
-    // are combined per request, after all the matched routes are known.
-    const { preloads, overflow } = selectResourcePreloads(
-      [...plan.declaredCritical, ...plan.ownCritical, ...plan.sharedCritical],
-      budget,
-    );
+    let preloads: SizedResourcePreload[];
+    let overflow: ResourcePreloadGroup[];
+
+    if (strictCriticalBudget && !options.noPreload) {
+      // Never silently downgrade explicitly declared `critical` modules; keep
+      // them in HTML preload and emit a warn/error diagnostic if over budget.
+      const declaredFiles: SizedResourcePreload[] = [];
+      const seenDeclared = new Set<string>();
+      for (const group of plan.declaredCritical) {
+        for (const file of group.files) {
+          if (!seenDeclared.has(file.h)) {
+            seenDeclared.add(file.h);
+            declaredFiles.push(file);
+          }
+        }
+      }
+      const declaredBytes = declaredFiles.reduce((s, f) => s + f.b, 0);
+      const declaredRequests = declaredFiles.length;
+      if (declaredBytes > budget.size || declaredRequests > budget.requests) {
+        const msg = `${plan.kind} "${plan.name}": explicitly declared "critical" chunks (${formatBytes(declaredBytes)}, ${declaredRequests} requests) exceed the critical budget (${formatBytes(budget.size)}, ${budget.requests} requests). Kept as critical without silent downgrade.`;
+        if (stages.budgetMode === 'error') {
+          errors.push(msg);
+        } else {
+          warnings.push(msg);
+        }
+      }
+      const routeSelection = selectResourcePreloads(
+        [...plan.ownCritical, ...plan.sharedCritical],
+        budget,
+        seenDeclared,
+        declaredFiles,
+      );
+      preloads = [...declaredFiles, ...routeSelection.preloads];
+      overflow = routeSelection.overflow;
+    } else {
+      const selection = selectResourcePreloads(
+        [...plan.declaredCritical, ...plan.ownCritical, ...plan.sharedCritical],
+        budget,
+      );
+      preloads = selection.preloads;
+      overflow = selection.overflow;
+    }
+
     plan.critical = preloads;
     if (plan.kind === 'entry') {
       for (const group of overflow) {
@@ -479,6 +503,7 @@ export const planResourceStages = (
   return {
     targets: [...targets.values()].map(target => target.plan),
     warnings,
+    errors,
     declarations,
     budget,
   };

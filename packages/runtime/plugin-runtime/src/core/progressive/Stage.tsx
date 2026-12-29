@@ -10,6 +10,7 @@ import React, {
   useState,
 } from 'react';
 import { interacted, listen } from './activation';
+import { registerStageBoundary } from './registry';
 import {
   type HydrationTrigger,
   type RenderTrigger,
@@ -20,10 +21,14 @@ import {
 export type StageProps = HTMLAttributes<HTMLElement> & {
   /** Pick a legal host in a table, list or other constrained container. */
   as?: keyof HTMLElementTagNameMap;
+  /** Optional boundary name for imperative `stage.hydrate(name)` wakeup. */
+  name?: string;
   /** Only when adopting server markup. Never suppresses server rendering. */
   hydrateOn?: HydrationTrigger;
   /** Only when mounting without server markup, e.g. after client navigation. */
   renderOn?: RenderTrigger;
+  /** Fallback timeout (ms) after which a pending dynamic boundary hydrates anyway. Ignored for `never` and `false`. */
+  timeout?: number;
 };
 
 const subscribe = () => () => {};
@@ -57,8 +62,10 @@ function createGate() {
 /** Schedule one instance. Its first activation is permanent until unmount. */
 export function Stage({
   as = 'div',
+  name,
   hydrateOn = true,
   renderOn = true,
+  timeout,
   children,
   ...props
 }: StageProps) {
@@ -78,7 +85,7 @@ export function Stage({
   const [gate] = useState(() => {
     if (!fromServer || immediate || typeof window === 'undefined') return null;
     // Keep the Suspense markup on both sides. String SSR must hydrate as
-    // usual, even for false: there is no independently streamed boundary.
+    // usual, even for `false` or `'never'`: there is no independently streamed boundary.
     if (window._SSR_DATA && window._SSR_DATA.mode !== 'stream') {
       if (process.env.NODE_ENV !== 'production') {
         console.warn(
@@ -93,37 +100,78 @@ export function Stage({
 
   useCommit(() => {
     const node = host.current;
-    if (!node || activated.current || when === false) return;
+    if (!node || activated.current) return;
+
+    const isStaticNever = when === 'never';
+    const allowGlobalWake = !isStaticNever && when !== false;
+
     let disposed = false;
     let cancel: (() => void) | undefined;
     let unlisten: (() => void) | undefined;
+    let unregister: (() => void) | undefined;
+    let timer: number | undefined;
+
     const cleanup = () => {
       disposed = true;
       cancel?.();
       unlisten?.();
+      unregister?.();
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
     };
+
     function start(reason: string) {
       if (disposed || activated.current) return;
       activated.current = true;
       cleanup();
-      markStage(fromServer ? 'hydrate' : 'render', reason, node?.id);
+      markStage(fromServer ? 'hydrate' : 'render', reason, node?.id ?? name);
       if (gate) gate.open();
       else mount(true);
     }
+
+    // Never-hydrate boundaries stay dehydrated on streaming SSR permanently.
+    if (isStaticNever) {
+      return;
+    }
+
+    // Register for imperative `stage.hydrate(name)` / `stage.hydrate({ all: true })`.
+    unregister = registerStageBoundary(name, start, { allowGlobalWake });
+    if (activated.current) {
+      return cleanup;
+    }
+
+    if (when === false) {
+      return cleanup;
+    }
+
     if (gate && when !== true) {
       if (interacted(node)) {
         start('interaction');
-        return;
+        return cleanup;
       }
       unlisten = listen(node, () => start('interaction'));
       if (!unlisten) {
         start('unsupported');
-        return;
+        return cleanup;
       }
     }
+
     cancel = schedule(when, node, start);
+
+    if (
+      typeof timeout === 'number' &&
+      Number.isFinite(timeout) &&
+      timeout >= 0 &&
+      when !== true &&
+      !activated.current
+    ) {
+      timer = window.setTimeout(() => start('timeout'), timeout);
+    }
+
     return cleanup;
-  }, [as, fromServer, gate, when]);
+  }, [as, fromServer, gate, name, timeout, when]);
 
   // Until hydration commits, even a parent render with identical JSX can
   // force React to discard the server nodes. Keep the server snapshot stable.
@@ -146,7 +194,9 @@ export function Stage({
       ref: host,
       // Do not invoke handlers belonging to a superseded server snapshot.
       'data-modern-updating': visible !== children ? '' : undefined,
-      'data-modern-interaction': fromServer && !immediate ? '' : undefined,
+      'data-modern-interaction':
+        fromServer && !immediate && when !== 'never' ? '' : undefined,
+      'data-modern-stage': name || undefined,
     },
     content,
   );

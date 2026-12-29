@@ -1,6 +1,7 @@
 /** A client-rendered placeholder has no child to interact with yet. */
 export type RenderTrigger = 'idle' | 'viewport' | boolean;
-export type HydrationTrigger = RenderTrigger | 'interaction';
+export type HydrationTrigger =
+  RenderTrigger | 'interaction' | 'manual' | 'never';
 
 // Without requestIdleCallback a timer per instance is typically batched by
 // React into one large update. Let the browser present a frame between starts.
@@ -31,7 +32,14 @@ export function schedule(
   element: HTMLElement | null,
   start: (reason: string) => void,
 ) {
-  if (trigger === false || trigger === 'interaction') return;
+  if (
+    trigger === false ||
+    trigger === 'interaction' ||
+    trigger === 'manual' ||
+    trigger === 'never'
+  ) {
+    return;
+  }
   if (trigger === 'idle') {
     if (typeof window.requestIdleCallback === 'function') {
       const id = window.requestIdleCallback(

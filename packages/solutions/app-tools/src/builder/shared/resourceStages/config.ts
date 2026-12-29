@@ -2,6 +2,8 @@ export type BuiltinPageStage = 'critical' | 'visible' | 'interactive' | 'idle';
 
 export type ElementStage = 'viewport' | 'interaction';
 
+export type DiagnosticMode = 'warn' | 'error';
+
 export interface StageBudget {
   /** Compressed (gzip) bytes, e.g. `600kB` or `614400`. */
   size?: string | number;
@@ -23,6 +25,27 @@ export interface CustomStageConfig {
   manual?: boolean;
 }
 
+export interface LeakCheckUserConfig {
+  /** `'warn'` logs build warnings; `'error'` fails the build on detected leaks. */
+  mode?: DiagnosticMode;
+  /** Module paths or patterns exempted from leak diagnostics. */
+  allowlist?: (string | RegExp)[];
+  /** Optional path (relative to appDirectory) to a JSON baseline file of accepted legacy leaks. */
+  baseline?: string;
+}
+
+export interface BoundaryCheckUserConfig {
+  /** `'warn'` logs build warnings; `'error'` fails the build on direct static violations. */
+  mode?: DiagnosticMode;
+  /** Module paths or patterns exempted from boundary diagnostics. */
+  allowlist?: (string | RegExp)[];
+}
+
+export interface SelectiveCssUserConfig {
+  /** Load offscreen `hydrateOn: 'viewport'` SSR component CSS non-blockingly. @default true */
+  deferViewportCss?: boolean;
+}
+
 export interface ResourceStagesUserConfig {
   /**
    * Custom stages, and built-in stages the application marks itself
@@ -30,11 +53,23 @@ export interface ResourceStagesUserConfig {
    */
   stages?: Record<string, CustomStageConfig>;
   /**
-   * Upper limits per stage. Exceeding one is a build warning. `critical`
-   * defaults to what Fast 4G downloads in a third of the 1.8 s first paint
-   * target.
+   * Upper limits per stage. `critical` defaults to what Fast 4G downloads in a
+   * third of the 1.8 s first paint target. Explicitly declared `critical`
+   * modules are reported according to `budgetMode` instead of being silently
+   * downgraded.
    */
   budget?: Record<string, StageBudget>;
+  /**
+   * How budget violations on explicitly declared `critical` modules are
+   * handled:
+   * - `'overflow'` (default, legacy compatible): warns and moves overflowed
+   *   declarations to `visible`.
+   * - `'warn'`: keeps explicitly declared `critical` modules in HTML preload
+   *   without silent downgrade and emits a build warning.
+   * - `'error'`: keeps explicitly declared `critical` modules and fails the
+   *   build (CI gate).
+   */
+  budgetMode?: 'overflow' | DiagnosticMode;
   /**
    * Route JS of streaming SSR pages. `true` preloads the JS of the matched
    * routes with a low priority within the `critical` budget, the rest at
@@ -43,11 +78,112 @@ export interface ResourceStagesUserConfig {
    */
   streamingRoutePreload?: boolean | Record<string, BuiltinPageStage | false>;
   /**
+   * Classify CSS into `criticalCss`, `ssrAsyncCss` (visible / viewport), and
+   * `clientOnlyAsyncCss` so SSR excludes `ssr: false` modal CSS from `<head>`
+   * and optionally defers offscreen viewport CSS.
+   */
+  selectiveCss?: boolean | SelectiveCssUserConfig;
+  /**
+   * Route-scoped static dependency leak check via ChunkGraph + ModuleGraph.
+   * Detects deferred `stage.component()` / `stagedImport` modules pulled into
+   * `entry.initial` or the active route's `route.chunks`, as well as `<Stage>`
+   * wrapping statically imported unsplit components.
+   */
+  leakCheck?: boolean | DiagnosticMode | LeakCheckUserConfig;
+  /**
+   * Compile-time direct contract validation for `stage.component()` (e.g.
+   * direct React Hooks or JSX event handlers inside `hydrateOn: 'never'`
+   * components, `ssr: false` + `hydrateOn` conflicts, non-static macro options).
+   */
+  boundaryCheck?: boolean | DiagnosticMode | BoundaryCheckUserConfig;
+  /**
    * Source files in `node_modules` are not scanned for declarations, except
    * the packages matched here.
    */
   include?: (string | RegExp)[];
 }
+
+export interface NormalizedLeakCheck {
+  enabled: boolean;
+  mode: DiagnosticMode;
+  allowlist: (string | RegExp)[];
+  baseline?: string;
+}
+
+export interface NormalizedBoundaryCheck {
+  enabled: boolean;
+  mode: DiagnosticMode;
+  allowlist: (string | RegExp)[];
+}
+
+export interface NormalizedSelectiveCss {
+  enabled: boolean;
+  deferViewportCss: boolean;
+}
+
+export const normalizeLeakCheck = (
+  value: ResourceStagesUserConfig['leakCheck'],
+): NormalizedLeakCheck => {
+  if (!value) {
+    return { enabled: false, mode: 'warn', allowlist: [] };
+  }
+  if (value === true) {
+    return { enabled: true, mode: 'warn', allowlist: [] };
+  }
+  if (value === 'warn' || value === 'error') {
+    return { enabled: true, mode: value, allowlist: [] };
+  }
+  return {
+    enabled: true,
+    mode: value.mode ?? 'warn',
+    allowlist: value.allowlist ?? [],
+    baseline: value.baseline,
+  };
+};
+
+export const normalizeBoundaryCheck = (
+  value: ResourceStagesUserConfig['boundaryCheck'],
+): NormalizedBoundaryCheck => {
+  if (!value) {
+    return { enabled: false, mode: 'warn', allowlist: [] };
+  }
+  if (value === true) {
+    return { enabled: true, mode: 'warn', allowlist: [] };
+  }
+  if (value === 'warn' || value === 'error') {
+    return { enabled: true, mode: value, allowlist: [] };
+  }
+  return {
+    enabled: true,
+    mode: value.mode ?? 'warn',
+    allowlist: value.allowlist ?? [],
+  };
+};
+
+export const normalizeSelectiveCss = (
+  value: ResourceStagesUserConfig['selectiveCss'],
+): NormalizedSelectiveCss => {
+  if (!value) {
+    return { enabled: false, deferViewportCss: false };
+  }
+  if (value === true) {
+    return { enabled: true, deferViewportCss: true };
+  }
+  return {
+    enabled: true,
+    deferViewportCss: value.deferViewportCss ?? true,
+  };
+};
+
+export const matchesPatternList = (
+  target: string,
+  patterns: (string | RegExp)[],
+): boolean =>
+  patterns.some(pattern =>
+    typeof pattern === 'string'
+      ? target.includes(pattern)
+      : pattern.test(target),
+  );
 
 export const PAGE_STAGES: BuiltinPageStage[] = [
   'critical',
@@ -95,6 +231,10 @@ export interface NormalizedResourceStages {
   network: { downlink: number; rtt: number };
   firstPaintTarget: number;
   inlineLimit: number;
+  budgetMode: 'overflow' | DiagnosticMode;
+  selectiveCss: NormalizedSelectiveCss;
+  leakCheck: NormalizedLeakCheck;
+  boundaryCheck: NormalizedBoundaryCheck;
   config: ResourceStagesUserConfig;
 }
 
@@ -179,6 +319,10 @@ export const normalizeResourceStages = (
     network: NETWORK,
     firstPaintTarget: FIRST_PAINT_TARGET,
     inlineLimit: INLINE_LIMIT,
+    budgetMode: config.budgetMode ?? 'overflow',
+    selectiveCss: normalizeSelectiveCss(config.selectiveCss),
+    leakCheck: normalizeLeakCheck(config.leakCheck),
+    boundaryCheck: normalizeBoundaryCheck(config.boundaryCheck),
     config,
   };
 };

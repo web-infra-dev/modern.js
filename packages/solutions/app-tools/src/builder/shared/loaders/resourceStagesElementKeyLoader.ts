@@ -8,12 +8,10 @@ export interface ResourceStagesElementKeyLoaderOptions {
   appDirectory: string;
 }
 
-const API_NAME = 'stagedImport';
-
 /**
- * Adds the declaration key to `stagedImport.viewport(() => import('./A'))` and
- * `stagedImport.interaction(...)`:
- * `stagedImport.viewport(() => import('./A'), "1a2b3c4d")`. The runtime then
+ * Adds the declaration key to element stage declarations (`stagedImport.viewport`,
+ * `stage.import.viewport`, `stagedImport.interaction`, `stage.import.interaction`):
+ * `stage.import.viewport(() => import('./A'), "1a2b3c4d")`. The runtime then
  * prefetches the chunks and CSS the build mapped to the key, instead of
  * calling the loader to find its chunks.
  */
@@ -21,7 +19,7 @@ function loader(
   this: Rspack.LoaderContext<ResourceStagesElementKeyLoaderOptions>,
   source: string,
 ) {
-  if (!source.includes(API_NAME)) {
+  if (!source.includes('stagedImport') && !source.includes('stage')) {
     return source;
   }
   const { appDirectory } = this.getOptions();

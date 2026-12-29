@@ -1,5 +1,6 @@
 import ReactHelmet, { type HelmetData } from 'react-helmet';
 import type { TInternalRuntimeContext } from '../../context';
+import type { ResourceStagesManifest } from '../../resources/manifest';
 import { renderMatchedRouteStages } from '../../resources/server';
 import { CHUNK_CSS_PLACEHOLDER } from '../constants';
 import { createReplaceHelemt } from '../helmet';
@@ -37,6 +38,15 @@ const checkIsInline = (
   } else {
     return false;
   }
+};
+
+const escapeAttr = (value: string) =>
+  value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+
+const renderNonBlockingStylesheet = (href: string, nonce?: string) => {
+  const safeHref = escapeAttr(href);
+  const nonceAttr = nonce ? ` nonce="${escapeAttr(nonce)}"` : '';
+  return `<link rel="preload" href="${safeHref}" as="style"${nonceAttr} onload="this.onload=null;this.rel='stylesheet'" /><noscript><link href="${safeHref}" rel="stylesheet" /></noscript>`;
 };
 
 export interface BuildShellBeforeTemplateOptions {
@@ -101,9 +111,14 @@ export async function buildShellBeforeTemplate(
       }
 
       const { routeAssets } = routeManifest;
+      const resourceStages = (
+        routeManifest as { resourceStages?: ResourceStagesManifest }
+      ).resourceStages;
+      const selectiveCss = resourceStages?.selectiveCss;
 
       // The router context holds the matches that StaticRouterProvider renders,
       // matching the location again would flatten and rank all routes.
+      const matchedRouteIds: string[] = [];
       const matchedRouteManifests = routerContext.matches
         ?.map((match, index) => {
           if (!index) {
@@ -112,6 +127,7 @@ export async function buildShellBeforeTemplate(
 
           const routeId = match.route.id;
           if (routeId) {
+            matchedRouteIds.push(routeId);
             const routeManifest = routeAssets[routeId];
             return routeManifest;
           }
@@ -124,7 +140,7 @@ export async function buildShellBeforeTemplate(
 
       const hasStylesheetLink = createStylesheetLinkChecker(template);
 
-      const cssChunks: string[] = matchedRouteManifests
+      let cssChunks: string[] = matchedRouteManifests
         ? matchedRouteManifests?.reduce((chunks, routeManifest) => {
             const { referenceCssAssets = [] } = routeManifest as {
               referenceCssAssets?: string[];
@@ -137,10 +153,52 @@ export async function buildShellBeforeTemplate(
           }, [] as string[])
         : [];
 
+      const nonBlockingCss = new Set<string>();
+      if (selectiveCss?.enabled) {
+        const excludeClientOnly = new Set<string>(
+          selectiveCss.clientOnly ?? [],
+        );
+        const ensureVisible: string[] = [];
+        for (const routeId of matchedRouteIds) {
+          const plan = selectiveCss.routes?.[routeId];
+          if (!plan) continue;
+          for (const href of plan.clientOnly ?? []) {
+            excludeClientOnly.add(href);
+          }
+          for (const href of plan.ssrVisible ?? []) {
+            ensureVisible.push(href);
+          }
+          if (selectiveCss.deferViewportCss) {
+            for (const href of plan.ssrViewport ?? []) {
+              nonBlockingCss.add(href);
+            }
+          }
+        }
+        const seen = new Set<string>();
+        const filtered: string[] = [];
+        for (const asset of [...cssChunks, ...ensureVisible]) {
+          if (
+            !asset ||
+            !asset.endsWith('.css') ||
+            seen.has(asset) ||
+            hasStylesheetLink(asset) ||
+            excludeClientOnly.has(asset)
+          ) {
+            continue;
+          }
+          seen.add(asset);
+          filtered.push(asset);
+        }
+        cssChunks = filtered;
+      }
+
       const { inlineStyles } = config;
 
       const styles = await Promise.all(
         cssChunks.map(async chunk => {
+          if (nonBlockingCss.has(chunk)) {
+            return renderNonBlockingStylesheet(chunk, config.nonce);
+          }
           const link = `<link href="${chunk}" rel="stylesheet" />`;
           if (checkIsNode() && checkIsInline(chunk, inlineStyles)) {
             return readAsset(chunk)

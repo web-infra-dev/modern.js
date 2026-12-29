@@ -1,9 +1,9 @@
-# Progressive rendering
+# Progressive Rendering
 
-A product page can show a size guide button in the first HTML and load its behavior on interaction. Keep the reviews heading visible and create the list when it reaches the viewport. Neither component needs to wait for the other.
+Progressive rendering splits, renders, and hydrates parts of a page by priority. Critical interactive areas (such as the primary input or hero gallery) hydrate right away, while secondary panels, drawers, and overlays load and hydrate later without blocking the main thread.
 
 :::warning Experimental
-Delayed hydration targets React streaming SSR. String SSR hydrates immediately and warns in development if you set a delay. Components must still render on the server. Dynamically import browser-only modules inside `NoSSR`. Hydrate editable fields immediately.
+Delayed hydration targets React streaming SSR (`server.ssr: { mode: 'stream' }`). Under string SSR, delayed hydration does not take effect—components hydrate immediately and log a warning in development. Non-`ssr: false` components must still render on the server. For browser-only components, set `ssr: false` or place them inside `NoSSR`. Hydrate immediately editable fields normally.
 :::
 
 ## Configuration
@@ -16,33 +16,160 @@ export default defineConfig({
   server: { ssr: { mode: 'stream' } },
   performance: {
     eventReplay: true,
-    resourceStages: true,
+    resourceStages: {
+      streamingRoutePreload: true,
+      budgetMode: 'warn',
+      selectiveCss: true,
+      leakCheck: 'warn',
+      boundaryCheck: 'warn',
+    },
   },
 });
 ```
 
-Both switches are optional and off by default. `eventReplay` adds a head script to SSR entries using the configured nonce. Use `{ entries: ['product'] }` to select entries. A CSP that blocks the script prevents early capture. `resourceStages` enables [staged prefetching](/guides/advanced-features/page-performance/resource-stages). Component timing alone requires neither switch.
+Both switches are optional, off by default, and independent:
 
-## Choose when each component becomes available
+- [`performance.eventReplay`](/configure/app/performance/event-replay): injects an inline early-capture script (using `security.nonce`) into SSR entries to retain clicks and submit intents made before the entry JS executes. If CSP blocks the script, actions before takeover are not recorded.
+- [`performance.resourceStages`](/configure/app/performance/resource-stages): enables [staged resource loading](/guides/advanced-features/page-performance/resource-stages), selective CSS emission (`selectiveCss`), route-scoped static dependency leak checks (`leakCheck`), and compile-time boundary validation (`boundaryCheck`).
 
-```tsx title="Product.tsx"
-import { lazy, Suspense } from 'react';
-import { Stage } from '@modern-js/runtime/progressive';
-import { NoSSR } from '@modern-js/runtime/ssr';
-import { stagedImport } from '@modern-js/runtime/resources';
+Using `stage.component()` and `<Stage>` to control component splitting and hydration timing alone requires neither switch.
 
-const SizeGuide = lazy(() => import('./SizeGuide'));
-const Reviews = lazy(stagedImport.idle(() => import('./Reviews')));
+## Declare components with `stage.component()`
 
-export function Product({ productId }: { productId: string }) {
+Import `stage` from the unified `@modern-js/runtime/stage` entry to declare code splitting, SSR behavior, hydration timing, and optional prefetch stage in one place:
+
+```tsx title="Page.tsx"
+import { stage } from '@modern-js/runtime/stage';
+
+// 1. Rendered on the server; client downloads and hydrates on interaction, prefetches when idle
+const Sidebar = stage.component(() => import('./Sidebar'), {
+  name: 'sidebar',
+  hydrateOn: 'interaction',
+  renderOn: 'idle',
+  prefetch: 'idle',
+  timeout: 8000,
+});
+
+// 2. Client-only overlay: zero server import, CSS excluded from blocking SSR <head>
+const ActivityModal = stage.component(() => import('./ActivityModal'), {
+  ssr: false,
+  renderOn: 'idle',
+  fallback: null,
+});
+
+// 3. Offscreen static section: zero hydration on first visit; loads fallback chunk on CSR remount
+const DisclaimerFooter = stage.component(
+  () => import('./DisclaimerFooter').then(m => ({ default: m.DisclaimerFooter })),
+  {
+    hydrateOn: 'never',
+    as: 'footer',
+  },
+);
+
+export function Page() {
   return (
     <>
-      <Stage key={productId} hydrateOn="interaction" renderOn="idle">
-        <SizeGuide productId={productId} />
+      <Sidebar />
+      <ActivityModal />
+      <DisclaimerFooter />
+    </>
+  );
+}
+```
+
+At build time, Modern.js compiles `stage.component()` separately for server and client targets:
+
+- **Server output**: synchronous import for SSR components so streaming SSR emits full initial HTML immediately; `ssr: false` imports are erased completely so browser-only modules never load on the server.
+- **Client output**: keeps dynamic `import()` with deterministic chunk names for selective CSS and dependency auditing, eliminating manual `React.lazy` + `<Suspense>` + `<Stage>` boilerplate.
+- **Tests and non-build environments**: in Jest, Vitest, or Storybook where the build transform does not run, `stage.component()` falls back to `React.lazy` + `<Stage>` / `<NoSSR>` with full `forwardRef` and named export support.
+
+### Options
+
+| Option       | Type                                                                                      | Default      | Description                                                                                                       |
+| ------------ | ----------------------------------------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `hydrateOn`  | `'load' \| 'idle' \| 'viewport' \| 'interaction' \| 'manual' \| 'never' \| boolean`       | `'load'`     | Hydration trigger when server HTML exists. Interaction advances components waiting on `'idle'` or `'viewport'`.   |
+| `renderOn`   | `'immediate' \| 'idle' \| 'viewport' \| 'manual' \| boolean`                              | `'immediate'` | Client mount trigger when there is no server HTML (client navigation, remount, or `ssr: false`).                  |
+| `prefetch`   | `'critical' \| 'visible' \| 'interactive' \| 'idle' \| string`                            | `undefined`  | Resource stage at which to prefetch this component's chunk (requires `performance.resourceStages`).               |
+| `ssr`        | `boolean`                                                                                 | `true`       | Set to `false` for client-only components. Server import is erased; cannot be combined with `hydrateOn`.          |
+| `clientCode` | `'fallback' \| 'omit'`                                                                    | `'fallback'` | Used only with `hydrateOn: 'never'`. `'fallback'` keeps an async fallback chunk; `'omit'` erases client code.     |
+| `name`       | `string`                                                                                  | `undefined`  | Named boundary identifier for imperative activation via `stage.hydrate(name)`.                                    |
+| `timeout`    | `number`                                                                                  | `undefined`  | Fallback timeout in milliseconds. Triggers automatically on expiry; ignored when `hydrateOn: 'never'`.            |
+| `as`         | `keyof HTMLElementTagNameMap`                                                             | `'div'`      | Wrapper element tag name, e.g. `as: 'tr'` inside `tbody`.                                                         |
+| `fallback`   | `ReactNode`                                                                               | `null`       | `Suspense` fallback rendered while the async chunk downloads.                                                     |
+
+:::tip `hydrateOn: 'never'` and `clientCode: 'omit'`
+- The default `clientCode: 'fallback'` incurs **0 client JS requests and 0 hydration work** on direct streaming SSR visits. If the component is later mounted on client navigation, remounted via a `key` change, or served under string SSR, it loads its fallback async chunk cleanly instead of disappearing.
+- Only set `clientCode: 'omit'` for purely static components on streaming SSR pages that are guaranteed never to remount on the client.
+- Components marked `hydrateOn: 'never'` must not rely on client state or event handlers. Development mode logs a runtime warning, and [`performance.resourceStages.boundaryCheck`](/configure/app/performance/resource-stages#boundarycheck) validates direct violations at build time.
+:::
+
+## Imperative wakeup and dynamic conditions
+
+### Imperative wakeup: `stage.hydrate()`
+
+When activation depends on application logic (such as unlocking secondary panels after the user sends the first message), configure `hydrateOn: 'manual'` (or any delayed trigger) with a `name`, then call `stage.hydrate()`:
+
+```tsx title="ChatActions.tsx"
+import { stage } from '@modern-js/runtime/stage';
+
+const HistorySidebar = stage.component(() => import('./HistorySidebar'), {
+  name: 'sidebar',
+  hydrateOn: 'manual',
+  renderOn: 'manual',
+  prefetch: 'idle',
+  timeout: 15000,
+});
+
+function onFirstMessageSent() {
+  // Wakes all mounted boundaries named 'sidebar'
+  stage.hydrate('sidebar');
+}
+
+function onUnlockAll() {
+  // Wakes all dynamic boundaries while skipping 'never' and explicit false
+  stage.hydrate({ all: true });
+}
+```
+
+- Calling `stage.hydrate('sidebar')` before the boundary mounts records a pre-activation that applies immediately on mount and resets on route change or unmount.
+- Calling `stage.hydrate(name)` multiple times is idempotent.
+- `stage.hydrate({ all: true })` automatically skips `hydrateOn: 'never'` and explicit `false` boundaries.
+
+### Dynamic condition escape hatch: `<Stage>` and `<NoSSR>`
+
+`stage.component()` requires static literal options for build-time analysis. When timing depends on runtime props or state, use `<Stage>` or `<NoSSR>` directly:
+
+```tsx title="ChatPage.tsx"
+import { lazy, Suspense } from 'react';
+import { NoSSR, Stage, stage } from '@modern-js/runtime/stage';
+
+const Recommendations = lazy(stage.import.idle(() => import('./Recommendations')));
+const Reviews = lazy(stage.import.idle(() => import('./Reviews')));
+
+export function ChatPage({
+  conversationId,
+  canShowExtras,
+}: {
+  conversationId: string;
+  canShowExtras: boolean;
+}) {
+  return (
+    <>
+      {/* hydrateOn controls SSR hydration; renderOn controls fresh client mounts */}
+      <Stage
+        key={conversationId}
+        name="recommendations"
+        hydrateOn={canShowExtras}
+        renderOn={canShowExtras}
+      >
+        <Suspense fallback={null}>
+          <Recommendations />
+        </Suspense>
       </Stage>
+
       <section style={{ minHeight: 180 }}>
         <h2>Reviews</h2>
-        <NoSSR renderOn="viewport">
+        <NoSSR as="div" renderOn="viewport">
           <Suspense fallback="Loading…">
             <Reviews />
           </Suspense>
@@ -53,49 +180,22 @@ export function Product({ productId }: { productId: string }) {
 }
 ```
 
-```tsx title="SizeGuide.tsx"
-import { useState } from 'react';
-import { useEarlyAction } from '@modern-js/runtime/progressive';
-
-export default function SizeGuide({ productId }: { productId: string }) {
-  const [open, setOpen] = useState(false);
-  const action = useEarlyAction({
-    scope: 'size-' + productId,
-    onAction: () => setOpen(true),
-  });
-  return (
-    <>
-      <button {...action.scopeProps} {...action.buttonProps}>
-        Size guide
-      </button>
-      {open && <p>Size M · 96 cm</p>}
-    </>
-  );
-}
-```
-
-| Entry path        | Size guide                                                                  | Reviews                                                                                         |
-| ----------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Direct visit      | The server renders the button. Interaction starts loading and hydrating it. | The heading and an observation marker are in the HTML. Scrolling to the marker mounts the list. |
-| Client navigation | The browser creates the button when idle.                                   | The list mounts when it reaches the viewport.                                                   |
-
-- `Stage` defaults to a `div`. Inside `tbody` use `<Stage as="tr"><td>…</td></Stage>` to keep valid table markup. It uses only `hydrateOn` when hydrating and only `renderOn` on a fresh client mount. The default is immediate.
-- Both accept `"idle"`, `"viewport"`, or a boolean. `hydrateOn` also accepts `"interaction"`. Interaction can advance hydration scheduled for idle or viewport. A boolean activates once per instance. Switching back to false will keep the subtree mounted. Use a new `key` to reset it.
-- `NoSSR` mounts its children in the browser. Omit `renderOn` to retain the default mount behavior. Reserve space to avoid layout shifts. Suspense handles suspension once loading starts.
-- `stagedImport.idle` can prefetch the list. An earlier scroll loads it on demand immediately. Static imports still run with the importing module.
+- `<Stage>` uses only `hydrateOn` when server HTML is present and only `renderOn` on fresh client mounts. Pass the same condition to both props if you want a runtime flag to gate both paths.
+- Once a boolean trigger becomes `true`, the boundary stays active even if the boolean returns to `false`. Change `key` to reset it when switching entities.
+- `<NoSSR>` renders a Fragment by default; pass `as` and `renderOn` when you need a wrapper element or viewport observation.
 
 ## Handle the first action
 
-Click or focus starts hydration of the target and its ancestors even with `eventReplay` disabled. To retain a click before the entry loads, enable the option and register `useEarlyAction` in the component that owns the button. The action waits for that component, including any nested `Suspense`. Actions requiring user activation, such as opening a file picker, still need a fresh gesture.
+Click or focus wakes the target `<Stage>` and its ancestors even with `eventReplay` disabled. To preserve clicks or submits fired before the entry script loads, enable [`performance.eventReplay`](/configure/app/performance/event-replay) and call `useEarlyAction` inside the component:
 
-When migrating from the preview, replace `data-modern-replay="click"` and `onClick` with the bindings and `onAction` shown above. Use the product ID in both the `Stage` key and the action scope so that changing products discards pending work.
+```tsx title="Search.tsx"
+import { useEarlyAction } from '@modern-js/runtime/stage';
 
-Use `useEarlyAction` for an explicit command. This search field hydrates immediately and can wait for the search service.
-
-```jsx
-import { useEarlyAction } from '@modern-js/runtime/progressive';
-
-export function Search({ scope, ready, search }) {
+export function Search({ scope, ready, search }: {
+  scope: string;
+  ready: boolean;
+  search: (value: string, signal: AbortSignal) => void;
+}) {
   const action = useEarlyAction({
     scope,
     when: ready,
@@ -115,8 +215,23 @@ export function Search({ scope, ready, search }) {
 }
 ```
 
-Set `scope` to a stable key for the page, account and object. Match the initial key on the server and client. One intent can wait for `when`. Editing, Escape, leaving the page, changing scope or setting `when: 'denied'` cancels it. `when: false` continues waiting. Optional `prepare(signal)` loads dependencies and supplies `resource` to `onAction`. The text is checked again before dispatch. The app must still check permissions and make writes idempotent on the server. If React abandons hydration during a synchronous update or the app replaces the node, selection and undo history can be lost.
+- `scope` identifies the page, account, and business object and must match between server and client on initial render. Update both `Stage`'s `key` and `scope` when switching entities.
+- At most one pending intent is kept. Editing, pressing `Escape`, navigating away, changing `scope`, or setting `when: 'denied'` cancels it; `when: false` keeps waiting.
+- Optional `prepare(signal)` preloads dependencies and supplies `resource` to `onAction`. Text is verified again before dispatch.
+- Actions requiring live user activation (such as opening a file picker) still need a fresh gesture, and write requests must still validate permissions and be idempotent on the server.
 
-## Inspect timing
+## Inspect timing and build audits
 
-With resource staging enabled, `dist/resource-stages.json` lists directly imported JSX declarations and source locations in `components`. Dynamic values appear as `runtime`. See `declarations` for prefetched files. The browser performance marks `modern:stage:hydrate` and `modern:stage:render` record the start and reason for delayed work.
+With [`performance.resourceStages`](/configure/app/performance/resource-stages) enabled, `dist/resource-stages.json` includes:
+
+- `stageComponents`: every `stage.component()` declaration with source location, mode, hydration trigger, and chunk name.
+- `components` / `declarations`: JSX `<Stage>` / `<NoSSR>` declarations and `stage.import` / `stagedImport` prefetch plans.
+- `leaks` and `otherRouteStaticUsages`: route-scoped static dependency leaks (when `leakCheck` is enabled) and modules statically used in other routes.
+- `cssClassification`: three-tier CSS breakdown (`criticalCss`, `ssrAsyncCss`, `clientOnlyAsyncCss`) with gzip sizes (when `selectiveCss` is enabled).
+- `boundaryDiagnostics`: compile-time contract diagnostics (when `boundaryCheck` is enabled).
+
+In the browser Performance panel, `modern:stage:hydrate` and `modern:stage:render` marks record when delayed work begins and what triggered it.
+
+## Compatibility
+
+Existing entry points—`@modern-js/runtime/progressive` (`Stage`, `useEarlyAction`, `hydrateStage`), `@modern-js/runtime/resources` (`stagedImport`), and `@modern-js/runtime/ssr` (`NoSSR`)—remain fully backward compatible and can be migrated incrementally to `@modern-js/runtime/stage`.
