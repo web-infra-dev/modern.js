@@ -18,10 +18,10 @@ import {
   schedule,
 } from './schedule';
 
-export type StageProps = HTMLAttributes<HTMLElement> & {
+export type StageBoundaryProps = HTMLAttributes<HTMLElement> & {
   /** Pick a legal host in a table, list or other constrained container. */
   as?: keyof HTMLElementTagNameMap;
-  /** Optional boundary name for imperative `stage.hydrate(name)` wakeup. */
+  /** Optional boundary name for imperative `activateStage(name)` wakeup. */
   name?: string;
   /** Only when adopting server markup. Never suppresses server rendering. */
   hydrateOn?: HydrationTrigger;
@@ -29,6 +29,11 @@ export type StageProps = HTMLAttributes<HTMLElement> & {
   renderOn?: RenderTrigger;
   /** Fallback timeout (ms) after which a pending dynamic boundary hydrates anyway. Ignored for `never` and `false`. */
   timeout?: number;
+};
+
+type InternalStageBoundaryProps = StageBoundaryProps & {
+  /** Internal hook used by `stagedComponent` to bind element-stage prefetch observers onto the host DOM node. */
+  _prefetchTrigger?: (element: Element | null) => void | (() => void);
 };
 
 const subscribe = () => () => {};
@@ -60,25 +65,27 @@ function createGate() {
 }
 
 /** Schedule one instance. Its first activation is permanent until unmount. */
-export function Stage({
+export function StageBoundary({
   as = 'div',
   name,
   hydrateOn = true,
   renderOn = true,
   timeout,
+  _prefetchTrigger,
   children,
   ...props
-}: StageProps) {
+}: InternalStageBoundaryProps) {
   if (!React.useSyncExternalStore) {
     throw new Error(
-      'Stage requires React 18 or newer. Check the runtime peer dependencies.',
+      'StageBoundary requires React 18 or newer. Check the runtime peer dependencies.',
     );
   }
   // Latch the hydration snapshot. Client navigation in the same document
   // creates a fresh instance that uses renderOn.
   const snapshot = React.useSyncExternalStore(subscribe, client, server);
   const [fromServer] = useState(snapshot);
-  const when = fromServer ? hydrateOn : renderOn;
+  const rawWhen = fromServer ? hydrateOn : renderOn;
+  const when = rawWhen === 'immediate' ? true : rawWhen;
   const host = useRef<HTMLElement>(null);
   const [immediate] = useState(when === true);
   const [mounted, mount] = useState(immediate);
@@ -89,7 +96,7 @@ export function Stage({
     if (window._SSR_DATA && window._SSR_DATA.mode !== 'stream') {
       if (process.env.NODE_ENV !== 'production') {
         console.warn(
-          'Stage: hydrateOn needs streaming SSR. Hydrating immediately for string SSR.',
+          'StageBoundary: hydrateOn requires streaming SSR. Hydrating immediately for string SSR.',
         );
       }
       return null;
@@ -97,6 +104,19 @@ export function Stage({
     return createGate();
   });
   const activated = useRef(immediate || (fromServer && !gate));
+
+  useEffect(() => {
+    const node = host.current;
+    if (!node || !_prefetchTrigger) return;
+    const release = _prefetchTrigger(node);
+    return () => {
+      if (typeof release === 'function') {
+        release();
+      } else {
+        _prefetchTrigger(null);
+      }
+    };
+  }, [_prefetchTrigger]);
 
   useCommit(() => {
     const node = host.current;
@@ -136,7 +156,7 @@ export function Stage({
       return;
     }
 
-    // Register for imperative `stage.hydrate(name)` / `stage.hydrate({ all: true })`.
+    // Register for imperative `activateStage(name)` / `activateStage({ all: true })`.
     unregister = registerStageBoundary(name, start, { allowGlobalWake });
     if (activated.current) {
       return cleanup;

@@ -1,8 +1,8 @@
 declare global {
   /**
-   * Custom stages declared in `performance.resourceStages.stages`. The build
+   * Custom stages declared in `performance.stagedRendering.stages`. The build
    * writes `modern-resource-stages.d.ts` that adds them here, so custom stage
-   * names get completion and type checking on `stagedImport`.
+   * names get completion and type checking on `stagedImport` and `stagedComponent`.
    */
   // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated types
   interface ModernResourceStages {}

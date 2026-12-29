@@ -1,9 +1,9 @@
-export type HydrateTarget = string | { all: true };
+export type StageTarget = string | { all: true };
 
 interface StageBoundaryEntry {
   name?: string;
   wake: (reason: string) => void;
-  /** `false` for `hydrateOn: 'never'` or `hydrateOn: false` so `{ all: true }` skips them. */
+  /** `false` for `hydrateOn: 'never'` or explicit `false` so `{ all: true }` skips them. */
   allowGlobalWake: boolean;
 }
 
@@ -44,9 +44,9 @@ function ensureNavigationCleanup(): void {
 }
 
 /**
- * Register a mounted `<Stage>` boundary so `stage.hydrate(name)` or
- * `stage.hydrate({ all: true })` can imperatively wake it without triggering
- * parent re-renders.
+ * Register a mounted `<StageBoundary>` or `<NoSSR>` boundary so
+ * `activateStage(name)` or `activateStage({ all: true })` can imperatively wake
+ * it without triggering parent re-renders.
  */
 export function registerStageBoundary(
   name: string | undefined,
@@ -71,7 +71,7 @@ export function registerStageBoundary(
     }
     bucket.add(entry);
 
-    // Pre-activation semantics: if `stage.hydrate(name)` was called before
+    // Pre-activation semantics: if `activateStage(name)` was called before
     // this boundary mounted on the current route, wake it immediately.
     if (preActivatedNames.has(name) && options.allowGlobalWake) {
       wake('manual');
@@ -93,16 +93,18 @@ export function registerStageBoundary(
 }
 
 /**
- * Imperatively trigger hydration for one named stage boundary (or all mounted
- * boundaries sharing that `name`), or wake all pending dynamic boundaries via
- * `{ all: true }`.
+ * Imperatively trigger hydration or client mount for one named boundary (or all
+ * mounted boundaries sharing that `name`), or wake all pending dynamic
+ * boundaries via `{ all: true }`. Covers SSR `<StageBoundary>`, CSR
+ * `<StageBoundary>`, and `ssr: false` `<NoSSR>` uniformly.
  *
- * - Idempotent: repeated calls on already hydrated boundaries are no-ops.
- * - Pre-activation: calling `hydrateStage(name)` before mount records `name`
+ * - Call inside `useEffect` or event callbacks (never at module top level).
+ * - Idempotent: repeated calls on already activated boundaries are no-ops.
+ * - Pre-activation: calling `activateStage(name)` before mount records `name`
  *   for the current route so the boundary activates immediately upon mount.
- * - `{ all: true }` explicitly skips `hydrateOn: 'never'` and `hydrateOn: false`.
+ * - `{ all: true }` explicitly skips `hydrateOn: 'never'` and explicit `false`.
  */
-export function hydrateStage(target: HydrateTarget): void {
+export function activateStage(target: StageTarget): void {
   ensureNavigationCleanup();
   syncRouteScope();
 

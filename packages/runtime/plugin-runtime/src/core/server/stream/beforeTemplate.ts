@@ -40,15 +40,6 @@ const checkIsInline = (
   }
 };
 
-const escapeAttr = (value: string) =>
-  value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-
-const renderNonBlockingStylesheet = (href: string, nonce?: string) => {
-  const safeHref = escapeAttr(href);
-  const nonceAttr = nonce ? ` nonce="${escapeAttr(nonce)}"` : '';
-  return `<link rel="preload" href="${safeHref}" as="style"${nonceAttr} onload="this.onload=null;this.rel='stylesheet'" /><noscript><link href="${safeHref}" rel="stylesheet" /></noscript>`;
-};
-
 export interface BuildShellBeforeTemplateOptions {
   runtimeContext: TInternalRuntimeContext;
   entryName: string;
@@ -153,30 +144,30 @@ export async function buildShellBeforeTemplate(
           }, [] as string[])
         : [];
 
-      const nonBlockingCss = new Set<string>();
       if (selectiveCss?.enabled) {
         const excludeClientOnly = new Set<string>(
           selectiveCss.clientOnly ?? [],
         );
-        const ensureVisible: string[] = [];
+        const ensureSsrCss: string[] = [];
         for (const routeId of matchedRouteIds) {
           const plan = selectiveCss.routes?.[routeId];
           if (!plan) continue;
           for (const href of plan.clientOnly ?? []) {
             excludeClientOnly.add(href);
           }
+          // Built-in zero-FOUC policy: keep all SSR-rendered component CSS
+          // (both above-the-fold and viewport) blocking in <head>, and exclude
+          // only client-only (`ssr: false`) CSS.
           for (const href of plan.ssrVisible ?? []) {
-            ensureVisible.push(href);
+            ensureSsrCss.push(href);
           }
-          if (selectiveCss.deferViewportCss) {
-            for (const href of plan.ssrViewport ?? []) {
-              nonBlockingCss.add(href);
-            }
+          for (const href of plan.ssrViewport ?? []) {
+            ensureSsrCss.push(href);
           }
         }
         const seen = new Set<string>();
         const filtered: string[] = [];
-        for (const asset of [...cssChunks, ...ensureVisible]) {
+        for (const asset of [...cssChunks, ...ensureSsrCss]) {
           if (
             !asset ||
             !asset.endsWith('.css') ||
@@ -196,9 +187,6 @@ export async function buildShellBeforeTemplate(
 
       const styles = await Promise.all(
         cssChunks.map(async chunk => {
-          if (nonBlockingCss.has(chunk)) {
-            return renderNonBlockingStylesheet(chunk, config.nonce);
-          }
           const link = `<link href="${chunk}" rel="stylesheet" />`;
           if (checkIsNode() && checkIsInline(chunk, inlineStyles)) {
             return readAsset(chunk)

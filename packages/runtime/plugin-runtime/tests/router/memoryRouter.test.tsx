@@ -7,7 +7,7 @@ import {
 } from '@modern-js/runtime-utils/router';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import React from 'react';
-import { Stage, useEarlyAction } from '../../src/exports/progressive';
+import { StageBoundary, useEarlyAction } from '../../src/exports/stage';
 import { NoSSR } from '../../src/core/server';
 import {
   InternalRuntimeContext,
@@ -355,14 +355,14 @@ it('creates a delayed route on navigation without waiting for a click on missing
   function Detail() {
     const [ready, setReady] = React.useState(false);
     return (
-      <Stage hydrateOn="interaction">
+      <StageBoundary hydrateOn="interaction">
         <button type="button" onClick={() => setReady(value => !value)}>
           Reviews
         </button>
-        <Stage renderOn={ready}>
+        <StageBoundary renderOn={ready}>
           <NoSSR renderOn={ready}>Client list</NoSSR>
-        </Stage>
-      </Stage>
+        </StageBoundary>
+      </StageBoundary>
     );
   }
   const { Root, context } = createBrowserApp(

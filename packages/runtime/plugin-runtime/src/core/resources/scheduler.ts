@@ -384,6 +384,14 @@ export class ResourceStageScheduler {
     };
   }
 
+  hasConfiguredStages(): boolean {
+    return this.hasConfig;
+  }
+
+  getKnownStages(): string[] {
+    return [...UNORDERED_STAGES, ...this.config.o];
+  }
+
   private addLists(
     lists: Record<string, ChunkId[]>,
     cssFiles: Record<string, string[]> | undefined,

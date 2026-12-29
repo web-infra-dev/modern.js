@@ -8,26 +8,21 @@ import {
   it,
   rstest,
 } from '@rstest/core';
-import {
-  Stage as ProgressiveStage,
-  hydrateStage as progressiveHydrateStage,
-  useEarlyAction as progressiveUseEarlyAction,
-} from '../../src/exports/progressive';
-import { stagedImport as legacyStagedImport } from '../../src/exports/resources';
+import * as StageExports from '../../src/exports/stage';
 import {
   NoSSR,
-  Stage,
+  StageBoundary,
   __stageNoSSRServerComponent,
   __stageOmitClientComponent,
   __stageServerComponent,
-  hydrateStage,
+  activateStage,
   resetStageRegistry,
-  stage,
+  stagedComponent,
   stagedImport,
   useEarlyAction,
 } from '../../src/exports/stage';
 
-describe('RFC V6 unified @modern-js/runtime/stage API', () => {
+describe('RFC V6 unified @modern-js/runtime/stage flat exports', () => {
   beforeEach(() => {
     resetStageRegistry();
     delete (window as any)._SSR_DATA;
@@ -39,17 +34,19 @@ describe('RFC V6 unified @modern-js/runtime/stage API', () => {
     resetStageRegistry();
   });
 
-  it('maintains 100% backward compatibility with progressive and resources exports', () => {
-    expect(ProgressiveStage).toBe(Stage);
-    expect(progressiveUseEarlyAction).toBe(useEarlyAction);
-    expect(progressiveHydrateStage).toBe(hydrateStage);
-    expect(legacyStagedImport).toBe(stagedImport);
-    expect(stage.import).toBe(stagedImport);
-    expect(stage.hydrate).toBe(hydrateStage);
+  it('exposes only flat tree-shakeable named exports with no aggregate stage object', () => {
+    expect('stage' in StageExports).toBe(false);
+    expect('Stage' in StageExports).toBe(false);
+    expect('hydrateStage' in StageExports).toBe(false);
+    expect(typeof stagedComponent).toBe('function');
+    expect(typeof stagedImport).toBe('object');
+    expect(typeof StageBoundary).toBe('function');
+    expect(typeof activateStage).toBe('function');
+    expect(typeof useEarlyAction).toBe('function');
     expect(typeof NoSSR).toBe('function');
   });
 
-  it('supports stage.component pure-runtime fallback with default export, named export, and forwardRef', async () => {
+  it('supports stagedComponent pure-runtime fallback with default export, named export, and forwardRef', async () => {
     const DefaultBox = forwardRef<HTMLDivElement, { label: string }>(
       ({ label }, ref) => (
         <div ref={ref} data-testid="default-box">
@@ -61,11 +58,11 @@ describe('RFC V6 unified @modern-js/runtime/stage API', () => {
       <span data-testid="named-box">{title}</span>
     );
 
-    const StagedDefault = stage.component(
+    const StagedDefault = stagedComponent(
       () => Promise.resolve({ default: DefaultBox }),
-      { hydrateOn: 'load', renderOn: 'immediate', name: 'box-default' },
+      { hydrateOn: 'immediate', renderOn: 'immediate', name: 'box-default' },
     );
-    const StagedNamed = stage.component(
+    const StagedNamed = stagedComponent(
       () => Promise.resolve({ NamedBox }).then(m => ({ default: m.NamedBox })),
       { renderOn: 'immediate', as: 'section' },
     );
@@ -101,35 +98,91 @@ describe('RFC V6 unified @modern-js/runtime/stage API', () => {
     expect((capturedRef as HTMLElement | null)?.tagName).toBe('DIV');
   });
 
-  it('supports ssr: false client-only components via stage.component', async () => {
+  it('binds element-stage loader.trigger onto the StageBoundary host DOM element automatically', async () => {
+    const release = rstest.fn();
+    const trigger = rstest.fn((_el: Element | null) => release);
+    const Panel = () => <span data-testid="vp-panel">panel</span>;
+    const loader = Object.assign(() => Promise.resolve({ default: Panel }), {
+      trigger,
+    });
+
+    const StagedPanel = stagedComponent(loader, {
+      prefetch: 'viewport',
+      hydrateOn: 'viewport',
+      renderOn: 'manual',
+      name: 'vp-panel',
+    });
+
+    const { unmount } = render(<StagedPanel />);
+    expect(trigger).toHaveBeenCalledTimes(1);
+    expect(trigger.mock.calls[0][0]).toBeInstanceOf(HTMLElement);
+    expect(
+      (trigger.mock.calls[0][0] as HTMLElement).getAttribute(
+        'data-modern-stage',
+      ),
+    ).toBe('vp-panel');
+
+    unmount();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports ssr: false client-only components with activateStage(name), timeout, and renderOn="manual"', async () => {
     const Modal = () => <div data-testid="modal">promo</div>;
-    const StagedModal = stage.component(
+    const StagedModal = stagedComponent(
       () => Promise.resolve({ default: Modal }),
       {
         ssr: false,
-        renderOn: 'immediate',
+        name: 'promo-modal',
+        renderOn: 'manual',
       },
     );
 
+    render(<StagedModal />);
+    expect(screen.queryByTestId('modal')).toBeNull();
+
     await act(async () => {
-      render(<StagedModal />);
+      activateStage('promo-modal');
     });
     expect((await screen.findByTestId('modal')).textContent).toBe('promo');
 
+    // Timeout fallback on NoSSR (flush microtasks after advancing fake timer)
+    rstest.useFakeTimers();
+    const TimedNoSSR = stagedComponent(
+      () =>
+        Promise.resolve({
+          default: () => <span data-testid="timed-nossr">ok</span>,
+        }),
+      {
+        ssr: false,
+        name: 'timed-modal',
+        renderOn: 'manual',
+        timeout: 400,
+      },
+    );
+    render(<TimedNoSSR />);
+    expect(screen.queryByTestId('timed-nossr')).toBeNull();
+
+    await act(async () => {
+      rstest.advanceTimersByTime(400);
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('timed-nossr').textContent).toBe('ok');
+    rstest.useRealTimers();
+
+    // Server stub for ssr: false renders fallback only
     const ServerStub = __stageNoSSRServerComponent({
       ssr: false,
+      name: 'promo-modal',
       fallback: <span data-testid="modal-fb">loading</span>,
     });
     const { container } = render(<ServerStub />);
     expect(container.querySelector('[data-testid="modal"]')).toBeNull();
   });
 
-  it('wakes named boundaries imperatively, broadcasts duplicates, handles pre-activation, and skips never/false on { all: true }', () => {
-    const onSidebarMount = rstest.fn();
-    const onAfterSendA = rstest.fn();
-    const onAfterSendB = rstest.fn();
+  it('wakes named boundaries imperatively across StageBoundary and NoSSR, handles pre-activation, and skips never/false on { all: true }', () => {
     const onNeverMount = rstest.fn();
     const onFalseMount = rstest.fn();
+    const onNoSSRFalseMount = rstest.fn();
 
     function Spy({ cb, id }: { cb: () => void; id: string }) {
       React.useEffect(() => {
@@ -139,66 +192,62 @@ describe('RFC V6 unified @modern-js/runtime/stage API', () => {
     }
 
     // Pre-activate before mount
-    stage.hydrate('pre-warmed');
+    activateStage('pre-warmed');
 
     render(
       <div>
-        <Stage name="sidebar" renderOn={false}>
-          <Spy cb={onSidebarMount} id="sidebar" />
-        </Stage>
-        <Stage name="after-send" renderOn={false}>
-          <Spy cb={onAfterSendA} id="after-a" />
-        </Stage>
-        <Stage name="after-send" renderOn={false}>
-          <Spy cb={onAfterSendB} id="after-b" />
-        </Stage>
-        <Stage name="pre-warmed" renderOn="idle">
+        <StageBoundary name="pre-warmed" renderOn="manual">
           <span data-testid="pre-warmed">ready</span>
-        </Stage>
-        <Stage name="static-never" hydrateOn="never" renderOn={false}>
+        </StageBoundary>
+        <StageBoundary name="static-never" hydrateOn="never" renderOn={false}>
           <Spy cb={onNeverMount} id="never" />
-        </Stage>
-        <Stage name="explicit-false" renderOn={false}>
+        </StageBoundary>
+        <StageBoundary name="explicit-false" renderOn={false}>
           <Spy cb={onFalseMount} id="false-node" />
-        </Stage>
+        </StageBoundary>
+        <NoSSR name="nossr-false" renderOn={false}>
+          <Spy cb={onNoSSRFalseMount} id="nossr-false" />
+        </NoSSR>
       </div>,
     );
 
     // Pre-activated boundary mounted immediately
     expect(screen.getByTestId('pre-warmed')).toBeTruthy();
-    // `renderOn={false}` boundaries stay unmounted and are skipped by { all: true }
+
+    // `{ all: true }` skips `never` and explicit `false` on both StageBoundary and NoSSR
     act(() => {
-      stage.hydrate({ all: true });
+      activateStage({ all: true });
     });
     expect(onNeverMount).not.toHaveBeenCalled();
     expect(onFalseMount).not.toHaveBeenCalled();
+    expect(onNoSSRFalseMount).not.toHaveBeenCalled();
 
-    // Dynamic named boundaries using manual/idle wake via name & broadcast
-    const onManualA = rstest.fn();
-    const onManualB = rstest.fn();
+    // Broadcast wake across StageBoundary + NoSSR sharing the same name
+    const onManualStage = rstest.fn();
+    const onManualNoSSR = rstest.fn();
     render(
       <div>
-        <Stage name="group-send" renderOn="viewport">
-          <Spy cb={onManualA} id="grp-a" />
-        </Stage>
-        <Stage name="group-send" renderOn="viewport">
-          <Spy cb={onManualB} id="grp-b" />
-        </Stage>
+        <StageBoundary name="group-send" renderOn="manual">
+          <Spy cb={onManualStage} id="grp-stage" />
+        </StageBoundary>
+        <NoSSR name="group-send" renderOn="manual">
+          <Spy cb={onManualNoSSR} id="grp-nossr" />
+        </NoSSR>
       </div>,
     );
-    expect(onManualA).not.toHaveBeenCalled();
-    expect(onManualB).not.toHaveBeenCalled();
+    expect(onManualStage).not.toHaveBeenCalled();
+    expect(onManualNoSSR).not.toHaveBeenCalled();
 
     act(() => {
-      stage.hydrate('group-send');
+      activateStage('group-send');
       // Idempotent second call
-      stage.hydrate('group-send');
+      activateStage('group-send');
     });
-    expect(onManualA).toHaveBeenCalledTimes(1);
-    expect(onManualB).toHaveBeenCalledTimes(1);
+    expect(onManualStage).toHaveBeenCalledTimes(1);
+    expect(onManualNoSSR).toHaveBeenCalledTimes(1);
   });
 
-  it('triggers fallback timeout for pending dynamic Stage and cleans up on unmount', () => {
+  it('triggers fallback timeout for pending dynamic StageBoundary and cleans up on unmount', () => {
     rstest.useFakeTimers();
     const onMount = rstest.fn();
     function Child() {
@@ -209,9 +258,9 @@ describe('RFC V6 unified @modern-js/runtime/stage API', () => {
     }
 
     render(
-      <Stage renderOn="viewport" timeout={500}>
+      <StageBoundary renderOn="manual" timeout={500}>
         <Child />
-      </Stage>,
+      </StageBoundary>,
     );
     expect(onMount).not.toHaveBeenCalled();
 

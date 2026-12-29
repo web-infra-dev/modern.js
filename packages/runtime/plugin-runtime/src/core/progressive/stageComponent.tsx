@@ -9,27 +9,26 @@ import React, {
   isValidElement,
   lazy,
 } from 'react';
+import type { ResourceStage } from '../resources/types';
 import { NoSSR } from '../server/react/nossr';
-import { Stage } from './Stage';
+import { StageBoundary } from './Stage';
 import type { HydrationTrigger, RenderTrigger } from './schedule';
 
-export type StageHydrateOn =
-  'load' | 'idle' | 'viewport' | 'interaction' | 'manual' | 'never' | boolean;
+export type StageHydrateOn = HydrationTrigger;
 
-export type StageRenderOn = 'immediate' | 'idle' | 'viewport' | boolean;
+export type StageRenderOn = RenderTrigger;
 
-export type StagePrefetch =
-  'critical' | 'visible' | 'interactive' | 'idle' | 'viewport' | 'interaction';
+export type StagePrefetch = ResourceStage;
 
 export type StageClientCode = 'fallback' | 'omit';
 
-export interface StageComponentOptions {
-  /** When to hydrate server-rendered markup. `'load'` equals `true`. */
-  hydrateOn?: StageHydrateOn;
-  /** When to mount when no server markup exists (CSR / client navigation). `'immediate'` equals `true`. */
-  renderOn?: StageRenderOn;
+export interface StagedComponentOptions {
   /** Optional resource stage used to prefetch the split chunk ahead of hydration. */
   prefetch?: StagePrefetch;
+  /** When to hydrate server-rendered markup. `'immediate'` equals `true`. */
+  hydrateOn?: StageHydrateOn;
+  /** When to mount when no server markup exists (CSR / client navigation / `ssr: false`). `'immediate'` equals `true`. */
+  renderOn?: StageRenderOn;
   /** Set `false` for client-only components (e.g. modals). Server build omits the import completely. */
   ssr?: boolean;
   /**
@@ -38,24 +37,26 @@ export interface StageComponentOptions {
    * - `'omit'`: erases client component JS completely; only valid for non-remounted Stream SSR static shells.
    */
   clientCode?: StageClientCode;
-  /** Legal host element tag for the `<Stage>` or `<NoSSR>` boundary. */
-  as?: keyof HTMLElementTagNameMap;
-  /** Optional name for imperative `stage.hydrate(name)` activation. */
+  /** Optional name for imperative `activateStage(name)` activation. */
   name?: string;
-  /** Fallback hydration timeout in milliseconds (ignored when `hydrateOn` is `'never'` or `false`). */
+  /** Fallback hydration / mount timeout in milliseconds (ignored when `hydrateOn` is `'never'` or explicit `false`). */
   timeout?: number;
+  /** Legal host element tag for the `<StageBoundary>` or `<NoSSR>` boundary. */
+  as?: keyof HTMLElementTagNameMap;
   /** Suspense / NoSSR fallback shown while the client chunk loads. */
   fallback?: ReactElement | string | null;
 }
 
-export type StageComponentLoader<T extends ComponentType<any>> = () => Promise<
-  { default: T } | T
->;
+export type StagedComponentLoader<T extends ComponentType<any>> =
+  (() => Promise<{ default: T } | T>) & {
+    /** Optional element-stage prefetch trigger attached by `stagedImport.viewport` / `stagedImport.interaction`. */
+    trigger?: (element: Element | null) => void | (() => void);
+  };
 
 function normalizeHydrateOn(
   value: StageHydrateOn | undefined,
 ): HydrationTrigger {
-  if (value === undefined || value === 'load') {
+  if (value === undefined || value === 'immediate') {
     return true;
   }
   return value;
@@ -98,13 +99,18 @@ function inspectElementForEvents(node: ReactNode, depth = 0): string | null {
   return null;
 }
 
-function warnInvalidNeverConfig(options: StageComponentOptions): void {
+function warnInvalidConfig(options: StagedComponentOptions): void {
   if (process.env.NODE_ENV === 'production') {
     return;
   }
   if (options.ssr === false && options.hydrateOn !== undefined) {
     console.warn(
       '[Modern.js stage] `hydrateOn` has no effect when `ssr: false` is set. Use `renderOn` instead.',
+    );
+  }
+  if (options.ssr === false && options.prefetch === 'interaction') {
+    console.warn(
+      '[Modern.js stage] `prefetch: "interaction"` with `ssr: false` has no server-rendered interactive host element. Use `stagedImport.interaction(...)` and bind `ref={loader.trigger}` on the trigger element instead.',
     );
   }
   if (options.clientCode === 'omit' && options.hydrateOn !== 'never') {
@@ -158,24 +164,28 @@ function DevNeverGuard<T extends ComponentType<any>>({
 }
 
 /**
- * Pure-runtime implementation of `stage.component(loader, options)`.
+ * Declare a progressively loaded and hydrated React component.
  *
  * In production/dev builds with `@modern-js/app-tools`, the independent SWC
  * stage macro loader rewrites calls to dual-target generated templates for
  * Server, Client, `ssr: false`, and `hydrateOn: 'never'`. In non-bundled
  * environments (Jest, Vitest, Storybook), this runtime fallback works out of
- * the box with full `React.lazy` + `<Stage>` / `<NoSSR>` semantics.
+ * the box with full `React.lazy` + `<StageBoundary>` / `<NoSSR>` semantics.
  */
-export function createStageComponent<T extends ComponentType<any>>(
-  loader: StageComponentLoader<T>,
-  options: StageComponentOptions = {},
+export function stagedComponent<T extends ComponentType<any>>(
+  loader: StagedComponentLoader<T>,
+  options: StagedComponentOptions = {},
 ): ForwardRefExoticComponent<ComponentPropsWithRef<T>> {
-  warnInvalidNeverConfig(options);
+  warnInvalidConfig(options);
 
   const hydrateOn = normalizeHydrateOn(options.hydrateOn);
   const renderOn = normalizeRenderOn(options.renderOn);
   const isClientOnly = options.ssr === false;
   const fallback = options.fallback ?? null;
+  const prefetchTrigger =
+    !isClientOnly && typeof loader.trigger === 'function'
+      ? loader.trigger
+      : undefined;
 
   const LazyComp = lazy(() =>
     Promise.resolve(loader()).then(mod =>
@@ -185,13 +195,15 @@ export function createStageComponent<T extends ComponentType<any>>(
     ),
   );
 
-  const StageComponent = forwardRef<unknown, any>((props, ref) => {
+  const StagedComponent = forwardRef<unknown, any>((props, ref) => {
     if (isClientOnly) {
       return (
         <NoSSR
           as={options.as}
+          name={options.name}
+          timeout={options.timeout}
           renderOn={renderOn}
-          fallback={fallback ?? undefined}
+          fallback={fallback}
         >
           <Suspense fallback={fallback}>
             {React.createElement(LazyComp as ComponentType<any>, {
@@ -204,12 +216,13 @@ export function createStageComponent<T extends ComponentType<any>>(
     }
 
     return (
-      <Stage
+      <StageBoundary
         as={options.as}
         name={options.name}
         hydrateOn={hydrateOn}
         renderOn={renderOn}
         timeout={options.timeout}
+        _prefetchTrigger={prefetchTrigger}
       >
         <Suspense fallback={fallback}>
           {React.createElement(LazyComp as ComponentType<any>, {
@@ -217,29 +230,29 @@ export function createStageComponent<T extends ComponentType<any>>(
             ref,
           })}
         </Suspense>
-      </Stage>
+      </StageBoundary>
     );
   });
 
-  StageComponent.displayName = options.name
-    ? `StageComponent(${options.name})`
-    : 'StageComponent';
+  StagedComponent.displayName = options.name
+    ? `StagedComponent(${options.name})`
+    : 'StagedComponent';
 
-  return StageComponent as unknown as ForwardRefExoticComponent<
+  return StagedComponent as unknown as ForwardRefExoticComponent<
     ComponentPropsWithRef<T>
   >;
 }
 
 /**
  * Internal Server Target helper emitted by the SWC stage macro loader.
- * Renders the exact same `<Stage>` + `<Suspense>` host structure as the client
- * to guarantee zero structural hydration mismatch.
+ * Renders the exact same `<StageBoundary>` + `<Suspense>` host structure as the
+ * client to guarantee zero structural hydration mismatch.
  */
 export function __stageServerComponent<T extends ComponentType<any>>(
   Comp: T,
-  options: StageComponentOptions = {},
+  options: StagedComponentOptions = {},
 ): ForwardRefExoticComponent<ComponentPropsWithRef<T>> {
-  warnInvalidNeverConfig(options);
+  warnInvalidConfig(options);
 
   const hydrateOn = normalizeHydrateOn(options.hydrateOn);
   const renderOn = normalizeRenderOn(options.renderOn);
@@ -247,8 +260,8 @@ export function __stageServerComponent<T extends ComponentType<any>>(
   const checkNever =
     process.env.NODE_ENV !== 'production' && hydrateOn === 'never';
 
-  const ServerStageComponent = forwardRef<unknown, any>((props, ref) => (
-    <Stage
+  const ServerStagedComponent = forwardRef<unknown, any>((props, ref) => (
+    <StageBoundary
       as={options.as}
       name={options.name}
       hydrateOn={hydrateOn}
@@ -262,14 +275,14 @@ export function __stageServerComponent<T extends ComponentType<any>>(
           React.createElement(Comp as any, { ...props, ref })
         )}
       </Suspense>
-    </Stage>
+    </StageBoundary>
   ));
 
-  ServerStageComponent.displayName = options.name
-    ? `StageServerComponent(${options.name})`
-    : 'StageServerComponent';
+  ServerStagedComponent.displayName = options.name
+    ? `StagedServerComponent(${options.name})`
+    : 'StagedServerComponent';
 
-  return ServerStageComponent as unknown as ForwardRefExoticComponent<
+  return ServerStagedComponent as unknown as ForwardRefExoticComponent<
     ComponentPropsWithRef<T>
   >;
 }
@@ -279,21 +292,27 @@ export function __stageServerComponent<T extends ComponentType<any>>(
  * `ssr: false` is configured. Never imports the browser-only component module.
  */
 export function __stageNoSSRServerComponent(
-  options: StageComponentOptions = {},
+  options: StagedComponentOptions = {},
 ): ForwardRefExoticComponent<any> {
-  warnInvalidNeverConfig(options);
+  warnInvalidConfig(options);
   const renderOn = normalizeRenderOn(options.renderOn);
-  const fallback = options.fallback ?? undefined;
+  const fallback = options.fallback ?? null;
 
   const ServerNoSSRComponent = forwardRef<unknown, any>(() => (
-    <NoSSR as={options.as} renderOn={renderOn} fallback={fallback}>
+    <NoSSR
+      as={options.as}
+      name={options.name}
+      timeout={options.timeout}
+      renderOn={renderOn}
+      fallback={fallback}
+    >
       {null}
     </NoSSR>
   ));
 
   ServerNoSSRComponent.displayName = options.name
-    ? `StageNoSSRServer(${options.name})`
-    : 'StageNoSSRServer';
+    ? `StagedNoSSRServer(${options.name})`
+    : 'StagedNoSSRServer';
 
   return ServerNoSSRComponent;
 }
@@ -304,17 +323,17 @@ export function __stageNoSSRServerComponent(
  * Zero component JS is imported on the client.
  */
 export function __stageOmitClientComponent(
-  options: StageComponentOptions = {},
+  options: StagedComponentOptions = {},
 ): ForwardRefExoticComponent<any> {
   const OmitClientComponent = forwardRef<unknown, any>(() => (
-    <Stage as={options.as} name={options.name} hydrateOn="never">
+    <StageBoundary as={options.as} name={options.name} hydrateOn="never">
       {null}
-    </Stage>
+    </StageBoundary>
   ));
 
   OmitClientComponent.displayName = options.name
-    ? `StageOmitClient(${options.name})`
-    : 'StageOmitClient';
+    ? `StagedOmitClient(${options.name})`
+    : 'StagedOmitClient';
 
   return OmitClientComponent;
 }

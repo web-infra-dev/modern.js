@@ -12,7 +12,7 @@ export interface SelectiveCssRoutePlan {
   critical?: string[];
   /** Blocking stylesheets for above-the-fold SSR deferred components. */
   ssrVisible?: string[];
-  /** Offscreen viewport SSR component stylesheets (loaded non-blocking when deferViewportCss is enabled). */
+  /** Blocking stylesheets for viewport SSR deferred components (zero-FOUC built-in). */
   ssrViewport?: string[];
   /** Client-only (`ssr: false` / `<NoSSR>`) stylesheets excluded from SSR `<head>`. */
   clientOnly?: string[];
@@ -20,7 +20,6 @@ export interface SelectiveCssRoutePlan {
 
 export interface SelectiveCssPlan {
   enabled: boolean;
-  deferViewportCss?: boolean;
   /** Client-only CSS URLs excluded across routes. */
   clientOnly?: string[];
   /** Per-route selective CSS plan keyed by route id. */

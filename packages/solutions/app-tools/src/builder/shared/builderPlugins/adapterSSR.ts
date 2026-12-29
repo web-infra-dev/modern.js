@@ -31,7 +31,11 @@ import {
   aggregateEagerRouteComponentFiles,
   planSSRLazyCompilation,
 } from '../lazyCompilation';
-import { matchesPatternList } from '../resourceStages/config';
+import {
+  matchesPatternList,
+  normalizeResourceStages,
+  normalizeStagedChecks,
+} from '../resourceStages/config';
 import type { BuilderOptions } from '../types';
 
 export const builderPluginAdapterSSR = (
@@ -100,7 +104,7 @@ export const builderPluginAdapterSSR = (
         const isServiceWorker =
           environment.name === SERVICE_WORKER_ENVIRONMENT_NAME;
 
-        // Independent SWC macro loader for `stage.component()` runs on both
+        // Independent SWC macro loader for `stagedComponent()` runs on both
         // server and client environments (fast-path skips untouched files).
         applyStageComponentLoader(
           chain,
@@ -108,9 +112,9 @@ export const builderPluginAdapterSSR = (
           Boolean(isServer || target === 'node' || isServiceWorker),
         );
 
-        // Nothing is added to the build without `performance.resourceStages`.
+        // Nothing is added to the build without `performance.stagedRendering`.
         if (
-          normalizedConfig.performance?.resourceStages &&
+          normalizedConfig.performance?.stagedRendering &&
           !isHtmlDisabled(builderConfig, target)
         ) {
           applyResourceStagesPlugin(
@@ -311,9 +315,15 @@ function applyStageComponentLoader(
   isServer: boolean,
 ) {
   const { appContext, normalizedConfig } = options;
-  const userConfig = normalizedConfig.performance?.resourceStages;
+  const userConfig = normalizedConfig.performance?.stagedRendering;
+  const enabled = Boolean(userConfig);
   const config = typeof userConfig === 'object' ? userConfig : {};
   const include = config.include ?? [];
+  const normalized = enabled ? normalizeResourceStages(config) : undefined;
+  const boundaryCheck = normalized
+    ? normalized.boundaryCheck
+    : normalizeStagedChecks(false).boundary;
+  const knownStages = normalized ? [...normalized.known] : undefined;
   const depExt = process.env.MODERN_LIB_FORMAT === 'esm' ? 'mjs' : 'js';
   chain.module
     .rule('stage-component-macro')
@@ -330,7 +340,8 @@ function applyStageComponentLoader(
     .options({
       isServer,
       appDirectory: appContext.appDirectory,
-      boundaryCheck: config.boundaryCheck,
+      boundaryCheck,
+      knownStages,
     });
 }
 
@@ -347,7 +358,7 @@ function applyResourceStagesPlugin(
   // Adds the declaration key to element stage declarations, so the runtime
   // prefetches their mapped files instead of calling the loader. Same files
   // as the plugin scans: application code, and packages listed in `include`.
-  const userConfig = normalizedConfig.performance?.resourceStages;
+  const userConfig = normalizedConfig.performance?.stagedRendering;
   const config = typeof userConfig === 'object' ? userConfig : {};
   const include = config.include ?? [];
   const depExt = process.env.MODERN_LIB_FORMAT === 'esm' ? 'mjs' : 'js';

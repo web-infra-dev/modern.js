@@ -1,4 +1,4 @@
-import { Stage } from '../../src/exports/progressive';
+import { StageBoundary } from '../../src/exports/stage';
 import React from 'react';
 import ReactDOM from 'react-dom/server';
 import { NoSSR } from '../../src/core/server/index';
@@ -15,12 +15,12 @@ describe('ssr', () => {
 describe('component timing', () => {
   it('keeps delayed server content and excludes browser-only children', () => {
     const html = ReactDOM.renderToString(
-      <Stage hydrateOn={false} renderOn="idle">
+      <StageBoundary hydrateOn={false} renderOn="idle">
         <button type="button">Size guide</button>
         <NoSSR renderOn="viewport" fallback="Reviews">
           Client list
         </NoSSR>
-      </Stage>,
+      </StageBoundary>,
     );
     expect(html).toContain('Size guide');
     expect(html).toContain('Reviews');
@@ -31,9 +31,9 @@ describe('component timing', () => {
     const html = ReactDOM.renderToString(
       <table>
         <tbody>
-          <Stage as="tr" hydrateOn="interaction">
+          <StageBoundary as="tr" hydrateOn="interaction">
             <td>Size</td>
-          </Stage>
+          </StageBoundary>
           <NoSSR renderOn="viewport">
             <tr>
               <td>Review</td>

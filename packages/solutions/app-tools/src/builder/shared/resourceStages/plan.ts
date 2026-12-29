@@ -76,7 +76,7 @@ export interface DeclarationInfo {
 export interface Snapshot {
   components?: ComponentTiming[];
   stageComponents?: StageComponentDeclaration[];
-  /** Non-prefetched deferred `stage.component()` chunks blocked from auto-preload. */
+  /** Non-prefetched deferred `stagedComponent()` chunks blocked from auto-preload. */
   deferredComponentChunks?: Set<ChunkId>;
   chunks: Map<ChunkId, ChunkInfo>;
   entries: Map<string, EntryInfo>;
@@ -334,7 +334,7 @@ export const planResourceStages = (
       for (const chunkId of ordered) {
         const chunk = snapshot.chunks.get(chunkId);
         // Reverse preload guard: never auto-preload non-prefetched deferred
-        // `stage.component()` chunks via `streamingRoutePreload`.
+        // `stagedComponent()` chunks via `streamingRoutePreload`.
         if (
           !chunk ||
           entry?.initial.has(chunkId) ||
@@ -363,9 +363,6 @@ export const planResourceStages = (
     }
   }
 
-  const strictCriticalBudget =
-    stages.budgetMode === 'warn' || stages.budgetMode === 'error';
-
   for (const target of targets.values()) {
     const { plan } = target;
     const css: Record<string, string[]> = {};
@@ -389,7 +386,7 @@ export const planResourceStages = (
     let preloads: SizedResourcePreload[];
     let overflow: ResourcePreloadGroup[];
 
-    if (strictCriticalBudget && !options.noPreload) {
+    if (!options.noPreload) {
       // Never silently downgrade explicitly declared `critical` modules; keep
       // them in HTML preload and emit a warn/error diagnostic if over budget.
       const declaredFiles: SizedResourcePreload[] = [];

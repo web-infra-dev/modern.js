@@ -1,7 +1,7 @@
 import type { RuntimePlugin } from '../plugin';
 
 // react component
-export { NoSSR, NoSSRCache } from './react';
+export { NoSSR, type NoSSRProps, NoSSRCache } from './react';
 
 export const ssr = (_config: any): RuntimePlugin => ({
   name: '@modern-js/plugin-ssr',

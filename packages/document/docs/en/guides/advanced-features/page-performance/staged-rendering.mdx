@@ -1,0 +1,193 @@
+# Staged Rendering
+
+Staged rendering aligns **resource prefetching, SSR/CSR rendering, selective hydration, and pre-hydration action capture** into one stage model so users can see and interact with the primary UI immediately while secondary panels, offscreen sections, and static regions load and hydrate later.
+
+![Download timeline with and without staged loading](./resource-stages-timeline.png)
+
+## Enable in `modern.config.ts`
+
+Enable streaming SSR and turn on [`performance.stagedRendering`](/configure/app/performance/staged-rendering):
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  plugins: [appTools()],
+  server: {
+    ssr: { mode: 'stream' },
+  },
+  performance: {
+    stagedRendering: true,
+  },
+});
+```
+
+:::info Streaming SSR requirement
+Component-level delayed hydration (`hydrateOn`) relies on React 18/19 dehydrated `Suspense` boundaries and requires `server.ssr: { mode: 'stream' }`. Under string SSR, `stagedImport` prefetching and static checks work as usual while component-level `hydrateOn` warns in development and hydrates immediately.
+:::
+
+## Unified Runtime Entry (`@modern-js/runtime/stage`)
+
+All staged rendering primitives are exported as **flat, tree-shakeable named exports** from `@modern-js/runtime/stage` (no runtime aggregate object):
+
+| Export            | Purpose                                                                                             |
+| ----------------- | --------------------------------------------------------------------------------------------------- |
+| `stagedComponent` | Preferred API for React components: binds dual-target code splitting, prefetching, SSR/CSR & hydration |
+| `stagedImport`    | Staged prefetching for non-component dynamic imports (editors, chart engines, SDKs)                 |
+| `StageBoundary`   | JSX escape hatch for dynamic runtime `hydrateOn` / `renderOn` conditions or inline JSX              |
+| `NoSSR`           | Client-only JSX boundary with `renderOn`, `name`, `timeout`, and `activateStage()` support          |
+| `activateStage`   | Imperatively wake named boundaries (or `{ all: true }`) across SSR, CSR, and `ssr: false`           |
+| `useEarlyAction`  | Preserve primary user typing/clicks/submit intents before hydration completes                       |
+
+### Declare components with `stagedComponent()`
+
+Write one flat `options` object covering code splitting, optional prefetch stage, SSR/CSR behavior, and hydration timing:
+
+```tsx
+import { useEffect } from 'react';
+import {
+  StageBoundary,
+  activateStage,
+  stagedComponent,
+  stagedImport,
+} from '@modern-js/runtime/stage';
+
+// Non-component heavy module preloaded in HTML <head>
+export const loadEditorCore = stagedImport.critical(
+  () => import('./editor-core'),
+);
+
+// SSR-rendered sidebar: idle prefetch, hydrate on interaction or 8s fallback, wakeable by name
+const Sidebar = stagedComponent(
+  () => import('./Sidebar').then(m => ({ default: m.Sidebar })),
+  {
+    name: 'chat-sidebar',
+    prefetch: 'idle',
+    hydrateOn: 'interaction',
+    renderOn: 'immediate',
+    timeout: 8000,
+  },
+);
+
+// Pure static SSR footer: 0 hydration & 0 chunk download on initial Stream SSR visit;
+// default clientCode: 'fallback' keeps CSR remounts safe.
+const Footer = stagedComponent(
+  () => import('./Footer'),
+  {
+    hydrateOn: 'never',
+    as: 'footer',
+  },
+);
+
+// Client-only promo overlay: erased from server bundle, CSS excluded from SSR <head>
+const PromoModal = stagedComponent(
+  () => import('./PromoModal'),
+  {
+    ssr: false,
+    name: 'promo-modal',
+    renderOn: 'idle',
+  },
+);
+
+export default function HomePage() {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        activateStage('chat-sidebar');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  return (
+    <main>
+      <Sidebar />
+      <Footer />
+      <PromoModal />
+    </main>
+  );
+}
+```
+
+Key guarantees:
+
+- **Single source of truth**: do not nest `stagedImport` inside `stagedComponent()`; pass `prefetch` in options instead.
+- **Automatic element observer binding**: setting `prefetch: 'viewport' | 'interaction'` on an SSR `stagedComponent()` binds the prefetch observer directly to the `<StageBoundary>` host element.
+- **Safe `hydrateOn: 'never'` tiers**: default `clientCode: 'fallback'` downloads 0 bytes of that component's own chunk on initial Stream SSR while safely falling back on CSR navigation or key remount. Use `clientCode: 'omit'` only for static shells guaranteed never to remount on the client.
+- **Zero-config tests**: outside Modern.js builds (Jest, Vitest, Storybook), `stagedComponent()` runs directly via `React.lazy` + `<StageBoundary>` / `<NoSSR>`.
+
+### Prefetch non-component modules with `stagedImport`
+
+Use `stagedImport.<stage>(loader)` for non-component modules such as editor engines or SDKs:
+
+- `critical`: emitted as `<link rel="preload">` in HTML `<head>`
+- `visible`: prefetched after First Contentful Paint
+- `interactive`: prefetched after initial hydration (or manual `mark()`)
+- `idle`: prefetched when the page becomes idle (skipped under Save-Data / 2G)
+- `viewport` / `interaction`: prefetched when an element bound via `ref={loader.trigger}` enters viewport or receives hover/focus/touch
+- Custom stages declared in `performance.stagedRendering.stages` with `.mark()` and `.ready()`
+
+Observability helpers `getResourceStageReport` and `onResourceStageReport` are exported alongside `stagedImport` and tree-shaken when unused.
+
+### Imperative wakeup with `activateStage()`
+
+```ts
+import { activateStage } from '@modern-js/runtime/stage';
+
+// Wake all mounted (or soon-to-mount on this route) boundaries named 'chat-sidebar'
+activateStage('chat-sidebar');
+
+// Wake all pending dynamic boundaries (skips hydrateOn: 'never' and explicit false)
+activateStage({ all: true });
+```
+
+Always call `activateStage()` inside `useEffect` or event callbacks—never at module top level.
+
+### Dynamic conditions with `<StageBoundary>` and `<NoSSR>`
+
+When timing depends on React state or props, wrap the subtree in `<StageBoundary>` (or `<NoSSR>` for client-only subtrees):
+
+```tsx
+<StageBoundary hydrateOn={!isQueued} renderOn={!isQueued}>
+  <Suggestions />
+</StageBoundary>
+```
+
+Note that `<StageBoundary>` checks `hydrateOn` when adopting server HTML and `renderOn` when mounting on the client. Pass both when a runtime condition should gate both initial SSR hydration and client renders.
+
+### Capture pre-hydration actions with `useEarlyAction()`
+
+With `performance.stagedRendering: true`, `eventReplay` defaults to `'auto'`: Rspack inspects the `ModuleGraph` and injects the ~2.1 KB gzip capture script **only** into SSR entries that reference `useEarlyAction`.
+
+```tsx
+import { useEarlyAction } from '@modern-js/runtime/stage';
+
+function Composer({ conversationId }: { conversationId: string }) {
+  const action = useEarlyAction({
+    scope: `chat:${conversationId}`,
+    enter: 'enter',
+    prepare: () => loadEditorCore(),
+    onAction: ({ value, resource }) => {
+      resource.sendMessage(value);
+    },
+  });
+
+  return (
+    <form {...action.scopeProps}>
+      <textarea {...action.fieldProps} />
+      <button {...action.buttonProps}>Send</button>
+      <span {...action.pendingProps}>Sending once ready...</span>
+    </form>
+  );
+}
+```
+
+## Build Diagnostics and Zero-FOUC CSS
+
+When `performance.stagedRendering` is enabled:
+
+1. **Zero-FOUC selective CSS (built-in)**: exclusive CSS of `ssr: false` components is excluded from SSR `<head>`, while all SSR-rendered component CSS stays blocking to prevent flash of unstyled content across all viewports.
+2. **Route-scoped leak check**: detects deferred modules statically pulled into `entry.initial` or the current route's first-screen chunks and reports the shortest static import chain.
+3. **Compile-time contract checks**: catches option/stage typos with `Did you mean` hints, invalid combinations, non-static macro options, and direct React Hooks / JSX event handlers inside `hydrateOn: 'never'` files.
+4. **Build report**: inspect `dist/staged-rendering.json` for full stage stats, CSS classification, leaks, and boundary diagnostics.

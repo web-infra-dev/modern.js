@@ -1,19 +1,19 @@
-import { describe, expect, it } from '@rstest/core';
+import { describe, expect, it, rstest } from '@rstest/core';
 import { createElement } from 'react';
 import {
   getGlobalInternalRuntimeContext,
   setGlobalInternalRuntimeContext,
 } from '../../src/core/context';
 import {
-  renderStreaming,
   type RenderOptions,
+  renderStreaming,
 } from '../../src/core/server/server';
 
 const CHUNK_CSS_PLACEHOLDER = '<!--<?- chunksMap.css ?>-->';
 const HTML_PLACEHOLDER = '<!--<?- html ?>-->';
 
-describe('Streaming SSR with selectiveCss', () => {
-  it('excludes clientOnly CSS, preserves ssrVisible CSS, and emits non-blocking ssrViewport CSS', async () => {
+describe('Streaming SSR with built-in zero-FOUC selectiveCss', () => {
+  it('excludes clientOnly CSS and keeps all SSR-rendered CSS (critical, visible, viewport) blocking without duplicates', async () => {
     const template = `<!doctype html><html><head><link href="/static/css/entry.css" rel="stylesheet" />${CHUNK_CSS_PLACEHOLDER}</head><body><div id="root">${HTML_PLACEHOLDER}</div></body></html>`;
     const runtimeContext = {
       ssrContext: {
@@ -37,7 +37,6 @@ describe('Streaming SSR with selectiveCss', () => {
           'chat/page': {
             referenceCssAssets: [
               '/static/css/chat-core.css',
-              '/static/css/footer-below-fold.css',
               '/static/css/promo-nossr.css',
               '/static/css/route-only.css',
             ],
@@ -46,7 +45,6 @@ describe('Streaming SSR with selectiveCss', () => {
         resourceStages: {
           selectiveCss: {
             enabled: true,
-            deferViewportCss: true,
             clientOnly: ['/static/css/promo-nossr.css'],
             routes: {
               'chat/page': {
@@ -86,28 +84,28 @@ describe('Streaming SSR with selectiveCss', () => {
     } finally {
       setGlobalInternalRuntimeContext(previous);
     }
+
     expect(onError).not.toHaveBeenCalled();
     expect(html).toContain('test content');
     html = html.split('</head>')[0];
-    // Critical + SSR visible CSS stay blocking stylesheets
+
+    // Critical + SSR visible + SSR viewport CSS all stay blocking stylesheets (zero FOUC)
     expect(html).toContain(
       '<link href="/static/css/chat-core.css" rel="stylesheet" />',
     );
     expect(html).toContain(
       '<link href="/static/css/sidebar-ssr.css" rel="stylesheet" />',
     );
-    // An asset can occur in the template or the route manifest and the visible list.
+    expect(html).toContain(
+      '<link href="/static/css/footer-below-fold.css" rel="stylesheet" />',
+    );
+    // An asset can occur in the template or route manifest and visible list without duplicates.
     expect(html.match(/chat-core[.]css/g)).toHaveLength(1);
     expect(html.match(/entry[.]css/g)).toHaveLength(1);
-    // Both global and route-specific client-only CSS are excluded from SSR.
+    // Both global and route-specific client-only CSS are excluded from SSR <head>.
     expect(html).not.toContain('/static/css/route-only.css');
     expect(html).not.toContain('/static/css/promo-nossr.css');
-    // Viewport SSR CSS is rendered non-blockingly with noscript fallback and nonce
-    expect(html).toContain(
-      '<link rel="preload" href="/static/css/footer-below-fold.css" as="style" nonce="test-nonce" onload="this.onload=null;this.rel=\'stylesheet\'" />',
-    );
-    expect(html).toContain(
-      '<noscript><link href="/static/css/footer-below-fold.css" rel="stylesheet" /></noscript>',
-    );
+    // Built-in zero-FOUC policy never emits non-blocking onload hacks for viewport CSS.
+    expect(html).not.toContain("this.rel='stylesheet'");
   });
 });

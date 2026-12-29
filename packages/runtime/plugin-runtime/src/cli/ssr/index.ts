@@ -9,9 +9,25 @@ import type { Entrypoint } from '@modern-js/types';
 import { LOADABLE_STATS_FILE, isUseSSRBundle } from '@modern-js/utils';
 import { getResourceStagesBundleId } from '@modern-js/utils/universal';
 import type { RsbuildPlugin } from '@rsbuild/core';
+import { AutoEventReplayPlugin } from './autoEventReplayPlugin';
 import { earlyActionScript } from './earlyActions';
 import LoadableBundlerPlugin from './loadable-bundler-plugin';
 import { resolveSSRMode } from './mode';
+
+type EventReplaySetting = 'auto' | boolean | { entries: string[] };
+
+const resolveEventReplay = (
+  config: AppToolsNormalizedConfig,
+): EventReplaySetting => {
+  const staged = config.performance?.stagedRendering;
+  if (!staged) {
+    return false;
+  }
+  if (staged === true) {
+    return 'auto';
+  }
+  return staged.eventReplay ?? 'auto';
+};
 
 /**
  * Check if any entry uses string SSR mode.
@@ -72,7 +88,9 @@ const ssrBuilderPlugin = (
         isUseSSRBundle(userConfig) &&
         checkUseStringSSR(userConfig, appDirectory, entrypoints);
 
-      const useResourceStages = Boolean(userConfig.performance?.resourceStages);
+      const useResourceStages = Boolean(
+        userConfig.performance?.stagedRendering,
+      );
 
       return mergeEnvironmentConfig(config, {
         source: {
@@ -119,7 +137,7 @@ const ssrBuilderPlugin = (
                   }
                   if (useLoadableComponents) {
                     // `loadable(stagedImport.<stage>(() => import()))`, with or
-                    // without `performance.resourceStages`: loadable needs the
+                    // without `performance.stagedRendering`: loadable needs the
                     // annotation to render it on the server. Before the SWC
                     // loader, so the loadable SWC plugin sees it.
                     chain.module
@@ -170,6 +188,39 @@ const ssrBuilderPlugin = (
         },
       });
     });
+
+    api.modifyBundlerChain((chain, { target, isServer, HtmlPlugin }) => {
+      const userConfig = modernAPI.getNormalizedConfig();
+      if (
+        isServer ||
+        target === 'node' ||
+        target === 'web-worker' ||
+        resolveEventReplay(userConfig) !== 'auto'
+      ) {
+        return;
+      }
+      const appContext = modernAPI.getAppContext();
+      const { appDirectory, entrypoints } = appContext;
+      const entryByName = new Map(
+        (entrypoints ?? []).map(ep => [ep.entryName, ep]),
+      );
+      chain.plugin('auto-event-replay').use(AutoEventReplayPlugin, [
+        {
+          HtmlBundlerPlugin: HtmlPlugin as any,
+          nonce: userConfig.security?.nonce,
+          isServerRendered: (entryName: string) =>
+            Boolean(
+              resolveSSRMode({
+                entry: entryName,
+                config: userConfig,
+                appDirectory,
+                nestedRoutesEntry:
+                  entryByName.get(entryName)?.nestedRoutesEntry,
+              }),
+            ),
+        },
+      ]);
+    });
   },
 });
 
@@ -188,10 +239,11 @@ export const ssrPlugin = (): CliPlugin<AppTools> => ({
 
     api.modifyHtmlPartials(({ entrypoint, partials }) => {
       const config = api.getNormalizedConfig();
-      const enabled = config.performance?.eventReplay;
+      const enabled = resolveEventReplay(config);
       const entry = entrypoint.entryName;
       if (
         enabled &&
+        enabled !== 'auto' &&
         (enabled === true || enabled.entries.includes(entry)) &&
         resolveSSRMode({ entry, config })
       ) {

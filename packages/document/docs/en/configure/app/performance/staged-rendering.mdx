@@ -1,0 +1,137 @@
+---
+title: stagedRendering
+---
+
+# performance.stagedRendering
+
+- **Type:** `boolean | StagedRenderingConfig`
+- **Default:** `false`
+
+Configures [Staged Rendering](/guides/advanced-features/page-performance/staged-rendering), unifying staged resource prefetching, built-in zero-FOUC selective CSS, route-scoped static dependency leak & boundary checks, critical budget protection, and automatic per-entry early action capture.
+
+:::tip One-line defaults
+Setting `performance.stagedRendering: true` enables all safe defaults:
+
+- Built-in stages (`critical`, `visible`, `interactive`, `idle`, `viewport`, `interaction`)
+- Built-in zero-FOUC selective CSS (excludes `ssr: false` CSS from SSR `<head>`, keeps all SSR-rendered CSS blocking)
+- Automatic per-entry early action script injection (`eventReplay: 'auto'`) based on Rspack `ModuleGraph`
+- `check: 'warn'` for route-scoped static leak detection and compile-time contract validation
+- `budgetMode: 'warn'` so explicitly declared `critical` modules are never silently downgraded
+
+When `false` (default), `stagedComponent()` dual-target splitting and runtime boundaries still work, while staged prefetch scheduling and build-time static audits are disabled.
+:::
+
+| Need                                                                          | Option                                            |
+| ----------------------------------------------------------------------------- | ------------------------------------------------- |
+| Add custom business stages or make built-in stages manual                     | [`stages`](#stages)                               |
+| Limit gzip size, request count, and async depth per stage                     | [`budget`](#budget)                               |
+| Warn or fail CI when explicit `critical` declarations exceed budget           | [`budgetMode`](#budgetmode)                       |
+| Low-priority preload of matched route JS in streaming SSR                     | [`streamingRoutePreload`](#streamingroutepreload) |
+| Control inline pre-hydration capture script injection for `useEarlyAction`    | [`eventReplay`](#eventreplay)                     |
+| Configure route-scoped static leak detection and compile-time contract checks | [`check`](#check)                                 |
+| Transform and scan declarations inside selected `node_modules` packages       | [`include`](#include)                             |
+
+## Example
+
+```ts title="modern.config.ts"
+export default defineConfig({
+  server: {
+    ssr: { mode: 'stream' },
+  },
+  performance: {
+    stagedRendering: {
+      stages: {
+        interactive: { manual: true, timeout: 2000 },
+        afterSend: { after: 'interactive', timeout: 8000 },
+      },
+      budget: {
+        critical: { size: '180kB', requests: 6 },
+      },
+      budgetMode: 'warn',
+      streamingRoutePreload: true,
+      eventReplay: 'auto',
+      check: {
+        leak: 'warn',
+        boundary: 'warn',
+        allowlist: ['src/legacy/'],
+        baseline: '.staged-leak-baseline.json',
+      },
+    },
+  },
+});
+```
+
+## Options
+
+### stages
+
+- **Type:** `Record<string, { after?: string; timeout?: number; manual?: boolean }>`
+- **Default:** `undefined`
+
+Adds custom business stages, or switches built-in page stages (`visible`, `interactive`, `idle`) to manual marking.
+
+- **Custom stage**: requires both `after` (a built-in stage or another custom stage) and `timeout` (fallback milliseconds after the previous stage arrives).
+- **Manual built-in stage**: set `manual: true` (recommended with `timeout`) on `visible`, `interactive`, or `idle`.
+
+During builds, Modern.js writes `src/modern-resource-stages.d.ts` augmenting global `ModernResourceStages`, giving both `stagedImport.<stage>` and `stagedComponent({ prefetch })` full TypeScript completion.
+
+### budget
+
+- **Type:** `Record<string, { size?: string | number; requests?: number; depth?: number }>`
+- **Default:** Fast 4G budget for `critical` (~675 KB gzip, 8 requests); unlimited for other stages
+
+Sets upper bounds per stage name. `size` accepts gzip byte counts or strings such as `'180kB'`.
+
+### budgetMode
+
+- **Type:** `'warn' | 'error'`
+- **Default:** `'warn'`
+
+Controls how budget violations on explicitly declared `critical` modules are reported:
+
+- `'warn'`: keeps explicit `critical` modules in HTML `<link rel="preload">` without silent downgrade and prints a build warning.
+- `'error'`: keeps explicit `critical` modules and fails the build as a CI gate.
+
+Framework-inferred route JS chunks from `streamingRoutePreload` still overflow cleanly to `visible` when remaining budget is exhausted.
+
+### streamingRoutePreload
+
+- **Type:** `boolean | Record<string, 'critical' | 'visible' | 'interactive' | 'idle' | false>`
+- **Default:** `false`
+
+In streaming SSR, preloads the matched route JS chunks alongside the entry JS at low priority within the `critical` budget (overflowing to `visible`). Non-prefetched deferred `stagedComponent()` chunks are automatically excluded from route auto-preload.
+
+### eventReplay
+
+- **Type:** `'auto' | boolean | { entries: string[] }`
+- **Default:** `'auto'`
+
+Controls injection of the inline early-action capture script (~2.1 KB gzip, respects `security.nonce`) for SSR entries:
+
+- `'auto'` (default): inspects Rspack `ChunkGraph` and `ModuleGraph` and injects the script **only** into SSR entries that reference `useEarlyAction` (0 bytes for unused entries).
+- `true`: injects into all SSR entries.
+- `false`: disables injection (for example under strict CSP without a nonce).
+- `{ entries: string[] }`: injects only into the listed SSR entries.
+
+### check
+
+- **Type:** `boolean | 'warn' | 'error' | { leak?: boolean | 'warn' | 'error'; boundary?: boolean | 'warn' | 'error'; allowlist?: Array<string | RegExp>; baseline?: string }`
+- **Default:** `'warn'`
+
+Controls build-time static audits:
+
+- `leak`: verifies that deferred `stagedComponent()` / `stagedImport` modules are not pulled back into `entry.initial` or the active route's `route.chunks` via static imports, printing the shortest static reference chain. Also flags `<StageBoundary>` directly wrapping a statically imported component. Static usage in unrelated routes is tracked separately under `otherRouteStaticUsages` in `dist/staged-rendering.json` without false positives.
+- `boundary`: validates `stagedComponent()` option keys/values and unknown stage names (with `Did you mean` suggestions), forbids nesting `stagedImport` inside `stagedComponent()`, enforces static literal compile-time options (`hydrateOn`, `ssr`, `clientCode`, `prefetch`, `as`), checks `ssr: false` conflicts, and catches direct React Hook calls or JSX `on*` handlers inside `hydrateOn: 'never'` files.
+- `allowlist`: path substrings or regular expressions exempted from checks.
+- `baseline`: path relative to the project root pointing to a JSON baseline file of accepted legacy leaks.
+
+### include
+
+- **Type:** `Array<string | RegExp>`
+- **Default:** `undefined`
+
+Files inside `node_modules` are skipped by default (workspace symlink packages are scanned automatically). Pass package names or regular expressions here to include third-party packages.
+
+## Build Report
+
+After a production build with `performance.stagedRendering` enabled, Modern.js writes `dist/staged-rendering.json` containing stage budgets and stats, `declarations`, `stageComponents`, `components`, `cssClassification`, `leaks`, `otherRouteStaticUsages`, and `boundaryDiagnostics`.

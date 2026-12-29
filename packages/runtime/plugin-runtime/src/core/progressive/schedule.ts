@@ -1,7 +1,7 @@
 /** A client-rendered placeholder has no child to interact with yet. */
-export type RenderTrigger = 'idle' | 'viewport' | boolean;
-export type HydrationTrigger =
-  RenderTrigger | 'interaction' | 'manual' | 'never';
+export type RenderTrigger =
+  'immediate' | 'idle' | 'viewport' | 'manual' | boolean;
+export type HydrationTrigger = RenderTrigger | 'interaction' | 'never';
 
 // Without requestIdleCallback a timer per instance is typically batched by
 // React into one large update. Let the browser present a frame between starts.
@@ -66,7 +66,9 @@ export function schedule(
     observer.observe(element);
     return () => observer.disconnect();
   }
-  start(trigger === true ? 'condition' : 'unsupported');
+  start(
+    trigger === true || trigger === 'immediate' ? 'condition' : 'unsupported',
+  );
 }
 
 export function markStage(

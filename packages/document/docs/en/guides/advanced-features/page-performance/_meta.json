@@ -1,8 +1,7 @@
 [
   "code-split",
   "inline-assets",
-  "resource-stages",
-  "progressive-rendering",
+  "staged-rendering",
   "optimize-bundle",
   "react-compiler"
 ]

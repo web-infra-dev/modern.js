@@ -1,6 +1,13 @@
 import { createHash } from 'crypto';
 import path from 'path';
-import { type NormalizedBoundaryCheck, matchesPatternList } from './config';
+import {
+  BUILTIN_STAGES,
+  ELEMENT_STAGES,
+  type NormalizedBoundaryCheck,
+  findClosestMatch,
+  matchesPatternList,
+} from './config';
+import { getElementDeclarationKey } from './elementKey';
 import { parseSource } from './parse';
 
 type Node = {
@@ -20,6 +27,8 @@ export interface StageMacroOptions {
   target: 'server' | 'client';
   appDirectory?: string;
   boundaryCheck?: NormalizedBoundaryCheck;
+  /** Configured valid stage names (built-in + custom stages). */
+  knownStages?: Iterable<string>;
 }
 
 export interface StageMacroTransformResult {
@@ -72,6 +81,15 @@ const getStaticString = (node: Node | undefined): string | undefined => {
   if (node.type === 'TemplateLiteral' && node.expressions.length === 0) {
     return node.quasis.map((q: Node) => q.cooked ?? q.raw).join('');
   }
+  return undefined;
+};
+
+const getStagePropertyName = (
+  property: Node | undefined,
+): string | undefined => {
+  if (property?.type === 'Identifier') return property.value;
+  if (property?.type === 'Computed')
+    return getStaticString(property.expression);
   return undefined;
 };
 
@@ -227,18 +245,46 @@ interface ParsedStaticOptions {
   ssr?: boolean;
   clientCode?: string;
   name?: string;
+  as?: string;
+  unknownKeys: string[];
   nonStaticKeys: string[];
 }
+
+const VALID_OPTION_KEYS = new Set([
+  'prefetch',
+  'hydrateOn',
+  'renderOn',
+  'ssr',
+  'clientCode',
+  'name',
+  'timeout',
+  'as',
+  'fallback',
+]);
 
 const STATIC_ONLY_KEYS = new Set([
   'hydrateOn',
   'ssr',
   'clientCode',
   'prefetch',
+  'as',
 ]);
 
+const VALID_HYDRATE_ON = new Set([
+  'immediate',
+  'idle',
+  'viewport',
+  'interaction',
+  'manual',
+  'never',
+]);
+
+const VALID_RENDER_ON = new Set(['immediate', 'idle', 'viewport', 'manual']);
+
+const VALID_CLIENT_CODE = new Set(['fallback', 'omit']);
+
 function parseStaticOptions(node: Node | undefined): ParsedStaticOptions {
-  const res: ParsedStaticOptions = { nonStaticKeys: [] };
+  const res: ParsedStaticOptions = { unknownKeys: [], nonStaticKeys: [] };
   const obj = unwrap(node);
   if (!obj || obj.type !== 'ObjectExpression') {
     if (obj) {
@@ -251,17 +297,31 @@ function parseStaticOptions(node: Node | undefined): ParsedStaticOptions {
       res.nonStaticKeys.push('...spread');
       continue;
     }
+    if (prop.type === 'Identifier') {
+      const key = prop.value as string;
+      if (!VALID_OPTION_KEYS.has(key)) {
+        res.unknownKeys.push(key);
+      } else if (STATIC_ONLY_KEYS.has(key)) {
+        res.nonStaticKeys.push(key);
+      }
+      continue;
+    }
     if (prop.type !== 'KeyValueProperty') continue;
     const key =
       prop.key?.type === 'Identifier'
         ? prop.key.value
         : getStaticString(prop.key);
     if (!key) continue;
+    if (!VALID_OPTION_KEYS.has(key)) {
+      res.unknownKeys.push(key);
+      continue;
+    }
     const val = unwrap(prop.value);
     if (val?.type === 'BooleanLiteral') {
       if (key === 'hydrateOn') res.hydrateOn = val.value;
       else if (key === 'renderOn') res.renderOn = val.value;
       else if (key === 'ssr') res.ssr = val.value;
+      else if (STATIC_ONLY_KEYS.has(key)) res.nonStaticKeys.push(key);
     } else {
       const str = getStaticString(val);
       if (str !== undefined) {
@@ -270,6 +330,8 @@ function parseStaticOptions(node: Node | undefined): ParsedStaticOptions {
         else if (key === 'prefetch') res.prefetch = str;
         else if (key === 'clientCode') res.clientCode = str;
         else if (key === 'name') res.name = str;
+        else if (key === 'as') res.as = str;
+        else if (key === 'ssr') res.nonStaticKeys.push(key);
       } else if (STATIC_ONLY_KEYS.has(key)) {
         res.nonStaticKeys.push(key);
       }
@@ -370,11 +432,20 @@ export function inspectNeverComponentSource(
   return diagnostics;
 }
 
+const formatSuggestion = (value: string, valid: Iterable<string>): string => {
+  const best = findClosestMatch(value, valid);
+  return best ? ` Did you mean "${best}"?` : '';
+};
+
 /**
- * Independent SWC macro transformer for `stage.component(loader, options)`.
+ * Independent SWC macro transformer for `stagedComponent(loader, options)`.
+ *
+ * Recognizes named imports (including aliases) and `import * as S` namespace
+ * imports from `@modern-js/runtime/stage`, `@edenx/runtime/stage`, and
+ * `@piajs/kit/stage`.
  *
  * Implements the 4 isomorphic dual-target codegen templates:
- * 1. Standard dynamic deferred (`idle` / `viewport` / `interaction` / `manual` / `load`)
+ * 1. Standard dynamic deferred (`idle` / `viewport` / `interaction` / `manual` / `immediate`)
  * 2. Client-only (`ssr: false`): server erases import completely; client splits `stage_csr_*`
  * 3. Static safe default (`hydrateOn: 'never'`, `clientCode: 'fallback'`): server sync + client `stage_never_*` fallback chunk
  * 4. Static zero-code strip (`hydrateOn: 'never'`, `clientCode: 'omit'`): server sync + client erases import completely
@@ -384,7 +455,7 @@ export function transformStageComponents(
   filename: string,
   options: StageMacroOptions,
 ): StageMacroTransformResult {
-  if (!source.includes('component') || !source.includes('stage')) {
+  if (!source.includes('stagedComponent')) {
     return { code: source, changed: false, diagnostics: [] };
   }
 
@@ -401,26 +472,37 @@ export function transformStageComponents(
     ? path.relative(options.appDirectory, filename)
     : filename;
 
-  // Map local identifier of `stage` -> runtime package specifier (`@modern-js/runtime/stage`, etc.)
-  const stageBindings = new Map<string, string>();
+  /** Local binding of `stagedComponent` -> runtime package specifier. */
+  const componentBindings = new Map<string, string>();
+  /** Local binding of `import * as NS` from a stage runtime -> runtime package specifier. */
+  const namespaceBindings = new Map<string, string>();
+  /** Local bindings of `stagedImport` (to catch forbidden nesting). */
+  const stagedImportBindings = new Set<string>();
+
   for (const item of program.body as Node[]) {
-    if (item.type !== 'ImportDeclaration') continue;
+    if (item.type !== 'ImportDeclaration' || item.typeOnly) continue;
     const src = item.source?.value as string | undefined;
     if (!src || !isStageRuntimeSource(src)) continue;
     for (const spec of item.specifiers as Node[]) {
-      if (spec.type === 'ImportSpecifier') {
+      if (spec.isTypeOnly) continue;
+      if (spec.type === 'ImportNamespaceSpecifier') {
+        namespaceBindings.set(spec.local.value, src);
+      } else if (spec.type === 'ImportSpecifier') {
         const imported = spec.imported?.value ?? spec.local?.value;
-        if (imported === 'stage') {
-          stageBindings.set(spec.local.value, src);
+        if (imported === 'stagedComponent') {
+          componentBindings.set(spec.local.value, src);
+        } else if (imported === 'stagedImport') {
+          stagedImportBindings.add(spec.local.value);
         }
       }
     }
   }
 
-  if (!stageBindings.size) {
+  if (!componentBindings.size && !namespaceBindings.size) {
     return { code: source, changed: false, diagnostics: [] };
   }
 
+  const knownStages = new Set<string>(options.knownStages ?? BUILTIN_STAGES);
   const diagnostics: StageMacroDiagnostic[] = [];
   const checkEnabled = Boolean(options.boundaryCheck?.enabled);
   const checkMode = options.boundaryCheck?.mode ?? 'warn';
@@ -428,14 +510,60 @@ export function transformStageComponents(
     checkEnabled &&
     matchesPatternList(relFile, options.boundaryCheck?.allowlist ?? []);
 
-  const pushBoundaryDiag = (line: number, message: string) => {
+  const pushBoundaryDiag = (
+    line: number,
+    message: string,
+    overrideLevel?: 'warn' | 'error',
+  ) => {
     if (!checkEnabled || checkAllowed) return;
     diagnostics.push({
-      level: checkMode,
+      level: overrideLevel ?? checkMode,
       file: relFile,
       line,
       message: `${relFile}:${line}: ${message}`,
     });
+  };
+
+  const resolveStagedComponentRuntime = (
+    callee: Node | undefined,
+  ): string | undefined => {
+    if (!callee) return undefined;
+    if (callee.type === 'Identifier') {
+      return componentBindings.get(callee.value);
+    }
+    if (
+      callee.type === 'MemberExpression' &&
+      callee.object?.type === 'Identifier' &&
+      callee.property?.type === 'Identifier' &&
+      callee.property.value === 'stagedComponent'
+    ) {
+      return namespaceBindings.get(callee.object.value);
+    }
+    return undefined;
+  };
+
+  const detectNestedStagedImport = (
+    expr: Node | undefined,
+  ): string | undefined => {
+    const target = unwrap(expr);
+    if (
+      target?.type !== 'CallExpression' ||
+      target.callee?.type !== 'MemberExpression'
+    ) {
+      return undefined;
+    }
+    const obj = target.callee.object;
+    const isStagedImportObj =
+      (obj?.type === 'Identifier' && stagedImportBindings.has(obj.value)) ||
+      (obj?.type === 'MemberExpression' &&
+        obj.object?.type === 'Identifier' &&
+        namespaceBindings.has(obj.object.value) &&
+        obj.property?.type === 'Identifier' &&
+        obj.property.value === 'stagedImport');
+    if (!isStagedImportObj) {
+      return undefined;
+    }
+    return getStagePropertyName(target.callee.property) ?? 'idle';
   };
 
   interface Replacement {
@@ -446,16 +574,16 @@ export function transformStageComponents(
 
   const replacements: Replacement[] = [];
   const serverImports: string[] = [];
-  const helperImportsByPkg = new Map<string, Set<string>>();
+  const helperImportsByPkg = new Map<string, Map<string, string>>();
   let modIndex = 0;
 
-  const ensureHelper = (pkg: string, name: string) => {
-    let set = helperImportsByPkg.get(pkg);
-    if (!set) {
-      set = new Set();
-      helperImportsByPkg.set(pkg, set);
+  const ensureHelper = (pkg: string, imported: string, local = imported) => {
+    let map = helperImportsByPkg.get(pkg);
+    if (!map) {
+      map = new Map();
+      helperImportsByPkg.set(pkg, map);
     }
-    set.add(name);
+    map.set(imported, local);
   };
 
   const visit = (node: unknown) => {
@@ -466,35 +594,93 @@ export function transformStageComponents(
     }
     const cur = node as Node;
 
-    if (
-      cur.type === 'CallExpression' &&
-      cur.callee?.type === 'MemberExpression' &&
-      cur.callee.object?.type === 'Identifier' &&
-      cur.callee.property?.type === 'Identifier' &&
-      cur.callee.property.value === 'component' &&
-      stageBindings.has(cur.callee.object.value)
-    ) {
-      const stageIdent = cur.callee.object.value as string;
-      const runtimePkg = stageBindings.get(stageIdent)!;
+    const runtimePkg =
+      cur.type === 'CallExpression'
+        ? resolveStagedComponentRuntime(cur.callee)
+        : undefined;
+
+    if (runtimePkg) {
       const callStart = offsetOf(cur.span!.start);
       const callEnd = offsetOf(cur.span!.end);
       const line = getLine(bytes, callStart);
 
       const loaderArg = cur.arguments?.[0]?.expression as Node | undefined;
       const optsArg = cur.arguments?.[1]?.expression as Node | undefined;
-      const loaderInfo = parseLoaderExpr(loaderArg, offsetOf);
+      const nestedStage = detectNestedStagedImport(loaderArg);
       const staticOpts = parseStaticOptions(optsArg);
+
+      if (nestedStage) {
+        pushBoundaryDiag(
+          line,
+          `stagedComponent() must not wrap stagedImport.${nestedStage}(). Pass prefetch: "${nestedStage}" in stagedComponent options instead.`,
+        );
+      }
+
+      for (const unknownKey of staticOpts.unknownKeys) {
+        pushBoundaryDiag(
+          line,
+          `Unknown option "${unknownKey}" on stagedComponent().${formatSuggestion(unknownKey, VALID_OPTION_KEYS)}`,
+        );
+      }
+
+      if (
+        typeof staticOpts.hydrateOn === 'string' &&
+        !VALID_HYDRATE_ON.has(staticOpts.hydrateOn)
+      ) {
+        const hint =
+          staticOpts.hydrateOn === 'load'
+            ? ' Did you mean "immediate"?'
+            : formatSuggestion(staticOpts.hydrateOn, VALID_HYDRATE_ON);
+        pushBoundaryDiag(
+          line,
+          `Invalid hydrateOn "${staticOpts.hydrateOn}" on stagedComponent().${hint} Expected one of: immediate, idle, viewport, interaction, manual, never, or boolean.`,
+        );
+      }
+
+      if (
+        typeof staticOpts.renderOn === 'string' &&
+        !VALID_RENDER_ON.has(staticOpts.renderOn)
+      ) {
+        pushBoundaryDiag(
+          line,
+          `Invalid renderOn "${staticOpts.renderOn}" on stagedComponent().${formatSuggestion(staticOpts.renderOn, VALID_RENDER_ON)} Expected one of: immediate, idle, viewport, manual, or boolean.`,
+        );
+      }
+
+      if (
+        typeof staticOpts.clientCode === 'string' &&
+        !VALID_CLIENT_CODE.has(staticOpts.clientCode)
+      ) {
+        pushBoundaryDiag(
+          line,
+          `Invalid clientCode "${staticOpts.clientCode}" on stagedComponent().${formatSuggestion(staticOpts.clientCode, VALID_CLIENT_CODE)} Expected "fallback" or "omit".`,
+        );
+      }
+
+      if (staticOpts.prefetch && !knownStages.has(staticOpts.prefetch)) {
+        pushBoundaryDiag(
+          line,
+          `Unknown prefetch stage "${staticOpts.prefetch}" on stagedComponent().${formatSuggestion(staticOpts.prefetch, knownStages)} Declare custom stages in performance.stagedRendering.stages.`,
+        );
+      }
 
       if (staticOpts.nonStaticKeys.length) {
         pushBoundaryDiag(
           line,
-          `stage.component() requires static literal values for ${staticOpts.nonStaticKeys.join(', ')}. Use <Stage hydrateOn={cond} renderOn={cond}> for runtime dynamic conditions.`,
+          `stagedComponent() requires static literal values for ${staticOpts.nonStaticKeys.join(', ')}. Use <StageBoundary hydrateOn={cond} renderOn={cond}> for runtime dynamic conditions.`,
         );
       }
       if (staticOpts.ssr === false && staticOpts.hydrateOn !== undefined) {
         pushBoundaryDiag(
           line,
-          `stage.component() sets both ssr: false and hydrateOn. Remove hydrateOn and use renderOn for client-only components.`,
+          `stagedComponent() sets both ssr: false and hydrateOn. Remove hydrateOn and use renderOn for client-only components.`,
+        );
+      }
+      if (staticOpts.ssr === false && staticOpts.prefetch === 'interaction') {
+        pushBoundaryDiag(
+          line,
+          `stagedComponent() sets prefetch: "interaction" with ssr: false, which has no server-rendered interactive host element. Use stagedImport.interaction() and bind ref={loader.trigger} on the trigger element instead.`,
+          'warn',
         );
       }
       if (
@@ -503,14 +689,19 @@ export function transformStageComponents(
       ) {
         pushBoundaryDiag(
           line,
-          `stage.component() sets clientCode: "omit" without hydrateOn: "never".`,
+          `stagedComponent() sets clientCode: "omit" without hydrateOn: "never".`,
         );
       }
 
+      if (nestedStage) {
+        return;
+      }
+
+      const loaderInfo = parseLoaderExpr(loaderArg, offsetOf);
       if (!loaderInfo) {
         pushBoundaryDiag(
           line,
-          `stage.component() first argument must be a static function returning import('<path>'). Falling back to runtime behavior.`,
+          `stagedComponent() first argument must be a static function returning import('<path>'). Falling back to runtime behavior.`,
         );
         return;
       }
@@ -547,7 +738,7 @@ export function transformStageComponents(
             text: `__stageNoSSRServerComponent(${optsSlice})`,
           });
         } else {
-          // Templates 1, 3, 4 (Server): sync import + isomorphic <Stage><Suspense> wrapper
+          // Templates 1, 3, 4 (Server): sync import + isomorphic <StageBoundary><Suspense> wrapper
           ensureHelper(runtimePkg, '__stageServerComponent');
           const modVar = `__modernStageMod_${modIndex++}`;
           serverImports.push(
@@ -583,9 +774,16 @@ export function transformStageComponents(
             .subarray(loaderInfo.importArgStart, loaderEnd)
             .toString('utf-8');
           const chunkedLoader = `${beforeImport}/* webpackChunkName: ${JSON.stringify(chunkName)} */ ${afterImport}`;
-          const finalLoader = staticOpts.prefetch
-            ? `${stageIdent}.import[${JSON.stringify(staticOpts.prefetch)}](${chunkedLoader})`
-            : chunkedLoader;
+          let finalLoader = chunkedLoader;
+          if (staticOpts.prefetch) {
+            ensureHelper(runtimePkg, 'stagedImport', '__modernStagedImport');
+            const isElementStage = (ELEMENT_STAGES as string[]).includes(
+              staticOpts.prefetch,
+            );
+            finalLoader = isElementStage
+              ? `__modernStagedImport[${JSON.stringify(staticOpts.prefetch)}](${chunkedLoader}, ${JSON.stringify(getElementDeclarationKey(relFile, line))})`
+              : `__modernStagedImport[${JSON.stringify(staticOpts.prefetch)}](${chunkedLoader})`;
+          }
           replacements.push({
             start: loaderStart,
             end: loaderEnd,
@@ -620,8 +818,11 @@ export function transformStageComponents(
 
   const preamble: string[] = [];
   for (const [pkg, helpers] of helperImportsByPkg) {
+    const specs = [...helpers.entries()].map(([imported, local]) =>
+      imported === local ? imported : `${imported} as ${local}`,
+    );
     preamble.push(
-      `import { ${[...helpers].join(', ')} } from ${JSON.stringify(pkg)};`,
+      `import { ${specs.join(', ')} } from ${JSON.stringify(pkg)};`,
     );
   }
   preamble.push(...serverImports);

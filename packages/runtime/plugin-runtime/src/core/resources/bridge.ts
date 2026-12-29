@@ -17,7 +17,7 @@ export const getBundleId = (): string | undefined => {
 /**
  * What the framework runtime tells the resource stage scheduler: the callers
  * push to the global the HTML payloads use instead of importing the
- * scheduler. Only called when `performance.resourceStages` is configured, so
+ * scheduler. Only called when `performance.stagedRendering` is configured, so
  * the scheduler is running.
  */
 const push = (payload: StagePayload) => {

@@ -1,0 +1,192 @@
+# 分阶段渲染（Staged Rendering）
+
+分阶段渲染将**资源预加载、服务端/客户端渲染、选择性水合与水合前早期交互留存**统一到同一套阶段优先级模型中，让用户打开页面后第一时间看到并操作核心组件，次要区域、屏外区块和纯静态内容按阶段加载、渲染与水合。
+
+![按阶段加载前后的下载时间对比](./resource-stages-timeline.png)
+
+## 在 `modern.config.ts` 中开启
+
+开启流式 SSR 并配置 [`performance.stagedRendering`](/configure/app/performance/staged-rendering)：
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  plugins: [appTools()],
+  server: {
+    ssr: { mode: 'stream' },
+  },
+  performance: {
+    stagedRendering: true,
+  },
+});
+```
+
+:::info 流式 SSR 要求
+组件级延后水合（`hydrateOn`）基于 React 18/19 脱水 `Suspense` 边界原位复用服务端 DOM，需要开启 `server.ssr: { mode: 'stream' }`。在 String SSR 模式下，`stagedImport` 分阶段预取与静态依赖检测照常工作，组件级 `hydrateOn` 会在开发态输出告警并按标准水合执行。
+:::
+
+## 统一运行时入口（`@modern-js/runtime/stage`）
+
+全部运行时能力从 `@modern-js/runtime/stage` 以**扁平、可 Tree-shake 的具名导出**提供（无运行时聚合对象）：
+
+| 导出              | 用途                                                                        |
+| ----------------- | --------------------------------------------------------------------------- |
+| `stagedComponent` | 声明分阶段 React 组件的首选 API：一步绑定双端拆包、预取阶段、SSR/CSR 与水合 |
+| `stagedImport`    | 非组件普通模块（编辑器内核、图表引擎、SDK 等）的分阶段预加载声明            |
+| `StageBoundary`   | 依赖运行时 `state`/`props` 或包裹内联 JSX 时的动态边界逃生舱                |
+| `NoSSR`           | 纯客户端渲染边界，支持 `renderOn`、`name`、`timeout` 与 `activateStage()`   |
+| `activateStage`   | 按名称（或 `{ all: true }`）跨层级命令式唤醒 SSR / CSR / `ssr: false` 边界  |
+| `useEarlyAction`  | 留存水合前首屏核心区域的输入、点击与回车提交意图，就绪后安全执行一次        |
+
+### 使用 `stagedComponent()` 声明组件
+
+一次声明平铺配置拆包、预加载阶段、SSR/CSR 策略与水合时机，无需嵌套调用：
+
+```tsx
+import { useEffect } from 'react';
+import {
+  StageBoundary,
+  activateStage,
+  stagedComponent,
+  stagedImport,
+} from '@modern-js/runtime/stage';
+
+// 非组件重模块：写入 HTML <head> 并行预加载
+export const loadEditorCore = stagedImport.critical(
+  () => import('./editor-core'),
+);
+
+// 左侧边栏：SSR 直出 HTML 与样式；空闲预取、交互触发水合、8 秒超时兜底、支持按名称唤醒
+const Sidebar = stagedComponent(
+  () => import('./Sidebar').then(m => ({ default: m.Sidebar })),
+  {
+    name: 'chat-sidebar',
+    prefetch: 'idle',
+    hydrateOn: 'interaction',
+    renderOn: 'immediate',
+    timeout: 8000,
+  },
+);
+
+// 纯静态页脚：流式 SSR 首访不下载自身异步 chunk、0 水合；默认 clientCode: 'fallback' 保证 CSR 重建不白屏
+const Footer = stagedComponent(
+  () => import('./Footer'),
+  {
+    hydrateOn: 'never',
+    as: 'footer',
+  },
+);
+
+// 纯客户端活动浮层：服务端彻底抹除导入，独有 CSS 不进 SSR <head>
+const PromoModal = stagedComponent(
+  () => import('./PromoModal'),
+  {
+    ssr: false,
+    name: 'promo-modal',
+    renderOn: 'idle',
+  },
+);
+
+export default function HomePage() {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        activateStage('chat-sidebar');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  return (
+    <main>
+      <Sidebar />
+      <Footer />
+      <PromoModal />
+    </main>
+  );
+}
+```
+
+核心约束与保障：
+
+- **单一声明来源**：禁止在 `stagedComponent()` 第一个参数内嵌套 `stagedImport`，直接通过选项里的 `prefetch` 配置。
+- **元素级预取自动绑定**：为 SSR `stagedComponent()` 配置 `prefetch: 'viewport' | 'interaction'` 时，框架会自动把预取观察器绑定到宿主 DOM 节点上，无需手动传 ref。
+- **`hydrateOn: 'never'` 两档安全模型**：默认 `clientCode: 'fallback'` 在流式 SSR 首访时 0 水合且不下载自身 chunk，同时在站内跳转或改 `key` 重建时自动拉取兜底 chunk；仅在确认永不在客户端重建的静态壳上显式使用 `clientCode: 'omit'`。
+- **单测免配置**：在 Jest / Vitest / Storybook 等未走框架构建的环境中，`stagedComponent()` 自动以 `React.lazy` + `<StageBoundary>` / `<NoSSR>` 正常运行。
+
+### 使用 `stagedImport` 预加载非组件模块
+
+非组件模块通过 `stagedImport.<stage>(loader)` 声明下载时机（不推迟代码执行）：
+
+- `critical`：写入 HTML `<link rel="preload">` 与入口并行预加载
+- `visible`：首屏首次绘制（FCP）后预取
+- `interactive`：首屏水合完成后（或应用手动 `mark()` 后）预取
+- `idle`：页面空闲时预取（省流模式 / 2G 自动跳过）
+- `viewport` / `interaction`：绑定 `ref={loader.trigger}` 的元素进入视口或被 hover / focus / touch 时预取
+- 自定义业务阶段：在 `performance.stagedRendering.stages` 中声明，支持 `.mark()` 与 `.ready()`
+
+线上观测方法 `getResourceStageReport`、`onResourceStageReport` 同入口导出，未使用时由 Tree-shaking 彻底移除。
+
+### 使用 `activateStage()` 命令式唤醒
+
+```ts
+import { activateStage } from '@modern-js/runtime/stage';
+
+// 唤醒当前路由下名为 'chat-sidebar' 的全部边界（覆盖 SSR / CSR / ssr: false）
+activateStage('chat-sidebar');
+
+// 唤醒全部挂起中的延迟边界（自动跳过 hydrateOn: 'never' 与显式 false）
+activateStage({ all: true });
+```
+
+须在 `useEffect` 或事件回调中调用，禁止写在模块顶层。
+
+### 使用 `<StageBoundary>` 与 `<NoSSR>` 处理动态条件
+
+当水合或渲染条件依赖组件内 `state` 或 `props` 时，使用 `<StageBoundary>` 或 `<NoSSR>`：
+
+```tsx
+<StageBoundary hydrateOn={!isQueued} renderOn={!isQueued}>
+  <Suggestions />
+</StageBoundary>
+```
+
+有服务端 HTML 时 `<StageBoundary>` 只看 `hydrateOn`，无服务端 HTML 时只看 `renderOn`；若希望运行时布尔门控同时挡住首访水合与客户端渲染，需同时传入两者。
+
+### 使用 `useEarlyAction()` 留存水合前核心操作
+
+开启 `performance.stagedRendering: true` 后，`eventReplay` 默认 `'auto'`：Rspack 基于模块图仅向实际引用了 `useEarlyAction` 的 SSR 入口注入约 2.1 KB gzip 的内联捕获脚本，其余入口 0 字节开销。
+
+```tsx
+import { useEarlyAction } from '@modern-js/runtime/stage';
+
+function Composer({ conversationId }: { conversationId: string }) {
+  const action = useEarlyAction({
+    scope: `chat:${conversationId}`,
+    enter: 'enter',
+    prepare: () => loadEditorCore(),
+    onAction: ({ value, resource }) => {
+      resource.sendMessage(value);
+    },
+  });
+
+  return (
+    <form {...action.scopeProps}>
+      <textarea {...action.fieldProps} />
+      <button {...action.buttonProps}>发送</button>
+      <span {...action.pendingProps}>就绪后自动发送...</span>
+    </form>
+  );
+}
+```
+
+## 构建治理与零 FOUC 样式
+
+开启 `performance.stagedRendering` 后，框架自动提供以下构建期能力：
+
+1. **内置零 FOUC 精准样式**：自动从 SSR `<head>` 中剔除 `ssr: false` 独有 CSS，同时保留全部首屏 SSR 渲染组件的 CSS 阻塞加载，兼顾首屏速度与任意分辨率下的零闪屏。
+2. **路由级静态依赖泄露检测**：扫描 `entry.initial` 与当前路由首屏 `route.chunks`，定位把延迟组件拉回首屏的最短静态引用链，且不误报其他路由的合法静态引用。
+3. **编译期契约校验**：拦截选项键/值与未知阶段拼写（带 `Did you mean` 纠错建议）、嵌套调用、非静态选项及 `hydrateOn: 'never'` 文件内直调 Hook 或事件属性。
+4. **构建清单**：查看 `dist/staged-rendering.json` 获取各阶段统计、CSS 分档、静态泄露与边界诊断明细。

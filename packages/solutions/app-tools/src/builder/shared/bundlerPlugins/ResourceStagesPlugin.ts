@@ -12,7 +12,7 @@ import type { Rspack } from '@rsbuild/core';
 import {
   ELEMENT_STAGES,
   type NormalizedResourceStages,
-  type ResourceStagesUserConfig,
+  type StagedRenderingUserConfig,
   matchesPatternList,
   normalizeResourceStages,
 } from '../resourceStages/config';
@@ -43,7 +43,7 @@ import {
 
 const PLUGIN_NAME = 'ModernjsResourceStagesPlugin';
 const PLACEHOLDER = '<!--modern-resource-stages-->';
-export const RESOURCE_STAGES_REPORT_FILE = 'resource-stages.json';
+export const RESOURCE_STAGES_REPORT_FILE = 'staged-rendering.json';
 
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 
@@ -54,8 +54,8 @@ type Module = Compilation['modules'] extends ReadonlySet<infer M> ? M : never;
 
 export interface ResourceStagesPluginOptions {
   HtmlBundlerPlugin: typeof Rspack.HtmlRspackPlugin;
-  /** `performance.resourceStages`; `true` is passed as `{}`. */
-  config: ResourceStagesUserConfig;
+  /** `performance.stagedRendering`; `true` is passed as `{}`. */
+  config: StagedRenderingUserConfig;
   appDirectory: string;
   internalDirectory?: string;
   srcDirectory?: string;
@@ -368,8 +368,8 @@ export function classifySelectiveCss(snapshot: Snapshot): {
     }
   }
 
-  // Shared CSS referenced by critical/visible SSR chunks must never be dropped as clientOnly.
-  for (const cssUrl of [...initialCss, ...visibleCss]) {
+  // Shared CSS referenced by critical/visible/viewport SSR chunks must never be dropped as clientOnly.
+  for (const cssUrl of [...initialCss, ...visibleCss, ...viewportCss]) {
     clientOnlyCss.delete(cssUrl);
   }
   for (const cssUrl of initialCss) {
@@ -460,10 +460,10 @@ export function classifySelectiveCss(snapshot: Snapshot): {
 }
 
 /**
- * Build half of `performance.resourceStages`: consumes SWC macro metadata and
+ * Build half of `performance.stagedRendering`: consumes SWC macro metadata and
  * Rspack's ChunkGraph / ModuleGraph to compute staged preloads, route-scoped
- * static leak diagnostics, 3-tier selective CSS manifests, direct boundary
- * checks, budget audits, and `resource-stages.json`.
+ * static leak diagnostics, built-in zero-FOUC selective CSS manifests, direct
+ * boundary checks, budget audits, and `staged-rendering.json`.
  */
 export class ResourceStagesPlugin {
   readonly name = 'ResourceStagesPlugin';
@@ -495,13 +495,18 @@ export class ResourceStagesPlugin {
     );
     const file = path.join(srcDirectory, 'modern-resource-stages.d.ts');
     const header =
+      '// Generated from performance.stagedRendering.stages, do not edit.';
+    const legacyHeader =
       '// Generated from performance.resourceStages.stages, do not edit.';
     try {
       const existing = fs.existsSync(file)
         ? fs.readFileSync(file, 'utf-8')
         : undefined;
       if (!custom.length) {
-        if (existing?.startsWith(header)) {
+        if (
+          existing?.startsWith(header) ||
+          existing?.startsWith(legacyHeader)
+        ) {
           fs.unlinkSync(file);
         }
         return;
@@ -671,10 +676,8 @@ export {};
       ? this.runBoundaryCheck(snapshot, report)
       : [];
 
-    // 3-tier selective CSS classification
-    const selectiveCssResult = this.stages.selectiveCss.enabled
-      ? classifySelectiveCss(snapshot)
-      : undefined;
+    // Built-in zero-FOUC selective CSS classification (always enabled)
+    const selectiveCssResult = classifySelectiveCss(snapshot);
 
     const result = this.render(
       compilation,
@@ -755,15 +758,15 @@ export {};
     const mode = this.stages.leakCheck.mode;
     const allowlist = this.stages.leakCheck.allowlist;
 
-    // 1. Flag `<Stage>` directly wrapping a statically imported unsplit component
+    // 1. Flag `<StageBoundary>` directly wrapping a statically imported unsplit component
     for (const comp of snapshot.components ?? []) {
-      if (comp.boundary === 'Stage' && comp.staticChildRequest) {
+      if (comp.boundary === 'StageBoundary' && comp.staticChildRequest) {
         if (
           !matchesPatternList(comp.file, allowlist) &&
           !matchesPatternList(comp.staticChildRequest, allowlist)
         ) {
           report(
-            `${comp.file}:${comp.line}: <Stage> directly wraps statically imported "${comp.component}" (${comp.staticChildRequest}), so its code stays in the initial bundle. Use stage.component(() => import('${comp.staticChildRequest}'), { ... }) instead.`,
+            `${comp.file}:${comp.line}: <StageBoundary> directly wraps statically imported "${comp.component}" (${comp.staticChildRequest}), so its code stays in the initial bundle. Use stagedComponent(() => import('${comp.staticChildRequest}'), { ... }) instead.`,
             mode,
           );
         }
@@ -836,7 +839,7 @@ export {};
       chunkModules.set(chunk.id, modSet);
     }
 
-    // 4. Collect all deferred `stage.component()` declarations and assign each
+    // 4. Collect all deferred `stagedComponent()` declarations and assign each
     //    to its owning route(s) or entry.
     const deferred: Array<{
       scope: string;
@@ -845,11 +848,11 @@ export {};
     }> = [];
 
     for (const decl of snapshot.stageComponents ?? []) {
-      // Immediate hydration (`load` / `true`) with SSR is not a deferred split
+      // Immediate hydration (`immediate` / `true`) with SSR is not a deferred split
       if (
         decl.ssr !== false &&
         (decl.hydrateOn === undefined ||
-          decl.hydrateOn === 'load' ||
+          decl.hydrateOn === 'immediate' ||
           decl.hydrateOn === true)
       ) {
         continue;
@@ -936,7 +939,7 @@ export {};
           level: 'warn',
           file: decl.file,
           line: decl.line,
-          message: `${decl.file}:${decl.line}: stage.component() uses clientCode: "omit" in a multi-route app. Ensure this component is never mounted via client navigation or key remount, or omit clientCode to use the safe fallback chunk.`,
+          message: `${decl.file}:${decl.line}: stagedComponent() uses clientCode: "omit" in a multi-route app. Ensure this component is never mounted via client navigation or key remount, or omit clientCode to use the safe fallback chunk.`,
         };
         allDiagnostics.push(diag);
         report(`[boundaryCheck] ${diag.message}`, 'warn');
@@ -1700,7 +1703,6 @@ export {};
         ? {
             selectiveCss: {
               enabled: true,
-              deferViewportCss: stages.selectiveCss.deferViewportCss,
               clientOnly: selectiveCssResult.clientOnlyGlobal,
               routes: selectiveCssResult.routes,
             },
