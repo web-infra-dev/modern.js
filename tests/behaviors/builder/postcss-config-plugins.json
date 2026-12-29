@@ -1,0 +1,18 @@
+{
+  "runtime": "node",
+  "modern": {
+    "appDir": "tests/integration/tailwindcss/fixtures/tailwindcss-v4",
+    "testFile": "tests/integration/tailwindcss/tests/tailwindcss-v4.test.ts",
+    "fixtureRoot": "tests/integration/tailwindcss"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "postcss.config.mjs"
+  },
+  "matrix": [
+    {
+      "name": "inject-styles",
+      "configAppend": "output: { injectStyles: true }"
+    }
+  ]
+}
