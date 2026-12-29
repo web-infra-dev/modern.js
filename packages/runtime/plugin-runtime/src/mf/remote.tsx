@@ -12,7 +12,7 @@ import {
   type BridgeNavigationSnapshot,
 } from '@module-federation/react';
 import { useContext, useRef } from 'react';
-import { addBasename, normalizeBasename, removeBasename } from './location';
+import { addBasename, normalizeBasename } from './location';
 import {
   resolveDefaultFederationInstance,
   useInferredMountBasename,
@@ -28,19 +28,29 @@ export {
   type ModernReactRemoteComponent,
 } from './remote.routing';
 
-function formatFullRouterLocation(
+function formatLocation(loc: {
+  pathname: string;
+  search?: string;
+  hash?: string;
+}): string {
+  return `${loc.pathname || '/'}${loc.search || ''}${loc.hash || ''}`;
+}
+
+function formatLocalRouterLocation(
   loc: { pathname: string; search?: string; hash?: string },
   routerBasename?: string,
 ): string {
-  const raw = `${loc.pathname || '/'}${loc.search || ''}${loc.hash || ''}`;
+  const raw = formatLocation(loc);
   const normalizedBase = normalizeBasename(routerBasename);
-  if (
-    normalizedBase !== '/' &&
-    removeBasename(raw, normalizedBase) === undefined
-  ) {
-    return addBasename(raw, normalizedBase);
-  }
-  return raw;
+  return normalizedBase !== '/' ? addBasename(raw, normalizedBase) : raw;
+}
+
+function readNavigatorLocationKey(navigator: unknown): string | undefined {
+  if (!navigator || typeof navigator !== 'object') return undefined;
+  const loc = (navigator as { location?: { key?: unknown } }).location;
+  return typeof loc?.key === 'string' && loc.key.length > 0
+    ? loc.key
+    : undefined;
 }
 
 /**
@@ -91,7 +101,7 @@ function useModernBrowserHostRouter({
         committedLocation: committedLoc,
         routerBasename: navigationContext.basename,
         snapshot: {
-          url: formatFullRouterLocation(
+          url: formatLocalRouterLocation(
             committedLoc,
             navigationContext.basename,
           ),
@@ -111,7 +121,7 @@ function useModernBrowserHostRouter({
       if (dataRouter) {
         const loc = dataRouter.state.location;
         return {
-          url: formatFullRouterLocation(loc, navigationContext.basename),
+          url: formatLocation(loc),
           state: loc.state,
           ...(loc.key !== undefined ? { key: loc.key } : {}),
         };
@@ -121,7 +131,7 @@ function useModernBrowserHostRouter({
       }
       const loc = locationContext.location;
       return {
-        url: formatFullRouterLocation(loc, navigationContext.basename),
+        url: formatLocalRouterLocation(loc, navigationContext.basename),
         state: loc.state,
         ...(loc.key !== undefined ? { key: loc.key } : {}),
       };
@@ -153,9 +163,11 @@ function useModernBrowserHostRouter({
         navigationContext.navigator.push(fullTarget, nextState);
       }
       if (nonDataSnapshotRef.current) {
+        const nextKey = readNavigatorLocationKey(navigationContext.navigator);
         nonDataSnapshotRef.current.snapshot = {
           url: fullTarget,
           state: nextState ?? null,
+          ...(nextKey !== undefined ? { key: nextKey } : {}),
         };
       }
     },

@@ -5,6 +5,7 @@ import {
   MemoryRouter,
   Outlet,
   Route,
+  Router,
   RouterProvider,
   Routes,
   useLocation,
@@ -1055,9 +1056,12 @@ describe('Modern ReactRemote routing & provider identity', () => {
       });
       expect(syncPushSnap?.url).toBe('/admin/shop/detail');
       expect(syncPushSnap?.state).toEqual({ from: 'modern-mem-push' });
+      expect(typeof syncPushSnap?.key).toBe('string');
+      expect(syncPushSnap?.key).toBeTruthy();
       await waitFor(() => {
         expect(latestMemLoc.pathname).toBe('/shop/detail');
         expect(latestMemLoc.state).toEqual({ from: 'modern-mem-push' });
+        expect(syncPushSnap?.key).toBe(latestMemLoc.key);
         expect(nonDrNav!.getSnapshot!()).toEqual({
           url: '/admin/shop/detail',
           state: { from: 'modern-mem-push' },
@@ -1080,12 +1084,15 @@ describe('Modern ReactRemote routing & provider identity', () => {
         idx: 17,
         from: 'modern-mem-replace',
       });
+      expect(typeof syncReplaceSnap?.key).toBe('string');
+      expect(syncReplaceSnap?.key).toBeTruthy();
       await waitFor(() => {
         expect(latestMemLoc.pathname).toBe('/shop/detail');
         expect(latestMemLoc.state).toEqual({
           idx: 17,
           from: 'modern-mem-replace',
         });
+        expect(syncReplaceSnap?.key).toBe(latestMemLoc.key);
         expect(nonDrNav!.getSnapshot!()).toEqual({
           url: '/admin/shop/detail',
           state: { idx: 17, from: 'modern-mem-replace' },
@@ -1106,6 +1113,255 @@ describe('Modern ReactRemote routing & provider identity', () => {
       });
     } finally {
       await act(async () => memView.unmount());
+      helpers.global.resetFederationGlobalInfo();
+    }
+  });
+
+  it('preserves repeated basename segments (/admin/admin/item) and real pre-commit navigator.location.key without fabricating keys', async () => {
+    spyProps.intercept = false;
+    helpers.global.resetFederationGlobalInfo();
+    const activeInstance = init({ name: 'repeated_base_host', remotes: [] });
+    (activeInstance as any).remoteHandler = {
+      ...((activeInstance as any).remoteHandler || {}),
+      getLoadedRemoteInfo: () => ({
+        id: 'admin/RemoteApp',
+        isModule: true,
+        recovered: false,
+        remoteMatchInfo: {
+          expose: './App',
+          remoteSnapshot: {
+            modules: [{ modulePath: './App', render: 'bridge' }],
+          },
+        },
+      }),
+    };
+
+    // 1. Non-Data Router (<MemoryRouter basename="/admin">): PUSH to /admin/admin/item
+    let memNav: BridgeNavigation | undefined;
+    let latestMemLoc: { pathname: string; state: unknown; key?: string } = {
+      pathname: '',
+      state: null,
+    };
+    const MemProbe = () => {
+      memNav = useBridgeRouter()?.navigation;
+      return <span data-testid="repeated-mem-probe">mem</span>;
+    };
+    const memProducer = createBridgeComponent({ rootComponent: MemProbe });
+    const MemRemote = createReactRemote({
+      remote: async () => ({ default: memProducer }),
+    });
+    function MemAdminRoute() {
+      const loc = useLocation();
+      latestMemLoc = { pathname: loc.pathname, state: loc.state, key: loc.key };
+      return <MemRemote />;
+    }
+
+    let memView!: ReturnType<typeof render>;
+    await act(async () => {
+      memView = render(
+        <MemoryRouter
+          basename="/admin"
+          initialEntries={['/admin/admin/start']}
+        >
+          <Routes>
+            <Route path="/admin/*" element={<MemAdminRoute />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    try {
+      await waitFor(() => expect(memNav).toBeDefined());
+      expect(latestMemLoc.pathname).toBe('/admin/start');
+      expect(memNav!.getSnapshot!()).toEqual({
+        url: '/admin/admin/start',
+        state: null,
+        key: latestMemLoc.key,
+      });
+
+      let preCommitPushSnap:
+        | ReturnType<NonNullable<BridgeNavigation['getSnapshot']>>
+        | undefined;
+      await act(async () => {
+        await memNav!.navigate('/admin/admin/item', {
+          state: { step: 'repeated-push' },
+        });
+        preCommitPushSnap = memNav!.getSnapshot!();
+      });
+      expect(preCommitPushSnap?.url).toBe('/admin/admin/item');
+      expect(preCommitPushSnap?.state).toEqual({ step: 'repeated-push' });
+      expect(typeof preCommitPushSnap?.key).toBe('string');
+      expect(preCommitPushSnap?.key).toBeTruthy();
+
+      await waitFor(() => {
+        expect(latestMemLoc.pathname).toBe('/admin/item');
+        expect(preCommitPushSnap?.key).toBe(latestMemLoc.key);
+        expect(memNav!.getSnapshot!()).toEqual({
+          url: '/admin/admin/item',
+          state: { step: 'repeated-push' },
+          key: latestMemLoc.key,
+        });
+      });
+    } finally {
+      await act(async () => memView.unmount());
+    }
+
+    // 1b. Non-Data Router without basename (<MemoryRouter>): pre-commit key equals post-commit key
+    memNav = undefined;
+    latestMemLoc = { pathname: '', state: null };
+    let noBaseMemView!: ReturnType<typeof render>;
+    await act(async () => {
+      noBaseMemView = render(
+        <MemoryRouter initialEntries={['/admin/start']}>
+          <Routes>
+            <Route path="/admin/*" element={<MemAdminRoute />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    try {
+      await waitFor(() => expect(memNav).toBeDefined());
+      let preCommitNoBaseSnap:
+        | ReturnType<NonNullable<BridgeNavigation['getSnapshot']>>
+        | undefined;
+      await act(async () => {
+        await memNav!.navigate('/admin/next', {
+          replace: true,
+          state: { step: 'nobase-replace' },
+        });
+        preCommitNoBaseSnap = memNav!.getSnapshot!();
+      });
+      expect(preCommitNoBaseSnap?.url).toBe('/admin/next');
+      expect(preCommitNoBaseSnap?.state).toEqual({ step: 'nobase-replace' });
+      expect(typeof preCommitNoBaseSnap?.key).toBe('string');
+      expect(preCommitNoBaseSnap?.key).toBeTruthy();
+      await waitFor(() => {
+        expect(latestMemLoc.pathname).toBe('/admin/next');
+        expect(preCommitNoBaseSnap?.key).toBe(latestMemLoc.key);
+        expect(memNav!.getSnapshot!()).toEqual({
+          url: '/admin/next',
+          state: { step: 'nobase-replace' },
+          key: latestMemLoc.key,
+        });
+      });
+    } finally {
+      await act(async () => noBaseMemView.unmount());
+    }
+
+    // 2. Data Router (createMemoryRouter with basename="/admin") at /admin/admin/item
+    let drNav: BridgeNavigation | undefined;
+    const DrProbe = () => {
+      drNav = useBridgeRouter()?.navigation;
+      return <span data-testid="repeated-dr-probe">dr</span>;
+    };
+    const drProducer = createBridgeComponent({ rootComponent: DrProbe });
+    const DrRemote = createReactRemote({
+      remote: async () => ({ default: drProducer }),
+    });
+    const hostDataRouter = createMemoryRouter(
+      [{ path: '/admin/*', Component: () => <DrRemote /> }],
+      {
+        basename: '/admin',
+        initialEntries: [
+          { pathname: '/admin/admin/item', state: { step: 'dr-init' } },
+        ],
+      },
+    );
+    let drView!: ReturnType<typeof render>;
+    await act(async () => {
+      drView = render(<RouterProvider router={hostDataRouter} />);
+    });
+    try {
+      await waitFor(() => expect(drNav).toBeDefined());
+      expect(drNav!.getSnapshot!()).toEqual({
+        url: '/admin/admin/item',
+        state: { step: 'dr-init' },
+        key: hostDataRouter.state.location.key,
+      });
+      await act(async () => {
+        await drNav!.navigate('/admin/admin/next', {
+          state: { step: 'dr-next' },
+        });
+      });
+      expect(hostDataRouter.state.location.pathname).toBe('/admin/admin/next');
+      expect(drNav!.getSnapshot!()).toEqual({
+        url: '/admin/admin/next',
+        state: { step: 'dr-next' },
+        key: hostDataRouter.state.location.key,
+      });
+    } finally {
+      await act(async () => drView.unmount());
+      hostDataRouter.dispose();
+    }
+
+    // 3. Custom navigator without navigator.location does NOT fabricate a pre-commit key
+    let customNav: BridgeNavigation | undefined;
+    const CustomProbe = () => {
+      customNav = useBridgeRouter()?.navigation;
+      return <span data-testid="custom-nav-probe">custom</span>;
+    };
+    const customProducer = createBridgeComponent({
+      rootComponent: CustomProbe,
+    });
+    const CustomRemote = createReactRemote({
+      remote: async () => ({ default: customProducer }),
+    });
+    const pushSpy = rstest.fn();
+    const replaceSpy = rstest.fn();
+    const customNavigator = {
+      createHref: (to: unknown) =>
+        typeof to === 'string'
+          ? to
+          : `${(to as { pathname?: string }).pathname || '/'}`,
+      push: pushSpy,
+      replace: replaceSpy,
+      go: rstest.fn(),
+    };
+    let customView!: ReturnType<typeof render>;
+    await act(async () => {
+      customView = render(
+        <Router
+          basename="/admin"
+          location={{
+            pathname: '/admin/admin/start',
+            search: '',
+            hash: '',
+            state: null,
+            key: 'init-key',
+          }}
+          navigator={customNavigator}
+        >
+          <Routes>
+            <Route path="/admin/*" element={<CustomRemote />} />
+          </Routes>
+        </Router>,
+      );
+    });
+    try {
+      await waitFor(() => expect(customNav).toBeDefined());
+      expect(customNav!.getSnapshot!()).toEqual({
+        url: '/admin/admin/start',
+        state: null,
+        key: 'init-key',
+      });
+      let preCommitCustomSnap:
+        | ReturnType<NonNullable<BridgeNavigation['getSnapshot']>>
+        | undefined;
+      await act(async () => {
+        await customNav!.navigate('/admin/admin/item', {
+          state: { from: 'custom-nav' },
+        });
+        preCommitCustomSnap = customNav!.getSnapshot!();
+      });
+      expect(pushSpy).toHaveBeenCalledWith('/admin/admin/item', {
+        from: 'custom-nav',
+      });
+      expect(preCommitCustomSnap).toEqual({
+        url: '/admin/admin/item',
+        state: { from: 'custom-nav' },
+      });
+      expect('key' in (preCommitCustomSnap ?? {})).toBe(false);
+    } finally {
+      await act(async () => customView.unmount());
       helpers.global.resetFederationGlobalInfo();
     }
   });
