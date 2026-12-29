@@ -16,6 +16,8 @@ type LegacyRemoteInfo = {
   globalName?: string;
 } | null;
 
+type DataFetchFn = (params: Record<string, unknown>) => unknown;
+
 function wrapSetTimeout(
   targetPromise: Promise<unknown>,
   delay = 20000,
@@ -50,6 +52,31 @@ function getDecodeQuery(url: URL, name: string) {
   return res ? decodeURIComponent(res) : null;
 }
 
+async function resolveRegisteredFetchDataFn(
+  dataFetchItem: unknown,
+): Promise<DataFetchFn | undefined> {
+  if (!Array.isArray(dataFetchItem)) {
+    return undefined;
+  }
+  const loaderSlot = dataFetchItem[0];
+  if (!Array.isArray(loaderSlot)) {
+    return undefined;
+  }
+  if (loaderSlot[2] !== undefined) {
+    const resolved = await loaderSlot[2];
+    if (typeof resolved === 'function') {
+      return resolved as DataFetchFn;
+    }
+  }
+  if (typeof loaderSlot[0] === 'function') {
+    const loaded = await loaderSlot[0]();
+    if (typeof loaded === 'function') {
+      return loaded as DataFetchFn;
+    }
+  }
+  return undefined;
+}
+
 /** Legacy MF v2 component data-fetch server fallback middleware (self-contained). */
 const dataFetchServerMiddleware: MiddlewareHandler = async (ctx, next) => {
   let url: URL;
@@ -70,29 +97,11 @@ const dataFetchServerMiddleware: MiddlewareHandler = async (ctx, next) => {
     return next();
   }
 
-  let dataFetchMap: Record<string, any> | undefined;
   try {
     const g = globalThis as Record<string, any>;
     const currentMap: Record<string, any> = (g.__MF_DATA_FETCH_MAP__ ||= {});
-    dataFetchMap = currentMap;
-    const fetchDataPromise = currentMap[dataFetchKey]?.[1];
-    if (
-      fetchDataPromise &&
-      currentMap[dataFetchKey]?.[2] !== MF_DATA_FETCH_STATUS.ERROR
-    ) {
-      const wrappedPromise = wrapSetTimeout(
-        fetchDataPromise[0],
-        20000,
-        dataFetchKey,
-      );
-      if (wrappedPromise) {
-        const res = await wrappedPromise;
-        currentMap[dataFetchKey][2] = MF_DATA_FETCH_STATUS.LOADED;
-        return ctx.json(res as any);
-      }
-    }
-
     const hostInstance = g.__FEDERATION__?.__INSTANCES__?.[0];
+
     if (remoteInfo) {
       try {
         const remoteEntry = `${addProtocol(remoteInfo.ssrPublicPath) + remoteInfo.ssrRemoteEntry}`;
@@ -130,26 +139,21 @@ const dataFetchServerMiddleware: MiddlewareHandler = async (ctx, next) => {
       }
     }
 
-    const dataFetchItem = currentMap[dataFetchKey];
-    if (dataFetchItem) {
-      const fetchDataFn = await dataFetchItem[0]?.[2];
-      if (typeof fetchDataFn === 'function') {
-        const rawPromise = Promise.resolve().then(() =>
-          fetchDataFn({
-            ...params,
-            isDowngrade: !remoteInfo,
-            _id: dataFetchKey,
-          }),
-        );
-        dataFetchItem[1] = [rawPromise];
-        dataFetchItem[2] = MF_DATA_FETCH_STATUS.LOADING;
-        const wrappedPromise = wrapSetTimeout(rawPromise, 20000, dataFetchKey);
-        if (wrappedPromise) {
-          const res = await wrappedPromise;
-          dataFetchItem[2] = MF_DATA_FETCH_STATUS.LOADED;
-          return ctx.json(res as any);
-        }
-      }
+    const requestParams = {
+      ...params,
+      isDowngrade: !remoteInfo,
+      _id: dataFetchKey,
+    };
+
+    const registeredFn = await resolveRegisteredFetchDataFn(
+      currentMap[dataFetchKey],
+    );
+    if (registeredFn) {
+      const requestPromise = Promise.resolve().then(() =>
+        registeredFn(requestParams),
+      );
+      const res = await wrapSetTimeout(requestPromise, 20000, dataFetchKey);
+      return ctx.json(res as any);
     }
 
     const remoteId = dataFetchKey.split(SEPARATOR)[0];
@@ -160,16 +164,12 @@ const dataFetchServerMiddleware: MiddlewareHandler = async (ctx, next) => {
     if (!mod || typeof mod !== 'object' || typeof mod.fetchData !== 'function') {
       throw new Error(`fetchData not found in remote ${remoteId}`);
     }
-    const data = await mod.fetchData({
-      ...params,
-      isDowngrade: !remoteInfo,
-      _id: dataFetchKey,
-    });
-    return ctx.json(data);
+    const requestPromise = Promise.resolve().then(() =>
+      mod.fetchData(requestParams),
+    );
+    const data = await wrapSetTimeout(requestPromise, 20000, dataFetchKey);
+    return ctx.json(data as any);
   } catch (e) {
-    if (dataFetchMap?.[dataFetchKey]) {
-      dataFetchMap[dataFetchKey][2] = MF_DATA_FETCH_STATUS.ERROR;
-    }
     ctx.status(500);
     return ctx.text(
       `failed to fetch ${remoteInfo?.name ?? 'remote'} data, error:\n ${e}`,

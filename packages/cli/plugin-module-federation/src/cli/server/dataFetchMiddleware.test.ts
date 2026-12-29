@@ -60,7 +60,7 @@ function createMockContext(requestUrl: string) {
   };
 }
 
-describe('dataFetchServerMiddleware protocol alignment', () => {
+describe('dataFetchServerMiddleware protocol alignment & per-request isolation', () => {
   const g = globalThis as Record<string, any>;
   const origMap = g.__MF_DATA_FETCH_MAP__;
   const origFed = g.__FEDERATION__;
@@ -114,64 +114,144 @@ describe('dataFetchServerMiddleware protocol alignment', () => {
     });
   });
 
-  it('reuses an in-flight LOADING (status = 2) promise without re-invoking fetchDataFn', async () => {
-    const key = `remoteA/Card.data${SEPARATOR}host${SEPARATOR}1.0.0`;
-    let resolveInFlight!: (val: unknown) => void;
-    const inFlightPromise = new Promise(resolve => {
-      resolveInFlight = resolve;
+  it('executes sequentially registered loader independently per HTTP request without caching result Promise across different params', async () => {
+    const key = `remoteA/Weather.data${SEPARATOR}host${SEPARATOR}1.0.0`;
+    let callCount = 0;
+    const loaderFn = rs.fn(async (params: Record<string, unknown>) => {
+      callCount += 1;
+      return { city: params.city, seq: callCount };
     });
-    const fallbackFn = rs.fn(async () => ({ source: 'should-not-run' }));
+
     g.__MF_DATA_FETCH_MAP__ = {
       [key]: [
-        [() => Promise.resolve(fallbackFn), 1, Promise.resolve(fallbackFn)],
-        [inFlightPromise, resolveInFlight, () => {}],
-        MF_DATA_FETCH_STATUS.LOADING,
+        [() => Promise.resolve(loaderFn), 1, Promise.resolve(loaderFn)],
+        undefined,
+        MF_DATA_FETCH_STATUS.AWAIT,
       ],
     };
 
-    const reqUrl = buildClientDataFetchUrl('https://host.test/card', key, {
-      id: 7,
-    });
-    const mock = createMockContext(reqUrl);
-    const next = rs.fn(async () => 'fell-through');
-
-    const middlewarePromise = dataFetchServerMiddleware(mock.ctx, next);
-    resolveInFlight({ ok: true, id: 7 });
-    const res = await middlewarePromise;
-
-    expect(next).not.toHaveBeenCalled();
-    expect(fallbackFn).not.toHaveBeenCalled();
-    expect(res).toEqual({
+    const req1 = createMockContext(
+      buildClientDataFetchUrl('https://host.test/weather', key, {
+        city: 'Hangzhou',
+      }),
+    );
+    const res1 = await dataFetchServerMiddleware(req1.ctx, async () => {});
+    expect(res1).toEqual({
       type: 'json',
       status: 200,
-      body: { ok: true, id: 7 },
+      body: { city: 'Hangzhou', seq: 1 },
     });
-    expect(g.__MF_DATA_FETCH_MAP__[key][2]).toBe(MF_DATA_FETCH_STATUS.LOADED);
+    // Must not persist request result promise or flip shared slot status
+    expect(g.__MF_DATA_FETCH_MAP__[key][1]).toBeUndefined();
+    expect(g.__MF_DATA_FETCH_MAP__[key][2]).toBe(MF_DATA_FETCH_STATUS.AWAIT);
+
+    const req2 = createMockContext(
+      buildClientDataFetchUrl('https://host.test/weather', key, {
+        city: 'Shanghai',
+      }),
+    );
+    const res2 = await dataFetchServerMiddleware(req2.ctx, async () => {});
+    expect(res2).toEqual({
+      type: 'json',
+      status: 200,
+      body: { city: 'Shanghai', seq: 2 },
+    });
+
+    const req3 = createMockContext(
+      buildClientDataFetchUrl('https://host.test/weather', key, {
+        city: 'Hangzhou',
+      }),
+    );
+    const res3 = await dataFetchServerMiddleware(req3.ctx, async () => {});
+    expect(res3).toEqual({
+      type: 'json',
+      status: 200,
+      body: { city: 'Hangzhou', seq: 3 },
+    });
+    expect(loaderFn).toHaveBeenCalledTimes(3);
   });
 
-  it('marks failed in-flight request as ERROR (status = 3) and retries cleanly on the next request', async () => {
-    const key = `remoteA/Order.data${SEPARATOR}host${SEPARATOR}1.0.0`;
-    const failingPromise = Promise.reject(new Error('upstream timeout'));
-    failingPromise.catch(() => {});
+  it('isolates concurrent HTTP requests for the same key with different params and resolves loader via slot[0][0] getter', async () => {
+    const key = `remoteA/Concurrent.data${SEPARATOR}host${SEPARATOR}1.0.0`;
+    const pending: Record<string, (val: unknown) => void> = {};
+    const loaderFn = rs.fn(
+      (params: Record<string, unknown>) =>
+        new Promise(resolve => {
+          pending[String(params.city)] = resolve;
+        }),
+    );
+    const getterSpy = rs.fn(async () => loaderFn);
 
-    const retryFn = rs.fn(async (params: Record<string, unknown>) => ({
-      retried: true,
-      orderId: params.orderId,
-    }));
     g.__MF_DATA_FETCH_MAP__ = {
       [key]: [
-        [() => Promise.resolve(retryFn), 1, Promise.resolve(retryFn)],
-        [failingPromise, () => {}, () => {}],
-        MF_DATA_FETCH_STATUS.LOADING,
+        [getterSpy, 1],
+        // Even if a legacy slot contains a stale result promise, middleware must not reuse it
+        [Promise.resolve({ city: 'StaleCity' }), () => {}, () => {}],
+        MF_DATA_FETCH_STATUS.LOADED,
       ],
     };
 
-    const reqUrl = buildClientDataFetchUrl('https://host.test/order', key, {
-      orderId: 'ord-42',
+    const hzMock = createMockContext(
+      buildClientDataFetchUrl('https://host.test/weather', key, {
+        city: 'Hangzhou',
+      }),
+    );
+    const shMock = createMockContext(
+      buildClientDataFetchUrl('https://host.test/weather', key, {
+        city: 'Shanghai',
+      }),
+    );
+
+    const hzPromise = dataFetchServerMiddleware(hzMock.ctx, async () => {});
+    const shPromise = dataFetchServerMiddleware(shMock.ctx, async () => {});
+
+    // Wait until both concurrent requests have invoked loaderFn
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(loaderFn).toHaveBeenCalledTimes(2);
+    // Resolve out of order (Shanghai finishes before Hangzhou)
+    pending.Shanghai({ city: 'Shanghai', temp: 22 });
+    pending.Hangzhou({ city: 'Hangzhou', temp: 18 });
+
+    const [hzRes, shRes] = await Promise.all([hzPromise, shPromise]);
+    expect(hzRes).toEqual({
+      type: 'json',
+      status: 200,
+      body: { city: 'Hangzhou', temp: 18 },
+    });
+    expect(shRes).toEqual({
+      type: 'json',
+      status: 200,
+      body: { city: 'Shanghai', temp: 22 },
+    });
+  });
+
+  it('returns 500 on loader failure without poisoning subsequent requests for the same key', async () => {
+    const key = `remoteA/Order.data${SEPARATOR}host${SEPARATOR}1.0.0`;
+    let shouldFail = true;
+    const loaderFn = rs.fn(async (params: Record<string, unknown>) => {
+      if (shouldFail) {
+        throw new Error('upstream timeout');
+      }
+      return {
+        retried: true,
+        orderId: params.orderId,
+      };
     });
 
-    // 1. First request observes the rejected in-flight promise -> 500 & ERROR = 3
-    const firstMock = createMockContext(reqUrl);
+    g.__MF_DATA_FETCH_MAP__ = {
+      [key]: [
+        [() => Promise.resolve(loaderFn), 1, Promise.resolve(loaderFn)],
+        undefined,
+        MF_DATA_FETCH_STATUS.AWAIT,
+      ],
+    };
+
+    const firstMock = createMockContext(
+      buildClientDataFetchUrl('https://host.test/order', key, {
+        orderId: 'ord-1',
+      }),
+    );
     const firstRes = await dataFetchServerMiddleware(
       firstMock.ctx,
       async () => {},
@@ -179,23 +259,24 @@ describe('dataFetchServerMiddleware protocol alignment', () => {
     expect(firstMock.getStatus()).toBe(500);
     expect((firstRes as any).type).toBe('text');
     expect(firstMock.getText()).toContain('upstream timeout');
-    expect(g.__MF_DATA_FETCH_MAP__[key][2]).toBe(MF_DATA_FETCH_STATUS.ERROR);
-    expect(retryFn).not.toHaveBeenCalled();
 
-    // 2. Subsequent retry skips the ERROR = 3 promise and invokes retryFn cleanly
-    const secondMock = createMockContext(reqUrl);
+    shouldFail = false;
+    const secondMock = createMockContext(
+      buildClientDataFetchUrl('https://host.test/order', key, {
+        orderId: 'ord-2',
+      }),
+    );
     const secondRes = await dataFetchServerMiddleware(
       secondMock.ctx,
       async () => {},
     );
     expect(secondMock.getStatus()).toBe(200);
-    expect(retryFn).toHaveBeenCalledTimes(1);
+    expect(loaderFn).toHaveBeenCalledTimes(2);
     expect(secondRes).toEqual({
       type: 'json',
       status: 200,
-      body: { retried: true, orderId: 'ord-42' },
+      body: { retried: true, orderId: 'ord-2' },
     });
-    expect(g.__MF_DATA_FETCH_MAP__[key][2]).toBe(MF_DATA_FETCH_STATUS.LOADED);
   });
 
   it('calls next() when x-mf-data-fetch query parameter is absent', async () => {
