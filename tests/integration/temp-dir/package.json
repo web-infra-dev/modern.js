@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "tmp-dir",
-  "version": "2.66.15",
+  "version": "0.0.0-canary-20261229062732",
   "scripts": {
     "dev": "modern dev",
     "build": "modern build",
