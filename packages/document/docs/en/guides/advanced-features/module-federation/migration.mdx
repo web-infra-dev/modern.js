@@ -2,9 +2,17 @@ import { PackageManagerTabs } from '@theme';
 
 # Migrating from the Legacy Plugin
 
-If your project previously used the external `@module-federation/modern-js-v3` plugin, follow the steps below to remove it and switch to the new imports.
+This guide explains how to migrate an existing Modern.js project from the external `@module-federation/modern-js-v3` plugin to Modern.js's built-in Module Federation integration.
 
-## Remove the Legacy Plugin
+## Why Migrate
+
+Modern.js now integrates Module Federation directly into its build, routing, and streaming SSR pipelines instead of relying on the external `@module-federation/modern-js-v3` plugin:
+
+- **Zero external plugin maintenance**: Built-in MF activates automatically whenever a `module-federation.config.*` file is present, removing the need to install and keep an external plugin in sync.
+- **Unified consumer entrypoint with auto-injection**: Consuming both plain components and application modules converges on `createReactRemote` from `@modern-js/runtime/mf`, with automatic `basename` inference, bidirectional routing, and streaming SSR integration.
+- **No build-time router aliasing**: Built on `@module-federation/react` explicit routing contracts, eliminating build-time router aliases and React-version subpaths (`/react-v18`, `/react-v19`).
+
+## Remove the Legacy External Plugin
 
 Uninstall `@module-federation/modern-js-v3` and remove `moduleFederationPlugin()` from `modern.config.ts`:
 
@@ -17,7 +25,7 @@ export default defineConfig({
 });
 ```
 
-## Install and Update Imports
+## Install Dependencies and Update Imports
 
 Install `@module-federation/enhanced`:
 
@@ -25,11 +33,61 @@ Install `@module-federation/enhanced`:
 
 Update your imports as follows:
 
-| Usage                            | Legacy Plugin Import                      | Built-in Import                                                                                                          |
-| :------------------------------- | :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
-| Config helper                    | `@module-federation/modern-js-v3`         | `@module-federation/enhanced` (`createModuleFederationConfig`)                                                           |
-| Runtime loading & registration   | `@module-federation/modern-js-v3/runtime` | `@module-federation/enhanced/runtime` (`loadRemote`, `registerRemotes`)                                                  |
-| App export & unified consumption | `@module-federation/bridge-react`, etc.   | `@modern-js/runtime/mf` (`createReactRemote`) |
+| Usage | Legacy Plugin Import | Built-in Import |
+| :--- | :--- | :--- |
+| Config helper | `@module-federation/modern-js-v3` | `@module-federation/enhanced` (`createModuleFederationConfig`) |
+| Runtime loading & registration | `@module-federation/modern-js-v3/runtime` | `@module-federation/enhanced/runtime` (`loadRemote`, `registerRemotes`) |
+| Producer app export | `@module-federation/modern-js-v3/react` (or `/react-v18`, `/react-v19`) | `@modern-js/runtime/mf/provider` (`createModernBridgeComponent`) |
+| Unified consumer loader | `@module-federation/modern-js-v3/react` (or `/react-v18`, `/react-v19`) | `@modern-js/runtime/mf` (`createReactRemote`) |
+
+## Producer and Consumer API Changes
+
+### Producer Application Export
+
+Replace `createBridgeComponent` with `createModernBridgeComponent` from `@modern-js/runtime/mf/provider` (version-specific `/react-v18` and `/react-v19` subpaths are no longer needed):
+
+```tsx title="src/exports/ProductApp.tsx"
+import '@modern-js/runtime/registry/index';
+import { createRoot } from '@modern-js/runtime/react';
+// Before: import { createBridgeComponent } from '@module-federation/modern-js-v3/react-v19';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf/provider';
+
+const ProductRoot = createRoot();
+
+export default createModernBridgeComponent({
+  rootComponent: ProductRoot,
+});
+```
+
+### Consumer Loading
+
+Replace `createRemoteAppComponent` and `createLazyComponent` with `createReactRemote` from `@modern-js/runtime/mf`. Prefer `ssr: false` for client-only rendering (`noSSR: true` remains supported as a compatibility alias):
+
+```tsx title="src/routes/product/$.tsx"
+// Before:
+// import { createRemoteAppComponent } from '@module-federation/modern-js-v3/react-v19';
+// import { loadRemote } from '@module-federation/modern-js-v3/runtime';
+
+// After:
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+export default createReactRemote(() => loadRemote('shop/ProductApp'), {
+  id: 'shop/ProductApp',
+  loading: <div>Loading...</div>,
+});
+```
+
+### Remote Component Data Fetching
+
+Component-level `@module-federation/modern-js-v3/data-fetch` and sibling `[name].data.ts` (`fetchData`, `DataFetchParams`, `mfData`) are not carried over into built-in MF. Migrate according to your use case:
+
+- **Application modules**: Use Modern.js route Data Loaders (`page.data.ts` / `page.data.client.ts`) or `@modern-js/runtime/data-loader`, see [Prefetch & Performance](/guides/advanced-features/module-federation/prefetch).
+- **Standalone server-rendered components**: Use [RSC Service Apps](/guides/advanced-features/module-federation/service-app/rsc).
+
+### Shared Dependencies Default
+
+`moduleFederation.autoShared` defaults to `false`. Declare `react` and `'react-dom/'` explicitly under `shared` in `module-federation.config.ts`, or opt in to the framework preset with `moduleFederation: { autoShared: true }` in `modern.config.ts`.
 
 ## Incremental Migration
 

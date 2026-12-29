@@ -16,6 +16,7 @@
     "collapsed": false
   },
   "discovery",
+  "prefetch",
   "i18n",
   "deploy",
   "configuration",

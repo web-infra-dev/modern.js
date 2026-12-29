@@ -1,0 +1,198 @@
+# 预取与性能优化
+
+在微前端与远程模块架构中，如果等到组件挂载或路由切换完成之后再依次拉取 Manifest、远端 JS/CSS 与业务接口，往往会形成串行请求瀑布流。本章汇总 Modern.js 内置的四类预取机制，帮助你在按需交互与 CSR 首屏阶段消除串行等待。
+
+## 预取机制选型
+
+| 场景 | Modern.js 内置机制 | 触发时机 | 适用范围 |
+| :--- | :--- | :--- | :--- |
+| 组件与应用按需预取 | `RemoteComponent.prefetch(options?)` | 导航悬停、意图点击或父组件渲染前 | 普通组件、应用级模块、Service App |
+| 路由与数据加载器预取 | `@modern-js/runtime/data-loader`（`defineDataLoader`、`prefetchRouteLoader`、`consumeRouteLoader`） | 路由跳转前或早期初始化脚本中 | 独立数据请求与约定式 `clientLoader` |
+| CSR 首屏早期运行时预取 | `moduleFederation.earlyRuntime` + `discovery.prefetch`（默认 `true`） | HTML `<head>` 阶段，与宿主 JS 下载并行 | CSR 宿主（静态 `remotes` 与动态 `discovery`） |
+| Service App 流式首屏预拉取 | `moduleFederation.servicePrefetch` + `prefetchBridgeService` | HTML `<head>` 阶段或路由切换前 | CSR 宿主消费 Service App / RSC Service App |
+
+## 组件与应用按需预取
+
+使用 `@modern-js/runtime/mf` 的 `createReactRemote` 创建远程组件后，返回的组件自带静态方法 `.prefetch(options?)`。调用后会按模块类型并行预热远程 JS/CSS、模块导出以及对应的 Service App 流或数据加载器。
+
+推荐在创建时声明 `id`（与 `loadRemote` 参数一致），这样预取阶段可以直接借助 Manifest 定位资源而无需先求值加载函数：
+
+```tsx title="src/routes/layout.tsx"
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import { Link, Outlet } from '@modern-js/runtime/router';
+
+export const ProductApp = createReactRemote(
+  () => loadRemote('shop/ProductApp'),
+  {
+    id: 'shop/ProductApp',
+    loading: <div>Loading...</div>,
+  },
+);
+
+export default function Layout() {
+  return (
+    <div>
+      <nav>
+        <Link
+          to="/inventory/detail/42"
+          onMouseEnter={() =>
+            void ProductApp.prefetch({
+              basename: '/inventory',
+              url: '/inventory/detail/42',
+            })
+          }
+        >
+          商品详情
+        </Link>
+      </nav>
+      <Outlet />
+    </div>
+  );
+}
+```
+
+常用预取参数：
+
+- `id` / `instance`：显式指定远程模块 ID 或 MF 运行时实例（若 `createReactRemote` 已配置 `id`，调用时可省略）。
+- `basename` / `url` / `memoryRoute` / `props`：与实际挂载时保持一致，确保 Bridge 应用或 Service App 命中同一份预取缓存。
+- `preloadComponentResource`：控制是否同步预热远端静态资源。
+- `ssr` / `signal`：控制是否走服务端预取或通过 `AbortSignal` 取消尚未完成的预取。
+
+完整参数列表见 [API](/guides/advanced-features/module-federation/api#createreactremote)。
+
+## 路由与数据加载器预取
+
+`@modern-js/runtime/data-loader` 是零 React / Node 依赖的轻量数据预取模块，支持在任意早期脚本、事件回调或组件中使用，具备三项默认语义：
+
+- **Single-flight 并发合并**：相同参数的并发预取与加载共用同一个在途 `Promise`，不会重复发请求。
+- **Consume-once 一次消费**：预取结果被首次 `.load()` 或直接调用消费后立即移除，后续导航仍能拿到最新数据。
+- **短生命周期 TTL**：未消费的预取结果默认保留 `15000 ms`（可通过 `ttlMs` 调整），超时自动清理。
+
+### 定义独立数据加载器
+
+使用 `defineDataLoader` 包装任意异步数据函数：
+
+```ts title="src/loaders/product.ts"
+import { defineDataLoader } from '@modern-js/runtime/data-loader';
+
+export const productLoader = defineDataLoader(
+  async (params: { id: string }, ctx) => {
+    const res = await fetch(`/api/products/${params.id}`, {
+      signal: ctx?.signal,
+    });
+    return res.json();
+  },
+  { ttlMs: 15_000 },
+);
+```
+
+在悬停或早期脚本中调用 `productLoader.prefetch({ id: '42' })`，页面渲染或 Loader 中直接调用 `await productLoader({ id: '42' })`（等价于 `productLoader.load(...)`）即可零等待命中结果。需要跳过缓存强制刷新时调用 `productLoader.reload(...)`，主动清空缓存调用 `productLoader.clear()`。
+
+### 预取约定式路由 clientLoader
+
+对于 Modern.js 约定式路由的 `page.data.client.ts` / `layout.data.client.ts`，可以使用 `prefetchRouteLoader` 按函数引用提前触发，并在路由挂载时通过 `consumeRouteLoader` 一次性消费：
+
+```ts title="src/routes/products/[id]/page.data.client.ts"
+import type { LoaderFunctionArgs } from '@modern-js/runtime/router';
+import { consumeRouteLoader } from '@modern-js/runtime/data-loader';
+
+export async function fetchProduct({ params, request }: LoaderFunctionArgs) {
+  const res = await fetch(`/api/products/${params.id}`, {
+    signal: request.signal,
+  });
+  return res.json();
+}
+
+export const loader = (args: LoaderFunctionArgs) =>
+  consumeRouteLoader(fetchProduct, args);
+```
+
+在导航悬停或早期初始化阶段调用：
+
+```ts
+import { prefetchRouteLoader } from '@modern-js/runtime/data-loader';
+import { fetchProduct } from './routes/products/[id]/page.data.client';
+
+void prefetchRouteLoader(fetchProduct, {
+  params: { id: '42' },
+  request: { url: '/products/42' },
+});
+```
+
+## CSR 首屏早期运行时预取
+
+在纯 CSR 宿主中，浏览器默认必须先下载并执行宿主主 bundle，才能初始化 Module Federation 运行时并发起远端请求。通过 `moduleFederation.earlyRuntime`（仅作用于 CSR Web 构建），框架会在主业务包下载之前提前初始化轻量 MF 运行时并触发首屏预取：
+
+### 动态发现宿主自动开启
+
+当 CSR 宿主启用 `moduleFederation.discovery` 且未显式关闭 `discovery.prefetch`（默认 `true`）或 `earlyRuntime: false` 时，Modern.js 会**自动注入早期发现引导逻辑**（等同于生成 `earlyRuntime: { afterInit }`），在主 bundle 就绪前即并行拉取首屏命中路由的发现数据、远端同步 JS/CSS 与配套客户端 Loader。
+
+如需关闭该自动注入，可在 `modern.config.ts` 中设置 `discovery: { prefetch: false }` 或 `earlyRuntime: false`。
+
+### 静态宿主自定义早期预取
+
+对于静态配置 `remotes` 的 CSR 宿主，可在 `modern.config.ts` 中配置 `moduleFederation.earlyRuntime` 指定初始化后执行的预取钩子。在生产者侧也可对首屏核心模块在 `exposes` 中标记 `eager: true` 配合早期加载：
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: { ssr: false },
+  moduleFederation: {
+    earlyRuntime: {
+      afterInit: './src/early-prefetch.ts',
+    },
+  },
+  plugins: [appTools()],
+});
+```
+
+```ts title="src/early-prefetch.ts"
+import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+
+export default function afterInit(instance: ModuleFederation) {
+  if (window.location.pathname.startsWith('/inventory')) {
+    void instance.preloadRemote([{ nameOrAlias: 'shop', resourceCategory: 'sync' }]);
+  }
+}
+```
+
+:::note 作用域限制
+
+`earlyRuntime` 仅应用于 CSR Web 构建（未开启页面 SSR）。开启 Streaming SSR 时，首屏 HTML 与资源标签由服务端直接流式输出，无需在客户端注入早期引导脚本。
+
+:::
+
+## Service App 流式首屏预拉取
+
+当纯 CSR 宿主（`server.ssr: false`）在 `modern.config.ts` 中显式开启了客户端 Service（`service: true` 或 `serviceBrowser`），且未显式设置 `servicePrefetch: false` / `{ enabled: false }` 时，Modern.js 会**自动在 HTML `<head>` 中注入轻量流式预拉取脚本**。浏览器解析 `<head>` 时即并行发起 Service App 流式 `POST`，待宿主 JS 完成初始化并挂载 `createReactRemote` 时直接认领已缓冲的首屏 HTML 与 Flight 帧。
+
+对于非动态发现的静态路由，可在 `servicePrefetch.routes` 中声明路由与 Service App 的映射（`inferBasename` 默认 `true`，与 `createReactRemote` 一致）：
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: { ssr: false },
+  moduleFederation: {
+    service: true,
+    servicePrefetch: {
+      ttlMs: 15_000,
+      routes: [
+        { route: '/weather/*', module: 'weather/App' },
+      ],
+    },
+  },
+  plugins: [appTools()],
+});
+```
+
+如需在 `source.preEntry` 或客户端交互前手动触发，可直接调用 `@module-federation/react/service` 导出的 `prefetchBridgeService`（参数 `moduleName`、`basename`、`memoryRoute`、`props` 需与挂载时保持一致以便命中认领，详见 [API](/guides/advanced-features/module-federation/api#prefetchbridgeservice-与-clearprefetchedbridgeservices)）。
+
+## 延伸阅读
+
+- [Module Federation React Bridge 预取指南](https://module-federation.io/zh/guide/bridge/react/prefetch.html)：了解非 Modern.js 独立项目中的底层预取接入方式。
+- [Service App 基础用法](/guides/advanced-features/module-federation/service-app/basic)：了解 Service App 的客户端开关、同源转发与缓存策略。
+- [动态应用发现](/guides/advanced-features/module-federation/discovery)：了解 `matched-then-idle` 渐进式发现与 `useDiscovery().prefetch()`。
+- [API](/guides/advanced-features/module-federation/api)：查看 `RemoteComponent.prefetch`、`@modern-js/runtime/data-loader` 与 `prefetchBridgeService` 完整签名。

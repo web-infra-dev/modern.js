@@ -2,7 +2,7 @@
 
 When deploying Module Federation applications, make sure two requirements are satisfied:
 
-1. Consumers point to reachable production `mf-manifest.json` URLs;
+1. Consumers point to reachable production `mf-manifest.json` URLs.
 2. The `publicPath` recorded in each producer's `mf-manifest.json` resolves cleanly to its static assets (and, for SSR, server assets are reachable).
 
 We recommend deploying with Modern.js's built-in [Node.js server](/guides/basic-features/deploy.html#modernjs-built-in-nodejs-server) for out-of-the-box static hosting, Streaming SSR, and Service App support.
@@ -37,7 +37,7 @@ export default createModuleFederationConfig({
 
 Set [`output.assetPrefix`](/configure/app/output/asset-prefix) in the producer's `modern.config.ts`. It controls both:
 
-1. The `publicPath` written into `mf-manifest.json` for resolving remote chunks;
+1. The `publicPath` written into `mf-manifest.json` for resolving remote chunks.
 2. The hosted URL prefix of `mf-manifest.json` when served by Modern.js.
 
 ```ts title="modern.config.ts"
@@ -74,5 +74,5 @@ Start it locally with `node .output/index` to verify CSR, Streaming SSR, and Ser
 
 To manage remote application routes dynamically at runtime with zero-edit multi-layer nesting and full/layered snapshot delivery without rebuilding hosts, see:
 
-- [Dynamic Application Discovery & Multi-Layer Routing](/guides/advanced-features/module-federation/discovery): Enable `moduleFederation.discovery` in Modern.js;
-- [Module Federation Deployment SDK Guide](https://module-federation.io/guide/deployment/deployment-sdk.html): Build a matching cloud discovery service with `@module-federation/sdk`.
+- [Dynamic Application Discovery & Multi-Layer Routing](/guides/advanced-features/module-federation/discovery): Enable `moduleFederation.discovery` in Modern.js.
+- [Build a Discovery Service with `@module-federation/sdk` Snapshot Primitives](https://module-federation.io/guide/deployment/deployment-sdk.html): Assemble a matching cloud deployment control plane using `@module-federation/sdk` snapshot primitives.

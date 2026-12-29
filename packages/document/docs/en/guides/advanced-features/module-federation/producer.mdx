@@ -52,7 +52,7 @@ export default createModuleFederationConfig({
 :::tip Configuration Notes
 
 - Prefixing `manifest` and `filename` with `static` aligns with Modern.js's default production static asset directory (`static/`).
-- Share `'react-dom/'` with a trailing slash so `react-dom/client` is shared alongside `react-dom`.
+- Modern.js does not auto-inject `shared` by default (`moduleFederation.autoShared` defaults to `false`). Declare `react` and `'react-dom/'` (with a trailing slash so `react-dom/client` is also shared) in `module-federation.config.ts`, or opt into the built-in preset with `moduleFederation: { autoShared: true }` in `modern.config.ts`.
 - Modern.js defaults to `shareStrategy: 'loaded-first'` to avoid eagerly fetching unused remote containers. You can override `shareStrategy` explicitly if needed.
 
 :::

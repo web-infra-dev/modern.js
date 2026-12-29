@@ -6,7 +6,7 @@ This guide covers using `moduleFederation.discovery` to discover remote applicat
 
 ## Enable Configuration
 
-Configure `moduleFederation.discovery` in `modern.config.ts`. For a pure dynamic host, you do not need a separate `module-federation.config.ts` — specifying `name` and `discovery` automatically initializes default `react` / `react-dom` singleton sharing:
+Configure `moduleFederation.discovery` in `modern.config.ts`. For a pure dynamic host, you do not need a separate `module-federation.config.ts` — specifying `name` and `discovery` is sufficient. Note that `autoShared` defaults to `false`: set `autoShared: true` explicitly to enable the built-in `react` / `react-dom` / `react-dom/client` singleton preset (or declare `shared` manually in `module-federation.config.ts`):
 
 ```ts title="modern.config.ts"
 import { appTools, defineConfig } from '@modern-js/app-tools';
@@ -14,6 +14,7 @@ import { appTools, defineConfig } from '@modern-js/app-tools';
 export default defineConfig({
   moduleFederation: {
     name: 'portal_host',
+    autoShared: true, // Default: false. Opt in explicitly for React singleton sharing.
     // Shorthand: point to your runtime data source module (autoRoutes: true, strategy: 'matched-then-idle')
     discovery: './src/discovery.ts',
   },
@@ -21,7 +22,7 @@ export default defineConfig({
 });
 ```
 
-Expand `discovery` to an object when you need to customize the discovery strategy, snapshot slimming mode, route installation, recursion depth, or timeout budgets:
+Expand `discovery` to an object when you need to customize the discovery strategy, snapshot slimming mode, route installation, recursion depth, snapshot version checks, or early CSR prefetching:
 
 ```ts title="modern.config.ts"
 import { appTools, defineConfig } from '@modern-js/app-tools';
@@ -29,6 +30,7 @@ import { appTools, defineConfig } from '@modern-js/app-tools';
 export default defineConfig({
   moduleFederation: {
     name: 'portal_host',
+    autoShared: true,
     discovery: {
       resolver: './src/discovery.ts',
       autoRoutes: true, // Default: true. Set false to consume metadata manually.
@@ -40,6 +42,8 @@ export default defineConfig({
       idleTimeoutMs: 2000, // Default: 2000ms. requestIdleCallback timeout for Stage 2 background completion.
       maxDepth: 8, // Default: 8. Circuit breaker against runaway nesting.
       timeoutMs: 15000, // Default: 15000ms. Per-discovery timeout budget.
+      strictSid: false, // Default: false (adopts latest snapshot and advances sid); true throws SnapshotExpiredError on sid drift.
+      prefetch: true, // Default: true. Auto-enables early runtime discovery & matched remote prefetch on CSR hosts (unless earlyRuntime: false).
     },
   },
   plugins: [appTools()],
@@ -105,18 +109,18 @@ When a host mounts many sibling sub-applications at the same level, dehydrating 
 By default, Modern.js enables the `matched-then-idle` progressive strategy with sync-only slim snapshot projection:
 
 1. **Initial match and route skeletons**: Initial SSR dehydration and page loads return full addressing and slim module snapshots only for the matched route chain and its transitive static dependencies (keeping sync JS/CSS assets while stripping async chunk lists, type artifact fields, and empty shared entries). Unmatched siblings are projected into lightweight navigation skeletons (`RouteSkeleton`) carrying only route and display metadata, without eager remote registration.
-2. **Background idle completion**: After hydration, Modern.js schedules a single low-priority background completion request during idle time to index the remaining siblings in Store memory without eagerly registering remotes. When served by the Deployment SDK discovery handler, snapshot-ID-pinned GET completion requests can be cached long-term at the CDN edge.
+2. **Background idle completion**: After hydration, Modern.js schedules a single low-priority background completion request during idle time to index the remaining siblings in Store memory without eagerly registering remotes. When served by a discovery endpoint built with `@module-federation/sdk` snapshot primitives, snapshot-ID-pinned GET completion requests can be cached long-term at the CDN edge.
 3. **Instant navigation and priority race**: Clicking an unresolved skeleton route updates the browser URL and active navigation immediately inside a unified Suspense fallback shell:
-   - If background completion has finished, resolution hits memory with zero wait and lazily registers that remote;
-   - If idle completion is still queued, the callback is cancelled and completion is immediately escalated to high priority;
+   - If background completion has finished, resolution hits memory with zero wait and lazily registers that remote.
+   - If idle completion is still queued, the callback is cancelled and completion is immediately escalated to high priority.
    - If low-priority completion is already in flight, it stays running while a concurrent high-priority single-route request races alongside it, activating whichever finishes first (with snapshot version consistency protection via `onSnapshotExpired`).
 
 Comparing the three built-in strategies:
 
 | Strategy (`strategy`) | Initial Payload | Subsequent Resolution | Best For |
 | :--- | :--- | :--- | :--- |
-| `'matched-then-idle'` (default) | Matched route + sibling skeletons + matched slim snapshot | Idle background indexing; early clicks escalate or race a single-route fetch | Most multi-app portals and consoles |
-| `'on-demand'` | Same as above (matched chain and skeletons) | Skips background completion; resolves single routes on navigation or `prefetch` | Very large portals where a session visits only a few apps |
+| `'matched-then-idle'` (default) | Matched route + sibling skeletons + matched slim snapshot | Idle background indexing, with early clicks escalating or racing a single-route fetch | Most multi-app portals and consoles |
+| `'on-demand'` | Same as above (matched chain and skeletons) | Skips background completion and resolves single routes on navigation or `prefetch` | Very large portals where a session visits only a few apps |
 | `'eager'` | Full routes and module snapshots upfront | All routes ready on first paint | Small shells or legacy static feeds without phased support |
 
 ## Nested Applications
@@ -134,13 +138,13 @@ When a child application (`App A`) is exported via Modern.js's [`createModernBri
 
 :::note Legacy Bridge & Pure CSR Producers
 
-If a legacy remote's manifest omits `exposes[i].render`, pass `render: 'bridge'` on the `RemoteRoute`. For pure client-only producers that lack `ssrRemoteEntry` and are not Service Apps, Modern.js symmetrically applies `noSSR: true` on both server and client to prevent Node execution errors and hydration mismatches.
+If a legacy remote's manifest omits `exposes[i].render`, pass `render: 'bridge'` on the `RemoteRoute`. For pure client-only producers that lack `ssrRemoteEntry` and are not Service Apps, Modern.js symmetrically applies `ssr: false` on both server and client to prevent Node execution errors and hydration mismatches.
 
 :::
 
 ## Read Routes & Prefetch in Components
 
-Use the `useDiscovery()` Hook inside React components to inspect discovered routes or preload a target path (inside route Data Loaders, access the same instance via `context.discovery`; see [API](/guides/advanced-features/module-federation/api#usediscovery)).
+Use the `useDiscovery()` Hook inside React components to inspect discovered routes or preload a target path (inside route Data Loaders, access the same instance via `context.discovery`, see [API](/guides/advanced-features/module-federation/api#usediscovery)).
 
 Under progressive strategies, items returned by `getRoutesForMount('root')` may be unresolved `RouteSkeleton` entries before completion finishes. Prefer `item.title ?? item.route` for navigation labels, and call `discovery.prefetch(to)` on hover to resolve route metadata and warm `sync` JS/CSS assets via `preloadRemote`:
 
@@ -185,7 +189,9 @@ To render discovered remotes inside a drawer, sidebar panel, or custom slot rath
 
 ## Handle Expired Versions
 
-When a deployment updates mid-session and your loader throws a `SnapshotExpiredError` (created via `createSnapshotExpiredError`, or thrown directly by `@module-federation/sdk` with code `MF_DEPLOYMENT_SNAPSHOT_EXPIRED`), Modern.js discards staged state and invokes your optional `onSnapshotExpired` handler:
+By default (`strictSid: false`), when a completion or route fetch returns a newer `sid`, Modern.js adopts the latest `routes` and `moduleInfo` snapshot and advances the active `sid` seamlessly during rolling deployments.
+
+When you need strict snapshot version pinning per session, set `strictSid: true` on `discovery`, or throw a `SnapshotExpiredError` from your resolver (created via `createSnapshotExpiredError`, or thrown directly by `@module-federation/sdk` with code `MF_DEPLOYMENT_SNAPSHOT_EXPIRED`). Modern.js then discards staged state and invokes your optional `onSnapshotExpired` handler:
 
 ```ts title="src/discovery.ts"
 import type { SnapshotExpiredEvent } from '@modern-js/runtime/mf/discovery';
@@ -216,8 +222,9 @@ When a single shell hosts many sibling sub-applications, initial payload weight 
 
 ## Further Reading
 
+- [Prefetch & Performance](/guides/advanced-features/module-federation/prefetch): Learn how `discovery.prefetch` and `earlyRuntime` eliminate CSR first-screen waterfalls
 - [Dynamic Application Discovery End-to-End Demo (`2heal1/app-federation-demo`)](https://github.com/2heal1/app-federation-demo): Live open-source project pairing a Cloudflare Workers + KV control plane and release console with a zero-static-remote Streaming SSR Modern.js host and multi-layer nested remotes
-- [Build a Dynamic App Deployment Platform with Deployment SDK](https://module-federation.io/guide/deployment/deployment-sdk.html)
+- [Build a Dynamic App Deployment Platform with `@module-federation/sdk` Snapshot Primitives](https://module-federation.io/guide/deployment/deployment-sdk.html)
 - [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic)
 - [Service App](/guides/advanced-features/module-federation/service-app/basic)
 - [API](/guides/advanced-features/module-federation/api)

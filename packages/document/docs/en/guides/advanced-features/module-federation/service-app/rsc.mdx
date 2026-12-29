@@ -114,7 +114,7 @@ Key compile-time guarantees:
 
 ## Consume in Any Host
 
-`createReactRemote` from `@modern-js/runtime/mf` produces a Client Component (`'use client'`), so **both RSC hosts and classic non-RSC hosts can consume RSC Service Apps** — and render them side-by-side with classic Service Apps:
+Enable `moduleFederation: { service: true }` in the consumer host's `modern.config.ts` to inject the browser Service client runtime (omitting it keeps browser overhead at `0 B`). `createReactRemote` from `@modern-js/runtime/mf` produces a Client Component (`'use client'`), so **both RSC hosts and classic non-RSC hosts can consume RSC Service Apps** — and render them side-by-side with classic Service Apps:
 
 <Tabs>
 <Tab label="RSC Server Component Host">
@@ -183,7 +183,7 @@ export default function CatalogPage() {
 
 ## Shared Dependency Boundaries
 
-- **Enable `moduleFederation.autoShared: true`**: Automatically shares `react`, `react-dom`, and `react-dom/client` as singletons on the client with unified `requiredVersion` resolved from `package.json`, avoiding a ~65 KB gzipped duplicate `react-dom/client` in producers.
+- **Opt in to `moduleFederation.autoShared: true` (defaults to `false`)**: Automatically shares `react`, `react-dom`, and `react-dom/client` as singletons on the client with unified `requiredVersion` resolved from `package.json`, avoiding a ~65 KB gzipped duplicate `react-dom/client` in producers.
 - **Pure RSC Service App producers and Edge Worker builds keep React local on the server (zero extra shared bundle overhead)**: Service App exposes stream over HTTP/Flight rather than loading in-process `ssrRemoteEntry` containers, and Edge Worker isolates never share a `shareScope` across containers, so neither injects `react` / `react-dom` into server `shared`.
 - **Automatic Node SSR React sharing for in-process SSR container federation**: On Rspack 2.4 (`2.4.0-beta.0`, `2.4.0-canary-*`, or `>=2.4.0`), Node SSR builds automatically share configured `react` and `react-dom` in the `server-side-rendering` layer (plus any custom non-RSC `layer` on traditional non-Service exposes) on `shareScope.default` when the app exposes a traditional non-Service SSR module, acts as a Node SSR host loading `remotes` (or `discovery`), or explicitly declares a non-RSC `issuerLayer` / `layer` on `react` or `react-dom`. Node SSR preserves consumer-only `import: false` entries.
 - Server Components (`react-server-components`), `rsc-common`, older compilers without `shared.issuerLayer` support, and React subpaths stay isolated/local on the server without polluting `shareScope.default`. Modern.js excludes `react-server-dom-rspack` from sharing in all builds.
@@ -194,4 +194,4 @@ export default function CatalogPage() {
 - [Edge RSC Service App Demo (`2heal1/mf-rsc-service-demo`)](https://github.com/2heal1/mf-rsc-service-demo): Live Cloudflare Workers workspace showcasing pure Edge RSC producers consumed by both RSC and classic non-RSC hosts.
 - [MCP Apps × RSC Service App Demo (`2heal1/mf-mcp-apps-rsc-demo`)](https://github.com/2heal1/mf-mcp-apps-rsc-demo): End-to-end example streaming a remote RSC Service App inside SEP-1865 MCP Apps sandboxes (Doubao Desktop, ChatGPT, Claude Desktop).
 - [Configuration](/guides/advanced-features/module-federation/configuration): View all `autoShared`, `service`, and `mfService` options.
-- [API](/guides/advanced-features/module-federation/api): Check `<ReactRemote>` `id` props and TypeScript definitions.
+- [API](/guides/advanced-features/module-federation/api): Check `createReactRemote`'s `id` option and full TypeScript definitions.

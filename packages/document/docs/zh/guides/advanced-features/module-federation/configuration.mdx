@@ -1,52 +1,135 @@
 # 配置
 
-本页列出 `modern.config.ts` 中 `moduleFederation` 的全部配置项。多数场景无需手动配置，仅在需要自定义配置文件路径、开启 SSR 缓存更新、托管 Service App 或接入动态应用发现时按需设置。
+本页列出 `modern.config.ts` 中 `moduleFederation` 的全部配置项，以及 `server/modern.server.ts` 中的私有服务端治理配置 `mfService`。多数常规场景无需额外配置，仅在自定义配置文件路径、开启 SSR 缓存更新、托管或消费 Service App、启用动态应用发现或首屏预取时按需设置。
 
 ## 启用模式
 
-| 配置值         | 行为                                                  |
-| :------------- | :---------------------------------------------------- |
-| 不配置（默认） | 检测到根目录 `module-federation.config.ts` 时自动启用 |
-| `true`         | 强制启用并读取默认配置文件，文件不存在时报错          |
-| `false`        | 显式关闭内置 MF（用于暂留旧插件的渐进迁移场景）       |
-| 对象           | 启用内置 MF 并配置下方框架级选项                      |
+| 配置值 | 行为 |
+| :--- | :--- |
+| 不配置（默认） | 检测到根目录 `module-federation.config.{ts,mts,js,mjs,cjs}` 时自动启用 |
+| `true` | 强制启用并读取默认配置文件，文件不存在时报错 |
+| `false` | 显式关闭内置 MF（用于暂留旧插件的渐进迁移场景） |
+| 对象 | 启用内置 MF 并配置下方框架级选项 |
 
-## 选项参考
+## 基础配置
 
-```ts title="modern.config.ts"
-import { appTools, defineConfig } from '@modern-js/app-tools';
+| 选项 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `name` | `string` | — | 无 `module-federation.config.*` 时（如纯动态 `discovery` 宿主）指定容器名称 |
+| `config` | `ModuleFederationPluginOptions` | — | 内联通用 MF 配置，优先级高于配置文件 |
+| `configPath` | `string` | 自动查找 `module-federation.config.{ts,mts,js,mjs,cjs}` | 自定义 MF 配置文件路径（相对应用根目录） |
 
-export default defineConfig({
-  moduleFederation: {
-    name: 'host',
-    discovery: './src/discovery.ts',
-  },
-  plugins: [appTools()],
-});
-```
+## 服务端渲染
 
-| 选项               | 类型                             | 默认值                          | 说明                                                                                                                                                                                                                                |
-| :----------------- | :------------------------------- | :------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`             | `string`                         | —                               | 无 `module-federation.config.ts` 时（如纯动态 `discovery` 宿主）指定容器名称                                                                                                                                                        |
-| `config`           | `ModuleFederationOptions`        | —                               | 内联通用 MF 配置，优先级高于配置文件                                                                                                                                                                                                |
-| `configPath`       | `string`                         | `'module-federation.config.ts'` | 自定义 MF 配置文件路径（相对应用根目录）                                                                                                                                                                                            |
-| `ssr`              | `boolean \| object`              | 跟随 `server.ssr`               | 控制 MF SSR 接入；对象形式支持 `{ distOutputDir, application }`，详见 [服务端渲染](/guides/advanced-features/module-federation/ssr/basic) 与 [缓存更新](/guides/advanced-features/module-federation/ssr/cache-update)                 |
-| `fetchServerQuery` | `Record<string, string>`         | —                               | 客户端调用远端服务端数据函数时附加的查询参数                                                                                                                                                                                        |
-| `autoOptimization` | `boolean`                        | `true`                          | 自动配置双端构建优化目标                                                                                                                                                                                                            |
-| `autoShared`       | `boolean \| { react?: boolean }` | `false`                         | 显式启用框架级共享依赖预设，自动将 `react`、`react-dom` 与 `react-dom/client` 配置为 `singleton: true` 并统一 `requiredVersion`                                                                                                     |
-| `service`          | `boolean \| object`              | —                               | 生产者 Manifest 契约：`origin`、`paths`、`forwardHeaders`。服务端策略在 `server/modern.server.ts` 的 `mfService` 中配置。                                                                                                           |
-| `serviceBrowser`   | `Record<string, object>`         | —                               | 纯静态 CSR 的浏览器策略：`timeoutMs`、`direct`、`credentials` 与公开 `headers`。                                                                                                                                                    |
-| `servicePrefetch`  | `boolean \| object`              | `false`                         | CSR 宿主首屏早期流式预拉取配置（`enabled`、`ttlMs`、`routerBasename`、`routes`），在 HTML `<head>` 阶段与宿主 JS 并行发起 Service App 请求，详见 [Service App](/guides/advanced-features/module-federation/service-app/basic) |
-| `discovery`        | `string \| object`               | —                               | 运行时动态应用发现配置（`resolver`、`autoRoutes`、`strategy`、`snapshot`、`idleTimeoutMs`、`maxDepth`、`timeoutMs`），详见 [动态应用发现](/guides/advanced-features/module-federation/discovery)                                     |
+| 选项 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `ssr` | `boolean \| object` | 跟随 `server.ssr \|\| deploy.worker.ssr \|\| server.rsc` | 控制 MF SSR 接入。对象形式支持 `distOutputDir` 与 `application`（见下），详见 [服务端渲染](/guides/advanced-features/module-federation/ssr/basic) 与 [缓存更新](/guides/advanced-features/module-federation/ssr/cache-update) |
+
+`ssr.application` 子选项（用于控制热更新排空与排队策略）：
+
+| 子选项 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `requestPolicy` | `'wait' \| 'csr' \| ((ctx) => 'wait' \| 'csr')` | `'wait'` | 更新期间新进入 SSR 请求的接纳策略 |
+| `maxPendingRequests` | `number` | `100` | 更新排空期间允许排队的最大请求数 |
+| `requestTimeoutMs` | `number` | `30000` | 排队请求等待超时时间（毫秒） |
+| `drainTimeoutMs` | `number` | `30000` | 等待在途 SSR 请求排空的超时时间（毫秒） |
+| `maxResumeConcurrency` | `number` | `8` | 排空完成后恢复排队请求的并发上限 |
+| `maxPendingUpdates` | `number` | `32` | 允许积压的待执行更新任务上限 |
+
+## Service App 客户端开关与公开契约
+
+浏览器端 `@module-federation/react/service/plugin` 默认为 **0 B 零注入**，仅在 `modern.config.ts` 中显式配置了下方任一项时才会注入消费者浏览器产物（**仅创建 `server/modern.server.ts` 不会触发浏览器端注入**）：
+
+| 选项 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `service` | `boolean \| { origin?: string; paths?: Record<string, string>; forwardHeaders?: string[] }` | — | **生产者**：声明公开 Manifest 元信息（仅接受 `origin`、`paths`、`forwardHeaders`，传入未知字段会报错提示移至 `server/modern.server.ts`）。**消费者**（有 `remotes`、`discovery` 或无 `exposes`）：设为 `true` 显式开启浏览器端 Service 客户端注入 |
+| `serviceBrowser` | `Record<string, { timeoutMs?, direct?, credentials?, headers? }>` | — | 纯静态无后端 CSR 宿主的浏览器侧策略（切勿在此写入密钥，服务端机密凭证请放入 `mfService.consumer` 的 `serviceHeaders`）。配置非空对象时同步启用浏览器端 Service 注入 |
+| `servicePrefetch` | `boolean \| { enabled?: boolean; ttlMs?: number; routerBasename?: string; routes?: ServicePrefetchRouteConfig[] }` | CSR 宿主开启客户端 Service 后默认自动启用，其余场景 `false` | CSR 宿主 HTML `<head>` 早期流式预拉取配置（`ttlMs` 默认 `15000`，`routerBasename` 默认 `'/'`，`routes[i].inferBasename` 默认 `true`）。在 CSR 宿主开启 `service: true` 或 `serviceBrowser` 后默认自动注入，设为 `false` 或 `{ enabled: false }` 可显式关闭，详见 [预取与性能优化](/guides/advanced-features/module-federation/prefetch) |
+
+## 动态应用发现
+
+| 选项 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `discovery` | `boolean \| string \| DiscoveryOptions` | — | 开启运行时动态应用发现（传字符串时等同于 `{ resolver }`），详见 [动态应用发现](/guides/advanced-features/module-federation/discovery) |
+
+`discovery` 对象子选项：
+
+| 子选项 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `resolver` | `string` | — | 运行时数据源模块路径（如 `'./src/discovery.ts'`） |
+| `autoRoutes` | `boolean` | `true` | 是否自动将发现的路由挂载到当前路由器 |
+| `strategy` | `'matched-then-idle' \| 'on-demand' \| 'eager'` | `'matched-then-idle'` | 渐进式发现策略 |
+| `snapshot` | `{ assetsMode?: 'sync' \| 'all' \| 'none'; includeShared?: boolean }` | `{ assetsMode: 'sync', includeShared: false }` | SSR 脱水与客户端快照裁剪选项 |
+| `idleTimeoutMs` | `number` | `2000` | Stage 2 空闲后台补全的 `requestIdleCallback` 超时（毫秒） |
+| `maxDepth` | `number` | `8` | 嵌套子应用最大递归深度保护 |
+| `timeoutMs` | `number` | `15000` | 单次发现链超时保护（毫秒） |
+| `strictSid` | `boolean` | `false` | 为 `false` 时自动采纳最新快照并推进 `sid`。为 `true` 时检测到 `sid` 漂移立即抛出 `SnapshotExpiredError` |
+| `prefetch` | `boolean` | `true` | 在 CSR 宿主开启 `discovery` 时自动注入早期运行时发现与命中远端预取（设为 `false` 或设置 `earlyRuntime: false` 可关闭） |
+
+## 预取与构建优化
+
+| 选项 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `earlyRuntime` | `boolean \| string \| EarlyRuntimeOptions` | CSR 宿主开启 `discovery` 且 `discovery.prefetch !== false` 时自动启用，否则关闭 | 仅作用于 CSR Web 构建。透传给底层插件的早期运行时配置，设为 `false` 可彻底关闭自动注入（包括 `discovery` 触发的早期预取），详见 [预取与性能优化](/guides/advanced-features/module-federation/prefetch) |
+| `autoShared` | `boolean \| { react?: boolean }` | `false` | 按需开启框架级共享依赖预设，将 `react`、`react-dom` 与 `react-dom/client` 配置为单例并从 `package.json` 补齐统一 `requiredVersion`（即使未创建 `module-federation.config.ts` 也默认关闭） |
+| `autoOptimization` | `boolean` | `true` | 自动根据 Modern.js SSR 与构建目标配置双端联邦优化选项 |
+| `secondarySharedTreeShaking` | `boolean` | `false` | 启用共享依赖二次 Tree Shaking 插件模式 |
 
 :::tip Manifest 的 Bridge 元信息采集
 
-Modern.js 对配置了 `exposes` 的生产者会默认开启 `manifest.collectBridgeMetadata: true`（以便自动在 `mf-manifest.json` 中标记 Bridge 与 Service App 导出）；若项目导出模块数量庞大且完全不使用 Bridge / Service App，可在 `module-federation.config.ts` 中显式设置 `manifest: { collectBridgeMetadata: false }` 关闭静态扫描。
+Modern.js 对配置了 `exposes` 的生产者会默认开启 `manifest.collectBridgeMetadata: true`（以便自动在 `mf-manifest.json` 中标记 Bridge 与 Service App 导出）。若项目导出模块数量庞大且完全不使用 Bridge / Service App，可在 `module-federation.config.ts` 中显式设置 `manifest: { collectBridgeMetadata: false }` 关闭静态扫描。
 
 :::
+
+## 服务端治理配置
+
+私有服务端策略配置在 `server/modern.server.ts` 的 `mfService` 字段中，仅打包进服务端或 Edge Worker，绝不进入浏览器产物：
+
+```ts title="server/modern.server.ts"
+import type {} from '@modern-js/app-tools';
+import { defineServerConfig } from '@modern-js/server-runtime';
+
+export default defineServerConfig({
+  mfService: {
+    provider: {
+      localBundles: true,
+      cors: ['https://app.example.com'],
+      cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
+    },
+    consumer: {
+      publicOrigin: 'https://app.example.com',
+      timeoutMs: 15_000,
+    },
+  },
+});
+```
+
+### mfService.provider
+
+| 选项 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `localBundles` | `boolean` | `true` | 仅 Node 生效：是否直接从本地磁盘加载当前生产者自身的服务端 bundle |
+| `cache` | `{ maxAgeMs: number; maxEntries?; maxBytes?; maxEntryBytes?; runtime?: 'node' \| 'edge'; varyHeaders?: readonly string[] }` | 关闭 | Service App 渲染流内存 LRU 缓存配置（开启时必填 `maxAgeMs`） |
+| `cors` | `boolean \| string \| string[]` | — | 允许跨源直连的 CORS Origin 白名单与 `OPTIONS` 预检支持 |
+| `authorize` | `(req: Request) => void \| Response \| { cacheScope?: string } \| Promise<...>` | — | 在 CORS 预检之后、缓存查找之前执行的鉴权钩子，可返回 `{ cacheScope }` 做租户/角色缓存分区 |
+
+### mfService.consumer
+
+| 选项 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `publicOrigin` | `string` | — | 宿主对外公开 Origin，用于同源代理入口的来源校验 |
+| `trustedOrigins` | `readonly string[]` | — | 额外信任的请求来源白名单 |
+| `trustForwardedHeaders` | `boolean` | — | 是否信任上游代理传入的 `X-Forwarded-*` 请求头 |
+| `allowForwardHeaders` | `readonly string[]` | — | 全局允许透传给上游 Service 的请求头白名单（如 `['cookie']`） |
+| `serviceOrigin` | `string` | — | 全局覆盖上游 Service 请求目标 Origin（如内网直连地址） |
+| `timeoutMs` | `number` | `30000` | 全局上游 Service 流式请求超时时间（毫秒） |
+| `services` | `Record<string, BridgeServicePolicy>` | — | 按模块 ID（或 `'*'`）配置的细粒度策略，支持 `timeoutMs`、`direct`、`credentials`、`headers`、`forwardHeaders`、`allowForwardHeaders`、`serviceOrigin`、`serviceHeaders`、`fetch` 与 `resolveFetch` |
+| `remotes` | `ServiceRemote[]` | — | 覆盖或补充服务端信任的远端 Manifest 注册信息 |
 
 ## 相关文档
 
 - [配置生产者](/guides/advanced-features/module-federation/producer)
 - [配置消费者](/guides/advanced-features/module-federation/consumer)
+- [Service App 基础用法](/guides/advanced-features/module-federation/service-app/basic)
+- [预取与性能优化](/guides/advanced-features/module-federation/prefetch)
 - [API](/guides/advanced-features/module-federation/api)
