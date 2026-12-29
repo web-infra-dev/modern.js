@@ -24,5 +24,7 @@ export default defineConfig({
   server: {
     ssr: server,
     staticCacheControl: cacheControl,
+    // gzip first, to tell the configured order from the default one.
+    compress: { encodings: ['gzip', 'br'] },
   },
 });
