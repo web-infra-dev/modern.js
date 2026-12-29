@@ -17,8 +17,8 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router-dom": "^7.15.1",
-    "@module-federation/enhanced": "https://pkg.pr.new/module-federation/core/@module-federation/enhanced@9c03abf",
-    "@module-federation/react": "https://pkg.pr.new/module-federation/core/@module-federation/react@9c03abf"
+    "@module-federation/enhanced": "0.0.0-feat-enhanced-runtime-unification-20261229091636",
+    "@module-federation/react": "0.0.0-feat-enhanced-runtime-unification-20261229091636"
   },
   "devDependencies": {
     "@modern-js/app-tools": "latest",
