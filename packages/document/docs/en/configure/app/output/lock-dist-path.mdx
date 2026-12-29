@@ -15,6 +15,8 @@ Controls the concurrency lock policy when Modern.js CLI commands (`dev`, `start`
 - `'strict'`: Check for conflicts before cleanup. Only `build`, `deploy` and `inspect` can wait, and only for one-off builds. If `build --watch` is already running, a conflicting command exits immediately. The default limit is 30 minutes. Set `MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS` to a positive integer in milliseconds to change it.
 - `'off'`: Skip checks and registration. Switching to `off` during a restart releases the previous record for this process.
 
+Keep temporary and output directories, including `inspect --output`, separate from `node_modules/.cache/modern-js/locks/v1`. If a directory overlaps this path, `strict` exits with `ELOCK_DIRECTORY_OVERLAP` before cleanup. The default `warn` mode continues without lock protection. For example, use `node_modules/.cache/modern-js/tmp` instead of `node_modules/.cache` for `output.tempDir`.
+
 ### Usage
 
 ```ts

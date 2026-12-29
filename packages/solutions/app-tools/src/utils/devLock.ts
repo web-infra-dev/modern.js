@@ -45,6 +45,7 @@ export type DevLockErrorCode =
   | 'EBUILD_BLOCKED_BY_DEV'
   | 'EBUILD_IN_PROGRESS'
   | 'EUNSUPPORTED_LEASE'
+  | 'ELOCK_DIRECTORY_OVERLAP'
   | 'ELOCK_QUEUE_TIMEOUT'
   | 'EDEVLOCK_BUSY';
 
@@ -676,6 +677,33 @@ function contains(parent: string, child: string): boolean {
   );
 }
 
+const overlaps = (a: string, b: string) => contains(a, b) || contains(b, a);
+
+function prepareLockDirectory(
+  lockDir: string,
+  mine: Required<WriteSet>,
+  metaName: string,
+) {
+  // Cleaning a parent can remove the registry itself or a symlink leading
+  // to it. Check both paths before creating any files in the write set.
+  const registry = physicalPath(lockDir);
+  for (const root of [
+    mine.internalDirectory,
+    mine.distDirectory,
+    ...mine.additionalDirectories,
+  ]) {
+    if (overlaps(root, lockDir) || overlaps(physicalPath(root), registry)) {
+      throw new DevServerLockError(
+        'ELOCK_DIRECTORY_OVERLAP',
+        `The write directory "${root}" overlaps the lock directory "${lockDir}". Choose separate paths for output.tempDir, output.distPath.root and inspect --output.`,
+        [],
+        metaName,
+      );
+    }
+  }
+  fs.mkdirSync(lockDir, { recursive: true });
+}
+
 const writeSetsIntersect = (a: WriteSet, b: WriteSet): boolean => {
   if (
     !a.internalDirectory ||
@@ -694,7 +722,7 @@ const writeSetsIntersect = (a: WriteSet, b: WriteSet): boolean => {
     ].map(physicalPath);
   const left = roots(a);
   const right = roots(b);
-  return left.some(x => right.some(y => contains(x, y) || contains(y, x)));
+  return left.some(x => right.some(y => overlaps(x, y)));
 };
 
 type ConflictDecision =
@@ -1067,7 +1095,7 @@ export const acquireCommandLock = async ({
     // blocks or breaks existing projects, while never wrapping real build/dev
     // execution outside this function.
     try {
-      fs.mkdirSync(lockDir, { recursive: true });
+      prepareLockDirectory(lockDir, mine, metaName);
       let session = sessions.get(key);
       if (!session) {
         session = {
@@ -1105,6 +1133,9 @@ export const acquireCommandLock = async ({
         releaseMutex(lockDir, token);
       }
     } catch (err) {
+      if (isDevServerLockError(err) && err.code === 'ELOCK_DIRECTORY_OVERLAP') {
+        releaseCommandLock(appDirectory, metaName);
+      }
       const detail = err instanceof Error ? err.message : String(err);
       const code = isDevServerLockError(err) ? `[${err.code}] ` : '';
       console.warn(
@@ -1115,7 +1146,7 @@ export const acquireCommandLock = async ({
   }
 
   // ---- strict mode ----
-  fs.mkdirSync(lockDir, { recursive: true });
+  prepareLockDirectory(lockDir, mine, metaName);
 
   let session = sessions.get(key);
   if (!session) {

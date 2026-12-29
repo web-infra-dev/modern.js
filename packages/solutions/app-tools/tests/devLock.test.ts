@@ -269,6 +269,64 @@ describe('output.lockDistPath & command lock', () => {
     ).toBe('existing-dist');
   });
 
+  it('protects the lock directory from cleanup even without another writer', async () => {
+    const appDir = trackDir(createTempApiApp());
+    const cache = path.join(appDir, 'node_modules', '.cache');
+    const alias = path.join(appDir, 'alias');
+    fs.mkdirSync(cache, { recursive: true });
+    fs.symlinkSync(cache, alias, 'junction');
+    const lockDir = getLockDir(appDir);
+    const init = (tempDir: string, root = 'dist', command = 'dev') => {
+      fs.writeFileSync(
+        path.join(appDir, 'modern.config.mjs'),
+        `export default { output: ${JSON.stringify({ tempDir, distPath: { root } })} };`,
+      );
+      return runCliInit({
+        appDir,
+        argv: `node modern ${command}`,
+        config: { output: { lockDistPath: 'strict' } },
+      });
+    };
+
+    for (const attempt of [
+      () => init('node_modules/.cache'),
+      () => init('alias/modern-js'),
+      () => init('tmp', lockDir, 'build'),
+      () => init('tmp', 'dist', 'inspect --output ../node_modules/.cache'),
+    ]) {
+      await expect(attempt()).rejects.toMatchObject({
+        code: 'ELOCK_DIRECTORY_OVERLAP',
+      });
+      expect(fs.existsSync(lockDir)).toBe(false);
+      expect(
+        fs.readFileSync(path.join(appDir, 'dist', 'marker.txt'), 'utf8'),
+      ).toBe('existing-dist');
+    }
+
+    const { hooks } = await init('node_modules/.cache/modern-js/tmp');
+    expect(fs.existsSync(path.join(lockDir, `${process.pid}.lock`))).toBe(true);
+    await hooks.onBeforeExit.call();
+  });
+
+  it('warns and continues without a lock when cleanup would delete it', async () => {
+    const appDir = trackDir(
+      createTempApiApp(
+        "export default { output: { tempDir: 'node_modules/.cache' } };",
+      ),
+    );
+    const warn = rstest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { hooks } = await runCliInit({ appDir, argv: 'node modern dev' });
+      const warnings = warn.mock.calls.flat().join(' ');
+      expect(warnings).toContain('[ELOCK_DIRECTORY_OVERLAP]');
+      expect(warnings).toContain('output.tempDir');
+      expect(fs.existsSync(getLockDir(appDir))).toBe(false);
+      await hooks.onBeforeExit.call();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('off mode skips the entire lock subsystem with zero disk IO', async () => {
     const appDir = trackDir(createTempApiApp());
     process.env.MODERN_LOCK_MODE = 'off';
