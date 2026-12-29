@@ -21,15 +21,15 @@ title: stagedRendering
 关闭（默认 `false`）时，`stagedComponent()` 的双端拆包与运行时水合边界仍可独立工作，仅关闭预取调度与构建期静态审计。
 :::
 
-| 需求                                                      | 配置项                                            |
-| --------------------------------------------------------- | ------------------------------------------------- |
-| 新增业务自定义阶段，或将内置阶段改为手动 `mark()`         | [`stages`](#stages)                               |
-| 限制各阶段的 gzip 体积、请求数和异步深度                  | [`budget`](#budget)                               |
-| 控制显式 `critical` 超预算时输出告警或阻断 CI             | [`budgetMode`](#budgetmode)                       |
-| 流式 SSR 下按 `critical` 预算低优先级预加载命中路由 JS    | [`streamingRoutePreload`](#streamingroutepreload) |
-| 控制 `useEarlyAction` 对应的水合前捕获脚本注入策略        | [`eventReplay`](#eventreplay)                     |
-| 配置路由级静态依赖泄露与编译期边界契约检查                | [`check`](#check)                                 |
-| 让指定的 `node_modules` 包也参与宏转换与扫描              | [`include`](#include)                             |
+| 需求                                                   | 配置项                                            |
+| ------------------------------------------------------ | ------------------------------------------------- |
+| 新增业务自定义阶段，或将内置阶段改为手动 `mark()`      | [`stages`](#stages)                               |
+| 限制各阶段的 gzip 体积、请求数和异步深度               | [`budget`](#budget)                               |
+| 控制显式 `critical` 超预算时输出告警或阻断 CI          | [`budgetMode`](#budgetmode)                       |
+| 流式 SSR 下按 `critical` 预算低优先级预加载命中路由 JS | [`streamingRoutePreload`](#streamingroutepreload) |
+| 控制 `useEarlyAction` 对应的水合前捕获脚本注入策略     | [`eventReplay`](#eventreplay)                     |
+| 配置路由级静态依赖泄露与编译期边界契约检查             | [`check`](#check)                                 |
+| 让指定的 `node_modules` 包也参与宏转换与扫描           | [`include`](#include)                             |
 
 ## 示例
 

@@ -70,23 +70,17 @@ const Sidebar = stagedComponent(
 );
 
 // 纯静态页脚：流式 SSR 首访不下载自身异步 chunk、0 水合；默认 clientCode: 'fallback' 保证 CSR 重建不白屏
-const Footer = stagedComponent(
-  () => import('./Footer'),
-  {
-    hydrateOn: 'never',
-    as: 'footer',
-  },
-);
+const Footer = stagedComponent(() => import('./Footer'), {
+  hydrateOn: 'never',
+  as: 'footer',
+});
 
 // 纯客户端活动浮层：服务端彻底抹除导入，独有 CSS 不进 SSR <head>
-const PromoModal = stagedComponent(
-  () => import('./PromoModal'),
-  {
-    ssr: false,
-    name: 'promo-modal',
-    renderOn: 'idle',
-  },
-);
+const PromoModal = stagedComponent(() => import('./PromoModal'), {
+  ssr: false,
+  name: 'promo-modal',
+  renderOn: 'idle',
+});
 
 export default function HomePage() {
   useEffect(() => {

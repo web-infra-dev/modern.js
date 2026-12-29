@@ -30,14 +30,14 @@ Component-level delayed hydration (`hydrateOn`) relies on React 18/19 dehydrated
 
 All staged rendering primitives are exported as **flat, tree-shakeable named exports** from `@modern-js/runtime/stage` (no runtime aggregate object):
 
-| Export            | Purpose                                                                                             |
-| ----------------- | --------------------------------------------------------------------------------------------------- |
+| Export            | Purpose                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------ |
 | `stagedComponent` | Preferred API for React components: binds dual-target code splitting, prefetching, SSR/CSR & hydration |
-| `stagedImport`    | Staged prefetching for non-component dynamic imports (editors, chart engines, SDKs)                 |
-| `StageBoundary`   | JSX escape hatch for dynamic runtime `hydrateOn` / `renderOn` conditions or inline JSX              |
-| `NoSSR`           | Client-only JSX boundary with `renderOn`, `name`, `timeout`, and `activateStage()` support          |
-| `activateStage`   | Imperatively wake named boundaries (or `{ all: true }`) across SSR, CSR, and `ssr: false`           |
-| `useEarlyAction`  | Preserve primary user typing/clicks/submit intents before hydration completes                       |
+| `stagedImport`    | Staged prefetching for non-component dynamic imports (editors, chart engines, SDKs)                    |
+| `StageBoundary`   | JSX escape hatch for dynamic runtime `hydrateOn` / `renderOn` conditions or inline JSX                 |
+| `NoSSR`           | Client-only JSX boundary with `renderOn`, `name`, `timeout`, and `activateStage()` support             |
+| `activateStage`   | Imperatively wake named boundaries (or `{ all: true }`) across SSR, CSR, and `ssr: false`              |
+| `useEarlyAction`  | Preserve primary user typing/clicks/submit intents before hydration completes                          |
 
 ### Declare components with `stagedComponent()`
 
@@ -71,23 +71,17 @@ const Sidebar = stagedComponent(
 
 // Pure static SSR footer: 0 hydration & 0 chunk download on initial Stream SSR visit;
 // default clientCode: 'fallback' keeps CSR remounts safe.
-const Footer = stagedComponent(
-  () => import('./Footer'),
-  {
-    hydrateOn: 'never',
-    as: 'footer',
-  },
-);
+const Footer = stagedComponent(() => import('./Footer'), {
+  hydrateOn: 'never',
+  as: 'footer',
+});
 
 // Client-only promo overlay: erased from server bundle, CSS excluded from SSR <head>
-const PromoModal = stagedComponent(
-  () => import('./PromoModal'),
-  {
-    ssr: false,
-    name: 'promo-modal',
-    renderOn: 'idle',
-  },
-);
+const PromoModal = stagedComponent(() => import('./PromoModal'), {
+  ssr: false,
+  name: 'promo-modal',
+  renderOn: 'idle',
+});
 
 export default function HomePage() {
   useEffect(() => {

@@ -87,8 +87,7 @@ export function entryUsesEarlyAction(
   compilation: Compilation,
   entryName: string,
 ): boolean {
-  const entrypoint = compilation.entrypoints.get(entryName) as
-    (ChunkGroup & { options?: { runtime?: string | string[] } }) | undefined;
+  const entrypoint = compilation.entrypoints.get(entryName);
   if (!entrypoint) {
     return false;
   }
@@ -144,26 +143,20 @@ export function entryUsesEarlyAction(
   }
 
   const isProd = compilation.options?.mode === 'production';
-  const runtime = entrypoint.options?.runtime;
+  // Rspack requires the resolved runtime name(s), including for implicit
+  // entry runtimes and entries sharing a runtime chunk.
+  const runtime = Array.from(entrypoint.getEntrypointChunk().runtime);
 
   for (const mod of earlyActionModules) {
     if (typeof moduleGraph?.getUsedExports === 'function') {
-      const used = (
-        moduleGraph.getUsedExports as (
-          m: Module,
-          r?: unknown,
-        ) => boolean | Set<string> | null | undefined
-      )(mod, runtime);
-      if (used === false) {
+      const used = moduleGraph.getUsedExports(mod, runtime);
+      if (
+        used === false ||
+        (Array.isArray(used) && !used.includes('useEarlyAction'))
+      ) {
         continue;
       }
-      if (used instanceof Set) {
-        if (!used.has('useEarlyAction')) {
-          continue;
-        }
-        return true;
-      }
-      if (isProd && used === true) {
+      if (isProd && (used === true || Array.isArray(used))) {
         return true;
       }
     }
