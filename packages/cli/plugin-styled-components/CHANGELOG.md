@@ -1,5 +1,7 @@
 # @modern-js/plugin-styled-components
 
+## 3.19.0
+
 ## 3.18.0
 
 ### Patch Changes
