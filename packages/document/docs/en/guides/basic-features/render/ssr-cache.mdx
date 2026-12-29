@@ -44,7 +44,7 @@ export interface CacheControl {
 
 Here, `customKey` is the custom cache key. By default, Modern.js uses the request `pathname` as the cache key, but developers can define it when necessary.
 
-`singleFlight` controls render sharing when the cache misses or has expired. It defaults to `true`. Use its object form to configure `timeout` in milliseconds, which defaults to `5000`. Setting it to `false` disables sharing only for these foreground requests. Background revalidation of stale entries remains deduplicated. See [Concurrent requests and singleFlight](#concurrent-requests-and-singleflight).
+`singleFlight` controls render sharing when the cache misses or has expired. It is disabled by default. When omitted or set to `false`, foreground requests render independently without waiting for another request. Set it to `true` to opt into sharing with a 5000 ms waiting timeout. The object form also enables sharing and configures `timeout` in milliseconds. Background revalidation of stale entries always remains deduplicated. See [Concurrent requests and singleFlight](#concurrent-requests-and-singleflight).
 
 **Function Type**
 
@@ -211,47 +211,63 @@ The `x-render-cache` header can have the following values:
 
 ## Concurrent requests and singleFlight
 
-When many requests for the same cache key arrive while its entry is missing or expired, rendering the page independently for every request can suddenly multiply server load. This is known as a thundering herd. Single-flight collapses N concurrent GET renders for the same key in one server process into one render, allowing the other requests to reuse the render already in flight.
+When many requests for the same cache key arrive while its entry is missing or expired, rendering the page independently for every request can suddenly multiply server load. This is known as a thundering herd. Single-flight can collapse N concurrent GET renders for the same key in one server process into one render, but waiting for a shared render can also delay the first byte.
 
-The default behavior is:
+### Default behavior: prioritize Streaming TTFB
 
-- On a cache miss or expired entry, the first GET request starts the render. Requests arriving while it is in flight wait for that render instead of rendering the page again. After the result is stored, the waiting requests receive the complete page with `x-render-cache: hit`.
-- The waiting timeout defaults to 5 seconds from the start of the shared render, not from each waiting request's arrival. After it expires, waiting requests render independently. Reducing `timeout` does not cancel the original render. It only limits the wait, at the cost of potentially more duplicate renders.
-- If the render stores nothing, for example because it returns a status code that is not cached, contains an opt-out marker, fails, or its client disconnects before the page finishes, waiting requests render independently without waiting for the timeout.
-- Non-GET requests never share renders.
+Modern.js does not share miss/expired foreground renders by default. When `singleFlight` is omitted or `false`:
 
-### Why stale responses do not wait for their first byte
+- Every GET request performs its own normal SSR without creating or waiting for a leader render. Streaming SSR can send HTML chunks as each render progresses, without waiting for another request's complete page to be stored.
+- Each completed render still tries to store its result as usual, so later requests can hit the cache. Setting `false` does not disable caching itself.
+- N concurrent miss/expired requests can produce N renders. The default prioritizes first-byte latency. Opt into `singleFlight` when thundering-herd protection is more important.
+- Non-GET requests always render independently and never share renders.
 
-After `maxAge` but before `maxAge + staleWhileRevalidate`, an entry is stale. Requests receive the old cached entry immediately instead of waiting for background revalidation, so they do not wait for a complete new page before receiving their first byte. Only one request triggers a background render at a time, while all other stale requests keep receiving the old entry.
+### Opt into thundering-herd protection
 
-`singleFlight: false` does not disable stale revalidation deduplication. Whether or not miss/expired sharing is disabled, stale requests return the old entry immediately and only one background refresh runs at a time.
+For stable pages that may receive sudden traffic spikes, set `singleFlight: true`. When enabled:
 
-### The cost of Streaming SSR with a slow deferred loader
+- On a cache miss or expired entry, the first GET request starts the render. Requests arriving while it is in flight wait for that render. After the result is stored, waiting requests receive the complete page with `x-render-cache: hit`.
+- The waiting timeout defaults to 5 seconds from the start of the shared render. After it expires, waiting requests render independently. Use `singleFlight: { timeout: 200 }` to enable sharing with a shorter wait.
+- Reducing `timeout` does not cancel the original render. It only limits the wait, at the cost of potentially more duplicate renders.
+- If the shared render stores nothing, for example because it returns a status code that is not cached, contains an opt-out marker, fails, or its client disconnects early, waiting requests render independently without waiting for the timeout.
 
-With Streaming SSR, the first request can send HTML chunks as they are rendered. It may return the above-the-fold content even when a deferred loader near the bottom of the page is slow. Requests waiting to reuse its result do not receive those live chunks. They wait until the whole page has rendered and been stored, then receive the complete page. A slow deferred loader that does not delay the first request's initial screen can therefore delay the first byte for waiting requests, up to the configured `timeout`.
-
-You can tune this tradeoff per route:
+This example shows the default behavior and both ways to opt in:
 
 ```ts title="server/cache.ts"
 import type { CacheOption } from '@modern-js/server-runtime';
 
 export const cacheOption: CacheOption = {
-  '^/products': {
+  '^/streaming': {
     maxAge: 30_000,
     staleWhileRevalidate: 300_000,
-    // Wait for at most 200 ms, then render independently
-    singleFlight: { timeout: 200 },
+    // Omitting singleFlight means miss/expired requests render independently without waiting
   },
-  '^/realtime': {
-    maxAge: 5_000,
-    staleWhileRevalidate: 30_000,
-    // Miss/expired requests render independently, while stale refreshes remain deduplicated
-    singleFlight: false,
+  '^/stable': {
+    maxAge: 30_000,
+    staleWhileRevalidate: 300_000,
+    // Opt in with the default 5000 ms waiting timeout
+    singleFlight: true,
+  },
+  '^/bounded-share': {
+    maxAge: 30_000,
+    staleWhileRevalidate: 300_000,
+    // Opt in and render independently after waiting for at most 200 ms
+    singleFlight: { timeout: 200 },
   },
 };
 ```
 
-- If slightly stale content is acceptable and first-byte latency matters, prefer a sufficient `staleWhileRevalidate` window. Stale requests receive the old entry immediately while background refreshes remain deduplicated.
-- For Streaming SSR pages with slow deferred loaders that cannot serve stale content, reduce `singleFlight.timeout`. This retains short-term thundering-herd protection while bounding the first-byte wait.
-- If returning each request's initial screen independently matters more than avoiding duplicate renders, set `singleFlight: false`. Caching itself remains enabled. Every miss/expired request renders independently and tries to store its result as usual, so N concurrent requests can produce N renders.
-- For stable pages that may receive sudden traffic spikes, keep the default configuration for the strongest thundering-herd protection.
+### Why stale responses do not wait for their first byte
+
+After `maxAge` but before `maxAge + staleWhileRevalidate`, an entry is stale. Requests receive the old cached entry directly instead of waiting for background revalidation. Only one request triggers a background render at a time, while all other stale requests keep receiving the old entry.
+
+Whether `singleFlight` is omitted, `false`, `true`, or an options object, stale requests return the old entry immediately and background revalidation remains deduplicated.
+
+### Choosing for Streaming SSR with a slow deferred loader
+
+With single-flight enabled, the leader request can send HTML chunks as they are rendered, but requests waiting to reuse its result do not receive those live chunks. They wait until the whole page has rendered and been stored before receiving the complete page. A slow deferred loader that does not delay the leader's initial screen can therefore delay the first byte for waiting requests. Foreground sharing is disabled by default to avoid this initial-screen wait.
+
+- For pages with slow deferred loaders, prefer a sufficient `staleWhileRevalidate` window when slightly stale content is acceptable. Stale requests receive the old entry immediately while background refreshes remain deduplicated.
+- When the cache is missing or fully expired, independent rendering by default avoids waiting for another request. Opt into `singleFlight` if thundering-herd protection is required in this state.
+- To combine short-term thundering-herd protection with a bounded first-byte wait, use the object form with a smaller `timeout`.
+- For pages that are highly sensitive to initial-screen latency, keep the default configuration. `singleFlight: false` behaves exactly like omitting the option and can document that choice explicitly.

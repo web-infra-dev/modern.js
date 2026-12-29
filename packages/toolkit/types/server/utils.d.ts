@@ -103,11 +103,12 @@ export type CacheControl = {
 
   /**
    * Share one render between concurrent GET requests that miss the cache or
-   * find it expired. Enabled by default with a 5000 ms waiting timeout.
+   * find it expired. Disabled by default so streaming responses never wait for
+   * another request's render.
    *
-   * Set to false to render those requests independently, or configure a
-   * shorter timeout to limit how long they wait for the shared render. Stale
-   * responses still return immediately and deduplicate background revalidation.
+   * Set to true to enable sharing with a 5000 ms waiting timeout, or use an
+   * object to configure the timeout. Stale responses always return immediately
+   * and deduplicate background revalidation, regardless of this option.
    */
   singleFlight?: boolean | { timeout?: number };
 };

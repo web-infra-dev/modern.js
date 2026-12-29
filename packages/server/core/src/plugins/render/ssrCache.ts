@@ -265,8 +265,8 @@ async function processCache({
 }
 
 /**
- * By default, concurrent requests of a key share its render in flight until
- * this long (ms) after the render started.
+ * When single-flight is enabled, concurrent requests of a key share its render
+ * in flight until this long (ms) after the render started by default.
  */
 const SINGLE_FLIGHT_TIMEOUT = 5_000;
 
@@ -357,18 +357,19 @@ function startFlight(
 }
 
 /**
- * Renders a page that is not cached once for concurrent requests: they wait
- * for the render of the key in flight and get the page it stored as a cache
- * hit, or render on their own if it stored nothing before the deadline.
+ * Handles a render that is not cached. By default, requests render and stream
+ * independently. When single-flight is enabled, they wait for the render in
+ * flight and get its cached body, or render on their own if it stores nothing
+ * before the deadline.
  */
 async function renderOnce(
   options: ProcessCacheOptions,
   singleFlight: CacheControl['singleFlight'],
 ): Promise<Response> {
-  // Only GET requests share renders: other methods may not get the same page.
-  // Opting out applies only to foreground misses and expired entries. The SWR
-  // branch always uses a flight to deduplicate its background revalidation.
-  if (options.request.method !== 'GET' || singleFlight === false) {
+  // Only GET requests can opt into sharing renders. Other methods, and GET
+  // requests without an explicit singleFlight option, render independently.
+  // The SWR branch always uses a flight to deduplicate background revalidation.
+  if (options.request.method !== 'GET' || !singleFlight) {
     return processCache(options);
   }
   const timeout =

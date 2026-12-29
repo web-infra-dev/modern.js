@@ -152,9 +152,13 @@ describe('public SSR cache', () => {
   });
 
   it.each([
-    ['shares a render with concurrent requests', '', ['miss', 'hit', 'hit']],
     [
-      'never shares HTML that is not cached',
+      'shares a render with concurrent requests when singleFlight is true',
+      '',
+      ['miss', 'hit', 'hit'],
+    ],
+    [
+      'never shares HTML that is not cached when singleFlight is true',
       '<meta name="no-ssr-cache">',
       ['miss', 'miss', 'miss'],
     ],
@@ -165,7 +169,10 @@ describe('public SSR cache', () => {
       finish = resolve;
     });
     const { render } = await createCachedRender(
-      { strategy, container: new MyContainer() },
+      {
+        strategy: { ...strategy, singleFlight: true },
+        container: new MyContainer(),
+      },
       async () => {
         const html = `${meta}Hello_${counter++}`;
         await rendering;
@@ -196,26 +203,31 @@ describe('public SSR cache', () => {
   });
 
   it.each([
-    ['miss', 0],
-    ['expired', 400_000],
+    ['miss', 'omitted', 0, undefined],
+    ['miss', 'false', 0, false],
+    ['expired', 'omitted', 400_000, undefined],
+    ['expired', 'false', 400_000, false],
   ])(
-    'does not share %s renders when singleFlight is false',
-    async (_, expiredAfter) => {
+    'does not share or wait for %s renders when singleFlight is %s',
+    async (_, __, expiredAfter, singleFlight) => {
       const container = new MyContainer();
+      const first = expiredAfter ? 1 : 0;
+      const cacheStatus = expiredAfter ? 'expired' : 'miss';
       let counter = 0;
       let blocked = false;
       let finish!: () => void;
       const rendering = new Promise<void>(resolve => {
         finish = resolve;
       });
+      const routeStrategy =
+        singleFlight === undefined ? strategy : { ...strategy, singleFlight };
       const { render } = await createCachedRender(
-        {
-          strategy: { ...strategy, singleFlight: false },
-          container,
-        },
+        { strategy: routeStrategy, container },
         async () => {
-          const html = `Hello_${counter++}`;
-          if (blocked) await rendering;
+          const current = counter++;
+          const html = `Hello_${current}`;
+          // Block only the leader. Other requests must finish independently.
+          if (blocked && current === first) await rendering;
           return new Response(html);
         },
       );
@@ -228,25 +240,31 @@ describe('public SSR cache', () => {
       }
 
       blocked = true;
-      const responses = Promise.all(
-        Array.from({ length: 3 }, () => render(req)),
-      );
-      // Every request renders independently instead of waiting for the first.
-      await new Promise(resolve => setTimeout(resolve, 0));
-      expect(counter).toBe(expiredAfter ? 4 : 3);
-      finish();
+      const leading = render(req);
+      await expect.poll(() => counter).toBe(first + 1);
+      try {
+        // Both followers must return without releasing the leader. A macrotask
+        // only yields to their normal promise work, rather than waiting for SSR.
+        const followers = await Promise.race([
+          Promise.all([render(req), render(req)]),
+          new Promise<undefined>(resolve => setTimeout(resolve, 0)),
+        ]);
+        if (!followers) {
+          throw new Error('Followers waited for the leader render');
+        }
+        expect(await Promise.all(followers.map(read))).toEqual([
+          [cacheStatus, `Hello_${first + 1}`],
+          [cacheStatus, `Hello_${first + 2}`],
+        ]);
+      } finally {
+        finish();
+      }
 
-      const first = expiredAfter ? 1 : 0;
-      const cacheStatus = expiredAfter ? 'expired' : 'miss';
-      const results = await Promise.all(
-        (await responses).map(async response => [
-          response.headers.get('x-render-cache'),
-          await response.text(),
-        ]),
-      );
-      expect(results).toEqual(
-        [0, 1, 2].map(i => [cacheStatus, `Hello_${first + i}`]),
-      );
+      expect(await read(await leading)).toEqual([
+        cacheStatus,
+        `Hello_${first}`,
+      ]);
+      expect(counter).toBe(first + 3);
     },
   );
 
@@ -282,56 +300,62 @@ describe('public SSR cache', () => {
     expect(await read(responses[1])).toEqual(['miss', 'Hello_1']);
   });
 
-  it('keeps stale responses immediate and revalidation deduplicated when singleFlight is false', async () => {
-    const container = new MyContainer();
-    let counter = 0;
-    let revalidating = false;
-    let finish!: () => void;
-    let markStarted!: () => void;
-    const rendering = new Promise<void>(resolve => {
-      finish = resolve;
-    });
-    const started = new Promise<void>(resolve => {
-      markStarted = resolve;
-    });
-    const { render } = await createCachedRender(
-      {
-        strategy: { ...strategy, singleFlight: false },
-        container,
-      },
-      async () => {
-        const html = `Hello_${counter++}`;
-        if (revalidating) {
-          markStarted();
-          await rendering;
-        }
-        return new Response(html);
-      },
-    );
-    const req = new Request('http://localhost/single-flight-stale');
+  it.each([
+    ['omitted', undefined],
+    ['false', false],
+    ['true', true],
+  ])(
+    'keeps stale responses immediate and revalidation deduplicated when singleFlight is %s',
+    async (_, singleFlight) => {
+      const container = new MyContainer();
+      let counter = 0;
+      let revalidating = false;
+      let finish!: () => void;
+      let markStarted!: () => void;
+      const rendering = new Promise<void>(resolve => {
+        finish = resolve;
+      });
+      const started = new Promise<void>(resolve => {
+        markStarted = resolve;
+      });
+      const routeStrategy =
+        singleFlight === undefined ? strategy : { ...strategy, singleFlight };
+      const { render } = await createCachedRender(
+        { strategy: routeStrategy, container },
+        async () => {
+          const html = `Hello_${counter++}`;
+          if (revalidating) {
+            markStarted();
+            await rendering;
+          }
+          return new Response(html);
+        },
+      );
+      const req = new Request('http://localhost/single-flight-stale');
 
-    expect(await read(await render(req))).toEqual(['miss', 'Hello_0']);
-    await expect
-      .poll(async () => read(await render(req)))
-      .toEqual(['hit', 'Hello_0']);
+      expect(await read(await render(req))).toEqual(['miss', 'Hello_0']);
+      await expect
+        .poll(async () => read(await render(req)))
+        .toEqual(['hit', 'Hello_0']);
 
-    elapsed += 60_000;
-    revalidating = true;
-    const stale = await Promise.all([render(req), render(req)]);
-    expect(await Promise.all(stale.map(read))).toEqual([
-      ['stale', 'Hello_0'],
-      ['stale', 'Hello_0'],
-    ]);
-    await started;
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(counter).toBe(2);
+      elapsed += 60_000;
+      revalidating = true;
+      const stale = await Promise.all([render(req), render(req)]);
+      expect(await Promise.all(stale.map(read))).toEqual([
+        ['stale', 'Hello_0'],
+        ['stale', 'Hello_0'],
+      ]);
+      await started;
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(counter).toBe(2);
 
-    finish();
-    await expect
-      .poll(async () => read(await render(req)))
-      .toEqual(['hit', 'Hello_1']);
-    expect(counter).toBe(2);
-  });
+      finish();
+      await expect
+        .poll(async () => read(await render(req)))
+        .toEqual(['hit', 'Hello_1']);
+      expect(counter).toBe(2);
+    },
+  );
 });
 
 describe('public SSR cache strategy matching', () => {
