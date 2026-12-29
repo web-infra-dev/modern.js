@@ -1,0 +1,6 @@
+{
+  "views": {
+    "report": "./src/openui/Report.tsx"
+  },
+  "prefersBorder": true
+}

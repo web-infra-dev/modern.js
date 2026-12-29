@@ -22,6 +22,7 @@ pnpm dev
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | [basic-withZephyr](./basic-withZephyr)                         | Basic app deployed with [Zephyr Cloud](https://zephyr-cloud.io) via `zephyr-modernjs-plugin` |
 | [deploy/self-built-node](./deploy/self-built-node)             | Deploying the build output on a self-hosted Node.js (Express) server                         |
+| [mcp-apps-openui](./mcp-apps-openui)                           | Compose interactive build and performance reports with OpenUI and MCP Apps                   |
 | [modern-js-deploy-csr](./modern-js-deploy-csr)                 | CSR app deployment (Vercel / Netlify configs included)                                       |
 | [modern-js-deploy-ssr](./modern-js-deploy-ssr)                 | SSR app deployment (Vercel / Netlify configs included)                                       |
 | [og-image](./og-image)                                         | Build-time or on-demand PNG share images with Satori, Resvg and SSR metadata                 |

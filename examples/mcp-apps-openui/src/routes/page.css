@@ -1,0 +1,228 @@
+:root {
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  background: #f6f7fb;
+  color: #191c32;
+  -webkit-font-smoothing: antialiased;
+}
+
+body,
+h2,
+p {
+  margin: 0;
+}
+button {
+  cursor: pointer;
+  background: none;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  border: none;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.wrap {
+  width: min(1120px, 92%);
+  margin: auto;
+}
+main.wrap {
+  padding-bottom: 48px;
+}
+.topbar {
+  border-bottom: 1px solid #e5e7ef;
+  background: white;
+}
+.topbar .wrap,
+nav,
+.wrap button,
+.branch,
+.mock,
+.brand,
+.endpoint,
+footer,
+.action {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.topbar .wrap {
+  height: 68px;
+  font-size: 14px;
+}
+.brand {
+  background: #6254ec;
+  border-radius: 10px;
+  padding: 6px;
+  color: white;
+}
+.topbar strong {
+  font-size: 22px;
+  letter-spacing: -0.7px;
+}
+.repo {
+  border-left: 1px solid #dee0ea;
+  padding-left: 20px;
+  margin-left: 12px;
+  font-weight: 550;
+}
+.branch,
+.mock {
+  gap: 5px;
+  font-size: 13px;
+  color: #777e95;
+}
+.branch {
+  padding: 4px 9px;
+  background: #f4f5fa;
+  border-radius: 6px;
+  margin-left: 3px;
+}
+.mock {
+  margin: 0 12px 0 auto;
+}
+:is(.branch, .mock, .action, nav, dialog) svg {
+  width: 16px;
+  height: 16px;
+}
+.action {
+  font-size: 13px;
+  font-weight: 550;
+  background: white;
+  color: #41455b;
+  padding: 8px 13px;
+  border-radius: 8px;
+  border: 1px solid #dfe2ec;
+  box-shadow: 0 1px 2px #18193908;
+}
+.action:hover {
+  background: #fafaff;
+  border-color: #bbb6f9;
+}
+nav {
+  gap: 32px;
+  color: #696f86;
+  height: 70px;
+  margin-bottom: 28px;
+  border-bottom: 1px solid #dedfea;
+}
+nav button[aria-pressed] {
+  font-size: 15px;
+  height: 100%;
+  font-weight: 550;
+  position: relative;
+}
+nav button[aria-pressed='true'],
+button:hover {
+  color: #594ce6;
+}
+nav button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 3px;
+  background: currentColor;
+  border-radius: 2px;
+}
+nav .action {
+  margin-left: auto;
+}
+dialog {
+  color: inherit;
+  padding: 28px;
+  border: 0;
+  border-radius: 16px;
+  width: min(660px, 82%);
+  max-height: 80vh;
+  box-shadow: 0 24px 100px #22234530;
+}
+dialog::backdrop {
+  background: #191c3266;
+}
+dialog h2 {
+  font-size: 20px;
+}
+dialog p,
+[role='alert'] {
+  color: #676e83;
+  line-height: 1.8;
+  font-size: 14px;
+  margin: 14px 0;
+}
+[role='alert'] {
+  color: #ba3444;
+  overflow-wrap: anywhere;
+}
+.close {
+  position: absolute;
+  right: 24px;
+  top: 26px;
+  padding: 6px;
+}
+textarea,
+.endpoint,
+details pre {
+  font:
+    13px/1.75 ui-monospace,
+    monospace;
+  background: #f6f7fc;
+  padding: 14px;
+  border-radius: 8px;
+  border: 1px solid #e2e4ed;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  min-height: 225px;
+}
+summary {
+  margin-top: 12px;
+  cursor: pointer;
+  font-size: 14px;
+}
+footer,
+.endpoint {
+  justify-content: space-between;
+}
+footer {
+  font-size: 14px;
+  margin-top: 24px;
+}
+.primary,
+.primary:hover {
+  color: white;
+  background: #6155ef;
+}
+@media (max-width: 650px) {
+  .repo,
+  .branch,
+  nav button[aria-pressed] svg {
+    display: none;
+  }
+  .mock {
+    margin-right: 0;
+  }
+  .action {
+    padding: 7px 8px;
+    font-size: 12px;
+  }
+  nav {
+    gap: 14px;
+    height: 58px;
+    margin-bottom: 20px;
+  }
+  nav button[aria-pressed] {
+    font-size: 13px;
+  }
+  dialog {
+    padding: 18px;
+  }
+}
