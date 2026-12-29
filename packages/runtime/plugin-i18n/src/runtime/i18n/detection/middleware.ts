@@ -201,15 +201,24 @@ export const cacheUserLanguage = (
       ? getActualI18nextInstance(i18nInstance)
       : i18nInstance;
 
-    // Try to use detector's cacheUserLanguage method first
-    // Prefer actual instance's detector for wrapper instances
+    let cacheOptions = detectionOptions;
     const detector =
       actualInstance?.services?.languageDetector ||
       i18nInstance.services?.languageDetector;
     if (detector && typeof detector.cacheUserLanguage === 'function') {
       try {
         detector.cacheUserLanguage(language);
-        return;
+
+        // A pre-initialized detector can cache to localStorage or a different
+        // cookie. Keep its own caches and also update the server's cookie.
+        if (
+          detector.options === detectionOptions ||
+          !Array.isArray(detectionOptions?.caches) ||
+          !detectionOptions.caches.includes('cookie')
+        ) {
+          return;
+        }
+        cacheOptions = { ...detectionOptions, caches: ['cookie'] };
       } catch (error) {
         if (process.env.NODE_ENV === 'development') {
           console.warn(
@@ -230,7 +239,7 @@ export const cacheUserLanguage = (
       try {
         const manualDetector = new LanguageDetector(
           servicesToUse,
-          detectionOptions ?? optionsToUse.detection,
+          cacheOptions ?? optionsToUse.detection,
         );
 
         if (typeof manualDetector.cacheUserLanguage === 'function') {
