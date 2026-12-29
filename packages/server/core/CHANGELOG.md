@@ -1,5 +1,24 @@
 # @modern-js/server-plugin
 
+## 3.19.0
+
+### Patch Changes
+
+- 6b4195d: perf(server-core): load RSC manifests once on prepare in production instead of on every request
+
+  perf(server-core): 生产环境在 prepare 阶段一次性加载 RSC manifest，不再在每个请求中重复加载
+
+- 576f4f8: feat: add `server.ssr.deferredDataTimeout` so string SSR waits that long for deferred loader data and the browser loads the late values per `<Await>` region; off unless set, and such pages skip the SSR cache
+
+  feat: 新增 `server.ssr.deferredDataTimeout`，字符串 SSR 在该时间内等待 loader 中的 deferred 数据，超时的数据由浏览器按 `<Await>` 区块补取；不配置时不生效，有补取数据的页面不写入 SSR 缓存
+
+- Updated dependencies [fc27b4a]
+- Updated dependencies [66e99ab]
+- Updated dependencies [0460313]
+  - @modern-js/runtime-utils@3.19.0
+  - @modern-js/plugin@3.19.0
+  - @modern-js/utils@3.19.0
+
 ## 3.18.0
 
 ### Patch Changes
