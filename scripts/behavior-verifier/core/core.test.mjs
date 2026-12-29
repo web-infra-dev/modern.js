@@ -15,7 +15,7 @@ import {
   discoverBrowserMutants,
   discoverMutants,
 } from './coverage-mutants.mjs';
-import { readHitCount, wrapMutation } from './mutation-runtime.mjs';
+import { readHitCount, realPath, wrapMutation } from './mutation-runtime.mjs';
 import { verifyBehavior } from './pipeline.mjs';
 import { formatJsonReport, formatTextReport } from './report.mjs';
 
@@ -246,6 +246,34 @@ it.each([
     ]);
   },
 );
+it.each(['browser', 'node'])(
+  'keeps real %s mutations alongside oversized virtual sources',
+  runtime =>
+    temporary(rootDir => {
+      const source = 'if (enabled) run();';
+      writeFileSync(path.join(rootDir, 'entry.js'), source);
+      const entry = mappedEntry('entry.js', source, [['run()', 1]]);
+      entry.map.sources.push('x'.repeat(8192) + '.js');
+      entry.map.sourcesContent.push('virtual()');
+      const inScope = name => realPath(name).endsWith('.js');
+      const on = path.join(rootDir, 'on');
+      const off = path.join(rootDir, 'off');
+      mkdirSync(on);
+      mkdirSync(off);
+      const mutations =
+        runtime === 'browser'
+          ? discoverBrowserMutants([entry], [], { rootDir, inScope })
+          : discoverMutants(on, off, { rootDir, inScope, bundledOn: [entry] });
+      expect(mutations).toMatchObject([
+        {
+          operator: 'FlipCondition',
+          before: 'enabled',
+          targetRuntime: runtime,
+        },
+      ]);
+    }),
+);
+
 it.each([0, 1])(
   'merges direct and mapped predicates without duplicate IDs (OFF count %i)',
   off => {
