@@ -59,32 +59,40 @@ function useModernBrowserHostRouter({
   }
 
   const dataRouter = dataRouterContext?.router;
+  const router = {
+    location: locationContext.location,
+    routerBasename: navigationContext.basename,
+    basename,
+    createHref: (to: string) => navigationContext.navigator.createHref(to),
+    go: (delta: number) =>
+      dataRouter
+        ? dataRouter.navigate(delta)
+        : navigationContext.navigator.go(delta),
+    navigate: (
+      to: string | number,
+      options?: { replace?: boolean; state?: unknown },
+    ) => {
+      if (dataRouter) {
+        if (typeof to === 'number') {
+          return dataRouter.navigate(to);
+        }
+        return dataRouter.navigate(to, options);
+      }
+      if (typeof to === 'number') {
+        navigationContext.navigator.go(to);
+        return;
+      }
+      const fullTarget = addBasename(to, navigationContext.basename);
+      if (options?.replace) {
+        navigationContext.navigator.replace(fullTarget, options?.state);
+      } else {
+        navigationContext.navigator.push(fullTarget, options?.state);
+      }
+    },
+  };
   return {
     basename,
-    router: {
-      location: locationContext.location,
-      routerBasename: navigationContext.basename,
-      basename,
-      createHref: (to: string) => navigationContext.navigator.createHref(to),
-      navigate: (to: string | number, options?: { replace?: boolean }) => {
-        if (dataRouter) {
-          if (typeof to === 'number') {
-            return dataRouter.navigate(to);
-          }
-          return dataRouter.navigate(to, options);
-        }
-        if (typeof to === 'number') {
-          navigationContext.navigator.go(to);
-          return;
-        }
-        const fullTarget = addBasename(to, navigationContext.basename);
-        if (options?.replace) {
-          navigationContext.navigator.replace(fullTarget);
-        } else {
-          navigationContext.navigator.push(fullTarget);
-        }
-      },
-    },
+    router,
   };
 }
 

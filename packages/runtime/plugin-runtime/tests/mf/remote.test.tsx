@@ -4,7 +4,10 @@ import {
   createMemoryRouter,
   MemoryRouter,
   Outlet,
+  Route,
   RouterProvider,
+  Routes,
+  useLocation,
 } from '@modern-js/runtime-utils/router';
 import { helpers, init } from '@module-federation/enhanced/runtime';
 import {
@@ -889,5 +892,151 @@ describe('Modern ReactRemote routing & provider identity', () => {
     expect(slashView.getByTestId('slash-base').textContent).toBe('/shop/%2F');
     slashView.unmount();
     slashHost.dispose();
+  });
+
+  it('forwards navigation state and go(delta) for both Data Router and non-Data Router Modern host branches', async () => {
+    spyProps.intercept = false;
+    helpers.global.resetFederationGlobalInfo();
+    const activeInstance = init({ name: 'state_go_host', remotes: [] });
+    (activeInstance as any).remoteHandler = {
+      ...((activeInstance as any).remoteHandler || {}),
+      getLoadedRemoteInfo: () => ({
+        id: 'shop/StateRemote',
+        isModule: true,
+        recovered: false,
+        remoteMatchInfo: {
+          expose: './App',
+          remoteSnapshot: {
+            modules: [{ modulePath: './App', render: 'bridge' }],
+          },
+        },
+      }),
+    };
+
+    // 1. Data Router branch (createMemoryRouter + RouterProvider with host basename)
+    let drNav: BridgeNavigation | undefined;
+    const DrProbe = () => {
+      drNav = useBridgeRouter()?.navigation;
+      return <span data-testid="modern-dr-probe">dr</span>;
+    };
+    const drProducer = createBridgeComponent({ rootComponent: DrProbe });
+    const DrRemote = createReactRemote({
+      remote: async () => ({ default: drProducer }),
+    });
+    const hostDataRouter = createMemoryRouter(
+      [
+        {
+          path: '/shop/*',
+          Component: () => <DrRemote />,
+        },
+      ],
+      {
+        basename: '/admin',
+        initialEntries: ['/admin/shop/start'],
+      },
+    );
+    let drView!: ReturnType<typeof render>;
+    await act(async () => {
+      drView = render(<RouterProvider router={hostDataRouter} />);
+    });
+    try {
+      await waitFor(() => expect(drNav).toBeDefined());
+      expect(typeof drNav?.go).toBe('function');
+
+      await act(async () => {
+        await drNav!.navigate('/admin/shop/detail', {
+          state: { from: 'modern-dr-push' },
+        });
+      });
+      expect(hostDataRouter.state.location.pathname).toBe('/admin/shop/detail');
+      expect(hostDataRouter.state.location.state).toEqual({
+        from: 'modern-dr-push',
+      });
+
+      await act(async () => {
+        await drNav!.navigate('/admin/shop/detail', {
+          replace: true,
+          state: { from: 'modern-dr-replace' },
+        });
+      });
+      expect(hostDataRouter.state.location.pathname).toBe('/admin/shop/detail');
+      expect(hostDataRouter.state.location.state).toEqual({
+        from: 'modern-dr-replace',
+      });
+
+      await act(async () => {
+        await drNav!.go!(-1);
+      });
+      expect(hostDataRouter.state.location.pathname).toBe('/admin/shop/start');
+    } finally {
+      await act(async () => drView.unmount());
+      hostDataRouter.dispose();
+    }
+
+    // 2. Non-Data Router branch (<MemoryRouter> via UNSAFE_NavigationContext navigator)
+    let nonDrNav: BridgeNavigation | undefined;
+    let latestMemLoc: { pathname: string; state: unknown } = {
+      pathname: '',
+      state: null,
+    };
+    const NonDrProbe = () => {
+      nonDrNav = useBridgeRouter()?.navigation;
+      return <span data-testid="modern-nondr-probe">nondr</span>;
+    };
+    const nonDrProducer = createBridgeComponent({ rootComponent: NonDrProbe });
+    const NonDrRemote = createReactRemote({
+      remote: async () => ({ default: nonDrProducer }),
+    });
+    function MemoryHostRoute() {
+      const loc = useLocation();
+      latestMemLoc = { pathname: loc.pathname, state: loc.state };
+      return <NonDrRemote />;
+    }
+
+    let memView!: ReturnType<typeof render>;
+    await act(async () => {
+      memView = render(
+        <MemoryRouter basename="/admin" initialEntries={['/admin/shop/start']}>
+          <Routes>
+            <Route path="/shop/*" element={<MemoryHostRoute />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    try {
+      await waitFor(() => expect(nonDrNav).toBeDefined());
+      expect(typeof nonDrNav?.go).toBe('function');
+
+      await act(async () => {
+        await nonDrNav!.navigate('/admin/shop/detail', {
+          state: { from: 'modern-mem-push' },
+        });
+      });
+      await waitFor(() => {
+        expect(latestMemLoc.pathname).toBe('/shop/detail');
+        expect(latestMemLoc.state).toEqual({ from: 'modern-mem-push' });
+      });
+
+      await act(async () => {
+        await nonDrNav!.navigate('/admin/shop/detail', {
+          replace: true,
+          state: { from: 'modern-mem-replace' },
+        });
+      });
+      await waitFor(() => {
+        expect(latestMemLoc.pathname).toBe('/shop/detail');
+        expect(latestMemLoc.state).toEqual({ from: 'modern-mem-replace' });
+      });
+
+      await act(async () => {
+        await nonDrNav!.go!(-1);
+      });
+      await waitFor(() => {
+        expect(latestMemLoc.pathname).toBe('/shop/start');
+      });
+    } finally {
+      await act(async () => memView.unmount());
+      helpers.global.resetFederationGlobalInfo();
+    }
   });
 });
