@@ -142,7 +142,7 @@ function mapIdentity({ map, mapPath }) {
 }
 
 // createIsolatedTestApp uses mkdtemp, and some probes build under on/ and
-// off/. Preserve the fixture prefix and the entire relative output path.
+// off/. Preserve the fixture prefix, output directories and entry name.
 // This key can flag missing evidence, never supply a map for another script.
 function comparisonPaths(file, mode) {
   if (!file) return [];
@@ -154,6 +154,13 @@ function comparisonPaths(file, mode) {
       '$1<temp>',
     );
   }
+  // A rebuild can change both the bytes and the content hash. Only mask
+  // a delimited hex suffix immediately before the script extension.
+  const name = parts.at(-1);
+  parts[parts.length - 1] = name.replace(
+    /([.-])[a-f\d]{8,64}(?=\.[cm]?js$)/i,
+    '$1<hash>',
+  );
   // A fixed ancestor can itself be called "on" or "off". Always retain
   // the original layout and vary only one mode directory at a time.
   paths.push(parts.join(path.sep));

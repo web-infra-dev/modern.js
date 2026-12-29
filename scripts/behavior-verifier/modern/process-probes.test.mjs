@@ -672,6 +672,8 @@ it.each([
   'isolated-map',
   'mode-map',
   'fixed-on-map',
+  'hashed-map',
+  'hashed-complete',
   'map-conflict',
 ])(
   'joins captured bundles in the Node adapter and does not substitute zero for missing %s evidence',
@@ -687,6 +689,10 @@ it.each([
         'packages/toolkit/utils/dist/cjs/cli/ensure.js',
       );
       const text = read(file);
+      const names = missing.startsWith('hashed-')
+        ? { on: 'page.6eae8c64.cjs', off: 'page.1ee6dc84.cjs' }
+        : { on: 'bundle.cjs', off: 'bundle.cjs' };
+      const complete = missing === 'none' || missing === 'hashed-complete';
       // Identity map on every generated column, including the one-line return.
       const require = createRequire(path.join(repo, 'package.json'));
       const { TraceMap, encodedMappings } = createRequire(
@@ -736,6 +742,7 @@ it.each([
         const scenario = ${JSON.stringify(missing)};
         const missing = mode === 'off' && scenario;
         const isolated = scenario === 'isolated-map' || scenario === 'none';
+        const names = ${JSON.stringify(names)};
         const perMode = scenario === 'mode-map';
         let root = '.';
         if (isolated) root = mkdtempSync('.isolated-demo-');
@@ -746,14 +753,15 @@ it.each([
         }
         const output = path.join(root, 'output');
         mkdirSync(output, { recursive: true });
-        const bundle = path.join(output, 'bundle.cjs');
-        const comment = root !== '.' ? '// ' + mode : '';
+        const name = names[mode];
+        const bundle = path.join(output, name);
+        const comment = root !== '.' || names.on !== names.off ? '// ' + mode : '';
         writeFileSync(bundle, ${JSON.stringify(text)} + comment);
         if (!missing || !(missing === 'map' || missing.endsWith('-map')))
           writeFileSync(bundle + '.map', ${JSON.stringify(JSON.stringify(map))});
         const source = (missing === 'map-conflict' ? ${JSON.stringify(replaceMapAtLoad)} : '') +
-          "const {ensureArray} = require('./bundle.cjs'); console.log(JSON.stringify(ensureArray(" +
-          (missing === 'none' ? '17' : '[17]') + ')));';
+          "const {ensureArray} = require('./" + name + "'); console.log(JSON.stringify(ensureArray(" +
+          (missing && ${complete} ? '17' : '[17]') + ')));';
         writeFileSync(path.join(output, 'worker.cjs'), source);
         writeFileSync(path.join(output, 'main.cjs'), \`new (require('node:worker_threads').Worker)('./output/worker.cjs', {
           env: { ...process.env, BEHAVIOR_NODE_BUNDLE_CAPTURE: \${JSON.stringify(
@@ -763,15 +771,17 @@ it.each([
         const child = spawnSync(process.execPath, ['output/main.cjs'], { cwd: root, encoding: 'utf8' });
         expect(child.status, child.stderr).toBe(0);
         expect(child.stdout.trim()).toBe('[17]');
-        // An unrelated app with the same output layout must not suppress
-        // the real branch difference in the complete pair.
-        if (missing === 'none') {
-          const other = mkdtempSync('.isolated-other-');
-          mkdirSync(path.join(other, 'output'));
-          writeFileSync(path.join(other, 'output/bundle.cjs'), 'console.log(17)');
-          const plain = spawnSync(process.execPath, ['output/bundle.cjs'], { cwd: other, encoding: 'utf8' });
+        // A different app or a sibling entry without a map must not
+        // suppress a real branch difference in the complete pair.
+        if (missing && ${complete}) {
+          const sibling = scenario === 'hashed-complete';
+          const other = sibling ? root : mkdtempSync('.isolated-other-');
+          const script = sibling ? 'output/other.1234abcd.cjs' : 'output/bundle.cjs';
+          if (!sibling) mkdirSync(path.join(other, 'output'));
+          writeFileSync(path.join(other, script), 'console.log(17)');
+          const plain = spawnSync(process.execPath, [script], { cwd: other, encoding: 'utf8' });
           expect(plain.stdout.trim()).toBe('17');
-          rmSync(other, { recursive: true });
+          if (!sibling) rmSync(other, { recursive: true });
         }
         if (missing === 'record') {
           const { dir } = JSON.parse(process.env.BEHAVIOR_NODE_BUNDLE_CAPTURE);
@@ -794,7 +804,7 @@ it.each([
             setMode: mode => writeFileSync(path.join(app, 'mode'), mode),
           },
         );
-        if (missing === 'none') {
+        if (complete) {
           expect(
             mutants.some(
               m => m.filePath === file && m.before.startsWith('Array.isArray('),
@@ -804,14 +814,14 @@ it.each([
         } else {
           const observedRanges = mode =>
             [...readScriptCoverage(path.join(temp, mode))]
-              .find(script => script.url.endsWith('/output/bundle.cjs'))
+              .find(script => script.url.endsWith('/output/' + names[mode]))
               ?.functions.find(fn => fn.functionName === 'ensureArray')?.ranges;
           expect(observedRanges('on')?.[0].count).toBe(1);
           expect(observedRanges('off')).toEqual(observedRanges('on'));
           expect(mutants).toEqual([]);
           expect(warn).toHaveBeenCalledWith(expect.stringContaining('OFF has'));
           expect(warn).toHaveBeenCalledWith(
-            expect.stringContaining('/output/bundle.cjs'),
+            expect.stringContaining('/output/' + names.off),
           );
           if (missing === 'map-conflict')
             expect(warn).toHaveBeenCalledWith(
