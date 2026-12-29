@@ -809,6 +809,8 @@ describe('output.lockDistPath & command lock', () => {
     for (const argv of [
       'node modern dev --config foo.ts --help',
       'node modern build -c bar.ts -h',
+      'node modern build --version',
+      'node modern dev --config foo.ts -V',
       'node modern --version',
       'node modern -V',
     ]) {

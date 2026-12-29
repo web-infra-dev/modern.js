@@ -109,6 +109,8 @@ describe('app-tools onPrepare dist cleanup', () => {
     'dev -h',
     'dev --config foo.ts --help',
     'build -c modern.config.ts -h',
+    'build --version',
+    'dev --config example.ts -V',
     '--version',
     '-V',
   ])('keeps dist when %s only prints help or version', async argv => {
@@ -122,16 +124,19 @@ describe('app-tools onPrepare dist cleanup', () => {
     }
   });
 
-  it('still cleans dist when --help appears after -- separator', async () => {
-    process.env.MODERN_ARGV = 'node modern build -- --help';
-    const harness = setupPrepare();
-    try {
-      await harness.runPrepare();
-      expect(fs.readdirSync(harness.distDirectory)).toEqual([]);
-    } finally {
-      harness.cleanup();
-    }
-  });
+  it.each(['--help', '--version'])(
+    'still cleans dist when %s appears after -- separator',
+    async flag => {
+      process.env.MODERN_ARGV = `node modern build -- ${flag}`;
+      const harness = setupPrepare();
+      try {
+        await harness.runPrepare();
+        expect(fs.readdirSync(harness.distDirectory)).toEqual([]);
+      } finally {
+        harness.cleanup();
+      }
+    },
+  );
 
   it('skips cleanup for CLI deploy --skip-build', async () => {
     process.env.MODERN_ARGV = 'node modern deploy --skip-build';
