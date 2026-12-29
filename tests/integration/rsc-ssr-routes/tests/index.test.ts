@@ -266,7 +266,16 @@ describe('streaming RSC routes in development', () => {
                     '.client-only-with-loader-data',
                   ),
                 ).toBe(`Welcome, ${visitor}`);
-                expect(responses).toContain(destination);
+                expect(
+                  responses.some(url => {
+                    const response = new URL(url);
+                    return (
+                      response.origin === origin &&
+                      response.pathname === path &&
+                      response.searchParams.get('visit') === visit
+                    );
+                  }),
+                ).toBe(true);
               },
             );
           } finally {
