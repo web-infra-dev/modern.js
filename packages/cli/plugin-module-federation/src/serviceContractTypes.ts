@@ -32,25 +32,50 @@ export type BridgeServiceAuthorizeOutcome =
   | Response
   | BridgeServiceAuthorizeResult;
 
+export type BridgeMemoryRouteEntry =
+  | string
+  | {
+      pathname?: string;
+      search?: string;
+      hash?: string;
+      state?: unknown;
+      key?: string;
+    };
+
+export interface BridgeMemoryRouteOptions {
+  /** Single initial entry path (e.g. '/detail/42?tab=info#top'). */
+  entryPath?: string;
+  /** Full initial history stack for memory routing. */
+  initialEntries?: BridgeMemoryRouteEntry[];
+  /** Active index into `initialEntries` (defaults to the last entry). */
+  initialIndex?: number;
+  /** Initial location state attached to `entryPath` when `initialEntries` is omitted. */
+  initialState?: unknown;
+  /** Optional basename for the memory router (defaults to '/'). */
+  basename?: string;
+}
+
+export interface BridgeServiceFetchRequest {
+  instanceId: string;
+  identifierPrefix: string;
+  moduleName?: string;
+  url: string;
+  basename?: string;
+  memoryRoute?: BridgeMemoryRouteOptions;
+  props: Record<string, unknown>;
+  headers?: Record<string, string>;
+  nonce?: string;
+  acceptMode?: 'html+flight' | 'flight';
+  signal: AbortSignal;
+  work?: { track<T>(promise: Promise<T>): Promise<T> };
+}
+
 export interface BridgeServiceFetchContext {
   id: string;
   remoteName: string;
   expose: string;
   url: string;
-  request: {
-    instanceId: string;
-    identifierPrefix: string;
-    moduleName?: string;
-    url: string;
-    basename?: string;
-    memoryRoute?: unknown;
-    props: Record<string, unknown>;
-    headers?: Record<string, string>;
-    nonce?: string;
-    acceptMode?: 'html+flight' | 'flight';
-    signal: AbortSignal;
-    work?: { track<T>(promise: Promise<T>): Promise<T> };
-  };
+  request: BridgeServiceFetchRequest;
 }
 
 export type BridgeServiceFetchResolver = (

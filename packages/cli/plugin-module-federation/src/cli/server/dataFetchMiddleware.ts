@@ -1,8 +1,13 @@
 import type { MiddlewareHandler } from '@modern-js/server-runtime';
 import { MANIFEST_EXT, SEPARATOR } from '@module-federation/sdk';
 
-const DATA_FETCH_QUERY = 'x-mf-data-fetch-id';
-const MF_DATA_FETCH_STATUS_ERROR = 2;
+export const DATA_FETCH_QUERY = 'x-mf-data-fetch';
+export const MF_DATA_FETCH_STATUS = {
+  AWAIT: 0,
+  LOADED: 1,
+  LOADING: 2,
+  ERROR: 3,
+} as const;
 
 type LegacyRemoteInfo = {
   name: string;
@@ -65,13 +70,15 @@ const dataFetchServerMiddleware: MiddlewareHandler = async (ctx, next) => {
     return next();
   }
 
+  let dataFetchMap: Record<string, any> | undefined;
   try {
     const g = globalThis as Record<string, any>;
-    const dataFetchMap = (g.__MF_DATA_FETCH_MAP__ ||= {});
-    const fetchDataPromise = dataFetchMap[dataFetchKey]?.[1];
+    const currentMap: Record<string, any> = (g.__MF_DATA_FETCH_MAP__ ||= {});
+    dataFetchMap = currentMap;
+    const fetchDataPromise = currentMap[dataFetchKey]?.[1];
     if (
       fetchDataPromise &&
-      dataFetchMap[dataFetchKey]?.[2] !== MF_DATA_FETCH_STATUS_ERROR
+      currentMap[dataFetchKey]?.[2] !== MF_DATA_FETCH_STATUS.ERROR
     ) {
       const wrappedPromise = wrapSetTimeout(
         fetchDataPromise[0],
@@ -80,6 +87,7 @@ const dataFetchServerMiddleware: MiddlewareHandler = async (ctx, next) => {
       );
       if (wrappedPromise) {
         const res = await wrappedPromise;
+        currentMap[dataFetchKey][2] = MF_DATA_FETCH_STATUS.LOADED;
         return ctx.json(res as any);
       }
     }
@@ -122,21 +130,23 @@ const dataFetchServerMiddleware: MiddlewareHandler = async (ctx, next) => {
       }
     }
 
-    const dataFetchItem = dataFetchMap[dataFetchKey];
+    const dataFetchItem = currentMap[dataFetchKey];
     if (dataFetchItem) {
       const fetchDataFn = await dataFetchItem[0]?.[2];
       if (typeof fetchDataFn === 'function') {
-        const wrappedPromise = wrapSetTimeout(
+        const rawPromise = Promise.resolve().then(() =>
           fetchDataFn({
             ...params,
             isDowngrade: !remoteInfo,
             _id: dataFetchKey,
           }),
-          20000,
-          dataFetchKey,
         );
+        dataFetchItem[1] = [rawPromise];
+        dataFetchItem[2] = MF_DATA_FETCH_STATUS.LOADING;
+        const wrappedPromise = wrapSetTimeout(rawPromise, 20000, dataFetchKey);
         if (wrappedPromise) {
           const res = await wrappedPromise;
+          dataFetchItem[2] = MF_DATA_FETCH_STATUS.LOADED;
           return ctx.json(res as any);
         }
       }
@@ -157,6 +167,9 @@ const dataFetchServerMiddleware: MiddlewareHandler = async (ctx, next) => {
     });
     return ctx.json(data);
   } catch (e) {
+    if (dataFetchMap?.[dataFetchKey]) {
+      dataFetchMap[dataFetchKey][2] = MF_DATA_FETCH_STATUS.ERROR;
+    }
     ctx.status(500);
     return ctx.text(
       `failed to fetch ${remoteInfo?.name ?? 'remote'} data, error:\n ${e}`,
