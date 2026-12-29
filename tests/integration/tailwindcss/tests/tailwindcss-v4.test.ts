@@ -1,22 +1,35 @@
-import path from 'path';
+import path from 'node:path';
 import { fixtures, launchAppWithPage } from './utils';
 
 rstest.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 });
 
-describe('use tailwindcss v4', () => {
-  test(`should show style by use tailwindcss theme`, async () => {
-    const appDir = path.resolve(fixtures, 'tailwindcss-v4');
-    const { page, clear } = await launchAppWithPage(appDir);
-    try {
-      const primaryColorElement = await page.waitForSelector('.bg-primary');
-      const backgroundColor = await page.evaluate(element => {
-        const style = window.getComputedStyle(element);
-        return style.backgroundColor;
-      }, primaryColorElement);
+test('preserves the project PostCSS plugin when applying Modern.js defaults', async () => {
+  const { page, clear } = await launchAppWithPage(
+    path.resolve(fixtures, 'tailwindcss-v4'),
+  );
+  try {
+    const palette = await page
+      .locator('section')
+      .map(element => getComputedStyle(element).borderLeft)
+      .wait();
+    expect(palette, 'ordinary stylesheet border').toBe(
+      '3px solid rgb(23, 75, 111)',
+    );
 
-      expect(backgroundColor).toMatch(/rgb\(0, 0, 255\)|#0000ff|blue/i);
-    } finally {
-      await clear();
+    for (const [label, color] of [
+      ['Primary color', 'rgb(0, 0, 255)'],
+      ['Secondary color', 'rgb(255, 255, 0)'],
+    ] as const) {
+      const swatch = await page.waitForSelector(`::-p-text(${label})`, {
+        visible: true,
+      });
+      if (!swatch) throw new Error(`Missing ${label} swatch`);
+      const background = await swatch.evaluate(
+        element => getComputedStyle(element).backgroundColor,
+      );
+      expect(background, label).toBe(color);
     }
-  });
+  } finally {
+    await clear();
+  }
 });
