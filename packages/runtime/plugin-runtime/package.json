@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.18.0",
+  "version": "0.0.0-canary-20261229145517",
   "engines": {
     "node": ">=20"
   },
