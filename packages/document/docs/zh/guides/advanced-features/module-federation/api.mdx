@@ -1,6 +1,6 @@
 # API
 
-本页列出 `@modern-js/runtime/mf` 及其专用子路径入口（`@modern-js/runtime/mf/provider`、`@modern-js/runtime/mf/discovery` 与轻量服务端入口 `@modern-js/runtime/mf/update`）导出的全部运行时 API。
+本页列出 `@modern-js/runtime/mf` 及其专用子路径入口（`@modern-js/runtime/mf/provider`、`@modern-js/runtime/data-loader`、`@modern-js/runtime/mf/discovery` 与轻量服务端入口 `@modern-js/runtime/mf/update`）导出的全部运行时 API。
 
 ## 生产者
 
@@ -14,63 +14,132 @@ function createModernBridgeComponent<Props = Record<string, unknown>>(
 ): () => BridgeProvider<Props>;
 ```
 
-| 参数            | 类型                         | 必填 / 默认值 | 说明                                                                                                                           |
-| :-------------- | :--------------------------- | :------------ | :----------------------------------------------------------------------------------------------------------------------------- |
-| `rootComponent` | `React.ComponentType<Props>` | 必填          | 通常由 `createRoot()` 或 `createRoot({ route })` 返回的根组件                                                                  |
-| `isService`     | `boolean`                    | `false`       | 设为 `true` 时声明为 [Service App](/guides/advanced-features/module-federation/service-app/basic)，自动发布 HTTP 流式 SSR 端点 |
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `rootComponent` | `React.ComponentType<Props>` | 必填 | 通常由 `createRoot()` 或 `createRoot({ route })` 返回的根组件 |
+| `isService` | `boolean` | `false` | 设为 `true` 时声明为 [Service App](/guides/advanced-features/module-federation/service-app/basic)，自动发布 HTTP 流式 SSR 端点 |
+| `defaultRootOptions` | `BridgeRootOptions` | — | 传递给 React Root 的默认配置项（如 `onRecoverableError`） |
 
 返回值：默认导出给 `module-federation.config.ts` 中 `exposes` 使用的 Bridge 工厂函数。
+
+此外，`@modern-js/runtime/mf/provider` 同步导出底层生命周期函数 `createBridgeComponent`、`render`、`hydrate` 与 `renderStream`，供需要自定义 Bridge 渲染管线的高级场景使用。
 
 ## 消费者
 
 ### createReactRemote
 
-从 `@modern-js/runtime/mf` 导入的唯一公开消费 API，同时支持普通组件、应用级模块与 Service App。默认开启 Modern.js 自动注入（自动注入当前激活的 MF runtime `instance`、推导匹配路由的 `basename`、连接双向 `BridgeNavigation` 以及 SSR 路由上下文），传入 `memoryRoute` 时自动切换为 Memory Router，传入 `autoInject: false` 时退回底层 `@module-federation/react` 原生 `createReactRemote` 行为：
+从 `@modern-js/runtime/mf` 导入的唯一运行时消费 API，同时支持普通组件、应用级模块与 Service App。默认开启 Modern.js 自动注入（注入当前激活的 MF runtime `instance`、推导匹配路由的 `basename`、连接双向 `BridgeNavigation` 以及 SSR 路由上下文），传入 `memoryRoute` 时自动切换为 Memory Router，传入 `autoInject: false` 时退回底层 `@module-federation/react` 原生行为。
+
+支持对象与简写两种重载（当远程模块不含 `default` 导出时，TypeScript 会在类型层要求显式传入 `exportName`）：
 
 ```ts
 function createReactRemote<Props = Record<string, unknown>>(
   options: CreateReactRemoteOptions<Props>,
-): React.ComponentType<Props>;
+): ReactRemoteBoundComponent<Props>;
+
+function createReactRemote<Props = Record<string, unknown>>(
+  remote: RemoteSource,
+  options?: Omit<CreateReactRemoteOptions<Props>, 'remote'>,
+): ReactRemoteBoundComponent<Props>;
 ```
 
-| 参数                          | 类型                                                                        | 必填 / 默认值    | 说明                                                                                                                               |
-| :---------------------------- | :-------------------------------------------------------------------------- | :--------------- | :--------------------------------------------------------------------------------------------------------------------------------- |
-| `remote`                      | `() => Promise<unknown> \| unknown`                                         | 必填             | 远程加载函数，例如 `() => loadRemote('shop/ProductApp')`                                                                           |
-| `autoInject`                  | `boolean \| { instance?: boolean; router?: boolean; ssr?: boolean }`        | `true`           | 控制 Modern.js 自动注入。设为 `false` 时完全跳过 Modern.js 上下文与路由包装并直接调用原生 `createReactRemote`，也可按维度单独关闭 |
-| `loading`                     | `React.ReactNode`                                                           | —                | 加载过程中展示的占位内容                                                                                                           |
-| `fallback`                    | `(info: ReactRemoteErrorInfo) => React.ReactNode`                           | —                | 加载或渲染出错时的降级组件，接收 `{ error, retry }`                                                                                |
-| `memoryRoute`                 | `MemoryRouteConfig`                                                         | —                | 启用 Memory Router（支持 `entryPath`、`initialEntries`、`initialIndex`、`initialState`、`basename`），跳过宿主路由 `basename` 推导 |
-| `basename`                    | `string`                                                                    | 自动推导         | 显式覆盖自动推导的挂载路由前缀（始终优先于自动推导值）                                                                             |
-| `navigation`                  | `BridgeNavigation`                                                          | 自动推导         | 显式覆盖自动连接的导航适配器（始终优先于自动推导值）                                                                               |
-| `instance`                    | `ModuleFederation \| null`                                                  | 自动推导         | 显式覆盖自动注入的 MF 运行时实例（始终优先于自动推导值）                                                                           |
-| `exportName`                  | `string`                                                                    | `'default'`      | 消费普通远程组件的具名导出名称                                                                                                     |
-| `ssr` / `noSSR`               | `boolean`                                                                   | `true` / `false` | 控制是否启用服务端渲染，显式传入 `ssr: false` 或 `noSSR: true` 仅在浏览器端加载挂载                                                |
-| `ssrFallback`                 | `'csr' \| 'error' \| 'document'`                                            | `'csr'`          | 远程流式 SSR 或水合失败时的恢复策略：`'csr'`（组件级就地降级 CSR）、`'error'`（直接进入 `fallback`）、`'document'`（整页 `?csr=1`） |
-| `onSSRFallback`               | `(info: ReactRemoteSSRFallbackInfo) => void`                                | —                | 触发组件级自动就地 CSR 降级时的观测回调，接收 `{ moduleName, error, mode }`                                                        |
-| `dataFetchParams`             | `Record<string, unknown>`                                                   | —                | 透传给远程普通组件 `[name].data.ts` 中 `fetchData` 的参数                                                                          |
-| `injectLink` / `injectScript` | `boolean`                                                                   | `true` / `false` | 控制 SSR HTML 是否预注入远程组件的 CSS / JS 标签                                                                                   |
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `remote` | `() => Promise<unknown> \| unknown` | 必填 | 远程加载函数，例如 `() => loadRemote('shop/ProductApp')` |
+| `id` | `string` | — | 远程模块标识提示（如 `'shop/ProductApp'`），供 `.prefetch()` 基于 Manifest 提前定位资源及诊断日志使用 |
+| `exportName` | `string` | `'default'` | 消费普通远程组件的具名导出名称（源模块无 `default` 导出时必填） |
+| `render` | `'component' \| 'bridge'` | 自动检测 | 显式指定渲染模式：`'component'` 内联渲染至宿主树，`'bridge'` 挂载独立 React Root |
+| `loading` | `React.ReactNode` | — | 加载过程中展示的占位内容 |
+| `delayLoading` | `number` | — | 延迟显示 `loading` 占位的时间（毫秒），避免快速加载时短暂闪烁 |
+| `fallback` | `(info: ReactRemoteErrorInfo) => React.ReactNode` | — | 加载或渲染出错时的降级组件，接收 `{ error, retry }` |
+| `ssr` | `boolean` | `true` | 控制是否启用服务端渲染，设为 `false` 时仅在浏览器端加载挂载 |
+| `noSSR` | `boolean` | `false` | `ssr: false` 的兼容别名 |
+| `ssrFallback` | `'csr' \| 'error' \| 'document'` | `'csr'` | 远程流式 SSR 或水合失败时的恢复策略：`'csr'`（组件级就地降级 CSR）、`'error'`（直接进入 `fallback`）、`'document'`（整页 `?csr=1`） |
+| `onSSRFallback` | `(info: ReactRemoteSSRFallbackInfo) => void` | — | 触发组件级自动就地 CSR 降级时的观测回调，接收 `{ moduleName, error, mode }` |
+| `injectLink` / `injectScript` | `boolean` | `true` / `false` | 控制 SSR HTML 是否预注入远程组件的同步 CSS / JS 标签 |
+| `basename` | `string` | 自动推导 | 显式覆盖自动推导的挂载路由前缀（始终优先于自动推导值） |
+| `memoryRoute` | `MemoryRouteConfig` | — | 启用 Memory Router（支持 `entryPath`、`initialEntries`、`initialIndex`、`initialState`、`basename`），跳过宿主路由 `basename` 推导 |
+| `navigation` | `BridgeNavigation` | 自动推导 | 显式覆盖自动连接的导航适配器（始终优先于自动推导值） |
+| `router` | `BridgeHostRouter` | 自动推导 | 显式覆盖宿主路由适配器 |
+| `instance` | `ModuleFederation \| null` | 自动推导 | 显式覆盖自动注入的 MF 运行时实例（始终优先于自动推导值） |
+| `plugins` | `ReactRemotePlugin[]` | — | 传递给远程消费管线的运行时插件列表 |
+| `autoInject` | `boolean \| { instance?: boolean; router?: boolean; ssr?: boolean }` | `true` | 控制 Modern.js 自动注入。设为 `false` 时跳过 Modern.js 上下文与路由包装并直接调用原生 `createReactRemote`，也可按维度单独关闭 |
 
-返回值：可直接渲染的 React 组件，透传业务 Props 给远程模块。
+返回值：`ReactRemoteBoundComponent<Props>`，既可直接作为 React 组件渲染并透传业务 Props，也附带静态预取方法 `.prefetch(options?)`：
+
+```ts
+RemoteComponent.prefetch(
+  options?: ReactRemoteComponentPrefetchOptions<Props>,
+): Promise<unknown>;
+```
+
+`RemoteComponent.prefetch` 支持以下选项：
+
+| 选项 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `string` | 显式指定模块 ID（已在 `createReactRemote` 配置 `id` 时可省略） |
+| `instance` | `ModuleFederation \| null` | 显式指定 MF 运行时实例 |
+| `props` | `Partial<Props>` | 预期的初始业务 Props（用于 Service App 缓存键匹配） |
+| `url` | `string` | 目标页面 URL（如 `'/inventory/detail/42'`） |
+| `basename` | `string` | 目标挂载 `basename` |
+| `memoryRoute` | `MemoryRouteConfig` | 目标 Memory Router 配置 |
+| `dataFetchParams` | `Record<string, unknown>` | 透传给预取阶段数据加载器的参数 |
+| `preloadComponentResource` | `boolean` | 控制是否同步预热远端静态资源 |
+| `ssr` / `noSSR` | `boolean` | 控制是否参与服务端/Service 流预取 |
+| `signal` | `AbortSignal` | 取消尚未完成的预取请求 |
 
 :::note 显式参数优先与原生退回
 
-无论 `autoInject` 处于何种状态，用户显式传入的 `instance`、`basename`、`navigation`、`memoryRoute`、`ssr` 与 `noSSR` 参数一律优先于自动推导值。如需直接使用底层声明式 `<ReactRemote>` 或其他低层 Bridge API，可直接从 `@module-federation/react` 导入。
+无论 `autoInject` 处于何种状态，用户显式传入的 `instance`、`basename`、`navigation`、`memoryRoute`、`ssr` 与 `noSSR` 参数一律优先于自动推导值。如需使用声明式 `<ReactRemote>` 或其他低层 Bridge API，可直接从 `@module-federation/react` 导入。
 
 :::
 
-### prefetchBridgeService 与 clearPrefetchedBridgeServices
+## 数据加载器
 
-从 `@module-federation/react/service` 导入，用于在 CSR 宿主的 `source.preEntry` 或路由切换前提前发起 Service App 流式 `POST` 并缓冲首屏帧，待 `createReactRemote` 或 `<ReactRemote>` 挂载时直接认领：
+`@modern-js/runtime/data-loader` 是零 React、零 Node 依赖的纯数据预取子路径入口，可在早期脚本、事件回调与路由 Loader 中安全调用。
+
+### defineDataLoader
+
+将任意异步数据函数包装为具备 single-flight 并发合并、consume-once 一次消费与短生命周期 TTL 的可预取加载器：
 
 ```ts
-function prefetchBridgeService(
-  options: BridgeServicePrefetchOptions,
-): BridgeServicePrefetchHandle | undefined;
-
-function clearPrefetchedBridgeServices(reason?: unknown): void;
+function defineDataLoader<Params = void, Data = unknown>(
+  loader: (params: Params, ctx?: DataLoaderExecuteContext) => Promise<Data> | Data,
+  options?: DefineDataLoaderOptions,
+): DataLoaderCallable<Params, Data>;
 ```
 
-常用选项：`url`（同源入口或跨源生产者地址）、`moduleName`（模块 ID）、`basename` / `memoryRoute` / `props`（需与挂载时一致以便命中认领）、`credentials` / `headers`、`ttlMs`（默认 `15000`）与 `signal`（取消未认领或进行中的预拉取）。
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `loader` | `(params, ctx?) => Promise<Data> \| Data` | 必填 | 实际数据请求函数，`ctx` 包含 `isPrefetch`、`url`、`signal` |
+| `options.ttlMs` | `number` | `15000` | 未消费预取结果的最长保留时间（毫秒） |
+
+返回值：`DataLoaderCallable<Params, Data>`，直接调用等同于 `.load(params, ctx?)`（消费一次即移除），并挂载 `.prefetch(params, ctx?)`、`.load(params, ctx?)`、`.reload(params, ctx?)` 与 `.clear()` 方法。
+
+### prefetchRouteLoader 与 consumeRouteLoader
+
+按函数引用预取并一次性消费 Modern.js 约定式路由的 `clientLoader`（`page.data.client.ts` / `layout.data.client.ts`）：
+
+```ts
+function prefetchRouteLoader(
+  loaderFn: (args: any) => any,
+  args?: { params?: Record<string, string | undefined>; request?: { url?: string } },
+  options?: { ttlMs?: number; url?: string },
+): Promise<unknown>;
+
+function consumeRouteLoader(
+  loaderFn: (args: any) => any,
+  args?: { params?: Record<string, string | undefined>; request?: { url?: string } },
+): Promise<unknown>;
+```
+
+### canonicalJson
+
+对任意可序列化对象执行键排序规范化序列化，用于构造稳定的数据加载器缓存键：
+
+```ts
+function canonicalJson(value: unknown): string;
+```
 
 ## 动态应用发现
 
@@ -84,19 +153,25 @@ function useDiscovery(): DiscoveryService;
 
 返回的 `DiscoveryService` 包含五个方法：
 
-| 方法                  | 签名                                                                                    | 说明                                                                                                |
-| :-------------------- | :-------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------- |
-| `discover`            | `(options?: DiscoverOptions) => Promise<DiscoverResult>`                                | 主动触发指定 `pathname` / `search` 的动态发现；传 `cache: 'reload'` 跳过本地缓存重拉                |
-| `ensureRouteResolved` | `(pathname: string, options?: EnsureRouteOptions) => Promise<RemoteRoute \| undefined>` | 确保目标路径已完成寻址解析（内存命中时零等待返回；否则自动升优空闲补全或竞速单路由快车道）          |
-| `prefetch`            | `(pathname: string, options?: PrefetchOptions) => Promise<RemoteRoute \| undefined>`    | 预解析目标路径元信息并默认调用 `preloadRemote` 预热 `sync` JS/CSS 资源（适合导航悬停预加载）        |
-| `getRoutesForMount`   | `(mountId: string) => readonly DiscoveredRoute[]`                                       | 读取指定挂载点（根宿主为 `'root'`）当前已提交的动态路由列表（含已解析路由与未补全 `RouteSkeleton`） |
-| `getMountContext`     | `(mountId: string) => DiscoveredContext \| undefined`                                   | 读取指定挂载点的完整上下文（含 `basename`、`consumer`、`matchedRoute`、`sid`、`hasCompletion`）     |
+| 方法 | 签名 | 说明 |
+| :--- | :--- | :--- |
+| `discover` | `(options?: DiscoverOptions) => Promise<DiscoverResult>` | 主动触发指定 `pathname` / `search` 的动态发现，传 `cache: 'reload'` 可跳过本地缓存重拉 |
+| `ensureRouteResolved` | `(pathname: string, options?: EnsureRouteOptions) => Promise<RemoteRoute \| undefined>` | 确保目标路径已完成寻址解析。内存命中时零等待返回，否则自动升优空闲补全或竞速单路由快车道 |
+| `prefetch` | `(pathname: string, options?: PrefetchOptions) => Promise<RemoteRoute \| undefined>` | 预解析目标路径元信息并默认调用 `preloadRemote` 预热 `sync` JS/CSS 资源（适合导航悬停预加载） |
+| `getRoutesForMount` | `(mountId: string) => readonly DiscoveredRoute[]` | 读取指定挂载点（根宿主为 `'root'`）当前已提交的动态路由列表（含已解析路由与未补全 `RouteSkeleton`） |
+| `getMountContext` | `(mountId: string) => DiscoveredContext \| undefined` | 读取指定挂载点的完整上下文（含 `basename`、`consumer`、`matchedRoute`、`sid`、`hasCompletion`） |
 
-### createSnapshotExpiredError 与 isSnapshotExpiredError
+### 错误类型与快照过期辅助函数
 
-从 `@modern-js/runtime/mf/discovery` 导入，用于在自定义数据源函数中构造或识别版本过期错误，触发框架的 `onSnapshotExpired` 恢复流程：
+从 `@modern-js/runtime/mf/discovery` 导入，用于在自定义数据源中识别发现错误或构造版本过期错误以触发 `onSnapshotExpired`：
 
 ```ts
+class DiscoveryError extends Error { /* ... */ }
+
+const SNAPSHOT_EXPIRED_CODE: string;
+
+class SnapshotExpiredError extends DiscoveryError { /* ... */ }
+
 function createSnapshotExpiredError(
   message?: string,
   details?: { source?: string; expectedSid?: string; receivedSid?: string },
@@ -226,18 +301,18 @@ function shouldUpdateRemote(
 ): Promise<boolean>;
 ```
 
-| 参数                       | 类型                                          | 必填 / 默认值 | 说明                                                                       |
-| :------------------------- | :-------------------------------------------- | :------------ | :------------------------------------------------------------------------- |
-| `remoteOrGlobalModuleInfo` | `RemoteUpdateTarget \| GlobalModuleInfoInput` | 必填          | 目标远端 `{ name, entry, manifest?, moduleInfo?, client? }` 或完整快照对象 |
-| `options.revalidate`       | `boolean`                                     | `false`       | 拉取 Manifest 时携带 `no-store` 跳过 HTTP 缓存                             |
-| `options.signal`           | `AbortSignal`                                 | —             | 取消候选拉取操作                                                           |
-| `options.application`      | `string`                                      | —             | 单进程托管多个 MF 应用且在请求上下文外调用时指定目标应用名                 |
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `remoteOrGlobalModuleInfo` | `RemoteUpdateTarget \| GlobalModuleInfoInput` | 必填 | 目标远端 `{ name, entry, manifest?, moduleInfo?, client? }` 或完整快照对象 |
+| `options.revalidate` | `boolean` | `false` | 拉取 Manifest 时携带 `no-store` 跳过 HTTP 缓存 |
+| `options.signal` | `AbortSignal` | — | 取消候选拉取操作 |
+| `options.application` | `string` | — | 单进程托管多个 MF 应用且在请求上下文外调用时指定目标应用名 |
 
 返回值：`Promise<boolean>`，存在新版本时返回 `true`。
 
 ### updateRemotes
 
-排队排空在途 SSR 请求、刷新远端缓存并发布新版本；在 SSR 请求内调用时必须传 `defer: 'after-response'`：
+排队排空在途 SSR 请求、刷新远端缓存并发布新版本。在 SSR 请求内调用时必须传 `defer: 'after-response'`：
 
 ```ts
 function updateRemotes(
@@ -251,21 +326,37 @@ function updateRemotes(
 ): RemoteUpdateReceipt;
 ```
 
-| 参数                        | 类型                                            | 必填 / 默认值 | 说明                                                  |
-| :-------------------------- | :---------------------------------------------- | :------------ | :---------------------------------------------------- |
-| `remotesOrGlobalModuleInfo` | `RemoteUpdateTarget[] \| GlobalModuleInfoInput` | 必填          | 待更新的远端列表或快照对象                            |
-| `options.revalidate`        | `boolean`                                       | `false`       | 跳过 HTTP 缓存重新拉取 Manifest                       |
-| `options.signal`            | `AbortSignal`                                   | —             | 取消可中止的拉取阶段                                  |
-| `options.application`       | `string`                                        | —             | 单进程多应用环境下显式指定应用名称                    |
-| `options.defer`             | `'after-response'`                              | —             | 在正在执行的 SSR 请求或 Loader 内同步提交延后更新任务 |
+| 参数 | 类型 | 必填 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `remotesOrGlobalModuleInfo` | `RemoteUpdateTarget[] \| GlobalModuleInfoInput` | 必填 | 待更新的远端列表或快照对象 |
+| `options.revalidate` | `boolean` | `false` | 跳过 HTTP 缓存重新拉取 Manifest |
+| `options.signal` | `AbortSignal` | — | 取消可中止的拉取阶段 |
+| `options.application` | `string` | — | 单进程多应用环境下显式指定应用名称 |
+| `options.defer` | `'after-response'` | — | 在正在执行的 SSR 请求或 Loader 内同步提交延后更新任务 |
 
-返回值：普通调用返回 `Promise<RemoteUpdateResult>`（含 `operationId`、`changed`、`generation`）；传入 `defer: 'after-response'` 时同步返回 `RemoteUpdateReceipt`（含 `operationId`、`revision`、`phase`）。
+返回值：普通调用返回 `Promise<RemoteUpdateResult>`（含 `operationId`、`changed`、`generation`）。传入 `defer: 'after-response'` 时同步返回 `RemoteUpdateReceipt`（含 `operationId`、`revision`、`phase`）。
 
-## Service App 服务端鉴权与缓存分区
+## Service App 辅助方法与鉴权契约
+
+### prefetchBridgeService 与 clearPrefetchedBridgeServices
+
+从 `@module-federation/react/service` 导入，用于在 CSR 宿主的 `source.preEntry` 或路由切换前提前发起 Service App 流式 `POST` 并缓冲首屏帧，待 `createReactRemote` 挂载时直接认领：
+
+```ts
+function prefetchBridgeService(
+  options: BridgeServicePrefetchOptions,
+): BridgeServicePrefetchHandle | undefined;
+
+function clearPrefetchedBridgeServices(reason?: unknown): void;
+```
+
+常用选项：`url`（同源入口或跨源生产者地址）、`moduleName`（模块 ID）、`basename` / `memoryRoute` / `props`（需与挂载时一致以便命中认领）、`credentials` / `headers`、`ttlMs`（默认 `15000`）与 `signal`（取消未认领或进行中的预拉取）。
+
+### 服务端鉴权与缓存分区
 
 当自定义托管 Service App 或在 `server/modern.server.ts` 中配合 `mfService.provider.cache.varyHeaders` 进行跨用户缓存分桶时，可使用以下鉴权约定：
 
 | 名称 | 类型 / 签名 | 说明 |
 | :--- | :--- | :--- |
-| `mfService.provider.authorize`（`server/modern.server.ts`） | `(request: Request) => void \| Response \| { cacheScope?: string } \| Promise<...>` | 推荐的 CORS 安全鉴权钩子；在 `OPTIONS` 预检之后、缓存查找之前执行，拒绝返回 `Response` 时自动附加 CORS 响应头，通过时返回 `{ cacheScope }` 按租户/角色隔离渲染流缓存（同时适用于 Node `mf-service-provider` 与 Edge `mf-edge-service-provider`） |
-| `authorize`（`createBridgeServiceMiddleware` / `createStaticBridgeServiceProvider`） | `(request: Request) => void \| Response \| { cacheScope?: string } \| Promise<...>` | 编程式托管时的底层鉴权回调；行为与 `mfService.provider.authorize` 一致 |
+| `mfService.provider.authorize`（`server/modern.server.ts`） | `(request: Request) => void \| Response \| { cacheScope?: string } \| Promise<...>` | 推荐的 CORS 安全鉴权钩子。在 `OPTIONS` 预检之后、缓存查找之前执行，拒绝返回 `Response` 时自动附加 CORS 响应头，通过时返回 `{ cacheScope }` 按租户/角色隔离渲染流缓存（同时适用于 Node `mf-service-provider` 与 Edge `mf-edge-service-provider`） |
+| `authorize`（`createBridgeServiceMiddleware` / `createStaticBridgeServiceProvider`） | `(request: Request) => void \| Response \| { cacheScope?: string } \| Promise<...>` | 编程式托管时的底层鉴权回调，行为与 `mfService.provider.authorize` 一致 |

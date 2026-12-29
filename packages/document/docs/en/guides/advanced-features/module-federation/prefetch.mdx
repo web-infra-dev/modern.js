@@ -1,0 +1,198 @@
+# Prefetch & Performance
+
+In micro-frontend and remote module architectures, waiting until a component mounts or a route transition finishes before fetching manifests, remote JS/CSS, and data APIs creates serial network waterfalls. This guide brings together the four built-in prefetch mechanisms in Modern.js to eliminate serial waits across both interactive transitions and CSR first-screen loads.
+
+## Prefetch Mechanisms Overview
+
+| Scenario | Built-in Mechanism | Trigger Point | Applies To |
+| :--- | :--- | :--- | :--- |
+| On-demand component & app prefetch | `RemoteComponent.prefetch(options?)` | Hover, link intent, or before render | Plain components, Application Modules, Service Apps |
+| Route & data loader prefetch | `@modern-js/runtime/data-loader` (`defineDataLoader`, `prefetchRouteLoader`, `consumeRouteLoader`) | Before navigation or inside early scripts | Standalone data loaders and conventional `clientLoader`s |
+| First-screen CSR early runtime | `moduleFederation.earlyRuntime` + `discovery.prefetch` (default `true`) | HTML `<head>`, in parallel with host JS download | CSR hosts (static `remotes` and dynamic `discovery`) |
+| Service App early streaming prefetch | `moduleFederation.servicePrefetch` + `prefetchBridgeService` | HTML `<head>` or before route transitions | CSR hosts consuming Service Apps / RSC Service Apps |
+
+## On-Demand Component and App Prefetch
+
+Every component returned by `createReactRemote` from `@modern-js/runtime/mf` exposes a static `.prefetch(options?)` method. Calling it warms remote JS/CSS assets, module exports, and matching Service App streams or loaders ahead of mount.
+
+Pass `id` (matching the `loadRemote` identifier) when creating the remote so prefetching can resolve manifest assets directly without evaluating the remote loader first:
+
+```tsx title="src/routes/layout.tsx"
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+import { Link, Outlet } from '@modern-js/runtime/router';
+
+export const ProductApp = createReactRemote(
+  () => loadRemote('shop/ProductApp'),
+  {
+    id: 'shop/ProductApp',
+    loading: <div>Loading...</div>,
+  },
+);
+
+export default function Layout() {
+  return (
+    <div>
+      <nav>
+        <Link
+          to="/inventory/detail/42"
+          onMouseEnter={() =>
+            void ProductApp.prefetch({
+              basename: '/inventory',
+              url: '/inventory/detail/42',
+            })
+          }
+        >
+          Product Detail
+        </Link>
+      </nav>
+      <Outlet />
+    </div>
+  );
+}
+```
+
+Common options:
+
+- `id` / `instance`: Explicit remote module ID or MF runtime instance (optional when `id` is already set on `createReactRemote`).
+- `basename` / `url` / `memoryRoute` / `props`: Match the mount-time arguments so Bridge apps and Service Apps claim the prefetched result.
+- `preloadComponentResource`: Controls whether remote static assets are preloaded alongside the module.
+- `ssr` / `signal`: Controls server prefetch eligibility or cancels an in-flight prefetch via `AbortSignal`.
+
+See [API](/guides/advanced-features/module-federation/api#createreactremote) for the full options table.
+
+## Route and Data Loader Prefetch
+
+`@modern-js/runtime/data-loader` is a pure, zero-React / zero-Node data prefetch module safe to call from early scripts, event handlers, or components. It provides three default guarantees:
+
+- **Single-flight deduplication**: Concurrent `.prefetch()` and `.load()` calls with identical arguments share one in-flight `Promise`.
+- **Consume-once semantics**: A prefetched entry is removed as soon as `.load()` (or a direct call) consumes it, keeping subsequent navigations fresh.
+- **Short TTL cleanup**: Unclaimed prefetches expire after `15000 ms` by default (configurable via `ttlMs`).
+
+### Define a Standalone Data Loader
+
+Wrap any async data function with `defineDataLoader`:
+
+```ts title="src/loaders/product.ts"
+import { defineDataLoader } from '@modern-js/runtime/data-loader';
+
+export const productLoader = defineDataLoader(
+  async (params: { id: string }, ctx) => {
+    const res = await fetch(`/api/products/${params.id}`, {
+      signal: ctx?.signal,
+    });
+    return res.json();
+  },
+  { ttlMs: 15_000 },
+);
+```
+
+Warm the loader on hover or during early boot with `productLoader.prefetch({ id: '42' })`, then consume it on mount via `await productLoader({ id: '42' })` (or `productLoader.load(...)`). Call `productLoader.reload(...)` to bypass cached entries and `productLoader.clear()` to drop all cached entries.
+
+### Prefetch Conventional Route clientLoaders
+
+For Modern.js conventional `page.data.client.ts` / `layout.data.client.ts` files, use `prefetchRouteLoader` by function reference before navigation and `consumeRouteLoader` inside the route loader:
+
+```ts title="src/routes/products/[id]/page.data.client.ts"
+import type { LoaderFunctionArgs } from '@modern-js/runtime/router';
+import { consumeRouteLoader } from '@modern-js/runtime/data-loader';
+
+export async function fetchProduct({ params, request }: LoaderFunctionArgs) {
+  const res = await fetch(`/api/products/${params.id}`, {
+    signal: request.signal,
+  });
+  return res.json();
+}
+
+export const loader = (args: LoaderFunctionArgs) =>
+  consumeRouteLoader(fetchProduct, args);
+```
+
+Trigger prefetching on hover or during early initialization:
+
+```ts
+import { prefetchRouteLoader } from '@modern-js/runtime/data-loader';
+import { fetchProduct } from './routes/products/[id]/page.data.client';
+
+void prefetchRouteLoader(fetchProduct, {
+  params: { id: '42' },
+  request: { url: '/products/42' },
+});
+```
+
+## First-Screen CSR Early Runtime Prefetch
+
+On pure CSR hosts, the browser normally downloads and evaluates the host bundle before initializing Module Federation and starting remote requests. With `moduleFederation.earlyRuntime` (CSR web builds only), Modern.js boots a lightweight MF runtime before the main app bundle finishes downloading so remote fetches start in parallel.
+
+### Automatic Early Prefetch with Dynamic Discovery
+
+When a CSR host enables `moduleFederation.discovery` and does not disable `discovery.prefetch` (defaults to `true`) or `earlyRuntime: false`, Modern.js **automatically injects an early discovery bootstrap** (`earlyRuntime: { afterInit }`). Before the main host bundle evaluates, it resolves the initial matched route and prefetches the remote's sync JS/CSS assets and sibling client loader in parallel.
+
+Set `discovery: { prefetch: false }` or `earlyRuntime: false` in `modern.config.ts` to opt out.
+
+### Custom Early Prefetch for Static Remotes
+
+For CSR hosts with static `remotes`, configure `moduleFederation.earlyRuntime` in `modern.config.ts` to run a custom `afterInit` hook. Producers can also mark critical first-screen exposes with `eager: true` in `exposes` to pair with early loading:
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: { ssr: false },
+  moduleFederation: {
+    earlyRuntime: {
+      afterInit: './src/early-prefetch.ts',
+    },
+  },
+  plugins: [appTools()],
+});
+```
+
+```ts title="src/early-prefetch.ts"
+import type { ModuleFederation } from '@module-federation/enhanced/runtime';
+
+export default function afterInit(instance: ModuleFederation) {
+  if (window.location.pathname.startsWith('/inventory')) {
+    void instance.preloadRemote([{ nameOrAlias: 'shop', resourceCategory: 'sync' }]);
+  }
+}
+```
+
+:::note CSR Web Builds Only
+
+`earlyRuntime` applies only to CSR web builds (when page SSR is disabled). When Streaming SSR is active, the server streams initial HTML and asset links directly without needing an early client runtime bootstrap.
+
+:::
+
+## Service App Early Streaming Prefetch
+
+On pure CSR hosts (`server.ssr: false`), **whenever explicit client Service injection is enabled in `modern.config.ts` (via `service: true` or `serviceBrowser`) and `servicePrefetch` is not explicitly set to `false` / `{ enabled: false }`, Modern.js automatically injects a lightweight `<head>` streaming prefetch script**. The browser fires the Service App streaming `POST` while parsing `<head>`, and `createReactRemote` claims the buffered HTML and Flight frames immediately upon mount.
+
+For static hosts (outside dynamic discovery), declare route-to-Service mappings in `servicePrefetch.routes` (`inferBasename` defaults to `true`, matching `createReactRemote`):
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  server: { ssr: false },
+  moduleFederation: {
+    service: true,
+    servicePrefetch: {
+      ttlMs: 15_000,
+      routes: [
+        { route: '/weather/*', module: 'weather/App' },
+      ],
+    },
+  },
+  plugins: [appTools()],
+});
+```
+
+To trigger a Service App prefetch manually in `source.preEntry` or before a client transition, call `prefetchBridgeService` from `@module-federation/react/service` with matching `moduleName`, `basename`, `memoryRoute`, and `props` (see [API](/guides/advanced-features/module-federation/api#prefetchbridgeservice-and-clearprefetchedbridgeservices)).
+
+## Further Reading
+
+- [Module Federation React Bridge Prefetch Guide](https://module-federation.io/guide/bridge/react/prefetch.html): Low-level prefetching setup for standalone non-Modern.js projects.
+- [Service App Basic Usage](/guides/advanced-features/module-federation/service-app/basic): Client injection switch, same-origin ingress, and caching rules.
+- [Dynamic Application Discovery](/guides/advanced-features/module-federation/discovery): `matched-then-idle` progressive discovery and `useDiscovery().prefetch()`.
+- [API](/guides/advanced-features/module-federation/api): Full signatures for `RemoteComponent.prefetch`, `@modern-js/runtime/data-loader`, and `prefetchBridgeService`.

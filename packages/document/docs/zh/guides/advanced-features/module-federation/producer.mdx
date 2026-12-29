@@ -52,8 +52,8 @@ export default createModuleFederationConfig({
 :::tip 配置说明
 
 - 为 `manifest` 和 `filename` 设置 `static` 前缀，是因为 Modern.js 生产服务器默认托管 `static/` 目录下的静态资源。
-- 共享依赖推荐写作 `'react-dom/'`（带尾部斜杠），确保 `react-dom/client` 同样被共享。
-- Modern.js 默认设置 `shareStrategy: 'loaded-first'`，避免提前拉取未使用的远端容器；如需覆盖可显式配置 `shareStrategy`。
+- Modern.js 默认不会自动注入 `shared`（`moduleFederation.autoShared` 默认为 `false`）。推荐在 `module-federation.config.ts` 中手动声明 `react` 与 `'react-dom/'`（带尾部斜杠以确保 `react-dom/client` 同样被共享），或在 `modern.config.ts` 中显式开启 `moduleFederation: { autoShared: true }` 使用框架预设。
+- Modern.js 默认设置 `shareStrategy: 'loaded-first'`，避免提前拉取未使用的远端容器。如需覆盖可显式配置 `shareStrategy`。
 
 :::
 

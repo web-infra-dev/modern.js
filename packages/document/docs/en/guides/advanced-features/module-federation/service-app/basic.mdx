@@ -6,7 +6,7 @@ import ThemeDiagram from '@site/src/components/ThemeDiagram';
 
 In standard Module Federation SSR, the host Node process downloads the producer's server bundle and renders it **inside the host process**. That requires sharing server secrets or native runtime dependencies with the host, and pure CSR hosts cannot receive server-rendered remote HTML.
 
-A **Service App** moves remote SSR and initial data fetching into the **producer's own HTTP server**, streaming rendered HTML and matching client asset descriptors back to the host. Whether the host uses Streaming SSR or pure CSR (`server.ssr: false`), configuring `isService: true` and `service` works out of the box — **no custom HTTP endpoints or same-origin proxies to hand-write**.
+A **Service App** moves remote SSR and initial data fetching into the **producer's own HTTP server**, streaming rendered HTML and matching client asset descriptors back to the host. Whether the host uses Streaming SSR or pure CSR (`server.ssr: false`), configuring `isService: true` and `moduleFederation.service` works out of the box — **no custom HTTP endpoints or same-origin proxies to hand-write**.
 
 <ThemeDiagram
   light="/images/module-federation/service-app-flow-en-light.svg"
@@ -60,13 +60,39 @@ export default defineConfig({
 
 - **Default endpoint URL**: `origin` + `server.baseUrl` + `_modern/mf/service/<expose>` (for example `https://weather.example.com/weather/_modern/mf/service/App`), independent of a CDN `output.assetPrefix`.
 - **Authentication**: Set `mfService.provider.authorize` in `server/modern.server.ts`. It runs after CORS preflight and before cache lookup. Use `mfService.provider.localBundles` to control Node disk loading.
-- **Independent releases & asset retention**: Set a unique `MF_BUILD_VERSION` (such as commit SHA) when building dual outputs and deploy the manifest, client assets, Node bundle, and server together. Service responses stream matching client descriptors so updating a stable endpoint **does not require rebuilding or notifying hosts**; retain previously hashed client chunks on CDN during rollouts for already-served HTML.
+- **Independent releases & asset retention**: Set a unique `MF_BUILD_VERSION` (such as commit SHA) when building dual outputs and deploy the manifest, client assets, Node bundle, and server together. Service responses stream matching client descriptors so updating a stable endpoint **does not require rebuilding or notifying hosts**. Retain previously hashed client chunks on CDN during rollouts for already-served HTML.
 
 ## Configure an SSR Host or CSR Host
 
-Keep standard `remotes` in the host MF config. With no `server/modern.server.ts`, Modern uses same-origin ingress and forwards only the non-sensitive headers requested by the manifest. `service: true` is shorthand for the producer contract without overrides in development. In production publish `service.origin` explicitly.
+Modern.js enforces a strict two-file split between public client opt-in and private server governance:
 
-Configure optional server policy in `server/modern.server.ts`. A producer's `forwardHeaders` declaration never grants permission to send credentials from a consumer.
+| File | Responsibility | Bundled into Browser |
+| :--- | :--- | :--- |
+| `modern.config.ts` | Public contract and **explicit client injection switch** (`service: true`, `serviceBrowser`, or `servicePrefetch`). When omitted, `@module-federation/react/service/plugin` is never injected (**0 B overhead**) | Yes (only when explicitly enabled) |
+| `server/modern.server.ts` | Private server governance (`mfService.consumer`: `publicOrigin`, `allowForwardHeaders`, `serviceHeaders`, `timeoutMs`, custom `fetch` / `resolveFetch`, etc.) | No (server / Worker only) |
+
+:::important Having server/modern.server.ts alone does not inject browser Service code
+
+To keep browser overhead at `0 B` for apps that do not consume Service Apps, Modern.js injects `@module-federation/react/service/plugin` into the browser bundle **only** when `modern.config.ts` explicitly enables `moduleFederation.service: true` (or object), non-empty `serviceBrowser`, or `servicePrefetch: true`. **The mere presence of `server/modern.server.ts` never triggers browser Service plugin injection.**
+
+:::
+
+### Minimal Consumer Configuration
+
+Keep standard `remotes` in `module-federation.config.ts`, and enable `moduleFederation.service: true` in `modern.config.ts`:
+
+```ts title="modern.config.ts"
+import { appTools, defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  moduleFederation: {
+    service: true,
+  },
+  plugins: [appTools()],
+});
+```
+
+With no `server/modern.server.ts`, Modern.js uses same-origin ingress and forwards only the non-sensitive headers declared by the producer manifest. When you need to forward credentials (such as `cookie`), attach server-only secret headers, or restrict origins and timeouts, add `mfService.consumer` in `server/modern.server.ts` (a producer's `forwardHeaders` declaration never grants permission to send credentials from a consumer):
 
 ```ts title="server/modern.server.ts"
 import type {} from '@modern-js/app-tools';
@@ -88,19 +114,22 @@ export default defineServerConfig({
 });
 ```
 
-- **Zero-boilerplate CSR Host (same-origin server ingress recommended by default)**: Setting `server.ssr: false` while running the Modern.js web server or an Edge gateway automatically exposes a same-origin ingress at `/_modern/mf/service/<encodedModuleId>`, validating origin and proxying upstream requests server-side without CORS preflights or exposing `serviceHeaders` and private upstream URLs to browsers.
-- **Pure static serverless CSR Host (opt-in `direct: true` mode)**: When a CSR host is deployed to pure static storage (CDN / OSS / S3 with no backend server, BFF, or Worker) and the producer endpoint is publicly reachable, users can opt into direct browser requests by configuring `cors: ['https://csr-host.example.com']` (or `cors: true`) in the producer's `mfService.provider` and setting `serviceBrowser: { '*': { direct: true } }` (or per module ID) on the consumer. Browsers then POST directly to the producer URL from the resolved Snapshot; cross-origin credentials are omitted by default, and can be enabled via `credentials: 'include'` and browser-safe `headers` (paired with an explicit Origin allowlist in producer `cors`; keep private secrets in server-only `serviceHeaders`). Whenever a host server or gateway exists, prefer the default same-origin forwarding mode.
+- **Zero-boilerplate CSR Host (same-origin server ingress recommended by default)**: Setting `server.ssr: false` with `moduleFederation: { service: true }` while running the Modern.js web server or an Edge gateway automatically exposes a same-origin ingress at `/_modern/mf/service/<encodedModuleId>`, validating origin and proxying upstream requests server-side without CORS preflights or exposing `serviceHeaders` and private upstream URLs to browsers.
+- **Pure static serverless CSR Host (opt-in `direct: true` mode)**: When a CSR host is deployed to pure static storage (CDN / OSS / S3 with no backend server, BFF, or Worker) and the producer endpoint is publicly reachable, opt into direct browser requests by configuring `cors: ['https://csr-host.example.com']` (or `cors: true`) in the producer's `mfService.provider` and setting `serviceBrowser: { '*': { direct: true } }` (or per module ID) in the consumer's `modern.config.ts`. A non-empty `serviceBrowser` also enables browser Service injection automatically. Cross-origin credentials are omitted by default, and can be enabled via `credentials: 'include'` and browser-safe `headers` (never place secrets in `serviceBrowser`, keep private secrets in server-only `serviceHeaders`). Whenever a host server or gateway exists, prefer the default same-origin forwarding mode.
 - **Custom host `runtimePlugins`**: Host runtime plugins participate automatically in snapshot resolution at the same-origin ingress without enabling page SSR.
 - **Share strategy requirement**: Service Apps require `shareStrategy: 'loaded-first'` (Modern.js default). Configuring `'version-first'` fails loudly at startup.
 
 ### Early CSR Streaming Prefetch
 
-On a pure CSR host (`server.ssr: false`), Service App requests normally wait until the host JS bundle downloads, initializes auth/menus, and mounts `<ReactRemote>`. To run Service streaming in parallel with host startup, enable `moduleFederation.servicePrefetch` in `modern.config.ts`. Modern.js injects a small inline bootstrap into HTML `<head>` that fires the streaming Service `POST` immediately and lets `<ReactRemote>` claim the buffered frames on mount:
+On a pure CSR host (`server.ssr: false`), **as soon as client Service injection is explicitly enabled in `modern.config.ts` (via `service: true` or `serviceBrowser`) and `servicePrefetch` is not set to `false` / `{ enabled: false }`, Modern.js automatically injects a lightweight `<head>` bootstrap** that fires the streaming Service `POST` in parallel with host JS download so `createReactRemote` claims the buffered frames immediately on mount.
+
+To customize explicit route mappings, `ttlMs`, or `routerBasename`, pass an object to `moduleFederation.servicePrefetch`:
 
 ```ts title="modern.config.ts"
 export default defineConfig({
   server: { ssr: false },
   moduleFederation: {
+    service: true,
     servicePrefetch: {
       // Optional explicit route mappings (inferBasename defaults to true, matching createReactRemote)
       routes: [{ route: '/weather/*', module: 'weather/App' }],
@@ -109,39 +138,30 @@ export default defineConfig({
 });
 ```
 
-You can also call `prefetchBridgeService` from `@module-federation/react/service` inside `source.preEntry` or before client route transitions (see [API](/guides/advanced-features/module-federation/api#prefetchbridgeservice-and-clearprefetchedbridgeservices)).
+Set `servicePrefetch: false` to disable automatic `<head>` prefetching. You can also call `prefetchBridgeService` from `@module-federation/react/service` inside `source.preEntry` or before client route transitions. See [Prefetch & Performance](/guides/advanced-features/module-federation/prefetch) and [API](/guides/advanced-features/module-federation/api#prefetchbridgeservice-and-clearprefetchedbridgeservices).
 
 ## Consume Service Apps
 
-Consumer code is identical to ordinary application modules — use `createReactRemote` from `@modern-js/runtime/mf` (or `<ReactRemote>` from `@module-federation/react`):
+Consumer code is identical to ordinary application modules — use `createReactRemote` from `@modern-js/runtime/mf`:
 
 ```tsx title="src/routes/page.tsx"
 import { createReactRemote } from '@modern-js/runtime/mf';
-import { ReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const loadWeather = () => loadRemote('weather/App');
-
-const WeatherPanel = createReactRemote<{ city: string }>({
-  remote: loadWeather,
-  loading: <p>Connecting to weather service...</p>,
-  // Optional: run with Memory Router without touching the browser URL
-  memoryRoute: {
-    entryPath: '/forecast?unit=c',
+const WeatherPanel = createReactRemote<{ city: string }>(
+  () => loadRemote('weather/App'),
+  {
+    id: 'weather/App',
+    loading: <p>Connecting to weather service...</p>,
+    // Optional: run with Memory Router without touching the browser URL
+    memoryRoute: {
+      entryPath: '/forecast?unit=c',
+    },
   },
-});
+);
 
 export default function Page() {
-  return (
-    <>
-      <WeatherPanel city="Hangzhou" />
-      <ReactRemote
-        remote={loadWeather}
-        memoryRoute={{ entryPath: '/alerts' }}
-        props={{ city: 'Shanghai' }}
-      />
-    </>
-  );
+  return <WeatherPanel city="Hangzhou" />;
 }
 ```
 
@@ -149,7 +169,7 @@ export default function Page() {
 
 Service Apps hydrate in the browser using `react-dom/client`. Sharing only `react` and `react-dom` causes producers to bundle a duplicate `react-dom/client` (~65 KB gzipped).
 
-Share `'react-dom/'` (or `'react-dom/client'` explicitly) on both host and producer, or opt in to `moduleFederation.autoShared: true` in `modern.config.ts` so Modern.js configures `react`, `react-dom`, and `react-dom/client` as singletons with unified `requiredVersion` resolved from `package.json`:
+Share `'react-dom/'` (or `'react-dom/client'` explicitly) on both host and producer, or opt in to `moduleFederation.autoShared: true` (defaults to `false`) in `modern.config.ts` so Modern.js configures `react`, `react-dom`, and `react-dom/client` as singletons with unified `requiredVersion` resolved from `package.json`:
 
 ```ts title="modern.config.ts"
 export default defineConfig({
@@ -165,10 +185,13 @@ export default defineConfig({
 ## Caching & Boundaries
 
 - **Serializable props**: Business props crossing HTTP must be JSON-serializable — no callbacks, closures, or DOM references.
-- **Response caching (off by default & why)**: Enable `mfService.provider.cache` explicitly with `maxAgeMs` (Node defaults: 128 entries, 32 MiB total, `min(1 MiB, maxBytes)` per entry; Edge isolate defaults: 64 entries, 4 MiB total, `min(512 KiB, maxBytes)` per entry; tunable via `maxEntries`, `maxBytes`, `maxEntryBytes`). Caches are per endpoint and store only successful renders; **when `varyHeaders` is omitted (default)**, cache keys include the exact serialized request (module, URL, `basename`, `memoryRoute`, props, all effective request headers, and CSP `nonce`). HTTP responses always send `Cache-Control: no-store`.
-  - **Why it is not enabled by default**: (1) real-time inventory/pricing or personalized state not captured in request inputs would serve stale snapshots during `maxAgeMs`; (2) per-request random CSP `nonce` values make every cache key unique (0% hit rate) while occupying LRU memory; (3) cache hits skip `render` and loaders completely (authentication must run in pre-middleware or `authorize`). Enable it selectively for read-heavy public views that tolerate short-lived eventual consistency.
-- **Timeouts & size limits**: Default HTTP timeout is 30s (covering the entire stream); failed Service requests never auto-retry on the server and never silently fall back to local host Node execution. Defaults: 3 MiB request/message body, 2 MiB HTML frame, 4 MiB queued frames.
-- **Response isolation & fallback**: Nested Service redirects, status codes, and headers do not replace the host response. On browser stream failure, timeout, or hydration error, consumers automatically fall back in-place to CSR rendering at the component level (with idempotent sync CSS injection; opt out with `ssrFallback: 'error'` or observe via `onSSRFallback`; HTTP `409` conflicts never retry via CSR). Explicit `csr=1` recovery and `noSSR: true` also bypass Service requests and render directly in the browser. React version boundaries follow [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic#boundaries).
+- **Response caching (off by default & why)**: Enable `mfService.provider.cache` explicitly with `maxAgeMs` (Node defaults: 128 entries, 32 MiB total, `min(1 MiB, maxBytes)` per entry. Edge isolate defaults: 64 entries, 4 MiB total, `min(512 KiB, maxBytes)` per entry. Both are tunable via `maxEntries`, `maxBytes`, and `maxEntryBytes`). Caches are per endpoint and store only successful renders. **When `varyHeaders` is omitted (default)**, cache keys include the exact serialized request (module, URL, `basename`, `memoryRoute`, props, all effective request headers, and CSP `nonce`). HTTP responses always send `Cache-Control: no-store`.
+  - **Why it is not enabled by default**:
+    - Real-time inventory/pricing or personalized state not captured in request inputs would serve stale snapshots during `maxAgeMs`.
+    - Per-request random CSP `nonce` values make every cache key unique (0% hit rate) while occupying LRU memory.
+    - Cache hits skip `render` and loaders completely (authentication must run in pre-middleware or `authorize`). Enable it selectively for read-heavy public views that tolerate short-lived eventual consistency.
+- **Timeouts & size limits**: Default HTTP timeout is 30s (covering the entire stream). Failed Service requests never auto-retry on the server and never silently fall back to local host Node execution. Defaults: 3 MiB request/message body, 2 MiB HTML frame, 4 MiB queued frames.
+- **Response isolation & fallback**: Nested Service redirects, status codes, and headers do not replace the host response. On browser stream failure, timeout, or hydration error, consumers automatically fall back in-place to CSR rendering at the component level (with idempotent sync CSS injection. Opt out with `ssrFallback: 'error'` or observe via `onSSRFallback`. HTTP `409` conflicts never retry via CSR). Explicit `csr=1` recovery and `ssr: false` also bypass Service requests and render directly in the browser. React version boundaries follow [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic#boundaries).
 
 ### Two-Layer Caching for Authenticated Service Apps
 
@@ -223,13 +246,14 @@ When a Service App forwards per-user `cookie` or `authorization` headers to upst
    });
    ```
 
-   :::warning Security requirement when using `varyHeaders`
+:::warning Security Requirements When Using varyHeaders
 
-   Whenever `cache.varyHeaders` (including `varyHeaders: []`) excludes `cookie` or `authorization` from the cache key, you **must** authenticate and authorize requests in `mfService.provider.authorize` (in `server/modern.server.ts`) or a low-level `authorize` hook before cache lookup, and isolate differing permission groups via `{ cacheScope }`. Otherwise unauthenticated or lower-privileged callers could receive cached renders generated for another user.
+Whenever `cache.varyHeaders` (including `varyHeaders: []`) excludes `cookie` or `authorization` from the cache key, you **must** authenticate and authorize requests in `mfService.provider.authorize` (in `server/modern.server.ts`) or a low-level `authorize` hook before cache lookup, and isolate differing permission groups via `{ cacheScope }`. Otherwise unauthenticated or lower-privileged callers could receive cached renders generated for another user.
 
-   :::
+:::
 
 ## Next Steps
 
 - [RSC Service App](/guides/advanced-features/module-federation/service-app/rsc): Export and consume React Server Components directly as remote services.
 - [Running on Edge Workers](/guides/advanced-features/module-federation/service-app/edge): Deploy and consume Service Apps on Cloudflare Workers and other Edge runtimes.
+- [Prefetch & Performance](/guides/advanced-features/module-federation/prefetch): Combine Service App `<head>` prefetching with component and data loader prefetching.

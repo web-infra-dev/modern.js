@@ -11,8 +11,8 @@ import { Tab, Tabs } from '@theme';
 | 维度                 | Node SSR (`target: 'node'`)                                             | Edge SSR (`target: 'webworker'` / `'web-worker'`，如 `deploy.worker.ssr: true`)                                                                                          |
 | :------------------- | :---------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 自身页面 SSR         | Modern.js 原生 Node 流式 SSR                                            | Modern.js 原生 Edge 流式 SSR（`react-dom/server.edge`）                                                                                                                  |
-| 消费远端类型         | 可**同时**消费 Service App 与同进程 MF SSR（加载 `ssrRemoteEntry.js`）  | **仅支持 Service App**；加载非 Service 远端模块会直接报错诊断                                                                                                            |
-| 暴露类型（Producer） | 可同时暴露 `isService: true` 与普通 SSR expose                          | **仅允许 `isService: true` expose**（或 RSC Service App）；存在非 Service expose 时构建期直接报错                                                                        |
+| 消费远端类型         | 可**同时**消费 Service App 与同进程 MF SSR（加载 `ssrRemoteEntry.js`）  | **仅支持 Service App**，加载非 Service 远端模块会直接报错诊断                                                                                                            |
+| 暴露类型（Producer） | 可同时暴露 `isService: true` 与普通 SSR expose                          | **仅允许 `isService: true` expose**（或 RSC Service App），存在非 Service expose 时构建期直接报错                                                                        |
 | 产物与运行时依赖     | 注入 `@module-federation/node/runtimePlugin` 并产出 `ssrRemoteEntry.js` | 保留原生 `webworker` target，零 `eval` / 零 `vm` / 零 `ssrRemoteEntry.js`，静态装配 `dist/worker/mf-service-provider.js`                                                 |
 | 上游调用传输         | 默认全局 `fetch`，支持 `fetch` / `resolveFetch`                         | 默认全局 `fetch`，支持通过 `fetch` / `resolveFetch` 接入 Cloudflare Service Binding（`env.B_SERVICE.fetch`）或 Workers for Platforms（`env.DISPATCHER.get(name).fetch`） |
 | 内存结果缓存默认配额 | 128 条 / 32 MiB / 单条 `min(1 MiB, maxBytes)`                           | 64 条 / 4 MiB / 单条 `min(512 KiB, maxBytes)`                                                                                                                            |
@@ -23,7 +23,7 @@ import { Tab, Tabs } from '@theme';
 
 :::
 
-Modern Worker SSR 请求处理器默认提供同源 Service 代理。可在 `server/modern.server.ts` 中配置 `mfService.provider` 和 `mfService.consumer`；此文件只会打包到 Worker，不会进入浏览器产物。需要使用每次请求的 `env` 绑定时，请参照以下 Worker 入口适配方式。
+消费端宿主同样需要在 `modern.config.ts` 中显式设置 `moduleFederation: { service: true }` 以启用浏览器端 Service 客户端插件，Modern Worker SSR 请求处理器默认提供同源 Service 代理。你可以在 `server/modern.server.ts` 中配置 `mfService.provider` 和 `mfService.consumer`，该文件只会打包到 Worker，不会进入浏览器产物。需要使用每次请求的 `env` 绑定时，请参照以下 Worker 入口适配方式。
 
 ## Worker 入口分发示例
 

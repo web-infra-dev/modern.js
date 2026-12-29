@@ -2,9 +2,17 @@ import { PackageManagerTabs } from '@theme';
 
 # 从旧版插件迁移
 
-如果你的项目此前使用了外置插件 `@module-federation/modern-js-v3`，可按以下步骤移除旧插件并替换为新的导入路径。
+本指南面向正在使用外置插件 `@module-federation/modern-js-v3` 的 Modern.js 项目，介绍如何迁移至 Modern.js 内置 Module Federation 方案。
 
-## 移除旧版插件
+## 迁移背景
+
+Modern.js 现已将 Module Federation 深度集成至构建、路由与服务端渲染管线中，不再依赖外置插件 `@module-federation/modern-js-v3`：
+
+- **免外置插件维护**：项目根目录存在 `module-federation.config.*` 时自动启用，无需再额外安装与对齐外置插件版本。
+- **统一消费与自动注入**：消费端收口为 `@modern-js/runtime/mf` 的 `createReactRemote`，同时覆盖普通组件与应用级模块，自动推导宿主 `basename`、连接双向路由并处理流式 SSR。
+- **解除路由别名耦合**：底层基于 `@module-federation/react` 的显式路由协议，不再依赖构建期路由别名或 React 主版本子路径（`/react-v18`、`/react-v19`）。
+
+## 移除旧版外置插件
 
 卸载 `@module-federation/modern-js-v3`，并从 `modern.config.ts` 中删除 `moduleFederationPlugin()` 注册：
 
@@ -17,7 +25,7 @@ export default defineConfig({
 });
 ```
 
-## 安装并替换导入路径
+## 安装依赖与替换导入路径
 
 安装 `@module-federation/enhanced`：
 
@@ -25,11 +33,61 @@ export default defineConfig({
 
 按如下对照更新代码中的导入路径：
 
-| 用途               | 旧版插件导入                              | 内置方案导入                                                                                                              |
-| :----------------- | :---------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
-| 配置文件辅助函数   | `@module-federation/modern-js-v3`         | `@module-federation/enhanced`（`createModuleFederationConfig`）                                                           |
-| 运行时加载与注册   | `@module-federation/modern-js-v3/runtime` | `@module-federation/enhanced/runtime`（`loadRemote`、`registerRemotes`）                                                  |
-| 应用导出与统一消费 | `@module-federation/bridge-react` 等      | `@modern-js/runtime/mf`（`createReactRemote`） |
+| 用途 | 旧版插件导入 | 内置方案导入 |
+| :--- | :--- | :--- |
+| 配置文件辅助函数 | `@module-federation/modern-js-v3` | `@module-federation/enhanced`（`createModuleFederationConfig`） |
+| 运行时加载与注册 | `@module-federation/modern-js-v3/runtime` | `@module-federation/enhanced/runtime`（`loadRemote`、`registerRemotes`） |
+| 生产者应用导出 | `@module-federation/modern-js-v3/react`（或 `/react-v18`、`/react-v19`） | `@modern-js/runtime/mf/provider`（`createModernBridgeComponent`） |
+| 消费者统一加载 | `@module-federation/modern-js-v3/react`（或 `/react-v18`、`/react-v19`） | `@modern-js/runtime/mf`（`createReactRemote`） |
+
+## 导出与消费 API 变更
+
+### 生产者应用导出
+
+使用 `@modern-js/runtime/mf/provider` 导出的 `createModernBridgeComponent` 替代原先的 `createBridgeComponent`（不再区分 `/react-v18` 与 `/react-v19` 子路径）：
+
+```tsx title="src/exports/ProductApp.tsx"
+import '@modern-js/runtime/registry/index';
+import { createRoot } from '@modern-js/runtime/react';
+// 迁移前：import { createBridgeComponent } from '@module-federation/modern-js-v3/react-v19';
+import { createModernBridgeComponent } from '@modern-js/runtime/mf/provider';
+
+const ProductRoot = createRoot();
+
+export default createModernBridgeComponent({
+  rootComponent: ProductRoot,
+});
+```
+
+### 消费者加载方式
+
+使用 `@modern-js/runtime/mf` 导出的 `createReactRemote` 统一替代原先的 `createRemoteAppComponent` 与 `createLazyComponent`。仅在浏览器端渲染时推荐使用 `ssr: false`（`noSSR: true` 作为兼容别名继续保留）：
+
+```tsx title="src/routes/product/$.tsx"
+// 迁移前：
+// import { createRemoteAppComponent } from '@module-federation/modern-js-v3/react-v19';
+// import { loadRemote } from '@module-federation/modern-js-v3/runtime';
+
+// 迁移后：
+import { createReactRemote } from '@modern-js/runtime/mf';
+import { loadRemote } from '@module-federation/enhanced/runtime';
+
+export default createReactRemote(() => loadRemote('shop/ProductApp'), {
+  id: 'shop/ProductApp',
+  loading: <div>Loading...</div>,
+});
+```
+
+### 远程组件数据获取
+
+外置插件时代提供的组件级 `@module-federation/modern-js-v3/data-fetch` 与同名 `[name].data.ts`（`fetchData`、`DataFetchParams`、`mfData`）不再由内置方案提供。请按场景迁移：
+
+- **应用级模块**：使用 Modern.js 路由级 Data Loader（`page.data.ts` / `page.data.client.ts`）或 `@modern-js/runtime/data-loader` 实现数据加载与预取，详见 [预取与性能优化](/guides/advanced-features/module-federation/prefetch)。
+- **需要独立服务端数据访问的组件**：使用 [RSC Service App](/guides/advanced-features/module-federation/service-app/rsc)。
+
+### 共享依赖配置
+
+内置方案中 `moduleFederation.autoShared` 默认为 `false`。请在 `module-federation.config.ts` 中显式声明 `react` 与 `'react-dom/'` 共享依赖，或在 `modern.config.ts` 中设置 `moduleFederation: { autoShared: true }` 使用框架预设。
 
 ## 渐进式迁移
 

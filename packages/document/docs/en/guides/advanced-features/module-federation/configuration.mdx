@@ -1,43 +1,79 @@
 # Configuration
 
-This page lists all `moduleFederation` options in `modern.config.ts`. Most projects need no explicit configuration here — set these options only when customizing the config file path, SSR cache updates, Service Apps, or dynamic discovery.
+This page lists all `moduleFederation` options in `modern.config.ts` and the server-only `mfService` governance options in `server/modern.server.ts`. Most projects need no explicit configuration here — set these options only when customizing the config file path, SSR cache updates, Service Apps, dynamic discovery, or prefetching.
 
 ## Enable Modes
 
-| Value             | Behavior                                                                                    |
-| :---------------- | :------------------------------------------------------------------------------------------ |
-| Omitted (default) | Automatically enabled when `module-federation.config.ts` exists at the project root         |
-| `true`            | Force-enables built-in MF and errors if the config file is missing                          |
-| `false`           | Explicitly disables built-in MF (for incremental migration while keeping the legacy plugin) |
-| Object            | Enables built-in MF with the framework options below                                        |
+| Value | Behavior |
+| :--- | :--- |
+| Omitted (default) | Automatically enabled when `module-federation.config.{ts,mts,js,mjs,cjs}` exists at the project root |
+| `true` | Force-enables built-in MF and errors if the config file is missing |
+| `false` | Explicitly disables built-in MF (for incremental migration while keeping the legacy plugin) |
+| Object | Enables built-in MF with the framework options below |
 
-## Options Reference
+## Basic Options
 
-```ts title="modern.config.ts"
-import { appTools, defineConfig } from '@modern-js/app-tools';
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `name` | `string` | — | Container name when no `module-federation.config.*` exists (such as a pure dynamic `discovery` host) |
+| `config` | `ModuleFederationPluginOptions` | — | Inline Module Federation options (takes precedence over the config file) |
+| `configPath` | `string` | Auto-searches `module-federation.config.{ts,mts,js,mjs,cjs}` | Custom path to the MF config file (relative to project root) |
 
-export default defineConfig({
-  moduleFederation: {
-    name: 'host',
-    discovery: './src/discovery.ts',
-  },
-  plugins: [appTools()],
-});
-```
+## Server-Side Rendering
 
-| Option             | Type                             | Default                         | Description                                                                                                                                                                                                                                        |
-| :----------------- | :------------------------------- | :------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`             | `string`                         | —                               | Container name when no `module-federation.config.ts` exists (such as a pure dynamic `discovery` host)                                                                                                                                              |
-| `config`           | `ModuleFederationOptions`        | —                               | Inline Module Federation options (takes precedence over the config file)                                                                                                                                                                           |
-| `configPath`       | `string`                         | `'module-federation.config.ts'` | Custom path to the MF config file (relative to project root)                                                                                                                                                                                       |
-| `ssr`              | `boolean \| object`              | Follows `server.ssr`            | Controls MF SSR integration; object supports `{ distOutputDir, application }`. See [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic) and [Cache Updates](/guides/advanced-features/module-federation/ssr/cache-update) |
-| `fetchServerQuery` | `Record<string, string>`         | —                               | Extra query parameters appended when client code calls remote server data functions                                                                                                                                                                |
-| `autoOptimization` | `boolean`                        | `true`                          | Automatically configures dual-target optimization settings                                                                                                                                                                                         |
-| `autoShared`       | `boolean \| { react?: boolean }` | `false`                         | Opt-in preset that shares `react`, `react-dom`, and `react-dom/client` as singletons with unified `requiredVersion`                                                                                                                                |
-| `service`          | `boolean \| object`              | —                               | Producer manifest contract: `origin`, `paths`, `forwardHeaders`. Server policy goes in `server/modern.server.ts` (`mfService`).                                                                                                                    |
-| `serviceBrowser`   | `Record<string, object>`         | —                               | Optional browser-only `timeoutMs`, `direct`, `credentials`, and public `headers` for static CSR.                                                                                                                                                   |
-| `servicePrefetch`  | `boolean \| object`              | `false`                         | Early CSR Service App streaming prefetch in HTML `<head>` (`enabled`, `ttlMs`, `routerBasename`, `routes`), firing Service requests in parallel with host JS download. See [Service App](/guides/advanced-features/module-federation/service-app/basic) |
-| `discovery`        | `string \| object`               | —                               | Runtime dynamic application discovery (`resolver`, `autoRoutes`, `strategy`, `snapshot`, `idleTimeoutMs`, `maxDepth`, `timeoutMs`). See [Dynamic Application Discovery](/guides/advanced-features/module-federation/discovery)                     |
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `ssr` | `boolean \| object` | Follows `server.ssr \|\| deploy.worker.ssr \|\| server.rsc` | Controls MF SSR integration. Object form accepts `distOutputDir` and `application` (below). See [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic) and [Cache Updates](/guides/advanced-features/module-federation/ssr/cache-update) |
+
+`ssr.application` options (admission and drain controls during hot updates):
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `requestPolicy` | `'wait' \| 'csr' \| ((ctx) => 'wait' \| 'csr')` | `'wait'` | Policy for incoming SSR requests while an update is draining |
+| `maxPendingRequests` | `number` | `100` | Maximum queued SSR requests while draining |
+| `requestTimeoutMs` | `number` | `30000` | Queue wait timeout in milliseconds |
+| `drainTimeoutMs` | `number` | `30000` | Timeout in milliseconds for draining in-flight SSR requests |
+| `maxResumeConcurrency` | `number` | `8` | Concurrency cap when resuming queued requests after drain |
+| `maxPendingUpdates` | `number` | `32` | Maximum pending update operations queued |
+
+## Service App Client Switch & Public Contract
+
+Browser injection of `@module-federation/react/service/plugin` defaults to **0 B (not injected)** and activates **only** when one of the options below is explicitly configured in `modern.config.ts` (**having `server/modern.server.ts` alone never triggers browser injection**):
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `service` | `boolean \| { origin?: string; paths?: Record<string, string>; forwardHeaders?: string[] }` | — | **Producer**: public manifest metadata only (`origin`, `paths`, `forwardHeaders` — unknown keys throw an error directing you to `server/modern.server.ts`). **Consumer** (has `remotes`, `discovery`, or no `exposes`): set `true` to opt into browser Service client injection |
+| `serviceBrowser` | `Record<string, { timeoutMs?, direct?, credentials?, headers? }>` | — | Browser-only policy for pure static CSR deployments (never place secrets here, keep secrets in `mfService.consumer` `serviceHeaders`). A non-empty object also enables browser Service injection |
+| `servicePrefetch` | `boolean \| { enabled?: boolean; ttlMs?: number; routerBasename?: string; routes?: ServicePrefetchRouteConfig[] }` | Auto-enabled on CSR hosts once client Service is enabled, otherwise `false` | Early CSR `<head>` streaming Service prefetch (`ttlMs` defaults to `15000`, `routerBasename` to `'/'`, `routes[i].inferBasename` to `true`). Automatically injected on CSR hosts when `service: true` or `serviceBrowser` is set unless explicitly disabled with `false` or `{ enabled: false }`. See [Prefetch & Performance](/guides/advanced-features/module-federation/prefetch) |
+
+## Dynamic Application Discovery
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `discovery` | `boolean \| string \| DiscoveryOptions` | — | Enables runtime dynamic application discovery (a string shorthand maps to `{ resolver }`). See [Dynamic Application Discovery](/guides/advanced-features/module-federation/discovery) |
+
+`discovery` object options:
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `resolver` | `string` | — | Path to the runtime resolver module (e.g. `'./src/discovery.ts'`) |
+| `autoRoutes` | `boolean` | `true` | Automatically install discovered routes into the host router |
+| `strategy` | `'matched-then-idle' \| 'on-demand' \| 'eager'` | `'matched-then-idle'` | Progressive discovery strategy |
+| `snapshot` | `{ assetsMode?: 'sync' \| 'all' \| 'none'; includeShared?: boolean }` | `{ assetsMode: 'sync', includeShared: false }` | Snapshot slimming options for SSR dehydration and client indexing |
+| `idleTimeoutMs` | `number` | `2000` | `requestIdleCallback` timeout (ms) for Stage 2 background completion |
+| `maxDepth` | `number` | `8` | Maximum recursive nesting depth circuit breaker |
+| `timeoutMs` | `number` | `15000` | Per-discovery timeout budget in milliseconds |
+| `strictSid` | `boolean` | `false` | When `false`, adopts the latest snapshot and advances `sid`. When `true`, throws `SnapshotExpiredError` on `sid` drift |
+| `prefetch` | `boolean` | `true` | Automatically triggers early runtime discovery and matched remote prefetching on CSR hosts (unless `earlyRuntime: false`) |
+
+## Prefetch & Build Optimization
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `earlyRuntime` | `boolean \| string \| EarlyRuntimeOptions` | Auto-enabled on CSR hosts when `discovery` is enabled and `discovery.prefetch !== false`, otherwise off | CSR web builds only. Forwarded to the underlying early runtime bootstrap. Set `false` to disable automatic early runtime injection completely (including discovery prefetch). See [Prefetch & Performance](/guides/advanced-features/module-federation/prefetch) |
+| `autoShared` | `boolean \| { react?: boolean }` | `false` | Opt-in preset that shares `react`, `react-dom`, and `react-dom/client` as singletons with unified `requiredVersion` from `package.json` (stays `false` even when `discovery` is enabled without a config file) |
+| `autoOptimization` | `boolean` | `true` | Automatically configures dual-target federation optimization settings |
+| `secondarySharedTreeShaking` | `boolean` | `false` | Enables secondary shared dependency tree-shaking mode |
 
 :::tip Bridge Metadata Collection in Manifest
 
@@ -45,8 +81,55 @@ Modern.js enables `manifest.collectBridgeMetadata: true` by default for producer
 
 :::
 
+## Server Governance Options
+
+Private server-side policies live in `server/modern.server.ts` under `mfService`. This file is bundled exclusively into the Node server or Edge Worker and never reaches browser assets:
+
+```ts title="server/modern.server.ts"
+import type {} from '@modern-js/app-tools';
+import { defineServerConfig } from '@modern-js/server-runtime';
+
+export default defineServerConfig({
+  mfService: {
+    provider: {
+      localBundles: true,
+      cors: ['https://app.example.com'],
+      cache: { maxAgeMs: 60_000, varyHeaders: ['accept-language'] },
+    },
+    consumer: {
+      publicOrigin: 'https://app.example.com',
+      timeoutMs: 15_000,
+    },
+  },
+});
+```
+
+### mfService.provider
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `localBundles` | `boolean` | `true` | Node only: load this producer's own server bundles directly from local disk |
+| `cache` | `{ maxAgeMs: number; maxEntries?; maxBytes?; maxEntryBytes?; runtime?: 'node' \| 'edge'; varyHeaders?: readonly string[] }` | Disabled | In-memory LRU render stream cache (`maxAgeMs` is required when enabled) |
+| `cors` | `boolean \| string \| string[]` | — | Allowed CORS origins and `OPTIONS` preflight handling for direct browser access |
+| `authorize` | `(req: Request) => void \| Response \| { cacheScope?: string } \| Promise<...>` | — | Runs after CORS preflight and before cache lookup. Return `{ cacheScope }` to partition cached renders by tenant or role |
+
+### mfService.consumer
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `publicOrigin` | `string` | — | Public host origin used to validate same-origin ingress requests |
+| `trustedOrigins` | `readonly string[]` | — | Additional trusted origins for ingress requests |
+| `trustForwardedHeaders` | `boolean` | — | Whether to trust upstream `X-Forwarded-*` headers |
+| `allowForwardHeaders` | `readonly string[]` | — | Global allowlist of sensitive request headers permitted to forward (e.g. `['cookie']`) |
+| `serviceOrigin` | `string` | — | Global upstream Service origin override (e.g. private internal network address) |
+| `timeoutMs` | `number` | `30000` | Global timeout in milliseconds for upstream Service streams |
+| `services` | `Record<string, BridgeServicePolicy>` | — | Per-module (or `'*'`) policy map supporting `timeoutMs`, `direct`, `credentials`, `headers`, `forwardHeaders`, `allowForwardHeaders`, `serviceOrigin`, `serviceHeaders`, `fetch`, and `resolveFetch` |
+| `remotes` | `ServiceRemote[]` | — | Override or add server-trusted manifest registrations |
+
 ## Related
 
 - [Configure Producer](/guides/advanced-features/module-federation/producer)
 - [Configure Consumer](/guides/advanced-features/module-federation/consumer)
+- [Service App Basic Usage](/guides/advanced-features/module-federation/service-app/basic)
+- [Prefetch & Performance](/guides/advanced-features/module-federation/prefetch)
 - [API](/guides/advanced-features/module-federation/api)

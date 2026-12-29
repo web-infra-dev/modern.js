@@ -11,10 +11,10 @@ Each application's own routes always render via Modern.js native local SSR (`ser
 | Capability                  | Node SSR (`target: 'node'`)                                                   | Edge SSR (`target: 'webworker'` / `'web-worker'`, e.g. `deploy.worker.ssr: true`)                                                                                                |
 | :-------------------------- | :---------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Own routes SSR              | Native Node streaming SSR                                                     | Native Edge streaming SSR (`react-dom/server.edge`)                                                                                                                              |
-| Consuming remotes           | Can **mix** Service Apps and in-process MF SSR (`ssrRemoteEntry.js`)          | **Service Apps only**; loading a non-Service remote during Edge SSR fails with a clear diagnostic                                                                                |
-| Exposing modules (Producer) | Supports both `isService: true` and ordinary SSR exposes                      | **`isService: true` (or RSC Service) exposes only**; non-Service exposes fail at build time                                                                                      |
-| Output & runtime            | Injects `@module-federation/node/runtimePlugin` and emits `ssrRemoteEntry.js` | Preserves native `webworker` target; zero `eval` / `vm` / `ssrRemoteEntry.js`; statically assembles `dist/worker/mf-service-provider.js`                                         |
-| Upstream transport          | Global `fetch` by default; supports custom `fetch` / `resolveFetch`           | Global `fetch` by default; supports Cloudflare Service Bindings (`env.B_SERVICE.fetch`) or Workers for Platforms (`env.DISPATCHER.get(name).fetch`) via `fetch` / `resolveFetch` |
+| Consuming remotes           | Can **mix** Service Apps and in-process MF SSR (`ssrRemoteEntry.js`)          | **Service Apps only**. Loading a non-Service remote during Edge SSR fails with a clear diagnostic                                                                                |
+| Exposing modules (Producer) | Supports both `isService: true` and ordinary SSR exposes                      | **`isService: true` (or RSC Service) exposes only**. Non-Service exposes fail at build time                                                                                      |
+| Output & runtime            | Injects `@module-federation/node/runtimePlugin` and emits `ssrRemoteEntry.js` | Preserves native `webworker` target with zero `eval` / `vm` / `ssrRemoteEntry.js`, statically assembling `dist/worker/mf-service-provider.js`                                    |
+| Upstream transport          | Global `fetch` by default, supporting custom `fetch` / `resolveFetch`         | Global `fetch` by default, supporting Cloudflare Service Bindings (`env.B_SERVICE.fetch`) or Workers for Platforms (`env.DISPATCHER.get(name).fetch`) via `fetch` / `resolveFetch` |
 | In-memory cache defaults    | 128 entries / 32 MiB / `min(1 MiB, maxBytes)` per entry                       | 64 entries / 4 MiB / `min(512 KiB, maxBytes)` per entry                                                                                                                          |
 
 :::tip Pure Edge Worker RSC Builds
@@ -23,7 +23,7 @@ To build a pure Edge RSC Worker without Node outputs, set `server: { rsc: true, 
 
 :::
 
-A Modern Worker SSR request handler automatically serves its configured Service remotes via same-origin ingress. Put optional `mfService.provider` and `mfService.consumer` policy in `server/modern.server.ts`. This file is bundled into the Worker, not into browser assets. For bindings that depend on a per-request `env`, use the Worker entrypoint adapters below.
+Consumer hosts still need `moduleFederation: { service: true }` in `modern.config.ts` to inject the browser Service client runtime. A Modern Worker SSR request handler automatically serves its configured Service remotes via same-origin ingress. Put optional `mfService.provider` and `mfService.consumer` policy in `server/modern.server.ts`. This file is bundled into the Worker, not into browser assets. For bindings that depend on a per-request `env`, use the Worker entrypoint adapters below.
 
 ## Worker Entrypoint Examples
 

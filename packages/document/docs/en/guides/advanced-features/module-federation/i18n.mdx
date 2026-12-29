@@ -7,7 +7,7 @@ This guide covers integrating `@modern-js/plugin-i18n` with remote components an
 
 :::info Shared Package vs. Shared Instance
 
-Sharing the `i18next` package code is separate from sharing a mutable `i18nInstance`. Each app manages its own translation resources; language state is only shared when both sides explicitly use the same `i18nInstance`.
+Sharing the `i18next` package code is separate from sharing a mutable `i18nInstance`. Each app manages its own translation resources, and language state is only shared when both sides explicitly use the same `i18nInstance`.
 
 :::
 
@@ -15,9 +15,9 @@ Sharing the `i18next` package code is separate from sharing a mutable `i18nInsta
 
 When exporting application modules with [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic), each mounted instance owns an isolated runtime context:
 
-- The server-resolved language travels with that instance's snapshot and is restored before hydration so client DOM matches server HTML;
-- Multiple mounts of the same producer on one page can use different languages without reading the host's global SSR language;
-- An explicitly shared `i18next` instance is cloned per SSR request to prevent cross-request leakage; custom i18n wrappers should provide `cloneInstance` for SSR request isolation.
+- The server-resolved language travels with that instance's snapshot and is restored before hydration so client DOM matches server HTML.
+- Multiple mounts of the same producer on one page can use different languages without reading the host's global SSR language.
+- An explicitly shared `i18next` instance is cloned per SSR request to prevent cross-request leakage. Custom i18n wrappers should provide `cloneInstance` for SSR request isolation.
 
 ## Install Dependencies & Enable Plugins
 
@@ -98,7 +98,7 @@ If a remote component needs its own translations and language state, omit `i18ne
 
 :::warning
 
-Do not enable `localePathRedirect` on remote producer applications; manage locale URL prefixes and redirects centrally in the host.
+Do not enable `localePathRedirect` on remote producer applications. Manage locale URL prefixes and redirects centrally in the host.
 
 :::
 
@@ -118,7 +118,7 @@ export default createModernBridgeComponent({
 });
 ```
 
-- **Independent i18n instance (recommended)**: Omit `i18next` and `react-i18next` from `shared`; `@modern-js/plugin-i18n` initializes an isolated instance for the remote automatically.
+- **Independent i18n instance (recommended)**: Omit `i18next` and `react-i18next` from `shared`, and `@modern-js/plugin-i18n` initializes an isolated instance for the remote automatically.
 - **Shared i18n instance**: Share `i18next` and `react-i18next` in `module-federation.config.ts` on both sides and configure `i18n.i18nInstance` in `src/modern.runtime.ts` (see [`i18nInstance` configuration](/guides/advanced-features/international/configuration#i18ninstance-configuration)).
 
 ### Mount in the Consumer

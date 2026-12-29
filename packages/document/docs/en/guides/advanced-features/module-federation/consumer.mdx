@@ -2,7 +2,7 @@ import { PackageManagerTabs } from '@theme';
 
 # Configure Consumer
 
-Once remotes are declared in the host application, use the unified consumer APIs from `@modern-js/runtime/mf` to load ordinary components, application modules, and Service Apps with consistent loading states, error recovery, TypeScript inference, CSS injection, and SSR support.
+Once remotes are declared in the host application, use `createReactRemote` from `@modern-js/runtime/mf` to load ordinary components, application modules, and Service Apps with consistent loading states, error recovery, TypeScript inference, CSS injection, prefetching, and SSR support.
 
 ## Install Dependencies
 
@@ -43,35 +43,29 @@ Add the type path mapping to `tsconfig.json` to receive automatic type hints fro
 
 ## Unified Consumer API
 
-Import `createReactRemote` from `@modern-js/runtime/mf` (or `<ReactRemote>` from `@module-federation/react`) and pair it with `loadRemote` from `@module-federation/enhanced/runtime`:
+`@modern-js/runtime/mf` exports `createReactRemote` as its single runtime consumer API. It supports both the shorthand overload `createReactRemote(remote, options?)` and the options-object overload `createReactRemote(options)`, paired with `loadRemote` from `@module-federation/enhanced/runtime`:
 
 ```tsx title="src/routes/remote/page.tsx"
 import { createReactRemote } from '@modern-js/runtime/mf';
-import { ReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const loadButton = () =>
-  loadRemote<typeof import('remote/Button')>('remote/Button');
-
-const RemoteButton = createReactRemote({
-  remote: loadButton,
-  loading: <span>Loading...</span>,
-  fallback: ({ error, retry }) => (
-    <button type="button" onClick={retry}>
-      Failed to load: {error.message}. Retry
-    </button>
-  ),
-});
+const RemoteButton = createReactRemote(
+  () => loadRemote<typeof import('remote/Button')>('remote/Button'),
+  {
+    id: 'remote/Button',
+    loading: <span>Loading...</span>,
+    fallback: ({ error, retry }) => (
+      <button type="button" onClick={retry}>
+        Failed to load: {error.message}. Retry
+      </button>
+    ),
+  },
+);
 
 export default function Page() {
   return (
-    <div>
-      <RemoteButton label="Factory Remote" />
-      <ReactRemote
-        remote={loadButton}
-        loading={<span>Loading...</span>}
-        props={{ label: 'Declarative Remote' }}
-      />
+    <div onMouseEnter={() => void RemoteButton.prefetch()}>
+      <RemoteButton label="Remote Button" />
     </div>
   );
 }
@@ -79,12 +73,14 @@ export default function Page() {
 
 Key usage notes:
 
-- **`remote` must be a loader function**: Pass `() => loadRemote('remote/Button')` for `remote`. In an **RSC Server Component host**, wrap `createReactRemote` inside a `'use client'` module and render the resulting Client Component from Server Components with serializable props.
-- **Keep `<ReactRemote>`'s `remote` reference stable**: Define it at module scope or wrap it in `useCallback` so parent re-renders do not reset loading state.
-- **Named exports & client-only rendering**: Pass `exportName` for named component exports; pass `noSSR: true` to skip server execution and render only in the browser.
-- **Explicit prop typing**: When `@mf-types` is not generated, annotate props directly as `createReactRemote<{ label?: string }>({ ... })`.
+- **Polymorphic plain-component vs. Bridge behavior**: Ordinary React components render inline inside the host React tree with **zero extra DOM container, shared host React Context, zero routing listeners, and zero remounts when `basename` changes**. Bridge application modules and Service Apps mount into an isolated React root with bidirectional route sync (see [Application Modules](/guides/advanced-features/module-federation/application)).
+- **Named exports**: When an ordinary remote module has no `default` export, specify `exportName` (enforced at the TypeScript type level).
+- **On-demand prefetch**: The returned component exposes a static `RemoteButton.prefetch(options?)` method to warm assets and data ahead of interaction. Passing `id` enables manifest-based prefetching without evaluating the remote first (see [Prefetch & Performance](/guides/advanced-features/module-federation/prefetch)).
+- **Client-only rendering**: Pass `ssr: false` to skip server execution and render only in the browser.
+- **`remote` must be a loader function**: Always pass `() => loadRemote('remote/Button')`. In an **RSC Server Component host**, wrap `createReactRemote` inside a `'use client'` module and render the resulting Client Component from Server Components with serializable props.
+- **Explicit prop typing**: When `@mf-types` is not generated, annotate props directly as `createReactRemote<{ label?: string }>({ remote: () => loadRemote('remote/Button') })`.
 
-See [API](/guides/advanced-features/module-federation/api) for the full option list.
+If you prefer declarative JSX usage, import `<ReactRemote>` directly from `@module-federation/react` and keep the `remote` loader reference stable (at module scope or via `useCallback`). See [API](/guides/advanced-features/module-federation/api) for the full option list.
 
 ## Direct Static Import
 
@@ -110,5 +106,6 @@ With the producer running, start the consumer using `modern dev` (or `modern bui
 ## Next Steps
 
 - [Application Modules](/guides/advanced-features/module-federation/application): Mount remote applications with independent React roots or routers.
+- [Prefetch & Performance](/guides/advanced-features/module-federation/prefetch): Warm remote components, route data loaders, and Service App streams early.
 - [Server-Side Rendering](/guides/advanced-features/module-federation/ssr/basic): Enable component and application Streaming SSR.
 - [Dynamic Application Discovery](/guides/advanced-features/module-federation/discovery): Discover and mount remote applications dynamically at runtime.

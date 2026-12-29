@@ -1,6 +1,6 @@
 # Basic Usage
 
-This guide covers enabling Streaming SSR for remote components and [Application Modules](/guides/advanced-features/module-federation/application), including component data fetching and runtime differences for application SSR.
+This guide covers enabling Streaming SSR for remote components and [Application Modules](/guides/advanced-features/module-federation/application), along with runtime behaviors and boundaries for component and application SSR.
 
 ## Enable Configuration
 
@@ -25,71 +25,45 @@ Modern.js automatically builds both browser and Node outputs and merges manifest
 
 ## Component SSR
 
-Ordinary remote components render directly through `createReactRemote` or `<ReactRemote>`, with remote CSS injected automatically during SSR to prevent FOUC.
-
-### Remote Component Data Fetching
-
-An ordinary remote component can pair with a sibling `[name].data.ts` file to fetch data on the server in parallel and inject the result as the `mfData` prop (see [Module Federation Data Fetch](https://module-federation.io/guide/basic/data-fetch/index.html)).
-
-Create `src/components/Button.data.ts` in the producer:
-
-```ts title="src/components/Button.data.ts"
-import type { DataFetchParams } from '@module-federation/react';
-
-export type ButtonData = {
-  timestamp: string;
-};
-
-export const fetchData = async (
-  _params: DataFetchParams,
-): Promise<ButtonData> => {
-  return {
-    timestamp: new Date().toISOString(),
-  };
-};
-```
-
-Read `mfData` in `src/components/Button.tsx`:
-
-```tsx title="src/components/Button.tsx"
-import type { ButtonData } from './Button.data';
-
-export default function Button(props: { mfData?: ButtonData }) {
-  return (
-    <button type="button">Remote Button ({props.mfData?.timestamp})</button>
-  );
-}
-```
-
-### Render in the Consumer
-
-Use `createReactRemote` from `@modern-js/runtime/mf` (or `<ReactRemote>` from `@module-federation/react`) directly — Modern.js automatically injects style `<link>` tags, executes `fetchData`, and hydrates the component:
+Ordinary remote components render directly through `createReactRemote` from `@modern-js/runtime/mf`. Modern.js automatically renders the component HTML on the server and injects synchronous CSS `<link>` tags into `<head>` to prevent FOUC:
 
 ```tsx title="src/routes/page.tsx"
 import { createReactRemote } from '@modern-js/runtime/mf';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const RemoteButton = createReactRemote({
-  remote: () => loadRemote('remote/Button'),
-  loading: <span>Loading...</span>,
-  fallback: ({ error, retry }) => (
-    <button type="button" onClick={retry}>
-      Failed: {error.message}
-    </button>
-  ),
-});
+const RemoteButton = createReactRemote(
+  () => loadRemote<typeof import('remote/Button')>('remote/Button'),
+  {
+    id: 'remote/Button',
+    loading: <span>Loading...</span>,
+    fallback: ({ error, retry }) => (
+      <button type="button" onClick={retry}>
+        Failed: {error.message}
+      </button>
+    ),
+  },
+);
 
 export default function Page() {
   return (
     <div>
-      <h1>Component SSR with Data Fetch</h1>
-      <RemoteButton />
+      <h1>Component SSR</h1>
+      <RemoteButton label="SSR Button" />
     </div>
   );
 }
 ```
 
-Common options include `exportName`, `dataFetchParams`, `noSSR: true`, and `injectLink` (default `true`) / `injectScript` (default `false`); see [API](/guides/advanced-features/module-federation/api).
+Common options include `exportName` (named exports), `ssr: false` (skip server rendering and mount only in the browser), `injectLink` (default `true`), and `injectScript` (default `false`). See [API](/guides/advanced-features/module-federation/api).
+
+:::tip Remote Data Fetching Options
+
+Ordinary remote components focus on UI rendering and CSS injection, receiving data from the host via props. When a remote needs built-in data fetching, choose one of two approaches:
+
+- **Application modules**: Use Modern.js route Data Loaders (`page.data.ts` / `page.data.client.ts`) or `@modern-js/runtime/data-loader` for loading and prefetching (see [Prefetch & Performance](/guides/advanced-features/module-federation/prefetch)).
+- **Server-side remote components**: Use an [RSC Service App](/guides/advanced-features/module-federation/service-app/rsc) to query databases or internal APIs directly inside an async Server Component on the producer.
+
+:::
 
 ## Application SSR
 
@@ -97,7 +71,7 @@ For [Application Modules](/guides/advanced-features/module-federation/applicatio
 
 Key runtime differences and behaviors compared with CSR:
 
-- **Initial server Data Loader reuse**: After successful SSR, browser hydration reuses server loader results directly without re-running `.data.client`; subsequent client navigations run Client Loaders normally. Set `noSSR: true` if a remote region must run its client loader on initial render.
+- **Initial server Data Loader reuse**: After successful SSR, browser hydration reuses server loader results directly without re-running `.data.client`, while subsequent client navigations run Client Loaders normally. Set `ssr: false` if a remote region must run its client loader on initial render.
 - **Progressive hydration & independent lifecycles**: The shell and initial loader data hydrate immediately while deferred data streams in without blocking. Multiple remotes on the same page hydrate independently and remount only when `basename` changes.
 - **Memory Router SSR redirects**: Remotes mounted with `memoryRoute` support SSR as well. Same-origin 3xx redirects returned by a remote loader during SSR resolve internally inside the remote without redirecting the host URL, while preserving prior `initialEntries` for `navigate(-1)`.
 - **i18n isolation & link prefetching**: Each remote instance restores its own SSR snapshot language independently (see [Internationalization](/guides/advanced-features/module-federation/i18n)). `<Link prefetch="intent" />` and `prefetch="render"` automatically rewrite cross-origin route assets and Data Loader URLs back to the producer.
@@ -105,7 +79,7 @@ Key runtime differences and behaviors compared with CSR:
 ## Boundaries
 
 - **React version baseline**: Application SSR is verified against **React / React DOM 19.3.1**, with matching server and browser versions on the producer. Unpatched React 18.3.1 suffers from an upstream Node streaming multi-byte UTF-8 NUL byte bug ([React #26228](https://github.com/facebook/react/pull/26228) / [React #31134](https://github.com/facebook/react/issues/31134)) and is outside the initial SSR support baseline (CSR is unaffected).
-- **Hash Router**: HTTP requests omit URL fragments (`#...`), so Hash Router apps cannot match routes on the server; configure `noSSR: true` for them.
+- **Hash Router**: HTTP requests omit URL fragments (`#...`), so Hash Router apps cannot match routes on the server. Configure `ssr: false` for them.
 - **RSC applications**: React Server Components do not use in-process Bridge SSR — use [RSC Service App](/guides/advanced-features/module-federation/service-app/rsc) instead.
 
 ## Next Steps

@@ -1,10 +1,10 @@
 # 基础用法
 
-本章介绍如何为远程组件和 [应用级模块](/guides/advanced-features/module-federation/application) 开启流式服务端渲染（Streaming SSR），涵盖组件级数据获取以及应用级 SSR 的运行时差异与使用边界。
+本章介绍如何为远程组件和 [应用级模块](/guides/advanced-features/module-federation/application) 开启流式服务端渲染（Streaming SSR），以及组件级与应用级 SSR 的运行时行为与使用边界。
 
 ## 开启配置
 
-在生产者与消费者的 `modern.config.ts` 中均开启流式 SSR（Module Federation SSR 仅支持流式模式）。远程流发生超时、中断或水合异常时，消费端默认在组件级自动就地降级为 CSR 渲染（不刷新宿主整页）；消费者仍建议同时开启 `forceCSR: true`，以便宿主 JS 未能及时水合或显式配置 `ssrFallback: 'document'` 时提供整页兜底：
+在生产者与消费者的 `modern.config.ts` 中均开启流式 SSR（Module Federation SSR 仅支持流式模式）。远程流发生超时、中断或水合异常时，消费端默认在组件级自动就地降级为 CSR 渲染（不刷新宿主整页）。消费者仍建议同时开启 `forceCSR: true`，以便宿主 JS 未能及时水合或显式配置 `ssrFallback: 'document'` 时提供整页兜底：
 
 ```ts title="modern.config.ts"
 import { appTools, defineConfig } from '@modern-js/app-tools';
@@ -25,71 +25,45 @@ export default defineConfig({
 
 ## 组件级 SSR
 
-普通远程组件可直接在消费者中通过 `createReactRemote` 或 `<ReactRemote>` 渲染，框架会自动在 SSR 阶段注入组件 CSS 避免样式闪烁。
-
-### 远程组件数据获取
-
-普通远程组件支持配套一个同名数据文件 `[name].data.ts`，在服务端与组件并行获取数据并自动注入到组件的 `mfData` prop 中（底层原理见 [Module Federation 数据获取](https://module-federation.io/zh/guide/basic/data-fetch/index.html)）。
-
-在生产者中创建 `src/components/Button.data.ts`：
-
-```ts title="src/components/Button.data.ts"
-import type { DataFetchParams } from '@module-federation/react';
-
-export type ButtonData = {
-  timestamp: string;
-};
-
-export const fetchData = async (
-  _params: DataFetchParams,
-): Promise<ButtonData> => {
-  return {
-    timestamp: new Date().toISOString(),
-  };
-};
-```
-
-在 `src/components/Button.tsx` 中读取 `mfData`：
-
-```tsx title="src/components/Button.tsx"
-import type { ButtonData } from './Button.data';
-
-export default function Button(props: { mfData?: ButtonData }) {
-  return (
-    <button type="button">Remote Button ({props.mfData?.timestamp})</button>
-  );
-}
-```
-
-### 在消费者中渲染
-
-直接使用 `@modern-js/runtime/mf` 的 `createReactRemote`（或从 `@module-federation/react` 导入 `<ReactRemote>`）消费，框架会自动注入样式 `<link>`、执行 `fetchData` 并完成水合：
+普通远程组件直接通过 `@modern-js/runtime/mf` 的 `createReactRemote` 渲染，框架会自动在服务端输出组件 HTML 并在 `<head>` 中注入同步 CSS `<link>` 避免样式闪烁：
 
 ```tsx title="src/routes/page.tsx"
 import { createReactRemote } from '@modern-js/runtime/mf';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
-const RemoteButton = createReactRemote({
-  remote: () => loadRemote('remote/Button'),
-  loading: <span>Loading...</span>,
-  fallback: ({ error, retry }) => (
-    <button type="button" onClick={retry}>
-      加载失败：{error.message}
-    </button>
-  ),
-});
+const RemoteButton = createReactRemote(
+  () => loadRemote<typeof import('remote/Button')>('remote/Button'),
+  {
+    id: 'remote/Button',
+    loading: <span>Loading...</span>,
+    fallback: ({ error, retry }) => (
+      <button type="button" onClick={retry}>
+        加载失败：{error.message}
+      </button>
+    ),
+  },
+);
 
 export default function Page() {
   return (
     <div>
-      <h1>Component SSR with Data Fetch</h1>
-      <RemoteButton />
+      <h1>Component SSR</h1>
+      <RemoteButton label="SSR Button" />
     </div>
   );
 }
 ```
 
-常用选项：`exportName`（具名导出）、`dataFetchParams`（透传给 `fetchData`）、`noSSR: true`（跳过服务端执行，仅在浏览器渲染）、`injectLink`（默认 `true`）/ `injectScript`（默认 `false`），完整定义见 [API](/guides/advanced-features/module-federation/api)。
+常用选项包括：`exportName`（消费具名导出）、`ssr: false`（跳过服务端渲染，仅在浏览器端加载挂载）、`injectLink`（默认 `true`）与 `injectScript`（默认 `false`），完整定义见 [API](/guides/advanced-features/module-federation/api)。
+
+:::tip 远程数据获取方案
+
+普通远程组件仅负责渲染与样式注入，数据由宿主通过 Props 传入。若需要远程模块自带服务端数据获取能力，请按场景选择：
+
+- **应用级模块**：通过 Modern.js 路由级 Data Loader（`page.data.ts` / `page.data.client.ts`）或 `@modern-js/runtime/data-loader` 实现数据加载与预取（详见 [预取与性能优化](/guides/advanced-features/module-federation/prefetch)）。
+- **独立服务端组件**：使用 [RSC Service App](/guides/advanced-features/module-federation/service-app/rsc)，在生产者的异步 Server Component 中直接查询数据库或内网接口。
+
+:::
 
 ## 应用级 SSR
 
@@ -97,15 +71,15 @@ export default function Page() {
 
 开启应用级 SSR 时，只需了解以下运行时差异与边界：
 
-- **首屏复用服务端 Data Loader**：SSR 成功后，浏览器首屏水合会直接复用服务端 Loader 数据，不会重复触发 `.data.client`；后续客户端导航照常执行 Client Loader。若某个远程区域必须在首屏执行客户端 Loader（如纯客户端重定向），对其设置 `noSSR: true`。
-- **渐进式水合与独立生命周期**：首屏外壳与初始 Loader 数据就绪后即可立即水合并响应交互，其余 deferred 数据陆续流式送达；同页多个远程应用互不阻塞，且仅在挂载 `basename` 变化时重建实例。
-- **Memory Router 服务端重定向**：传入 `memoryRoute` 的远程应用同样支持 SSR；若其 Data Loader 在 SSR 期间返回同源 3xx 重定向，框架会在远程实例内部完成跳转并渲染目标页，**不会重定向宿主 URL**，同时保留前置历史栈供水合后 `navigate(-1)` 回退。
-- **多语言与路由预取**：每个远程实例在 SSR 时独立恢复自身快照中的初始语言（详见 [国际化](/guides/advanced-features/module-federation/i18n)）；远程应用内开启 `<Link prefetch="intent" />` 或 `prefetch="render"` 时，框架会自动换算为生产者的跨源路由与 Data Loader 地址。
+- **首屏复用服务端 Data Loader**：SSR 成功后，浏览器首屏水合会直接复用服务端 Loader 数据，不会重复触发 `.data.client`，后续客户端导航照常执行 Client Loader。若某个远程区域必须在首屏执行客户端 Loader（如纯客户端重定向），对其设置 `ssr: false`。
+- **渐进式水合与独立生命周期**：首屏外壳与初始 Loader 数据就绪后即可立即水合并响应交互，其余 deferred 数据陆续流式送达。同页多个远程应用互不阻塞，且仅在挂载 `basename` 变化时重建实例。
+- **Memory Router 服务端重定向**：传入 `memoryRoute` 的远程应用同样支持 SSR。若其 Data Loader 在 SSR 期间返回同源 3xx 重定向，框架会在远程实例内部完成跳转并渲染目标页，**不会重定向宿主 URL**，同时保留前置历史栈供水合后 `navigate(-1)` 回退。
+- **多语言与路由预取**：每个远程实例在 SSR 时独立恢复自身快照中的初始语言（详见 [国际化](/guides/advanced-features/module-federation/i18n)）。远程应用内开启 `<Link prefetch="intent" />` 或 `prefetch="render"` 时，框架会自动换算为生产者的跨源路由与 Data Loader 地址。
 
 ## 使用边界
 
 - **React 版本基线**：应用级 SSR 的首版验证基线为 **React / React DOM 19.3.1**，且生产者的服务端与浏览器端须使用一致版本。未打补丁的 React 18.3.1 在 Node 流式输出时存在多字节 UTF-8 跨缓冲区产生 NUL 字节的上游问题（见 [React #26228](https://github.com/facebook/react/pull/26228) / [React #31134](https://github.com/facebook/react/issues/31134)），不在首版 SSR 支持范围内（CSR 不受影响）。
-- **Hash Router**：HTTP 请求不携带 URL fragment（`#...`），无法在服务端完成 Hash 路由匹配；使用 Hash Router 的远程应用请配置 `noSSR: true`。
+- **Hash Router**：HTTP 请求不携带 URL fragment（`#...`），无法在服务端完成 Hash 路由匹配。使用 Hash Router 的远程应用请配置 `ssr: false`。
 - **RSC 应用**：React Server Components 不走同进程 Bridge SSR，请使用 [RSC Service App](/guides/advanced-features/module-federation/service-app/rsc)。
 
 ## 下一步
