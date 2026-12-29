@@ -31,6 +31,7 @@ import {
   aggregateEagerRouteComponentFiles,
   planSSRLazyCompilation,
 } from '../lazyCompilation';
+import { matchesPatternList } from '../resourceStages/config';
 import type { BuilderOptions } from '../types';
 
 export const builderPluginAdapterSSR = (
@@ -320,11 +321,7 @@ function applyStageComponentLoader(
     .exclude.add(
       (resource: string) =>
         /[\\/]node_modules[\\/]/.test(resource) &&
-        !include.some(pattern =>
-          typeof pattern === 'string'
-            ? resource.includes(pattern)
-            : pattern.test(resource),
-        ),
+        !matchesPatternList(resource, include),
     )
     .end()
     .enforce('pre')
@@ -360,11 +357,7 @@ function applyResourceStagesPlugin(
     .exclude.add(
       (resource: string) =>
         /[\\/]node_modules[\\/]/.test(resource) &&
-        !include.some(pattern =>
-          typeof pattern === 'string'
-            ? resource.includes(pattern)
-            : pattern.test(resource),
-        ),
+        !matchesPatternList(resource, include),
     )
     .end()
     .enforce('pre')

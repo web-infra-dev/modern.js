@@ -59,7 +59,8 @@ const ActivityModal = stage.component(() => import('./ActivityModal'), {
 
 // 3. Offscreen static section: zero hydration on first visit; loads fallback chunk on CSR remount
 const DisclaimerFooter = stage.component(
-  () => import('./DisclaimerFooter').then(m => ({ default: m.DisclaimerFooter })),
+  () =>
+    import('./DisclaimerFooter').then(m => ({ default: m.DisclaimerFooter })),
   {
     hydrateOn: 'never',
     as: 'footer',
@@ -85,23 +86,24 @@ At build time, Modern.js compiles `stage.component()` separately for server and 
 
 ### Options
 
-| Option       | Type                                                                                      | Default      | Description                                                                                                       |
-| ------------ | ----------------------------------------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `hydrateOn`  | `'load' \| 'idle' \| 'viewport' \| 'interaction' \| 'manual' \| 'never' \| boolean`       | `'load'`     | Hydration trigger when server HTML exists. Interaction advances components waiting on `'idle'` or `'viewport'`.   |
-| `renderOn`   | `'immediate' \| 'idle' \| 'viewport' \| 'manual' \| boolean`                              | `'immediate'` | Client mount trigger when there is no server HTML (client navigation, remount, or `ssr: false`).                  |
-| `prefetch`   | `'critical' \| 'visible' \| 'interactive' \| 'idle' \| string`                            | `undefined`  | Resource stage at which to prefetch this component's chunk (requires `performance.resourceStages`).               |
-| `ssr`        | `boolean`                                                                                 | `true`       | Set to `false` for client-only components. Server import is erased; cannot be combined with `hydrateOn`.          |
-| `clientCode` | `'fallback' \| 'omit'`                                                                    | `'fallback'` | Used only with `hydrateOn: 'never'`. `'fallback'` keeps an async fallback chunk; `'omit'` erases client code.     |
-| `name`       | `string`                                                                                  | `undefined`  | Named boundary identifier for imperative activation via `stage.hydrate(name)`.                                    |
-| `timeout`    | `number`                                                                                  | `undefined`  | Fallback timeout in milliseconds. Triggers automatically on expiry; ignored when `hydrateOn: 'never'`.            |
-| `as`         | `keyof HTMLElementTagNameMap`                                                             | `'div'`      | Wrapper element tag name, e.g. `as: 'tr'` inside `tbody`.                                                         |
-| `fallback`   | `ReactNode`                                                                               | `null`       | `Suspense` fallback rendered while the async chunk downloads.                                                     |
+| Option       | Type                                                                                | Default       | Description                                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------- |
+| `hydrateOn`  | `'load' \| 'idle' \| 'viewport' \| 'interaction' \| 'manual' \| 'never' \| boolean` | `'load'`      | Hydration trigger when server HTML exists. Interaction advances components waiting on `'idle'` or `'viewport'`. |
+| `renderOn`   | `'immediate' \| 'idle' \| 'viewport' \| 'manual' \| boolean`                        | `'immediate'` | Client mount trigger when there is no server HTML (client navigation, remount, or `ssr: false`).                |
+| `prefetch`   | `'critical' \| 'visible' \| 'interactive' \| 'idle' \| string`                      | `undefined`   | Resource stage at which to prefetch this component's chunk (requires `performance.resourceStages`).             |
+| `ssr`        | `boolean`                                                                           | `true`        | Set to `false` for client-only components. Server import is erased; cannot be combined with `hydrateOn`.        |
+| `clientCode` | `'fallback' \| 'omit'`                                                              | `'fallback'`  | Used only with `hydrateOn: 'never'`. `'fallback'` keeps an async fallback chunk; `'omit'` erases client code.   |
+| `name`       | `string`                                                                            | `undefined`   | Named boundary identifier for imperative activation via `stage.hydrate(name)`.                                  |
+| `timeout`    | `number`                                                                            | `undefined`   | Fallback timeout in milliseconds. Triggers automatically on expiry; ignored when `hydrateOn: 'never'`.          |
+| `as`         | `keyof HTMLElementTagNameMap`                                                       | `'div'`       | Wrapper element tag name, e.g. `as: 'tr'` inside `tbody`.                                                       |
+| `fallback`   | `ReactNode`                                                                         | `null`        | `Suspense` fallback rendered while the async chunk downloads.                                                   |
 
 :::tip `hydrateOn: 'never'` and `clientCode: 'omit'`
+
 - The default `clientCode: 'fallback'` incurs **0 client JS requests and 0 hydration work** on direct streaming SSR visits. If the component is later mounted on client navigation, remounted via a `key` change, or served under string SSR, it loads its fallback async chunk cleanly instead of disappearing.
 - Only set `clientCode: 'omit'` for purely static components on streaming SSR pages that are guaranteed never to remount on the client.
 - Components marked `hydrateOn: 'never'` must not rely on client state or event handlers. Development mode logs a runtime warning, and [`performance.resourceStages.boundaryCheck`](/configure/app/performance/resource-stages#boundarycheck) validates direct violations at build time.
-:::
+  :::
 
 ## Imperative wakeup and dynamic conditions
 
@@ -143,7 +145,9 @@ function onUnlockAll() {
 import { lazy, Suspense } from 'react';
 import { NoSSR, Stage, stage } from '@modern-js/runtime/stage';
 
-const Recommendations = lazy(stage.import.idle(() => import('./Recommendations')));
+const Recommendations = lazy(
+  stage.import.idle(() => import('./Recommendations')),
+);
 const Reviews = lazy(stage.import.idle(() => import('./Reviews')));
 
 export function ChatPage({
@@ -191,7 +195,11 @@ Click or focus wakes the target `<Stage>` and its ancestors even with `eventRepl
 ```tsx title="Search.tsx"
 import { useEarlyAction } from '@modern-js/runtime/stage';
 
-export function Search({ scope, ready, search }: {
+export function Search({
+  scope,
+  ready,
+  search,
+}: {
   scope: string;
   ready: boolean;
   search: (value: string, signal: AbortSignal) => void;

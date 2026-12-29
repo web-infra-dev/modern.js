@@ -17,16 +17,16 @@ Configures [staged resource loading](/guides/advanced-features/page-performance/
 Staged resource loading is experimental. Its options may change in later versions.
 :::
 
-| Need                                                                         | Option                                            |
-| ---------------------------------------------------------------------------- | ------------------------------------------------- |
-| Load on your app's own timeline, such as "after adding to cart"              | [`stages`](#stages)                               |
-| Limit the size and file count of each stage                                  | [`budget`](#budget)                               |
-| Control how explicit `critical` budget violations are handled                | [`budgetMode`](#budgetmode)                       |
-| Download the JS of the matched routes with the entry JS (streaming SSR)      | [`streamingRoutePreload`](#streamingroutepreload) |
-| Exclude `ssr: false` CSS from SSR `<head>` and defer offscreen viewport CSS  | [`selectiveCss`](#selectivecss)                   |
-| Detect deferred modules pulled back into entry or route first-screen chunks  | [`leakCheck`](#leakcheck)                         |
-| Validate `stage.component()` options and `never` component contracts         | [`boundaryCheck`](#boundarycheck)                 |
-| Scan declarations inside `node_modules` packages                             | [`include`](#include)                             |
+| Need                                                                        | Option                                            |
+| --------------------------------------------------------------------------- | ------------------------------------------------- |
+| Load on your app's own timeline, such as "after adding to cart"             | [`stages`](#stages)                               |
+| Limit the size and file count of each stage                                 | [`budget`](#budget)                               |
+| Control how explicit `critical` budget violations are handled               | [`budgetMode`](#budgetmode)                       |
+| Download the JS of the matched routes with the entry JS (streaming SSR)     | [`streamingRoutePreload`](#streamingroutepreload) |
+| Exclude `ssr: false` CSS from SSR `<head>` and defer offscreen viewport CSS | [`selectiveCss`](#selectivecss)                   |
+| Detect deferred modules pulled back into entry or route first-screen chunks | [`leakCheck`](#leakcheck)                         |
+| Validate `stage.component()` options and `never` component contracts        | [`boundaryCheck`](#boundarycheck)                 |
+| Scan declarations inside `node_modules` packages                            | [`include`](#include)                             |
 
 ## Example
 
@@ -176,11 +176,11 @@ leakCheck: {
 }
 ```
 
-| Field       | Description                                                                                        |
-| ----------- | -------------------------------------------------------------------------------------------------- |
+| Field       | Description                                                                                         |
+| ----------- | --------------------------------------------------------------------------------------------------- |
 | `mode`      | `'warn'` emits build warnings; `'error'` fails the build on new leaks (`true` defaults to `'warn'`) |
-| `allowlist` | Module path substrings or RegExps exempted from leak diagnostics                                   |
-| `baseline`  | Path relative to `appDirectory` to a JSON baseline file of accepted legacy leaks                   |
+| `allowlist` | Module path substrings or RegExps exempted from leak diagnostics                                    |
+| `baseline`  | Path relative to `appDirectory` to a JSON baseline file of accepted legacy leaks                    |
 
 ### boundaryCheck
 

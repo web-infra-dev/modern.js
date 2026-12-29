@@ -175,15 +175,23 @@ export const normalizeSelectiveCss = (
   };
 };
 
+// Configuration examples use forward slashes on all platforms. Preserve
+// native paths too so existing Windows-specific regular expressions still work.
 export const matchesPatternList = (
   target: string,
-  patterns: (string | RegExp)[],
-): boolean =>
-  patterns.some(pattern =>
-    typeof pattern === 'string'
-      ? target.includes(pattern)
-      : pattern.test(target),
-  );
+  patterns: readonly (string | RegExp)[],
+): boolean => {
+  if (!patterns.length) return false;
+  const portable = target.replace(/\\/g, '/');
+  return patterns.some(pattern => {
+    if (typeof pattern === 'string') {
+      return target.includes(pattern) || portable.includes(pattern);
+    }
+    // Global and sticky expressions carry lastIndex across modules.
+    const re = pattern.global || pattern.sticky ? new RegExp(pattern) : pattern;
+    return re.test(target) || (portable !== target && re.test(portable));
+  });
+};
 
 export const PAGE_STAGES: BuiltinPageStage[] = [
   'critical',

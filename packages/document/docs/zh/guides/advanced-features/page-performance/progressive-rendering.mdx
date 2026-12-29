@@ -59,7 +59,8 @@ const ActivityModal = stage.component(() => import('./ActivityModal'), {
 
 // 3. 屏外静态内容：首访 0 水合开销；站内跳转或重建时按需加载兜底 chunk
 const DisclaimerFooter = stage.component(
-  () => import('./DisclaimerFooter').then(m => ({ default: m.DisclaimerFooter })),
+  () =>
+    import('./DisclaimerFooter').then(m => ({ default: m.DisclaimerFooter })),
   {
     hydrateOn: 'never',
     as: 'footer',
@@ -85,23 +86,24 @@ export function Page() {
 
 ### 选项说明
 
-| 选项         | 类型                                                                                      | 默认值       | 说明                                                                                     |
-| ------------ | ----------------------------------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------- |
-| `hydrateOn`  | `'load' \| 'idle' \| 'viewport' \| 'interaction' \| 'manual' \| 'never' \| boolean`       | `'load'`     | 已有服务端 HTML 时的水合时机。等待 `idle` / `viewport` 的内容遇到用户操作会提前水合      |
-| `renderOn`   | `'immediate' \| 'idle' \| 'viewport' \| 'manual' \| boolean`                              | `'immediate'` | 无服务端 HTML（站内跳转、客户端新建或 `ssr: false`）时的挂载时机                         |
-| `prefetch`   | `'critical' \| 'visible' \| 'interactive' \| 'idle' \| string`                            | `undefined`  | 开启 `performance.resourceStages` 后，提前下载该组件 chunk 的阶段                        |
-| `ssr`        | `boolean`                                                                                 | `true`       | 设为 `false` 时仅在客户端加载和渲染，服务端不导入该模块；不可与 `hydrateOn` 同时使用     |
-| `clientCode` | `'fallback' \| 'omit'`                                                                    | `'fallback'` | 仅配合 `hydrateOn: 'never'` 使用。`'fallback'` 保留兜底异步 chunk；`'omit'` 抹除客户端代码 |
-| `name`       | `string`                                                                                  | `undefined`  | 具名边界标识，用于配合 `stage.hydrate(name)` 命令式唤醒                                  |
-| `timeout`    | `number`                                                                                  | `undefined`  | 兜底超时（毫秒）。超时后仍未水合或渲染则自动触发；对 `hydrateOn: 'never'` 不生效         |
-| `as`         | `keyof HTMLElementTagNameMap`                                                             | `'div'`      | 包裹容器标签，例如在 `tbody` 中使用 `as: 'tr'`                                           |
-| `fallback`   | `ReactNode`                                                                               | `null`       | 异步 chunk 下载期间的 `Suspense` 占位内容                                                |
+| 选项         | 类型                                                                                | 默认值        | 说明                                                                                       |
+| ------------ | ----------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------ |
+| `hydrateOn`  | `'load' \| 'idle' \| 'viewport' \| 'interaction' \| 'manual' \| 'never' \| boolean` | `'load'`      | 已有服务端 HTML 时的水合时机。等待 `idle` / `viewport` 的内容遇到用户操作会提前水合        |
+| `renderOn`   | `'immediate' \| 'idle' \| 'viewport' \| 'manual' \| boolean`                        | `'immediate'` | 无服务端 HTML（站内跳转、客户端新建或 `ssr: false`）时的挂载时机                           |
+| `prefetch`   | `'critical' \| 'visible' \| 'interactive' \| 'idle' \| string`                      | `undefined`   | 开启 `performance.resourceStages` 后，提前下载该组件 chunk 的阶段                          |
+| `ssr`        | `boolean`                                                                           | `true`        | 设为 `false` 时仅在客户端加载和渲染，服务端不导入该模块；不可与 `hydrateOn` 同时使用       |
+| `clientCode` | `'fallback' \| 'omit'`                                                              | `'fallback'`  | 仅配合 `hydrateOn: 'never'` 使用。`'fallback'` 保留兜底异步 chunk；`'omit'` 抹除客户端代码 |
+| `name`       | `string`                                                                            | `undefined`   | 具名边界标识，用于配合 `stage.hydrate(name)` 命令式唤醒                                    |
+| `timeout`    | `number`                                                                            | `undefined`   | 兜底超时（毫秒）。超时后仍未水合或渲染则自动触发；对 `hydrateOn: 'never'` 不生效           |
+| `as`         | `keyof HTMLElementTagNameMap`                                                       | `'div'`       | 包裹容器标签，例如在 `tbody` 中使用 `as: 'tr'`                                             |
+| `fallback`   | `ReactNode`                                                                         | `null`        | 异步 chunk 下载期间的 `Suspense` 占位内容                                                  |
 
 :::tip `hydrateOn: 'never'` 与 `clientCode: 'omit'`
+
 - 默认 `clientCode: 'fallback'` 在流式 SSR 首访时为 **0 客户端 JS 请求、0 水合开销**；如果页面发生客户端路由切入、更改 `key` 重新挂载或降级为字符串 SSR，会自动拉取异步 chunk 补齐渲染，不会白屏。
 - 仅在纯展示组件、流式 SSR 直达且确定不会在客户端新建或重新挂载时，才显式配置 `clientCode: 'omit'`，以彻底从客户端产物中剔除该组件代码。
 - 标记为 `hydrateOn: 'never'` 的组件不能依赖客户端交互状态或事件回调；开发环境下会输出运行时警告，也可通过 [`performance.resourceStages.boundaryCheck`](/configure/app/performance/resource-stages#boundarycheck) 在构建期校验。
-:::
+  :::
 
 ## 命令式唤醒与动态条件
 
@@ -143,7 +145,9 @@ function onUnlockAll() {
 import { lazy, Suspense } from 'react';
 import { NoSSR, Stage, stage } from '@modern-js/runtime/stage';
 
-const Recommendations = lazy(stage.import.idle(() => import('./Recommendations')));
+const Recommendations = lazy(
+  stage.import.idle(() => import('./Recommendations')),
+);
 const Reviews = lazy(stage.import.idle(() => import('./Reviews')));
 
 export function ChatPage({
@@ -191,7 +195,11 @@ export function ChatPage({
 ```tsx title="Search.tsx"
 import { useEarlyAction } from '@modern-js/runtime/stage';
 
-export function Search({ scope, ready, search }: {
+export function Search({
+  scope,
+  ready,
+  search,
+}: {
   scope: string;
   ready: boolean;
   search: (value: string, signal: AbortSignal) => void;

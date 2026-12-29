@@ -1365,11 +1365,7 @@ export {};
     if (!/[\\/]node_modules[\\/]/.test(resource)) {
       return true;
     }
-    return (this.options.config.include ?? []).some(pattern =>
-      typeof pattern === 'string'
-        ? resource.includes(pattern)
-        : pattern.test(resource),
-    );
+    return matchesPatternList(resource, this.options.config.include ?? []);
   }
 
   private parse(resource: string): ReturnType<typeof parseStageDeclarations> {

@@ -52,7 +52,7 @@ export function getStageChunkName(
   kind: keyof typeof STAGE_CHUNK_PREFIX,
 ): string {
   const hash = createHash('sha256')
-    .update(`${relativeFile}\0${request}`)
+    .update(`${relativeFile.replace(/\\/g, '/')}\0${request}`)
     .digest('hex')
     .slice(0, 8);
   return `${STAGE_CHUNK_PREFIX[kind]}${hash}`;

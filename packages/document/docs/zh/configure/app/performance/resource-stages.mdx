@@ -17,16 +17,16 @@ title: resourceStages
 按阶段加载目前是实验性功能，配置项在后续版本中可能调整。
 :::
 
-| 需求                                                      | 配置项                                            |
-| --------------------------------------------------------- | ------------------------------------------------- |
-| 按应用自己的时机加载，如「加入购物车后」                  | [`stages`](#stages)                               |
-| 限制每个阶段的体积和文件数                                | [`budget`](#budget)                               |
-| 控制 `critical` 超预算时的处理策略（告警、报错或溢出）    | [`budgetMode`](#budgetmode)                       |
-| 流式 SSR 下让命中路由的 JS 和入口 JS 同时下载             | [`streamingRoutePreload`](#streamingroutepreload) |
-| 从 SSR `<head>` 剔除 `ssr: false` CSS 并延后屏外视口 CSS  | [`selectiveCss`](#selectivecss)                   |
-| 检测延迟加载组件被静态依赖拉回首屏或当前路由              | [`leakCheck`](#leakcheck)                         |
-| 构建期校验 `stage.component()` 写法与 `never` 边界契约    | [`boundaryCheck`](#boundarycheck)                 |
-| 让 `node_modules` 中的声明也参与扫描与预取                | [`include`](#include)                             |
+| 需求                                                     | 配置项                                            |
+| -------------------------------------------------------- | ------------------------------------------------- |
+| 按应用自己的时机加载，如「加入购物车后」                 | [`stages`](#stages)                               |
+| 限制每个阶段的体积和文件数                               | [`budget`](#budget)                               |
+| 控制 `critical` 超预算时的处理策略（告警、报错或溢出）   | [`budgetMode`](#budgetmode)                       |
+| 流式 SSR 下让命中路由的 JS 和入口 JS 同时下载            | [`streamingRoutePreload`](#streamingroutepreload) |
+| 从 SSR `<head>` 剔除 `ssr: false` CSS 并延后屏外视口 CSS | [`selectiveCss`](#selectivecss)                   |
+| 检测延迟加载组件被静态依赖拉回首屏或当前路由             | [`leakCheck`](#leakcheck)                         |
+| 构建期校验 `stage.component()` 写法与 `never` 边界契约   | [`boundaryCheck`](#boundarycheck)                 |
+| 让 `node_modules` 中的声明也参与扫描与预取               | [`include`](#include)                             |
 
 ## 示例
 
@@ -176,11 +176,11 @@ leakCheck: {
 }
 ```
 
-| 字段        | 说明                                                                   |
-| ----------- | ---------------------------------------------------------------------- |
+| 字段        | 说明                                                                             |
+| ----------- | -------------------------------------------------------------------------------- |
 | `mode`      | `'warn'` 仅告警；`'error'` 存在新增泄漏时让构建失败（传 `true` 时默认 `'warn'`） |
-| `allowlist` | 豁免检测的模块路径字符串或正则                                         |
-| `baseline`  | 相对于项目根目录的 JSON 基线文件路径，用于渐进式治理存量泄漏           |
+| `allowlist` | 豁免检测的模块路径字符串或正则                                                   |
+| `baseline`  | 相对于项目根目录的 JSON 基线文件路径，用于渐进式治理存量泄漏                     |
 
 ### boundaryCheck
 

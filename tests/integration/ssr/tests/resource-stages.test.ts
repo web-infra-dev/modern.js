@@ -1258,11 +1258,18 @@ const loadAwaited = stagedImport.idle(async () => {
 });
 // @ts-expect-error not a configured stage
 const loadUnknown = stagedImport.notConfigured(() => import('./Unknown'));
+import { stage } from '@modern-js/runtime/stage';
+const Sidebar = stage.component(() => import('./Sidebar'), { hydrateOn: 'interaction', prefetch: 'visible' });
+const Dialog = stage.component(() => import('./Dialog'), { ssr: false, renderOn: 'idle', prefetch: 'idle' });
+const Footer = stage.component(() => import('./Footer'), { hydrateOn: 'never', clientCode: 'omit' });
 
 export default function Page() {
   return (
     <Suspense fallback="loading">
       <Named />
+      <Sidebar />
+      <Dialog />
+      <Footer />
       <button id="load" type="button" onClick={() => Promise.all([loadAwaited(), loadUnknown()])}>load</button>
     </Suspense>
   );
@@ -1278,7 +1285,7 @@ export default function Page() {
       `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 export default applyBaseConfig({
   server: { ssr: true },
-  performance: { resourceStages: ${control.enabled ? '{}' : 'false'} },
+  performance: { resourceStages: ${control.enabled ? '{ selectiveCss: true, boundaryCheck: "error", leakCheck: "error" }' : 'false'} },
 });`,
     );
     const dir = path.join(appDir, 'src/routes/stages');
@@ -1288,7 +1295,12 @@ export default applyBaseConfig({
       path.join(dir, 'Named.tsx'),
       'export const Named = () => <div id="named">Named component</div>;\n',
     );
-    for (const name of ['Awaited', 'Unknown']) {
+    await writeFile(
+      path.join(dir, 'Dialog.tsx'),
+      `if (typeof window === 'undefined') throw new Error('Dialog is client only');\n${component('Dialog', true)}`,
+    );
+    await writeFile(path.join(dir, 'Dialog.css'), '#dialog { color: red; }');
+    for (const name of ['Awaited', 'Unknown', 'Sidebar', 'Footer']) {
       await writeFile(path.join(dir, `${name}.tsx`), component(name));
     }
     const result = await modernBuild(appDir);
@@ -1313,6 +1325,27 @@ export default applyBaseConfig({
     expect(find('./Named')).toMatchObject({ stage: 'visible', line: 8 });
     expect(find('./Awaited')).toMatchObject({ stage: 'idle', line: 10 });
     expect(find('./Named')!.chunks.length).toBeGreaterThan(0);
+    expect(find('./Sidebar')).toMatchObject({ stage: 'visible', line: 16 });
+    expect(find('./Dialog')).toMatchObject({ stage: 'idle', line: 17 });
+    for (const request of ['./Sidebar', './Dialog']) {
+      const scripts = filesOf(report, request, '.js');
+      expect(scripts.length).toBeGreaterThan(0);
+      for (const script of scripts) {
+        expect(existsSync(path.join(fixture.appDir, 'dist', script))).toBe(
+          true,
+        );
+      }
+    }
+    expect(html).toContain('Sidebar component');
+    expect(html).toContain('Footer component');
+    expect(html).not.toContain('Dialog component');
+    const dialogCss = filesOf(report, './Dialog', '.css');
+    expect(dialogCss.length).toBeGreaterThan(0);
+    for (const file of dialogCss) {
+      expect(linkTags(html).some(tag => hrefOf(tag)?.endsWith(file))).toBe(
+        false,
+      );
+    }
   });
 
   test('warns about an unknown stage without failing the build', () => {
