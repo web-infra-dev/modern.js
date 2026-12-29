@@ -1,10 +1,10 @@
-import {
-  callDataFetch,
-  setSSREnv,
-} from '@module-federation/bridge-react/data-fetch';
-
 import type { RuntimePlugin, RuntimePluginExtends } from '@modern-js/plugin';
 
+/**
+ * Legacy SSR data-fetch bootstrap hook retained as a lightweight runtime plugin
+ * entry. Data loading is now handled directly by `@module-federation/react/data-loader`
+ * and `@module-federation/react/prefetch`.
+ */
 export const injectDataFetchFunctionPlugin = ({
   fetchServerQuery,
 }: {
@@ -14,9 +14,10 @@ export const injectDataFetchFunctionPlugin = ({
 
   setup: api => {
     api.onBeforeRender(async () => {
-      setSSREnv({ fetchServerQuery });
-
-      await callDataFetch();
+      if (typeof window === 'undefined' && fetchServerQuery) {
+        (globalThis as Record<string, unknown>).__MF_FETCH_SERVER_QUERY__ =
+          fetchServerQuery;
+      }
     });
   },
 });

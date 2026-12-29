@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { createBridgeComponent } from '@module-federation/bridge-react';
+import { createBridgeComponent } from '@module-federation/react';
 import { CurrentWeather } from '../weather-ui';
 function WeatherStation({ label = 'Weather station' }: { label?: string }) {
   const [count, setCount] = useState(0);

@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { afterEach, describe, expect, it } from '@rstest/core';
-import { createBridgeServiceHandler } from '@module-federation/bridge-react/service-node';
+import { createBridgeServiceHandler } from '@module-federation/react/service';
 import { createBridgeServiceIngressMiddleware } from './service';
 
 const DYNAMIC_SERVICE_REMOTES_SYMBOL = Symbol.for(

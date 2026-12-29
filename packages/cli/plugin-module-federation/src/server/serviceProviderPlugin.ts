@@ -5,7 +5,7 @@ import type {
   ServerPlugin,
 } from '@modern-js/server-runtime';
 import type { Manifest } from '@module-federation/sdk';
-import type { BridgeServiceCacheOptions } from '@module-federation/bridge-react/service-node';
+import type { BridgeServiceCacheOptions } from '../serviceContractTypes';
 import {
   serviceProviderRoutes,
   normalizeServiceProviderCacheOptions,

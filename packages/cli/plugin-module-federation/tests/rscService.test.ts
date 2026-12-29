@@ -13,8 +13,8 @@ import { builtinModuleFederationPlugin } from '@modern-js/plugin-module-federati
 import { moduleFederationConfigPlugin } from '@modern-js/plugin-module-federation/config-plugin';
 import { createStaticBridgeServiceProvider } from '@modern-js/plugin-module-federation/service';
 import { moduleFederationSSRPlugin } from '@modern-js/plugin-module-federation/ssr-plugin';
-import { createBridgeRscServerComponent } from '@module-federation/bridge-react/rsc-server';
-import { fetchBridgeService } from '@module-federation/bridge-react/service-edge';
+import { createBridgeRscServerComponent } from '@module-federation/react/rsc-server';
+import { fetchBridgeService } from '@module-federation/react/service/edge';
 
 function makeMockChain(
   target: string,
@@ -75,7 +75,7 @@ describe('RSC Service App dual-sided compilation & WinterTC runtime', () => {
       const reactDir = path.join(tmpDir, 'node_modules', 'react');
       fs.mkdirSync(reactDir, { recursive: true });
       fs.mkdirSync(
-        path.join(tmpDir, 'node_modules', '@module-federation', 'bridge-react'),
+        path.join(tmpDir, 'node_modules', '@module-federation', 'react'),
         { recursive: true },
       );
       fs.mkdirSync(path.join(tmpDir, 'node_modules', '@modern-js', 'runtime'), {
@@ -185,7 +185,7 @@ export default React.memo(Inner);\n`,
       // 1. Client shell has 0 server bytes, preserves #Subpath type import, and passes strict tsc
       const csrExposePath = state.csrConfig.exposes['./ProductList'];
       const csrSource = fs.readFileSync(csrExposePath, 'utf8');
-      expect(csrSource).toContain('@module-federation/bridge-react/rsc-client');
+      expect(csrSource).toContain('@module-federation/react/rsc-client');
       expect(csrSource).toContain('isService: true');
       expect(csrSource).not.toMatch(/^import\s+(?!type\b).*ProductList/m);
       expect(csrSource).not.toContain('SERVER_ONLY_SECRET_DB_TOKEN');
@@ -217,7 +217,7 @@ export default React.memo(Inner);\n`,
         }),
       );
       const bridgePkgDir = path.dirname(
-        require.resolve('@module-federation/bridge-react/package.json', {
+        require.resolve('@module-federation/react/package.json', {
           paths: [process.cwd()],
         }),
       );
@@ -233,7 +233,7 @@ export default React.memo(Inner);\n`,
           react: [path.join(reactTypesDir, 'index.d.ts')],
           'react/jsx-runtime': [path.join(reactTypesDir, 'jsx-runtime.d.ts')],
           'react-dom/client': [path.join(reactDomTypesDir, 'client.d.ts')],
-          '@module-federation/bridge-react/rsc-client': [
+          '@module-federation/react/rsc-client': [
             path.join(bridgePkgDir, 'dist/rsc-client.d.ts'),
           ],
         },
@@ -245,7 +245,7 @@ export default React.memo(Inner);\n`,
       // 2. Server wrapper & 'use server-entry' module
       const ssrExposePath = state.ssrConfig.exposes['./ProductList'];
       const ssrSource = fs.readFileSync(ssrExposePath, 'utf8');
-      expect(ssrSource).toContain('@module-federation/bridge-react/rsc-server');
+      expect(ssrSource).toContain('@module-federation/react/rsc-server');
       expect(ssrSource).toContain('https://product-list.workers.dev/');
       expect(ssrSource).toContain('const CONTAINER_NAME = "product_list_rsc"');
       expect(ssrSource).toContain('resolveRscEntryCssFiles');
@@ -596,17 +596,17 @@ export default React.memo(Inner);\n`,
       );
 
       const files: Record<string, string> = {
-        'TypeOnlyImport.tsx': `import type { createBridgeRscServerComponent } from '@module-federation/bridge-react/rsc-server';
+        'TypeOnlyImport.tsx': `import type { createBridgeRscServerComponent } from '@module-federation/react/rsc-server';
 export default function TypeOnlyImport() { return <section>ok</section>; }\n`,
-        'StringLiteralComp.tsx': `export default function StringLiteralComp() { return 'import { createBridgeRscServerComponent } from "@module-federation/bridge-react/rsc-server"'; }\n`,
+        'StringLiteralComp.tsx': `export default function StringLiteralComp() { return 'import { createBridgeRscServerComponent } from "@module-federation/react/rsc-server"'; }\n`,
         'LocalHocComp.tsx': `const withHoc = (C: any) => C; export default withHoc(function Comp() { return <div />; });\n`,
-        'ManualProvider.ts': `import { createBridgeRscServerComponent as createProvider } from '@module-federation/bridge-react/rsc-server';
+        'ManualProvider.ts': `import { createBridgeRscServerComponent as createProvider } from '@module-federation/react/rsc-server';
 const provider = (createProvider({ isService: true } as any) as unknown);
 export { provider as default };\n`,
         'ReExportedProvider.ts': `export { default } from './ManualProvider';\n`,
-        'factory.ts': `export { createBridgeRscServerComponent as make } from '@module-federation/bridge-react/rsc-server';\n`,
+        'factory.ts': `export { createBridgeRscServerComponent as make } from '@module-federation/react/rsc-server';\n`,
         'FromReExportedFactory.ts': `import { make } from './factory'; export default make({ isService: true } as any);\n`,
-        'NamespaceProvider.ts': `import * as Bridge from '@module-federation/bridge-react/server';
+        'NamespaceProvider.ts': `import * as Bridge from '@module-federation/react/server';
 export default Bridge.createBridgeComponent({ rootComponent: () => null });\n`,
         'RuntimeMfServerProvider.ts': `import { createModernBridgeComponent } from '@modern-js/runtime/internal/mf/provider/server';
 export default createModernBridgeComponent({ rootComponent: () => null });\n`,
@@ -1402,7 +1402,7 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
         }),
       );
 
-      // Strict pnpm isolation: neither @modern-js/render nor @module-federation/bridge-react in app/node_modules
+      // Strict pnpm isolation: neither @modern-js/render nor @module-federation/react in app/node_modules
       linkDep('@modern-js/runtime', runtimeDir);
       linkDep('@modern-js/plugin-module-federation', pkgDir);
       for (const dep of [
@@ -1418,7 +1418,7 @@ export default createModernBridgeComponent({ rootComponent: () => null });\n`,
       ).toBe(false);
       expect(
         fs.existsSync(
-          path.join(tmpDir, 'node_modules', '@module-federation/bridge-react'),
+          path.join(tmpDir, 'node_modules', '@module-federation/react'),
         ),
       ).toBe(false);
 

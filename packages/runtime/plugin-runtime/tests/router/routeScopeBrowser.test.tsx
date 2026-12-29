@@ -24,8 +24,8 @@ import { routerPlugin } from '../../src/router/internal';
 const { routing } = rstest.hoisted(() => ({
   routing: { current: undefined as any },
 }));
-rstest.mock('@module-federation/bridge-react/base', () => ({
-  ...rstest.requireActual('@module-federation/bridge-react/base'),
+rstest.mock('@module-federation/react', () => ({
+  ...rstest.requireActual('@module-federation/react'),
   useBridgeRouter: () => routing.current,
 }));
 

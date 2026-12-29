@@ -51,8 +51,8 @@ it.each(['module', 'commonjs'])(
       ])
         await link(name, packageFile(hostRequire, name));
       await link(
-        '@module-federation/bridge-react',
-        packageFile(runtimeRequire, '@module-federation/bridge-react'),
+        '@module-federation/react',
+        packageFile(runtimeRequire, '@module-federation/react'),
       );
       for (const name of ['react', 'react-dom', 'node'])
         await link(
@@ -104,7 +104,7 @@ declare module 'shop/Bridge' {
         `
 import React from 'react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
-import { createBridgeComponent, ReactRemote } from '@module-federation/bridge-react';
+import { createBridgeComponent, ReactRemote } from '@module-federation/react';
 import { createModernBridgeComponent } from '@modern-js/runtime/mf/provider';
 import { createReactRemote, type CreateReactRemoteOptions } from '@modern-js/runtime/mf';
 import {

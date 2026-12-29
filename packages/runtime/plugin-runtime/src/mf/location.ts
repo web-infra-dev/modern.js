@@ -1,62 +1,93 @@
-export function normalizeBasename(value: string) {
-  if (!value.startsWith('/') || value.includes('//') || /[?#\\]/.test(value))
-    throw new Error(
-      'Remote basename must be an absolute pathname without query or hash.',
-    );
-  return value.replace(/\/+$/, '') || '/';
-}
+export {
+  normalizeBasename,
+  joinBasename as addBasename,
+  stripBasename as removeBasename,
+} from '@module-federation/react';
 
-/** Strip only a complete pathname prefix. Search, hash and encoded segments survive. */
-export function removeBasename(
-  url: string,
-  basename: string,
-): string | undefined {
-  const base = normalizeBasename(basename);
-  if (base === '/') return url;
-  if (!url.toLowerCase().startsWith(base.toLowerCase())) return;
-  const suffix = url.slice(base.length);
-  if (suffix && !['/', '?', '#'].includes(suffix[0])) return;
-  return suffix.startsWith('/') ? suffix : `/${suffix}`;
-}
-
-export function addBasename(url: string, basename: string) {
-  const base = normalizeBasename(basename);
-  if (base === '/') return url;
-  return `${base}${url === '/' ? '' : /^\/[?#]/.test(url) ? url.slice(1) : url}`;
+function safeDecodeURIComponent(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
 }
 
 /**
- * Preserve the raw URL pathname segments matching a resolved `pathnameBase`.
- *
- * React Router's `matchRoutes` decodes percent-encoded segments (`%23` -> `#`)
- * while `useRoutesImpl` re-encodes `%` to `%25` (turning `%2F` into `%252F`).
- * Slicing the corresponding segment prefix from the original pathname keeps
- * `basename` aligned with `location.pathname` so nested `stripBasename`, child
- * routers, and Service App prefetch claiming agree for all encoded params.
+ * Slice a raw URL pathname prefix preserving percent-encoding to match a
+ * resolved `pathnameBase` (e.g. React Router `match.pathnameBase`) without
+ * swallowing trailing segments when a raw segment contains `%2F`.
  */
 export function sliceRawPathnameBase(
   rawRelPathname: string | undefined,
   matchedPathnameBase: string,
 ): string {
   if (!matchedPathnameBase || matchedPathnameBase === '/') return '/';
-  const baseSegs = matchedPathnameBase
-    .replace(/^\/+/, '')
-    .replace(/\/+$/, '')
-    .split('/');
-  if (!baseSegs.length || (baseSegs.length === 1 && baseSegs[0] === '')) {
-    return '/';
-  }
+  const rawTarget = matchedPathnameBase.startsWith('/')
+    ? matchedPathnameBase
+    : `/${matchedPathnameBase}`;
+  if (rawTarget === '/') return '/';
+
   if (typeof rawRelPathname === 'string' && rawRelPathname) {
-    const rawSegs = rawRelPathname.replace(/^\/+/, '').split('/');
-    const slicedSegs = rawSegs.slice(0, baseSegs.length);
-    if (slicedSegs.length === baseSegs.length && slicedSegs.every(Boolean)) {
-      const candidate = `/${slicedSegs.join('/')}`;
-      if (!/[?#\\]/.test(candidate)) {
-        return candidate;
+    const rawPathOnly = rawRelPathname.split(/[?#]/, 1)[0] || '/';
+    const strippedRaw = rawPathOnly.replace(/^\/+|\/+$/g, '');
+    if (strippedRaw) {
+      const rawSegs = strippedRaw.split('/');
+      const targets = [rawTarget];
+      if (rawTarget.length > 1 && rawTarget.endsWith('/')) {
+        const trimmedTarget = rawTarget.replace(/\/+$/, '');
+        if (trimmedTarget && trimmedTarget !== rawTarget) {
+          targets.push(trimmedTarget);
+        }
+      }
+
+      const findMatch = (target: string): string | undefined => {
+        const targetLower = target.toLowerCase();
+        const targetDecodedBySeg = `/${target
+          .replace(/^\/+/, '')
+          .split('/')
+          .map(safeDecodeURIComponent)
+          .join('/')}`;
+        const targetDecodedLower = targetDecodedBySeg.toLowerCase();
+
+        for (let k = 1; k <= rawSegs.length; k += 1) {
+          const prefixSegs = rawSegs.slice(0, k);
+          const rawPrefix = `/${prefixSegs.join('/')}`;
+          if (/[?#\\]/.test(rawPrefix)) continue;
+          const decodedPrefix = `/${prefixSegs.map(safeDecodeURIComponent).join('/')}`;
+          if (
+            rawPrefix === target ||
+            decodedPrefix === target ||
+            rawPrefix === targetDecodedBySeg
+          ) {
+            return rawPrefix;
+          }
+        }
+        for (let k = 1; k <= rawSegs.length; k += 1) {
+          const prefixSegs = rawSegs.slice(0, k);
+          const rawPrefix = `/${prefixSegs.join('/')}`;
+          if (/[?#\\]/.test(rawPrefix)) continue;
+          const decodedPrefix = `/${prefixSegs.map(safeDecodeURIComponent).join('/')}`;
+          if (
+            rawPrefix.toLowerCase() === targetLower ||
+            decodedPrefix.toLowerCase() === targetLower ||
+            rawPrefix.toLowerCase() === targetDecodedLower ||
+            decodedPrefix === targetDecodedBySeg ||
+            decodedPrefix.toLowerCase() === targetDecodedLower
+          ) {
+            return rawPrefix;
+          }
+        }
+        return undefined;
+      };
+
+      for (const target of targets) {
+        const matched = findMatch(target);
+        if (matched !== undefined) return matched;
       }
     }
   }
-  return matchedPathnameBase
+  const fallback = rawTarget.replace(/\/+$/, '') || '/';
+  return fallback
     .replace(/\?/g, '%3F')
     .replace(/#/g, '%23')
     .replace(/\\/g, '%5C');

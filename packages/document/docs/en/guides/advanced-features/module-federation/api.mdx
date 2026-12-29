@@ -25,7 +25,7 @@ Returns: A Bridge factory function to default-export from an exposed module in `
 
 ### createReactRemote
 
-The single public runtime consumer API exported from `@modern-js/runtime/mf`, supporting ordinary components, application modules, and Service Apps. Modern.js auto-injection is enabled by default (injecting the active MF runtime `instance`, inferring `basename` from the matched route, wiring bidirectional `BridgeNavigation`, and connecting SSR routing context). Pass `memoryRoute` to switch to Memory Router, or pass `autoInject: false` to fall back directly to `@module-federation/bridge-react`'s native `createReactRemote`:
+The single public runtime consumer API exported from `@modern-js/runtime/mf`, supporting ordinary components, application modules, and Service Apps. Modern.js auto-injection is enabled by default (injecting the active MF runtime `instance`, inferring `basename` from the matched route, wiring bidirectional `BridgeNavigation`, and connecting SSR routing context). Pass `memoryRoute` to switch to Memory Router, or pass `autoInject: false` to fall back directly to `@module-federation/react`'s native `createReactRemote`:
 
 ```ts
 function createReactRemote<Props = Record<string, unknown>>(
@@ -54,13 +54,13 @@ Returns: A React component that forwards business props to the remote module.
 
 :::note Explicit Overrides and Native Fallback
 
-Regardless of `autoInject`, explicit `instance`, `basename`, `navigation`, `memoryRoute`, `ssr`, and `noSSR` options always take precedence over auto-inferred values. To use declarative `<ReactRemote>` or other low-level Bridge APIs directly, import them from `@module-federation/bridge-react`.
+Regardless of `autoInject`, explicit `instance`, `basename`, `navigation`, `memoryRoute`, `ssr`, and `noSSR` options always take precedence over auto-inferred values. To use declarative `<ReactRemote>` or other low-level Bridge APIs directly, import them from `@module-federation/react`.
 
 :::
 
 ### prefetchBridgeService and clearPrefetchedBridgeServices
 
-Imported from `@module-federation/bridge-react`, fires a streaming Service App `POST` and buffers frames ahead of `createReactRemote` or `<ReactRemote>` mount (for example in `source.preEntry` or before client route transitions):
+Imported from `@module-federation/react/service`, fires a streaming Service App `POST` and buffers frames ahead of `createReactRemote` or `<ReactRemote>` mount (for example in `source.preEntry` or before client route transitions):
 
 ```ts
 function prefetchBridgeService(

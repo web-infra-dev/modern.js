@@ -25,14 +25,22 @@ export const resolveExportTarget = (
   if (typeof entry === 'object') {
     const obj = entry as Record<string, unknown>;
     const allowNode = options?.allowNode !== false;
+    const browserEntry = obj.browser as Record<string, unknown> | string | undefined;
+    const importEntry = obj.import as Record<string, unknown> | string | undefined;
+    const nodeEntry = obj.node as Record<string, unknown> | string | undefined;
     const candidate =
-      obj.browser ??
+      (typeof browserEntry === 'object'
+        ? ((browserEntry?.import as Record<string, unknown> | undefined)?.default ??
+          browserEntry?.import ??
+          browserEntry?.default)
+        : browserEntry) ??
       obj.default ??
-      (obj.import as Record<string, unknown> | undefined)?.default ??
-      obj.import ??
+      (typeof importEntry === 'object' ? importEntry?.default : importEntry) ??
       (allowNode
-        ? ((obj.node as Record<string, unknown> | undefined)?.default ??
-          obj.node)
+        ? typeof nodeEntry === 'object'
+          ? ((nodeEntry?.import as Record<string, unknown> | undefined)?.default ??
+            nodeEntry?.default)
+          : nodeEntry
         : undefined);
     if (typeof candidate === 'string') {
       return require.resolve(path.resolve(packageDir, candidate));
@@ -82,25 +90,44 @@ export const resolveRuntimePackageJson = (
   return undefined;
 };
 
+export const resolveMfReactPackage = (
+  searchPaths: string[],
+): { packageDir: string; exports: Record<string, any> } => {
+  const pkgPath = require.resolve('@module-federation/react/package.json', {
+    paths: searchPaths,
+  });
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  return {
+    packageDir: path.dirname(pkgPath),
+    exports: pkg.exports || {},
+  };
+};
+
 const resolveBridgeModules = (appDirectory: string, metaName: string) => {
   const runtimePkg = resolveRuntimePackageJson(appDirectory, metaName);
   const consumerDirectory = runtimePkg?.packageDir ?? appDirectory;
-  const bridgePackage = require.resolve(
-    '@module-federation/bridge-react/package.json',
-    { paths: [consumerDirectory, __dirname] },
-  );
-  const pkg = JSON.parse(fs.readFileSync(bridgePackage, 'utf8'));
-  const packageDir = path.dirname(bridgePackage);
-  const exports = pkg.exports;
+  const { packageDir, exports } = resolveMfReactPackage([
+    consumerDirectory,
+    __dirname,
+  ]);
   return {
     contextModule: resolveExportTarget(packageDir, exports['./ssr']?.import)!,
-    baseEdgeModule: resolveExportTarget(
-      packageDir,
-      exports['./base']?.workerd?.import ?? exports['./base']?.node?.import,
-    ),
     indexEdgeModule: resolveExportTarget(
       packageDir,
       exports['.']?.workerd?.import ?? exports['.']?.node?.import,
+    ),
+    serverEdgeModule: resolveExportTarget(
+      packageDir,
+      exports['./server']?.workerd?.import ?? exports['./server']?.import,
+    ),
+    serviceEdgeModule: resolveExportTarget(
+      packageDir,
+      exports['./service']?.workerd?.import ?? exports['./service/edge']?.import,
+    ),
+    servicePluginEdgeModule: resolveExportTarget(
+      packageDir,
+      exports['./service/plugin']?.workerd?.import ??
+        exports['./service/plugin']?.node?.import,
     ),
   };
 };
@@ -149,11 +176,19 @@ export class BridgeSSRPlugin {
     const resolved = this.contextModule
       ? {
           contextModule: this.contextModule,
-          baseEdgeModule: undefined,
           indexEdgeModule: undefined,
+          serverEdgeModule: undefined,
+          serviceEdgeModule: undefined,
+          servicePluginEdgeModule: undefined,
         }
       : resolveBridgeModules(compiler.context, this.metaName);
-    const { contextModule, baseEdgeModule, indexEdgeModule } = resolved;
+    const {
+      contextModule,
+      indexEdgeModule,
+      serverEdgeModule,
+      serviceEdgeModule,
+      servicePluginEdgeModule,
+    } = resolved;
 
     compiler.hooks.normalModuleFactory.tap('ModernBridgeSSRPlugin', factory => {
       factory.hooks.beforeResolve.tap('ModernBridgeSSRPlugin', data => {
@@ -161,35 +196,36 @@ export class BridgeSSRPlugin {
         const issuerLayer = (data as { contextInfo?: { issuerLayer?: string } })
           .contextInfo?.issuerLayer;
         if (
-          data.request === '@module-federation/bridge-react/ssr' ||
-          (/^\.\/ssr\.(?:[mc]js|(?:es|cjs)\.js)$/.test(data.request) &&
-            /[\\/]bridge-react[\\/]dist$/.test(data.context)) ||
-          /[\\/]bridge-react[\\/]dist[\\/]ssr\.(?:[mc]js|(?:es|cjs)\.js)$/.test(
+          data.request === '@module-federation/react/ssr' ||
+          (/^\.\/ssr\.[mc]js$/.test(data.request) &&
+            /[\\/]@module-federation[\\/]react[\\/]dist$/.test(data.context)) ||
+          /[\\/]@module-federation[\\/]react[\\/]dist[\\/]ssr\.[mc]js$/.test(
             data.request,
           )
         ) {
           data.request = contextModule;
         } else if (
-          /^@module-federation\/bridge-react\/v(?:18|19)$/.test(data.request)
+          isWorker &&
+          serverEdgeModule &&
+          data.request === '@module-federation/react/server'
         ) {
-          data.request = isWorker
-            ? '@module-federation/bridge-react/server-edge'
-            : '@module-federation/bridge-react/server';
+          data.request = serverEdgeModule;
         } else if (
           isWorker &&
-          data.request === '@module-federation/bridge-react/server'
+          serviceEdgeModule &&
+          data.request === '@module-federation/react/service'
         ) {
-          data.request = '@module-federation/bridge-react/server-edge';
+          data.request = serviceEdgeModule;
         } else if (
           isWorker &&
-          baseEdgeModule &&
-          data.request === '@module-federation/bridge-react/base'
+          servicePluginEdgeModule &&
+          data.request === '@module-federation/react/service/plugin'
         ) {
-          data.request = baseEdgeModule;
+          data.request = servicePluginEdgeModule;
         } else if (
           isWorker &&
           indexEdgeModule &&
-          data.request === '@module-federation/bridge-react'
+          data.request === '@module-federation/react'
         ) {
           data.request = indexEdgeModule;
         } else if (

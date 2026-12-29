@@ -109,15 +109,15 @@ export default defineConfig({
 });
 ```
 
-在 `source.preEntry` 或客户端路由切换前，也可以直接调用 `@module-federation/bridge-react` 导出的 `prefetchBridgeService` 手动预拉取目标 Service App 流（详见 [API](/guides/advanced-features/module-federation/api#prefetchbridgeservice-与-clearprefetchedbridgeservices)）。
+在 `source.preEntry` 或客户端路由切换前，也可以直接调用 `@module-federation/react/service` 导出的 `prefetchBridgeService` 手动预拉取目标 Service App 流（详见 [API](/guides/advanced-features/module-federation/api#prefetchbridgeservice-与-clearprefetchedbridgeservices)）。
 
 ## 消费 Service App
 
-消费端代码与普通应用级模块完全一致，使用 `@modern-js/runtime/mf` 导出的 `createReactRemote`（或从 `@module-federation/bridge-react` 导入 `<ReactRemote>`）：
+消费端代码与普通应用级模块完全一致，使用 `@modern-js/runtime/mf` 导出的 `createReactRemote`（或从 `@module-federation/react` 导入 `<ReactRemote>`）：
 
 ```tsx title="src/routes/page.tsx"
 import { createReactRemote } from '@modern-js/runtime/mf';
-import { ReactRemote } from '@module-federation/bridge-react';
+import { ReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
 const loadWeather = () => loadRemote('weather/App');

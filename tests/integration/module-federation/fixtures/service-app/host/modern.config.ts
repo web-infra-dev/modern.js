@@ -11,6 +11,6 @@ export default defineConfig({
   output: { assetPrefix: origin(name, 0) + '/' },
   dev: { assetPrefix: origin(name, 0) + '/', lazyCompilation: false },
   performance: { buildCache: false },
-  moduleFederation: true,
+  moduleFederation: { service: true },
   plugins: [appTools()],
 });

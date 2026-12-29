@@ -79,8 +79,8 @@ function packageAudit() {
     '@module-federation/enhanced': resolvePackageRoot(
       '@module-federation/enhanced',
     ),
-    '@module-federation/bridge-react': packageRoot(
-      pluginRequire.resolve('@module-federation/bridge-react/service-node'),
+    '@module-federation/react': packageRoot(
+      pluginRequire.resolve('@module-federation/react/service'),
     ),
   };
   return Object.fromEntries(

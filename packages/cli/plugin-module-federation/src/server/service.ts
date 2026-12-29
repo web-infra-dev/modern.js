@@ -16,18 +16,20 @@ import {
 import { generateSnapshotFromManifest } from '@module-federation/sdk';
 import {
   createBridgeServiceHandler,
-  type BridgeServiceAuthorizeOutcome,
-  type BridgeServiceAuthorizeResult,
-  type BridgeServiceCacheOptions,
-  type BridgeServiceHandlerOptions,
-  type BridgeServiceRequestContext,
-  type BridgeServices,
-} from '@module-federation/bridge-react/service-node';
+  createBridgeServiceProxyHandler,
+} from '@module-federation/react/service';
+import type {
+  BridgeServiceAuthorizeOutcome,
+  BridgeServiceAuthorizeResult,
+  BridgeServiceCacheOptions,
+  BridgeServiceHandlerOptions,
+  BridgeServiceRequestContext,
+  BridgeServices,
+} from '@module-federation/react/service/edge';
 import {
   normalizeBridgeSSR,
   type BridgeProviderInstance,
-} from '@module-federation/bridge-react/ssr';
-import { createBridgeServiceProxyHandler } from '@module-federation/bridge-react/service';
+} from '@module-federation/react/ssr';
 import { SERVICE_INGRESS_PREFIX } from '../servicePath';
 import type { ServiceConsumerServerOptions } from './serviceServerConfig';
 import type { Manifest } from '@module-federation/sdk';

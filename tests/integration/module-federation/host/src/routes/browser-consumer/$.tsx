@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useLocation } from '@modern-js/runtime/router';
 import { createReactRemote } from '@modern-js/runtime/mf';
-import { createReactRemote as createCoreRemote } from '@module-federation/bridge-react';
+import { createReactRemote as createCoreRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
 // A separate React root has no Modern Router context. This exercises the real

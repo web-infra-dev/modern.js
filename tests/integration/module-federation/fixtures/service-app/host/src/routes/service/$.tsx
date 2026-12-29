@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useLocation } from '@modern-js/runtime/router';
 import { createReactRemote } from '@modern-js/runtime/mf';
-import { ReactRemote } from '@module-federation/bridge-react';
+import { ReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 import WeatherApp from 'provider/ServiceWeatherApplication';
 

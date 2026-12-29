@@ -71,6 +71,7 @@ import {
 import { attachModernRouteDataAggregators } from './routeDataAggregators';
 import {
   resolveExportTarget,
+  resolveMfReactPackage,
   resolveRuntimePackageJson,
 } from './BridgeSSRPlugin';
 
@@ -831,16 +832,39 @@ export const moduleFederationConfigPlugin = (
       });
     }
     const rawServicePrefetch = userConfig.originPluginOptions.servicePrefetch;
+    const prefetchOpts =
+      typeof rawServicePrefetch === 'object' && rawServicePrefetch !== null
+        ? rawServicePrefetch
+        : undefined;
+    const hasExplicitServicePrefetch =
+      rawServicePrefetch === true ||
+      Boolean(prefetchOpts && prefetchOpts.enabled !== false);
+    const hasExplicitServiceOption = Boolean(
+      userConfig.originPluginOptions.service,
+    );
+    const hasExplicitBrowserServices = Object.keys(browserServices).length > 0;
+    const hasConfiguredExposes = Boolean(
+      mfConfig.exposes &&
+        (Array.isArray(mfConfig.exposes)
+          ? mfConfig.exposes.length > 0
+          : Object.keys(mfConfig.exposes).length > 0),
+    );
+    // Client-side Service plugin and CSR <head> prefetch injection ONLY opt in
+    // via explicit `moduleFederation.service*` options in modern.config.*.
+    // Never couple client injection to the mere presence of `server/modern.server.*`.
+    const hasExplicitClientServiceConsumer = Boolean(
+      hasExplicitBrowserServices ||
+      hasExplicitServicePrefetch ||
+      (hasExplicitServiceOption &&
+        (remotes.length > 0 || discovery.enabled || !hasConfiguredExposes)),
+    );
     const nodeServerConfig = appDirectory
       ? getEdgeServiceServerConfig(appDirectory, metaName)
       : undefined;
-    if (
-      remotes.length ||
-      Object.keys(browserServices).length ||
-      discovery.enabled ||
-      Boolean(rawServicePrefetch) ||
-      Boolean(nodeServerConfig)
-    ) {
+    const hasServerServiceConsumer = Boolean(
+      hasExplicitClientServiceConsumer || nodeServerConfig,
+    );
+    if (hasServerServiceConsumer) {
       const runtimePlugins = isEdgeWorkerOnly
         ? undefined
         : configureServiceRuntimePlugins(api, mfConfig.runtimePlugins);
@@ -852,17 +876,6 @@ export const moduleFederationConfigPlugin = (
           { name: ssrConfig.name },
         ],
         ssrConfig.runtimePlugins,
-      );
-      csrConfig.runtimePlugins ||= [];
-      injectRuntimePlugins(
-        [
-          require.resolve('@module-federation/bridge-react/service-runtime-plugin'),
-          {
-            ingressPath: SERVICE_INGRESS_PREFIX,
-            services: browserServices,
-          },
-        ],
-        csrConfig.runtimePlugins,
       );
       if (!isEdgeWorkerOnly) {
         api._internalServerPlugins(({ plugins }) => {
@@ -879,6 +892,26 @@ export const moduleFederationConfigPlugin = (
           return { plugins };
         });
       }
+    }
+    if (hasExplicitClientServiceConsumer) {
+      csrConfig.runtimePlugins ||= [];
+      const mfReactPkg = resolveMfReactPackage([appDirectory, __dirname]);
+      const browserServicePluginPath =
+        resolveExportTarget(
+          mfReactPkg.packageDir,
+          mfReactPkg.exports['./service/plugin'],
+          { allowNode: false },
+        ) ?? require.resolve('@module-federation/react/service/plugin');
+      injectRuntimePlugins(
+        [
+          browserServicePluginPath,
+          {
+            ingressPath: SERVICE_INGRESS_PREFIX,
+            services: browserServices,
+          },
+        ],
+        csrConfig.runtimePlugins,
+      );
     }
     userConfig.ssrConfig = ssrConfig;
     userConfig.csrConfig = csrConfig;
@@ -1267,18 +1300,11 @@ export const moduleFederationConfigPlugin = (
         };
       }
 
-      const prefetchOpts =
-        typeof rawServicePrefetch === 'object' && rawServicePrefetch !== null
-          ? rawServicePrefetch
-          : undefined;
       const shouldInjectServicePrefetch =
         !enableSSR &&
         rawServicePrefetch !== false &&
         prefetchOpts?.enabled !== false &&
-        (Boolean(rawServicePrefetch) ||
-          remotes.length > 0 ||
-          Object.keys(browserServices).length > 0 ||
-          discovery.enabled);
+        hasExplicitClientServiceConsumer;
       const servicePrefetchTag = shouldInjectServicePrefetch
         ? {
             tag: 'script',

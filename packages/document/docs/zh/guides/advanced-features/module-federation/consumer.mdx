@@ -43,11 +43,11 @@ export default createModuleFederationConfig({
 
 ## 使用统一消费 API
 
-推荐从 `@modern-js/runtime/mf` 导入 `createReactRemote`（或从 `@module-federation/bridge-react` 导入 `<ReactRemote>`），搭配 `@module-federation/enhanced/runtime` 的 `loadRemote` 使用：
+推荐从 `@modern-js/runtime/mf` 导入 `createReactRemote`（或从 `@module-federation/react` 导入 `<ReactRemote>`），搭配 `@module-federation/enhanced/runtime` 的 `loadRemote` 使用：
 
 ```tsx title="src/routes/remote/page.tsx"
 import { createReactRemote } from '@modern-js/runtime/mf';
-import { ReactRemote } from '@module-federation/bridge-react';
+import { ReactRemote } from '@module-federation/react';
 import { loadRemote } from '@module-federation/enhanced/runtime';
 
 const loadButton = () =>

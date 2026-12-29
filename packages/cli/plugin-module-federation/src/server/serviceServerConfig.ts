@@ -1,28 +1,17 @@
-import type { BridgeServiceProxyOptions } from '@module-federation/bridge-react/service';
 import type {
-  BridgeServiceHandlerOptions,
+  BridgeServiceHandlerConfigFields,
   BridgeServicePolicy,
+  BridgeServiceProxyConfigFields,
   BridgeServices,
-} from '@module-federation/bridge-react/service-edge';
+} from '../serviceContractTypes';
 import type { ServiceRemote } from '../serviceRemotes';
 
-export type ServiceProducerServerOptions = Pick<
-  BridgeServiceHandlerOptions,
-  'cache' | 'cors' | 'authorize'
-> & {
+export type ServiceProducerServerOptions = BridgeServiceHandlerConfigFields & {
   /** Node only: load this producer's own server bundles from disk (default true). */
   localBundles?: boolean;
 };
 
-export type ServiceConsumerServerOptions = Pick<
-  BridgeServiceProxyOptions,
-  | 'publicOrigin'
-  | 'trustedOrigins'
-  | 'trustForwardedHeaders'
-  | 'allowForwardHeaders'
-  | 'serviceOrigin'
-  | 'timeoutMs'
-> & {
+export type ServiceConsumerServerOptions = BridgeServiceProxyConfigFields & {
   services?: BridgeServices;
   /** Override or add server-trusted manifest registrations, by canonical name or alias. */
   remotes?: ServiceRemote[];

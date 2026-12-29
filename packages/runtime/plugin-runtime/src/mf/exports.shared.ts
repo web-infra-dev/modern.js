@@ -13,21 +13,28 @@ export type {
   ReactRemoteProps,
   ReactRemoteErrorInfo,
   ReactRemoteComponent,
+  ReactRemoteBoundComponent,
+  ReactRemoteComponentPrefetchOptions,
+  ReactRemotePlugin,
+  FactoryPrefetchOptions,
   RemoteSource,
   RemoteExportName,
   InferRemoteProps,
   BridgeProvider,
+} from '@module-federation/react';
+export type {
   BridgeServicePrefetchRequest,
   BridgeServicePrefetchOptions,
   BridgeServicePrefetchHandle,
-} from '@module-federation/bridge-react/base';
+  ServiceAppPluginOptions,
+} from '@module-federation/react/service';
 export type {
   DataLoaderCallable,
   DataLoaderExecuteContext,
   DefineDataLoaderObjectOptions,
   DefineDataLoaderOptions,
 } from '../data-loader';
-export type { PrefetchOptions as RemotePrefetchOptions } from '@module-federation/bridge-react/prefetch';
+export type { PrefetchOptions as RemotePrefetchOptions } from '@module-federation/react/prefetch';
 export type {
   RemoteUpdateTarget,
   RemoteUpdateOptions,

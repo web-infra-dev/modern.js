@@ -3,11 +3,11 @@ import {
   getInstance,
   registerRemotes,
 } from '@module-federation/enhanced/runtime';
-import { lazyLoadComponentPlugin } from '@module-federation/bridge-react';
+import { prefetchPlugin } from '@module-federation/react/prefetch';
 
-// The existing explicit data-prefetch API is supplied by the runtime plugin.
+// Explicit data-prefetch API is supplied by the lightweight React-free prefetch plugin.
 // Component rendering itself always goes through the unified framework API.
-getInstance()!.registerPlugins([lazyLoadComponentPlugin()]);
+getInstance()!.registerPlugins([prefetchPlugin()]);
 registerRemotes([
   {
     name: 'lab_library',

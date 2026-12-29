@@ -51,6 +51,7 @@ export default defineConfig({
   performance: { buildCache: false },
   moduleFederation: {
     fetchServerQuery: { lab: 'federation' },
+    ...(process.env.MF_LAB_SERVICE ? { service: true } : {}),
     ...(process.env.MF_LAB_UPDATES
       ? {
           ssr: {

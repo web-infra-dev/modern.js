@@ -1,5 +1,5 @@
 import type { ModuleFederationRuntimePlugin } from '@module-federation/enhanced/runtime';
-import bridgeServicePlugin from '@module-federation/bridge-react/service-runtime-plugin.node';
+import bridgeServicePlugin from '@module-federation/react/service/plugin';
 import {
   resolveEdgeServicePolicies,
   resolveEdgeServiceRemotes,

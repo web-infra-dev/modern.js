@@ -12,6 +12,7 @@ import {
 } from '@module-federation/sdk';
 import {
   createBridgeServiceHandler,
+  createBridgeServiceProxyHandler,
   type BridgeServiceAuthorizeOutcome,
   type BridgeServiceAuthorizeResult,
   type BridgeServiceCacheOptions,
@@ -19,12 +20,11 @@ import {
   type BridgeServiceHandlerOptions,
   type BridgeServiceRequestContext,
   type BridgeServices,
-} from '@module-federation/bridge-react/service-edge';
+} from '@module-federation/react/service/edge';
 import {
   normalizeBridgeSSR,
   type BridgeProviderInstance,
-} from '@module-federation/bridge-react/ssr';
-import { createBridgeServiceProxyHandler } from '@module-federation/bridge-react/service';
+} from '@module-federation/react/ssr';
 import { normalizeServiceProviderCacheOptions } from '../serviceProvider';
 import {
   mergeBridgeServices,

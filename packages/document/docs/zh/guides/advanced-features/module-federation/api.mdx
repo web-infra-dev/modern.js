@@ -25,7 +25,7 @@ function createModernBridgeComponent<Props = Record<string, unknown>>(
 
 ### createReactRemote
 
-从 `@modern-js/runtime/mf` 导入的唯一公开消费 API，同时支持普通组件、应用级模块与 Service App。默认开启 Modern.js 自动注入（自动注入当前激活的 MF runtime `instance`、推导匹配路由的 `basename`、连接双向 `BridgeNavigation` 以及 SSR 路由上下文），传入 `memoryRoute` 时自动切换为 Memory Router，传入 `autoInject: false` 时退回底层 `@module-federation/bridge-react` 原生 `createReactRemote` 行为：
+从 `@modern-js/runtime/mf` 导入的唯一公开消费 API，同时支持普通组件、应用级模块与 Service App。默认开启 Modern.js 自动注入（自动注入当前激活的 MF runtime `instance`、推导匹配路由的 `basename`、连接双向 `BridgeNavigation` 以及 SSR 路由上下文），传入 `memoryRoute` 时自动切换为 Memory Router，传入 `autoInject: false` 时退回底层 `@module-federation/react` 原生 `createReactRemote` 行为：
 
 ```ts
 function createReactRemote<Props = Record<string, unknown>>(
@@ -54,13 +54,13 @@ function createReactRemote<Props = Record<string, unknown>>(
 
 :::note 显式参数优先与原生退回
 
-无论 `autoInject` 处于何种状态，用户显式传入的 `instance`、`basename`、`navigation`、`memoryRoute`、`ssr` 与 `noSSR` 参数一律优先于自动推导值。如需直接使用底层声明式 `<ReactRemote>` 或其他低层 Bridge API，可直接从 `@module-federation/bridge-react` 导入。
+无论 `autoInject` 处于何种状态，用户显式传入的 `instance`、`basename`、`navigation`、`memoryRoute`、`ssr` 与 `noSSR` 参数一律优先于自动推导值。如需直接使用底层声明式 `<ReactRemote>` 或其他低层 Bridge API，可直接从 `@module-federation/react` 导入。
 
 :::
 
 ### prefetchBridgeService 与 clearPrefetchedBridgeServices
 
-从 `@module-federation/bridge-react` 导入，用于在 CSR 宿主的 `source.preEntry` 或路由切换前提前发起 Service App 流式 `POST` 并缓冲首屏帧，待 `createReactRemote` 或 `<ReactRemote>` 挂载时直接认领：
+从 `@module-federation/react/service` 导入，用于在 CSR 宿主的 `source.preEntry` 或路由切换前提前发起 Service App 流式 `POST` 并缓冲首屏帧，待 `createReactRemote` 或 `<ReactRemote>` 挂载时直接认领：
 
 ```ts
 function prefetchBridgeService(

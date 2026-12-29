@@ -269,7 +269,7 @@ const source = (
 ) => `
 ${registry}
 import { createRoot as makeRoot } from '@modern-js/runtime/react';
-import { createBridgeComponent as bridge } from '@module-federation/bridge-react';
+import { createBridgeComponent as bridge } from '@module-federation/react';
 const ProductRoot = makeRoot(${argument});
 const provider = bridge({ rootComponent: ProductRoot });
 export default provider;
@@ -311,7 +311,7 @@ describe('Modern root expose analysis', () => {
     const input = source("{ route: '/product' }")
       .replace(
         "'@modern-js/runtime/mf'",
-        "'@module-federation/bridge-react/v18'",
+        "'@module-federation/react'",
       )
       .replaceAll('ProductRoot', 'rootComponent')
       .replace('rootComponent: rootComponent', 'rootComponent');

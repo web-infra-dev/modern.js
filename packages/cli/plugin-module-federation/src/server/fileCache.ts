@@ -1,5 +1,5 @@
 import { lstat, readFile } from 'node:fs/promises';
-import { SizeLimitedCache } from '@module-federation/bridge-react/size-limited-cache';
+import { SizeLimitedCache } from './sizeLimitedCache';
 
 export interface FileResult {
   content: string;

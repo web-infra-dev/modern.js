@@ -883,9 +883,9 @@ describe('MF applications browser integration', () => {
 
   it('store.prefetch triggers Service App streaming prefetch via unified prefetch() with aligned mountId/consumer props', async () => {
     const { default: bridgeServicePlugin } =
-      await import('@module-federation/bridge-react/service-runtime-plugin');
+      await import('@module-federation/react/service/plugin');
     const { clearPrefetchedBridgeServices } =
-      await import('@module-federation/bridge-react/base');
+      await import('@module-federation/react/service');
     const { ReactRemote } = await import('../../src/mf/remote');
     const encoder = new TextEncoder();
     const fetchBodies: any[] = [];

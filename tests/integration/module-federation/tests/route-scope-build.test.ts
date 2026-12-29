@@ -55,7 +55,7 @@ async function build(
     '@modern-js/runtime',
     '@modern-js/app-tools',
     '@module-federation/enhanced',
-    '@module-federation/bridge-react',
+    '@module-federation/react',
     'react',
     'react-dom',
     'typescript',
@@ -141,7 +141,7 @@ async function build(
     'src/export.tsx',
     `import '@modern-js/runtime/registry/${options.multiEntry ? 'admin' : 'index'}';
 import { createRoot } from '@modern-js/runtime/react';
-import { createBridgeComponent } from '@module-federation/bridge-react';
+import { createBridgeComponent } from '@module-federation/react';
 const Root = createRoot(${argument});
 export default createBridgeComponent({ rootComponent: Root });`,
   );

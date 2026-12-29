@@ -14,7 +14,7 @@ import {
 import {
   bridgeServicePlugin,
   createBridgeServiceHandler,
-} from '@module-federation/bridge-react/service-node';
+} from '@module-federation/react/service';
 import {
   createBridgeServiceIngressMiddleware,
   createEdgeBridgeServiceIngressMiddleware,

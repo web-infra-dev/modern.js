@@ -127,10 +127,10 @@ for (const [format, extension] of [
     ![...dataLoaderGraph.imports].some(
       name =>
         /^(react|react-dom|scheduler|node:)/.test(name) ||
-        (name.startsWith('@module-federation/bridge-react') &&
-          name !== '@module-federation/bridge-react/data-loader'),
+        (name.startsWith('@module-federation/react') &&
+          name !== '@module-federation/react/data-loader'),
     ),
-    `${format}/data-loader.${extension} must not import React, bridge-react React entries, or Node builtins: ${[...dataLoaderGraph.imports].join(', ')}`,
+    `${format}/data-loader.${extension} must not import React, @module-federation/react React entries, or Node builtins: ${[...dataLoaderGraph.imports].join(', ')}`,
   );
   console.log(
     `${format}/data-loader.${extension}: pure data-loader boundary passed (${dataLoaderGraph.files.size} local modules)`,
@@ -143,9 +143,9 @@ for (const [format, extension] of [
       name =>
         name.startsWith('node:') ||
         name.startsWith('react-dom') ||
-        name.startsWith('@module-federation/bridge-react'),
+        name.startsWith('@module-federation/react'),
     ),
-    `${format}/mf/discovery.${extension} must not import Node builtins, react-dom, or bridge-react: ${[...discoveryGraph.imports].join(', ')}`,
+    `${format}/mf/discovery.${extension} must not import Node builtins, react-dom, or @module-federation/react: ${[...discoveryGraph.imports].join(', ')}`,
   );
   console.log(
     `${format}/mf/discovery.${extension}: discovery boundary passed (${discoveryGraph.files.size} local modules)`,
@@ -155,7 +155,7 @@ for (const [format, extension] of [
   const providerBrowserGraph = await graph(output, `mf/provider.${extension}`);
   assert(
     ![...providerBrowserGraph.imports].some(name =>
-      /^(node:|@module-federation\/bridge-react\/(server|ssr-node)$)/.test(
+      /^(node:|@module-federation\/react\/(server|ssr-node)$)/.test(
         name,
       ),
     ),
