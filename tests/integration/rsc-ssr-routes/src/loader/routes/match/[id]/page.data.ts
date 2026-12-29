@@ -1,5 +1,5 @@
 export type LoaderResult = {
-  matchedId: string;
+  loadedId: string;
 };
 
 export const loader = async ({
@@ -8,5 +8,5 @@ export const loader = async ({
   request: Request;
   params: { id: string };
 }): Promise<LoaderResult> => {
-  return { matchedId: params.id };
+  return { loadedId: `loader:${params.id}` };
 };
