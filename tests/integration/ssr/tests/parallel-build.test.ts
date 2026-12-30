@@ -154,6 +154,13 @@ describe('performance.parallelBuild', () => {
     const single = await build(false);
     const parallel = await build(true);
 
+    expect(single.output).not.toContain('[parallel-build]');
+    expect(parallel.output).toContain(
+      'Main: [client]. Assigned to worker: [server].',
+    );
+    expect(parallel.output).not.toContain(
+      'Worker environments after plugin setup',
+    );
     expect(Object.keys(parallel.digests).length).toBeGreaterThan(0);
     expect(parallel.digests).toEqual(single.digests);
     expect(
@@ -200,6 +207,52 @@ describe('performance.parallelBuild', () => {
         parallelClientPid,
       );
     }
+  });
+
+  test('explains why an extra environment at planning time keeps the build in one process', async () => {
+    const { result } = await run(true, 'early-helper');
+    const output = `${result.stdout}\n${result.stderr}`;
+    expect(result.code, output).toBe(0);
+    expect(output).not.toContain(
+      'Compiling the server environment in a worker process',
+    );
+    expect(output).toContain(
+      'expected exactly the client and server environments',
+    );
+    expect(output).toContain('Environments: [client, server, helper]');
+  });
+
+  test('allows a client dependency on a compiler added to the main process', async () => {
+    const { result } = await run(true, 'late-helper');
+    const output = `${result.stdout}\n${result.stderr}`;
+    expect(result.code, output).toBe(0);
+    expect(output).toContain(
+      'Main: [client, helper]. Assigned to worker: [server].',
+    );
+  });
+
+  test('reports environments added by a plugin in the worker', async () => {
+    const { result } = await run(true, 'worker-helper');
+    const output = `${result.stdout}\n${result.stderr}`;
+    expect(result.code, output).toBe(0);
+    expect(output).toContain(
+      'Worker environments after plugin setup: [server, helper]',
+    );
+  });
+
+  test.each([
+    ['client', 'server'],
+    ['server', 'client'],
+  ])('rejects a dependency from %s to %s only when split', async (from, to) => {
+    const scenario = `${from}-depends-on-${to}`;
+    const { result: single } = await run(false, scenario);
+    expect(single.code, `${single.stdout}\n${single.stderr}`).toBe(0);
+
+    const { result: parallel } = await run(true, scenario);
+    const output = `${parallel.stdout}\n${parallel.stderr}`;
+    expect(parallel.code).not.toBe(0);
+    expect(output).toContain(`"${from}" depends on "${to}"`);
+    expect(output).toContain('set performance.parallelBuild to false');
   });
 
   test('fails the build with the original reason when the server environment fails in the worker', async () => {

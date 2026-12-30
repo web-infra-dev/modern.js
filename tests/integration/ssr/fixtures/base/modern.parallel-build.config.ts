@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { AppToolsAPI } from '@modern-js/app-tools';
 import baseConfig from './modern.config';
 
 const base = baseConfig as {
@@ -48,6 +49,34 @@ const generateModulePlugin = () => ({
   },
 });
 
+const extraEnvironmentPlugin = {
+  name: 'test-extra-environment',
+  setup(api: AppToolsAPI) {
+    const owner = scenario === 'worker-helper' ? 'server' : 'client';
+    const extra = {
+      source: { entry: { helper: 'data:text/javascript,self.postMessage(1)' } },
+      output: { target: 'web-worker' as const },
+      tools: { htmlPlugin: false as const },
+    };
+    if (scenario === 'early-helper') {
+      api.modifyBuilderEnvironments(({ environments }) => ({
+        environments: { ...environments, helper: extra },
+      }));
+    } else {
+      api.modifyRsbuildConfig(({ environments }) => {
+        if (environments?.[owner]) {
+          environments.helper = extra;
+        }
+      });
+    }
+    api.modifyRspackConfig((config, { environment }) => {
+      if (environment.name === owner) {
+        config.dependencies = ['helper'];
+      }
+    });
+  },
+};
+
 // Allowed by the type of `builderPlugins`: a promise inside a nested array.
 const nestedBuilderPlugin = (command: string) => ({
   name: 'test-nested-builder-plugin',
@@ -72,6 +101,7 @@ export default ({ command }: { command: string }) => ({
       },
     },
     ...(scenario === 'generated-module' ? [generateModulePlugin()] : []),
+    ...(scenario?.endsWith('-helper') ? [extraEnvironmentPlugin] : []),
   ],
   ...(scenario === 'nested-builder-plugins'
     ? {
@@ -95,7 +125,11 @@ export default ({ command }: { command: string }) => ({
   tools: {
     ...base.tools,
     rspack: (
-      config: { entry?: Record<string, unknown>; plugins?: unknown[] },
+      config: {
+        entry?: Record<string, unknown>;
+        plugins?: unknown[];
+        dependencies?: string[];
+      },
       {
         isServer,
         rspack,
@@ -105,6 +139,12 @@ export default ({ command }: { command: string }) => ({
       },
     ) => {
       observe(`rspack:${isServer ? 'server' : 'client'}`, command);
+      if (scenario === 'client-depends-on-server' && !isServer) {
+        config.dependencies = ['server'];
+      }
+      if (scenario === 'server-depends-on-client' && isServer) {
+        config.dependencies = ['client'];
+      }
       if (scenario === 'server-error' && isServer) {
         throw new Error('server environment config error');
       }
