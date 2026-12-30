@@ -234,7 +234,10 @@ export default function Page() {
         {mode === 'connect' ? (
           <>
             <h2 id="modal-title">连接 MCP Apps</h2>
-            <p>在支持 MCP Apps 的本机宿主里添加 Streamable HTTP 服务。</p>
+            <p>
+              在支持 MCP Apps 的宿主里添加 Streamable HTTP
+              服务。跨设备连接时，请使用宿主能访问的服务器 IP 或域名。
+            </p>
             <pre>{address}</pre>
             <button
               onClick={async () => {

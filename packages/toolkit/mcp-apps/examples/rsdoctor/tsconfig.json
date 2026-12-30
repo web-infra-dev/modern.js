@@ -12,6 +12,6 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext"
   },
-  "include": ["src", "shared", "modern.config.ts", "api", "server"],
+  "include": ["src", "shared", "modern.config.ts", "api"],
   "exclude": ["**/node_modules"]
 }
