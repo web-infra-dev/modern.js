@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-routes",
+    "testFile": "tests/integration/rsc-ssr-routes/tests/index.test.ts",
+    "testNamePattern": "reads fresh server loader data on each client route visit$"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/loader/routes/client-only-with-loader/page.data.ts"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}
