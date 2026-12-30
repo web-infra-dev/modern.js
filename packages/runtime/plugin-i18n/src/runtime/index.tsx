@@ -184,7 +184,8 @@ export const i18nPlugin = (options: I18nPluginOptions): RuntimePlugin => ({
         const runtimeContext = useContext(
           RuntimeContext,
         ) as RuntimeContextWithI18n;
-        const i18nInstance = runtimeContext.i18nInstance;
+        const { i18nInstance, changeLanguage: changeInstanceLanguage } =
+          runtimeContext;
         const initialLang = useMemo(
           () =>
             i18nInstance?.language ||
@@ -230,8 +231,8 @@ export const i18nPlugin = (options: I18nPluginOptions): RuntimePlugin => ({
         );
 
         const contextValue = useMemo(
-          () =>
-            createContextValue(
+          () => ({
+            ...createContextValue(
               lang,
               i18nInstance,
               entryName,
@@ -240,6 +241,8 @@ export const i18nPlugin = (options: I18nPluginOptions): RuntimePlugin => ({
               ignoreRedirectRoutes,
               setLang,
             ),
+            changeInstanceLanguage,
+          }),
           [
             lang,
             i18nInstance,
@@ -248,6 +251,7 @@ export const i18nPlugin = (options: I18nPluginOptions): RuntimePlugin => ({
             localePathRedirect,
             ignoreRedirectRoutes,
             forceUpdate,
+            changeInstanceLanguage,
           ],
         );
 

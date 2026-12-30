@@ -1,5 +1,6 @@
 import {
   type MiddlewareHandler,
+  type MonitorEvent,
   defineServerConfig,
 } from '@modern-js/server-runtime';
 import { value } from '@shared/repro';
@@ -33,8 +34,25 @@ const requestTiming: MiddlewareHandler = async (c, next) => {
   c.res.headers.set('x-message', message);
 };
 
+const reportMonitorEvents: MiddlewareHandler = async (c, next) => {
+  if (!c.req.path.startsWith('/monitors')) {
+    return next();
+  }
+  const events = new Set<string>();
+  c.get('monitors').push((event: MonitorEvent) => {
+    if (event.type === 'log' && event.payload.message.startsWith('report:')) {
+      events.add(event.payload.message.slice('report:'.length));
+    }
+  });
+  await next();
+  if (events.size > 0) {
+    c.res.headers.set('x-monitor-events', [...events].sort().join(', '));
+  }
+};
+
 export default defineServerConfig({
   middlewares: [
+    { name: 'report-monitor-events', handler: reportMonitorEvents },
     {
       name: 'options-handler',
       method: 'options',

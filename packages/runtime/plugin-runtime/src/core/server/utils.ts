@@ -90,7 +90,7 @@ export function getSSRConfigByEntry(
   ssr?: ServerUserConfig['ssr'],
   ssrByEntries?: ServerUserConfig['ssrByEntries'],
 ) {
-  if (ssrByEntries?.[entryName]) {
+  if (ssrByEntries?.[entryName] !== undefined) {
     return ssrByEntries[entryName];
   }
 

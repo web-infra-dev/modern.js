@@ -1,5 +1,16 @@
 # @modern-js/plugin-v2
 
+## 3.19.0
+
+### Patch Changes
+
+- 66e99ab: Load Rsbuild-dependent CLI integrations on demand so Bun AOT no longer statically analyzes Rsdoctor's HTML client during production server startup.
+- Updated dependencies [fc27b4a]
+- Updated dependencies [0460313]
+  - @modern-js/runtime-utils@3.19.0
+  - @modern-js/utils@3.19.0
+  - @modern-js/types@3.19.0
+
 ## 3.18.0
 
 ### Patch Changes

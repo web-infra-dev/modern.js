@@ -1,5 +1,33 @@
 # @modern-js/runtime
 
+## 3.19.0
+
+### Minor Changes
+
+- 576f4f8: feat: add `server.ssr.deferredDataTimeout` so string SSR waits that long for deferred loader data and the browser loads the late values per `<Await>` region; off unless set, and such pages skip the SSR cache
+
+  feat: 新增 `server.ssr.deferredDataTimeout`，字符串 SSR 在该时间内等待 loader 中的 deferred 数据，超时的数据由浏览器按 `<Await>` 区块补取；不配置时不生效，有补取数据的页面不写入 SSR 缓存
+
+### Patch Changes
+
+- d43654a: fix(runtime): respect explicit false values in server.ssrByEntries during code generation and request handling
+
+  fix(runtime): 修复生成入口代码和处理请求时忽略 server.ssrByEntries 中显式 false 配置的问题
+
+- 0460313: fix(runtime): accept React 18.0 and later in peer dependencies again
+
+  fix(runtime): peerDependencies 重新支持 React 18.0 及以上版本
+
+- Updated dependencies [fc27b4a]
+- Updated dependencies [66e99ab]
+- Updated dependencies [0460313]
+  - @modern-js/runtime-utils@3.19.0
+  - @modern-js/plugin@3.19.0
+  - @modern-js/plugin-data-loader@3.19.0
+  - @modern-js/render@3.19.0
+  - @modern-js/utils@3.19.0
+  - @modern-js/types@3.19.0
+
 ## 3.18.0
 
 ### Minor Changes
