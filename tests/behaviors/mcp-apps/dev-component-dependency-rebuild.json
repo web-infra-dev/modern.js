@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "reopens both local cards with a saved dependency edit"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "  server: {",
+    "to": "  tools: { rspack: { watchOptions: { ignored: /local-label\\.ts$/ } } },\n  server: {"
+  },
+  "matrix": [
+    {
+      "name": "flat-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "configFile": "resource-stages.control.json",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "testNamePattern": "preloads critical declarations of the matched route|preloads critical files of the route before its module arrives"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "\"enabled\": true",
+    "to": "\"enabled\": false"
+  }
+}

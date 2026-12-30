@@ -1,80 +1,79 @@
-import dns from 'node:dns';
-import path, { join } from 'path';
-import { fs } from '@modern-js/utils';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import type { ChildProcess } from 'node:child_process';
+import path from 'node:path';
+import puppeteer, { type Browser } from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../utils/modernTestUtils';
 
-const fixtureDir = path.resolve(__dirname, '../fixtures');
+const source = path.resolve(__dirname, '../fixtures/base-async-entry');
 
-dns.setDefaultResultOrder('ipv4first');
-
-describe('init with SSR', () => {
-  let app: any;
-  let appPort: number;
-  let page: Page;
-  let browser: Browser;
-  let appDir: string;
-
-  beforeAll(async () => {
-    appDir = join(fixtureDir, 'base-async-entry');
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
-
+test('delivers the styled SSR page and its split startup scripts in the first document', async () => {
+  const fixture = await createIsolatedTestApp(source);
+  let app: ChildProcess | undefined;
+  let browser: Browser | undefined;
+  try {
+    const port = await getPort();
+    app = await launchApp(fixture.appDir, port);
+    const origin = `http://localhost:${port}`;
     browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-  });
-
-  afterAll(async () => {
-    if (browser) {
-      await browser.close();
-    }
-    if (app) {
-      await killApp(app);
-    }
-  });
-
-  test('should get assets correctly', async () => {
-    page.setJavaScriptEnabled(false);
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: 'load',
+    const initial = await browser.newPage();
+    await initial.setJavaScriptEnabled(false);
+    const response = await initial.goto(origin);
+    expect(response?.status()).toBe(200);
+    expect(await initial.$eval('body', body => body.innerText)).toMatch(
+      /Root layout\s*hello/,
+    );
+    const resources = await initial.evaluate(() => {
+      const styles = Array.from(document.styleSheets).filter(
+        sheet =>
+          sheet.href &&
+          new URL(sheet.href).pathname.startsWith('/split-styles/') &&
+          document.head.contains(sheet.ownerNode),
+      );
+      const background = () => getComputedStyle(document.body).backgroundColor;
+      const styled = background();
+      // Prove it is the split stylesheet, not an unrelated inline/entry style.
+      for (const sheet of styles) sheet.disabled = true;
+      return {
+        styled,
+        withoutSplitStyles: background(),
+        bodyScripts: Array.from(
+          document.body.querySelectorAll<HTMLScriptElement>('script[src]'),
+          s => s.src,
+        ),
+      };
     });
-    const scriptAry = await page.$$eval('body > script', scripts =>
-      scripts
-        .filter(script => script.src && script.type !== 'application/json')
-        .map(script => {
-          return new URL(script.src).pathname;
-        }),
-    );
-    const cssAry = await page.$$eval('head > link', links =>
-      links
-        .filter(link => link.rel === 'stylesheet')
-        .map(link => {
-          return new URL(link.href).pathname;
-        }),
-    );
+    expect(resources.styled).toBe('rgb(240, 240, 240)');
+    expect(resources.withoutSplitStyles).not.toBe(resources.styled);
+    await initial.close();
 
-    const loadableStats = fs.readJSONSync(
-      path.join(appDir, 'dist/loadable-stats.json'),
+    const active = await browser.newPage();
+    await active.coverage.startJSCoverage();
+    await active.goto(origin);
+    await expect
+      .poll(
+        async () => {
+          await active.click('button');
+          return active.$eval('button', el => el.textContent);
+        },
+        { timeout: 15000 },
+      )
+      .toBe('welcome');
+    const executed = (await active.coverage.stopJSCoverage()).filter(
+      script =>
+        script.url.startsWith(`${origin}/split-scripts/`) &&
+        script.ranges.length > 0,
     );
-    const chunks = loadableStats.namedChunkGroups['async-index'].assets;
-    const urls: string[] = chunks.map((chunk: { name: string }) => {
-      return `/${chunk.name}`;
-    });
-    const existAssets = loadableStats.entrypoints.index.assets.map(
-      (asset: { name: string }) => `/${asset.name}`,
-    );
-
-    const allInHTML = urls.every(
-      url =>
-        existAssets.includes(url) ||
-        scriptAry.includes(url) ||
-        cssAry.includes(url),
-    );
-    expect(allInHTML).toBeTruthy();
-  });
+    expect(executed.length).toBeGreaterThan(0);
+    for (const { url } of executed)
+      expect(resources.bodyScripts).toContain(url);
+  } finally {
+    await browser?.close();
+    if (app) await killApp(app);
+    await fixture.cleanup();
+  }
 });

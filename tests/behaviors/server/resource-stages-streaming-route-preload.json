@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "configFile": "resource-stages.control.json",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "testNamePattern": "preloads route JS at low priority and no route CSS|does not preload route JS unless streamingRoutePreload is set"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "\"streamingRoutePreload\": true",
+    "to": "\"streamingRoutePreload\": false"
+  }
+}

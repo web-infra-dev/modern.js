@@ -1,5 +1,18 @@
 # @modern-js/main-doc
 
+## 3.19.0
+
+### Patch Changes
+
+- @modern-js/sandpack-react@3.19.0
+
+## 3.18.0
+
+### Patch Changes
+
+- Updated dependencies [7f187c6]
+  - @modern-js/sandpack-react@3.18.0
+
 ## 3.17.0
 
 ### Patch Changes

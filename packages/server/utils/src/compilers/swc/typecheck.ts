@@ -56,6 +56,14 @@ export const validateCompilerOverrides = (
       `Unsupported compilerOverrides.moduleResolution value: ${overrides.moduleResolution}`,
     );
   }
+  if (
+    overrides?.allowJs !== undefined &&
+    typeof overrides.allowJs !== 'boolean'
+  ) {
+    throw new Error(
+      `Unsupported compilerOverrides.allowJs value: ${String(overrides.allowJs)}`,
+    );
+  }
 };
 
 interface TypeScriptPackage {

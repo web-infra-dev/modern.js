@@ -9,6 +9,20 @@ import type { LanguageDetectorOptions } from '../runtime/i18n/instance';
 import type { LocaleDetectionOptions } from '../shared/type';
 import { getLocaleDetectionOptions } from '../shared/utils.js';
 
+const COOKIE_RETRY_PARAM = '__modern_i18n_retry';
+
+const hasConflictingCookies = (c: Context, name: string) => {
+  const cookies = c.req
+    .header('cookie')
+    ?.split(';')
+    .map(pair => pair.trim())
+    .filter(pair => pair.startsWith(`${name}=`));
+  return new Set(cookies).size > 1;
+};
+
+const isRSCRequest = (c: Context) =>
+  Boolean(c.req.header('x-rsc-tree') || c.req.header('x-rsc-action'));
+
 export interface I18nPluginOptions {
   localeDetection: LocaleDetectionOptions;
   staticRoutePrefixes: string[];
@@ -191,12 +205,11 @@ const getLanguageFromPath = (
 };
 
 const buildLocalizedUrl = (
-  req: any,
+  url: URL,
   urlPath: string,
   language: string,
   languages: string[],
 ): string => {
-  const url = new URL(req.url);
   const pathname = url.pathname;
 
   // Remove urlPath prefix to get remaining path
@@ -270,7 +283,17 @@ export const i18nServerPlugin = (options: I18nPluginOptions): ServerPlugin => ({
               fallbackLanguage,
               detection,
             );
-            const detectorHandler = languageDetector(detectorOptions);
+            const { lookupCookie, caches } = detectorOptions;
+            const cookieDomain = detection?.cookieDomain;
+            const detectorHandler = languageDetector({
+              ...detectorOptions,
+              // Language switches in the browser must update the same cookie.
+              cookieOptions: { httpOnly: false, domain: cookieDomain },
+            });
+            const detectWithoutCaching = languageDetector({
+              ...detectorOptions,
+              caches: false,
+            });
             middlewares.push({
               name: 'i18n-language-detector',
               path: urlPath,
@@ -300,6 +323,48 @@ export const i18nServerPlugin = (options: I18nPluginOptions): ServerPlugin => ({
                   }
                 }
 
+                // Late data responses must not overwrite a newer choice.
+                if (url.searchParams.has('__loader') || isRSCRequest(c)) {
+                  return detectWithoutCaching(c, next);
+                }
+
+                const hasCookie =
+                  (!route.isSSR || cookieDomain) &&
+                  honoPkg.getCookie(c, lookupCookie);
+                // On first CSR visits, a header-derived cookie would
+                // outrank a preference already stored in localStorage.
+                if (!route.isSSR && !hasCookie) {
+                  return detectWithoutCaching(c, next);
+                }
+
+                if (caches && cookieDomain && hasCookie) {
+                  // Older servers wrote a host-only cookie even when a domain
+                  // was configured. A domain cookie cannot replace that cookie.
+                  honoPkg.deleteCookie(c, lookupCookie, {
+                    path: '/',
+                    secure: true,
+                  });
+
+                  // Cookie headers omit domains. If both scopes are present,
+                  // let the browser remove the host cookie before choosing a
+                  // redirect. Retry once even if cookies cannot be cleared.
+                  if (hasConflictingCookies(c, lookupCookie)) {
+                    if (
+                      c.req.method === 'GET' &&
+                      !url.searchParams.has(COOKIE_RETRY_PARAM) &&
+                      !getLanguageFromPath(c.req, urlPath, languages) &&
+                      !shouldIgnoreRedirect(
+                        pathname,
+                        urlPath,
+                        ignoreRedirectRoutes,
+                      )
+                    ) {
+                      const search = url.search ? `${url.search}&` : '?';
+                      return c.redirect(`${search}${COOKIE_RETRY_PARAM}=1`);
+                    }
+                    return detectWithoutCaching(c, next);
+                  }
+                }
                 return detectorHandler(c, next);
               },
             });
@@ -323,8 +388,10 @@ export const i18nServerPlugin = (options: I18nPluginOptions): ServerPlugin => ({
                 return await next();
               }
 
-              // Check if this route should ignore automatic redirect
+              // RSC actions POST to the entry URL. Redirecting them would
+              // turn the POST into a page request that can write a cookie.
               if (
+                isRSCRequest(c) ||
                 shouldIgnoreRedirect(pathname, urlPath, ignoreRedirectRoutes)
               ) {
                 return await next();
@@ -350,8 +417,18 @@ export const i18nServerPlugin = (options: I18nPluginOptions): ServerPlugin => ({
                 }
                 // Use detected language or fallback to fallbackLanguage
                 const targetLanguage = detectedLanguage || fallbackLanguage;
+                // Remove only the added suffix without re-encoding the original query.
+                const retry = `${COOKIE_RETRY_PARAM}=1`;
+                if (
+                  i18nextDetector &&
+                  detection?.cookieDomain &&
+                  (url.search === `?${retry}` ||
+                    url.search.endsWith(`&${retry}`))
+                ) {
+                  url.search = url.search.slice(0, -retry.length - 1);
+                }
                 const localizedUrl = buildLocalizedUrl(
-                  c.req,
+                  url,
                   originUrlPath,
                   targetLanguage,
                   languages,

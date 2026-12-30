@@ -6,6 +6,7 @@ export default applyBaseConfig({
       mode: 'string',
     },
   },
+  output: { distPath: { js: 'initial-scripts', jsAsync: 'startup-chunks' } },
   source: {
     enableAsyncEntry: true,
     enableAsyncPreEntry: true,

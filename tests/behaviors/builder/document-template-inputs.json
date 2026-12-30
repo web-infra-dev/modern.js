@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/app-document",
+    "testFile": "tests/integration/app-document/tests/index.test.ts",
+    "testNamePattern": "renders the entry parameters and configured alias in the initial HTML"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "source: {\n    alias: {\n      '../test/App$': './src/utils/aliasModule',\n    },\n  },",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "unminified-html",
+      "configAppend": "output: { minify: false }"
+    }
+  ]
+}

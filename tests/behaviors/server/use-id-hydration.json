@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/ssr-useid",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/useid.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssr: {\n      mode: 'string',\n    }",
+    "to": "ssr: false"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

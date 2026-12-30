@@ -1,5 +1,28 @@
 # @modern-js/builder
 
+## 3.19.0
+
+### Patch Changes
+
+- f683543: fix(builder): bump @rsbuild/plugin-typed-css-modules to 1.3.2 and wait for CSS Modules declarations before type checking
+
+  fix(builder): 升级 @rsbuild/plugin-typed-css-modules 到 1.3.2，并在开启 CSS Modules 类型声明生成时等待声明落盘后再启动类型检查
+
+- Updated dependencies [0460313]
+  - @modern-js/utils@3.19.0
+
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [3f36fb1]
+  - @modern-js/utils@3.18.0
+
 ## 3.17.0
 
 ### Patch Changes

@@ -1,5 +1,3 @@
-// Todo: This import will introduce router code, like remix, even if router config is false
-import { matchRoutes } from '@modern-js/runtime-utils/router';
 import ReactHelmet, { type HelmetData } from 'react-helmet';
 import type { TInternalRuntimeContext } from '../../context';
 import { renderMatchedRouteStages } from '../../resources/server';
@@ -104,12 +102,9 @@ export async function buildShellBeforeTemplate(
 
       const { routeAssets } = routeManifest;
 
-      const matches = matchRoutes(
-        routes,
-        routerContext.location,
-        routerContext.basename,
-      );
-      const matchedRouteManifests = matches
+      // The router context holds the matches that StaticRouterProvider renders,
+      // matching the location again would flatten and rank all routes.
+      const matchedRouteManifests = routerContext.matches
         ?.map((match, index) => {
           if (!index) {
             return;

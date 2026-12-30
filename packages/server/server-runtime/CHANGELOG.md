@@ -1,5 +1,33 @@
 # @modern-js/server-runtime
 
+## 3.19.0
+
+### Patch Changes
+
+- Updated dependencies [fc27b4a]
+- Updated dependencies [0460313]
+- Updated dependencies [6b4195d]
+- Updated dependencies [576f4f8]
+  - @modern-js/runtime-utils@3.19.0
+  - @modern-js/server-core@3.19.0
+  - @modern-js/types@3.19.0
+
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [bbf4a8a]
+- Updated dependencies [c41cdee]
+- Updated dependencies [fc0cd34]
+  - @modern-js/runtime-utils@3.18.0
+  - @modern-js/server-core@3.18.0
+  - @modern-js/types@3.18.0
+
 ## 3.17.0
 
 ### Patch Changes
