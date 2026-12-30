@@ -1,5 +1,33 @@
 # @modern-js/plugin-i18n
 
+## 3.19.0
+
+### Patch Changes
+
+- 41aab84: fix(i18n): let CSR and SSR applications update the language cookie on language switches so subsequent redirects honor the selection
+
+  fix(i18n): 修复 CSR 和 SSR 应用切换语言后无法更新语言 Cookie，导致再次访问时重定向到旧语言的问题
+
+- 15937a4: fix(plugin-i18n): require i18next 26.3.4 or later when using the optional i18next integration
+
+  fix(plugin-i18n): 使用可选的 i18next 集成时，要求 i18next 版本为 26.3.4 或更高
+
+- 0460313: fix(runtime): accept React 18.0 and later in peer dependencies again
+
+  fix(runtime): peerDependencies 重新支持 React 18.0 及以上版本
+
+- Updated dependencies [fc27b4a]
+- Updated dependencies [66e99ab]
+- Updated dependencies [0460313]
+- Updated dependencies [6b4195d]
+- Updated dependencies [576f4f8]
+  - @modern-js/runtime-utils@3.19.0
+  - @modern-js/plugin@3.19.0
+  - @modern-js/utils@3.19.0
+  - @modern-js/server-core@3.19.0
+  - @modern-js/server-runtime@3.19.0
+  - @modern-js/types@3.19.0
+
 ## 3.18.0
 
 ### Patch Changes

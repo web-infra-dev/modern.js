@@ -34,6 +34,13 @@
       matchUpdateTypes: ['major'],
       enabled: false,
     },
+    // React peer ranges state the oldest version users may keep, so they are
+    // only changed by hand. `rangeStrategy: 'bump'` would raise that minimum.
+    {
+      matchDepTypes: ['peerDependencies'],
+      matchPackageNames: ['react', 'react-dom'],
+      enabled: false,
+    },
     // Core build/toolchain ecosystem: group into a single PR so cross-package
     // compatibility issues are caught together in one CI run, updated weekly.
     {

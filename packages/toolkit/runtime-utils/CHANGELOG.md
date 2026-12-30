@@ -1,5 +1,21 @@
 # @modern-js/runtime-utils
 
+## 3.19.0
+
+### Patch Changes
+
+- fc27b4a: fix(router): align react-router and react-router-dom at 7.18.8 so hooks and providers share the same routing context
+
+  fix(router): 将 react-router 和 react-router-dom 统一到 7.18.8，让路由 Hook 与 Provider 共享同一个上下文
+
+- 0460313: fix(runtime): accept React 18.0 and later in peer dependencies again
+
+  fix(runtime): peerDependencies 重新支持 React 18.0 及以上版本
+
+- Updated dependencies [0460313]
+  - @modern-js/utils@3.19.0
+  - @modern-js/types@3.19.0
+
 ## 3.18.0
 
 ### Patch Changes
