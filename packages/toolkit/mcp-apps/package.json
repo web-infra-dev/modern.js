@@ -58,7 +58,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@rsbuild/core": "2.3.9"
+    "@rsbuild/core": "2.4.0"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0",
