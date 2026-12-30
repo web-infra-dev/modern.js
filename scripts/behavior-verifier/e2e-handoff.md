@@ -102,7 +102,16 @@ test "$status" -eq 0
 
 ## 本机证据和排查线索
 
-基准 main 在同一台 Mac 上运行五步共 611.57 秒，其中 Framework 572.99 秒，峰值 RSS 7.61 GiB。正式对照不额外启用 Node 编译缓存。
+两组均为全新副本，Turbo 30/30 命中，Puppeteer 热缓存，Playwright 冷缓存，未额外启用 Node 编译缓存。单位为秒。
+
+| 版本 | install | prepare | Puppeteer | Framework | Adapter | 五步合计 | Framework 峰值 RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| main d670b5430a | 10.26 | 4.10 | 0.17 | 572.99 | 24.05 | 611.57 | 7.61 GiB |
+| 实验 72415cf3c3 | 10.78 | 4.00 | 0.21 | 360.55 | 27.18 | 402.72（失败） | 8.56 GiB |
+
+**Linux 优先复现**。实验组 Framework 为 447/448，零跳过。开发模式 streaming RSC 路由在 [index.test.ts 第 98 行](../../tests/integration/rsc-ssr-routes/tests/index.test.ts#L98) 导航到 `/user`，等待 `networkidle0` 超过 30 秒。行为 ID 为 `rsc/ssr-route-home-loader-navigation`。先留存全量并行失败证据，再比较单文件和并行时的未完成请求、页面内容、服务日志与资源压力。尚无法确认是页面行为、网络空闲条件还是资源争用。保持首屏服务端值、hydration 和深链返回后客户端 loader 的断言。修改前按仓库规范预检，修改后做精确 ID 验证和全量 Gate 7。
+
+本地计时脚本在 Framework 失败后继续单独跑了 Adapter，两组 Adapter 都是 3/3。402.72 秒只代表失败轮的累计耗时，不能作为稳定成绩。修复后的三轮全量 Gate 7 留给 Linux。
 
 - macOS 27.3.1 arm64，Apple M5 Pro，18 核、48 GiB，Node 22.22.3、pnpm 10.13.1、Rstest 0.12.3、Puppeteer 24.43.1。通过 Node 预加载覆盖可见资源，约每 25 ms 采样进程树并暂停超预算进程，RSS 超过 16 GiB 则终止。这个近似限速只用于本机对照。Linux 以 cgroup 实测为准。
 - 初测额外开启 `NODE_COMPILE_CACHE`，Framework 三轮为 329.94、336.83、337.95 秒，通过 448、446、448 条。第二轮 MF 服务由 58336 改到 58337，页面仍访问旧端口。Hono BFF 生产模式等响应超时 30 秒。该组 Gate 7 失败。
