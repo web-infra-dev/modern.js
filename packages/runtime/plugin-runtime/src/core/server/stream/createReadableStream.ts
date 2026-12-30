@@ -4,6 +4,7 @@ import { StringDecoder } from 'string_decoder';
 import { storage } from '@modern-js/runtime-utils/node';
 import { SSR_HYDRATION_ID_PREFIX } from '@modern-js/utils/universal/constants';
 import type { ReactElement } from 'react';
+import { ESCAPED_SHELL_STREAM_END_MARK } from '../../../common';
 import { RenderLevel } from '../../constants';
 import { getGlobalInternalRuntimeContext } from '../../context';
 import { getMonitors } from '../../context/monitors';
@@ -32,6 +33,70 @@ const defaultExtender = {
  */
 const leavesDecoderEmpty = (chunk: Buffer): boolean =>
   chunk.length > 0 && isUtf8(chunk);
+
+const shellEnd = Buffer.from(ESCAPED_SHELL_STREAM_END_MARK);
+
+// If the next chunk could complete the marker, let the text splitter handle
+// the boundary. Only the final marker.length - 1 bytes can start a partial match.
+function endsWithMarkerPrefix(bytes: Buffer): boolean {
+  const start = Math.max(0, bytes.length - shellEnd.length + 1);
+  for (
+    let i = bytes.indexOf(shellEnd[0], start);
+    i !== -1;
+    i = bytes.indexOf(shellEnd[0], i + 1)
+  ) {
+    if (bytes.compare(shellEnd, 0, bytes.length - i, i) === 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function createShellReader(
+  decoder: StringDecoder,
+  shellBefore: string,
+  shellAfter: string,
+  allowBytes: boolean,
+) {
+  const split = createShellEndMarkSplitter();
+  let parts: Buffer[] | undefined = allowBytes ? [] : undefined;
+
+  return (bytes: Buffer) => {
+    if (parts) {
+      // React already encoded the shell. Keep complete UTF-8 chunks until
+      // the first marker, without decoding and re-encoding the whole page.
+      if (isUtf8(bytes)) {
+        const index = bytes.indexOf(shellEnd);
+        if (index === -1 && !endsWithMarkerPrefix(bytes)) {
+          parts.push(bytes);
+          return;
+        }
+        if (index !== -1 && index + shellEnd.length === bytes.length) {
+          parts.unshift(Buffer.from(shellBefore));
+          parts.push(bytes.subarray(0, index), Buffer.from(shellAfter));
+          const html = Buffer.concat(parts);
+          parts = undefined;
+          return { html, afterMark: '' };
+        }
+      }
+
+      // A split character, split marker or post-shell bytes require the
+      // original decoder. The buffered prefix cannot contain a marker.
+      for (const part of parts) {
+        split(decoder.write(part));
+      }
+      parts = undefined;
+    }
+
+    const shell = split(decoder.write(bytes));
+    if (shell) {
+      return {
+        html: shellBefore + shell.beforeMark + shellAfter,
+        afterMark: shell.afterMark,
+      };
+    }
+  };
+}
 
 export const createReadableStreamFromElement: CreateReadableStreamFromElement =
   async (request, rootElement, options) => {
@@ -71,8 +136,6 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
         processedRootElement = extender.modifyRootElement(processedRootElement);
       }
     });
-
-    const splitAtShellEndMark = createShellEndMarkSplitter();
 
     return new Promise(resolve => {
       const { pipe: reactStreamingPipe } = renderToPipeableStream(
@@ -127,26 +190,15 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
                       ? chunk
                       : Buffer.from(chunk);
                     if (shellChunkStatus !== ShellChunkStatus.FINISH) {
-                      /**
-                       * The shell content of App may be splitted by multiple chunks to transform,
-                       * when any node value's size is larger than the React limitation, refer to:
-                       * https://github.com/facebook/react/blob/v18.2.0/packages/react-server/src/ReactServerStreamConfigNode.js#L53.
-                       * So we use the `SHELL_STREAM_END_MARK` to mark the shell content' tail.
-                       *
-                       * The marker can also land in the middle of a chunk that already carries
-                       * suspense-boundary content emitted right after the shell (React's chunk
-                       * boundaries are byte-driven, not render-phase-driven). The splitter also
-                       * catches markers that straddle two chunks, then splits the buffered
-                       * content at the marker: everything before goes between shellBefore and
-                       * shellAfter; everything after goes out as-is so it lands past the
-                       * closing `</html>` instead of being swallowed inside it.
-                       */
-                      const shell = splitAtShellEndMark(decoder.write(bytes));
+                      const shell = readShell(bytes);
                       if (shell) {
-                        const { beforeMark, afterMark } = shell;
-
+                        const { html, afterMark } = shell;
                         shellChunkStatus = ShellChunkStatus.FINISH;
-                        writeReact(`${shellBefore}${beforeMark}${shellAfter}`);
+                        if (typeof html === 'string') {
+                          writeReact(html);
+                        } else {
+                          body.push(html);
+                        }
                         if (afterMark) {
                           writeReact(afterMark);
                         }
@@ -301,6 +353,15 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
                 monitors.error('cannot inject router data script', err);
               }
 
+              // Only the unmodified React stream has known buffer ownership.
+              // Deferred scripts require the coordinator to inspect the shell.
+              const readShell = createShellReader(
+                decoder,
+                shellBefore,
+                shellAfter,
+                noDeferredResolvers &&
+                  extenders.every(e => e === defaultExtender),
+              );
               reactStreamingPipe(passThrough);
 
               processedStream.pipe(body);

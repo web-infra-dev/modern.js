@@ -197,7 +197,11 @@ export class DeferredScriptOutputCoordinator {
 
   private currentTagName = '';
 
-  private currentAttributes = new Map<string, string | true>();
+  // Only these four attributes affect React continuation detection.
+  private hasSegmentId = false;
+  private hasHidden = false;
+  private hasAriaHidden = false;
+  private hasDisplayNone = false;
 
   private currentAttributeName = '';
 
@@ -423,7 +427,7 @@ export class DeferredScriptOutputCoordinator {
   /**
    * Consumes whitespace and complete `name="value"` attributes whose name is
    * ASCII and starts with a letter. For such an attribute, `consume()` would
-   * only add the lowercased name and the value to `currentAttributes`, then
+   * record the lowercased name and value for continuation detection, then
    * return to this state with the attribute fields reset, as they are
    * whenever this state is entered. Any other attribute, including one that
    * does not end in this chunk, is left to `consume()`.
@@ -438,7 +442,7 @@ export class DeferredScriptOutputCoordinator {
       if (valueEnd === -1) {
         break;
       }
-      this.currentAttributes.set(
+      this.recordAttribute(
         chunk.slice(index, nameEnd).toLowerCase(),
         chunk.slice(nameEnd + 2, valueEnd),
       );
@@ -643,7 +647,6 @@ export class DeferredScriptOutputCoordinator {
 
   private startTag(char: string): void {
     this.currentTagName = char.toLowerCase();
-    this.currentAttributes = new Map();
     this.currentAttributeName = '';
     this.currentAttributeValue = '';
     this.currentAttributeHasValue = false;
@@ -655,12 +658,30 @@ export class DeferredScriptOutputCoordinator {
     this.currentAttributeHasValue = false;
   }
 
+  private recordAttribute(name: string, value: string | true): void {
+    switch (name) {
+      case 'id':
+        this.hasSegmentId =
+          typeof value === 'string' && REACT_SEGMENT_ID_PATTERN.test(value);
+        break;
+      case 'hidden':
+        this.hasHidden = true;
+        break;
+      case 'aria-hidden':
+        this.hasAriaHidden = value === 'true';
+        break;
+      case 'style':
+        this.hasDisplayNone = value === 'display:none';
+        break;
+    }
+  }
+
   private completeAttribute(): void {
     if (!this.currentAttributeName) {
       return;
     }
 
-    this.currentAttributes.set(
+    this.recordAttribute(
       this.currentAttributeName,
       this.currentAttributeHasValue ? this.currentAttributeValue : true,
     );
@@ -672,25 +693,20 @@ export class DeferredScriptOutputCoordinator {
   private completeStartTag(selfClosing: boolean): void {
     this.completeAttribute();
     const tagName = this.currentTagName;
-    const id = this.currentAttributes.get('id');
-    const hasReactSegmentId =
-      typeof id === 'string' && REACT_SEGMENT_ID_PATTERN.test(id);
-    const hasHiddenAttribute = this.currentAttributes.has('hidden');
     const isHiddenSegmentTable =
-      tagName === 'table' && hasHiddenAttribute && !hasReactSegmentId;
+      tagName === 'table' && this.hasHidden && !this.hasSegmentId;
     const isTableSegmentChild =
-      hasReactSegmentId &&
+      this.hasSegmentId &&
       TABLE_SEGMENT_CHILDREN.has(tagName) &&
       this.openElements[this.openElements.length - 1]?.isSegmentTableWrapper ===
         true;
     const isContinuationContainer =
-      hasReactSegmentId &&
-      ((tagName === 'div' && hasHiddenAttribute) ||
+      this.hasSegmentId &&
+      ((tagName === 'div' && this.hasHidden) ||
         ((tagName === 'svg' || tagName === 'math') &&
-          id !== undefined &&
-          this.currentAttributes.get('aria-hidden') === 'true' &&
-          this.currentAttributes.get('style') === 'display:none') ||
-        (tagName === 'table' && hasHiddenAttribute) ||
+          this.hasAriaHidden &&
+          this.hasDisplayNone) ||
+        (tagName === 'table' && this.hasHidden) ||
         isTableSegmentChild);
     this.continuationProtocolScript =
       tagName === 'script' && this.awaitingContinuationProtocol;
@@ -706,7 +722,10 @@ export class DeferredScriptOutputCoordinator {
     }
 
     this.currentTagName = '';
-    this.currentAttributes = new Map();
+    this.hasSegmentId = false;
+    this.hasHidden = false;
+    this.hasAriaHidden = false;
+    this.hasDisplayNone = false;
     this.currentAttributeName = '';
     this.currentAttributeValue = '';
     this.currentAttributeHasValue = false;
@@ -777,19 +796,16 @@ export class DeferredScriptOutputCoordinator {
   }
 
   private closeOpenElement(tagName: string): void {
-    const matchingIndex = this.openElements
-      .map(element => element.tagName)
-      .lastIndexOf(tagName);
-    if (matchingIndex === -1) {
-      return;
-    }
-
-    const closedElements = this.openElements.splice(matchingIndex);
-    const closedContinuation = closedElements.some(
-      element => element.isContinuationContainer,
-    );
-    if (closedContinuation) {
-      this.awaitingContinuationProtocol = true;
+    // An unmatched end tag must leave both the stack and protocol state intact.
+    let closedContinuation = false;
+    for (let i = this.openElements.length - 1; i >= 0; i--) {
+      const element = this.openElements[i];
+      closedContinuation ||= element.isContinuationContainer;
+      if (element.tagName === tagName) {
+        this.openElements.length = i;
+        this.awaitingContinuationProtocol ||= closedContinuation;
+        return;
+      }
     }
   }
 }
