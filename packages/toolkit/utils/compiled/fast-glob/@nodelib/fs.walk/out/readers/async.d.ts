@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { EventEmitter } from 'events';
-import * as fsScandir from '../../../@nodelib/fs.scandir';
+import * as fsScandir from '../../../../@nodelib/fs.scandir/out';
 import type Settings from '../settings';
 import type { Entry, Errno } from '../types';
 import Reader from './reader';

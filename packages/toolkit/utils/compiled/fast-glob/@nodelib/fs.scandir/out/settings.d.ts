@@ -1,4 +1,4 @@
-import * as fsStat from '../../@nodelib/fs.stat';
+import * as fsStat from '../../../@nodelib/fs.stat/out';
 import * as fs from './adapters/fs';
 export interface Options {
     followSymbolicLinks?: boolean;

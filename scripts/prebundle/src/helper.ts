@@ -1,7 +1,6 @@
 import { dirname, join } from 'path';
 import { pathToFileURL } from 'url';
 import fs from 'fs-extra';
-import { moduleResolve } from 'import-meta-resolve';
 import pkgUp from 'pkg-up';
 import { DIST_DIR, PACKAGES_DIR, TASKS } from './constant';
 import type { ParsedTask } from './types';
@@ -20,7 +19,8 @@ export function findDepPath(name: string) {
   return entry;
 }
 
-const resolveESMDependency = (entry: string) => {
+const resolveESMDependency = async (entry: string) => {
+  const { moduleResolve } = await import('import-meta-resolve');
   const conditions = new Set(['import', 'module', 'default']);
   try {
     return moduleResolve(
@@ -34,18 +34,22 @@ const resolveESMDependency = (entry: string) => {
   }
 };
 
-export async function parseTasks() {
+export async function parseTasks(target?: string) {
   const result: ParsedTask[] = [];
 
   for (const { packageName, packageDir, dependencies } of TASKS) {
     for (const dep of dependencies) {
       const depName = typeof dep === 'string' ? dep : dep.name;
+      if (target && depName !== target) {
+        continue;
+      }
+
       const importPath = join(packageName, DIST_DIR, depName);
       const packagePath = join(PACKAGES_DIR, packageDir);
       const distPath = join(packagePath, DIST_DIR, depName);
       const depPath = findDepPath(depName);
       const depEntry = require.resolve(depName);
-      const resolvedEsmEntry = resolveESMDependency(depName);
+      const resolvedEsmEntry = await resolveESMDependency(depName);
 
       let depEsmEntry = '';
       if (resolvedEsmEntry) {
