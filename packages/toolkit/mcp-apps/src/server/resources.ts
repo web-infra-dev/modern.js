@@ -108,11 +108,31 @@ function publicBase(manifest: UiManifest, options: RegisterUiOptions): URL {
   return new URL('/', requestOrigin(options.request));
 }
 
-export function requestOrigin(request: Request): string {
+export function requestOrigin(
+  request: Request,
+  useForwardedHost = true,
+): string {
   const url = new URL(request.url);
   // Reverse proxies must sanitize forwarded headers before requests reach this handler.
   const proto = request.headers.get('x-forwarded-proto')?.split(',')[0].trim();
   if (proto === 'https' || proto === 'http') url.protocol = `${proto}:`;
+  const host = useForwardedHost
+    ? request.headers.get('x-forwarded-host')?.split(',')[0].trim()
+    : undefined;
+  if (host) {
+    // Only accept an authority, never credentials, paths or URL delimiters.
+    if (/[\s/\\@?#%]/.test(host))
+      throw new Error(
+        'Invalid x-forwarded-host: expected a host with an optional port',
+      );
+    const forwarded = new URL(`${url.protocol}//${host}`);
+    if (!forwarded.hostname)
+      throw new Error(
+        'Invalid x-forwarded-host: expected a host with an optional port',
+      );
+    url.hostname = forwarded.hostname;
+    url.port = forwarded.port;
+  }
   return url.origin;
 }
 

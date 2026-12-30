@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/custom-template",
+    "testFile": "tests/integration/custom-template/tests/index.test.ts",
+    "testNamePattern": "shows the template title and mounts the app inside the template landmark"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "template: './src/index.html',",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "custom-mount-id",
+      "configAppend": "html: { mountId: 'reader-app' }"
+    }
+  ]
+}

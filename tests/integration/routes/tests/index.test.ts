@@ -1,6 +1,6 @@
-import path from 'path';
-import { fs, ROUTE_MANIFEST_FILE } from '@modern-js/utils';
-import { ROUTE_MANIFEST } from '@modern-js/utils/universal/constants';
+import { randomUUID } from 'node:crypto';
+import { readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
 import puppeteer, { type Browser } from 'puppeteer';
 
 import type { Page } from 'puppeteer';
@@ -13,37 +13,46 @@ import {
   modernServe,
   runModernCommand,
 } from '../../../utils/modernTestUtils';
-import { expectPageToMatchTextContent } from '../../../utils/rstestPuppeteer';
 
 const appDir = path.resolve(__dirname, '../');
 
-const findRouteByPath = (routes: any[], targetPath: string): any => {
-  for (const route of routes) {
-    if (route.path === targetPath) {
-      return route;
-    }
-    if (route.children && route.children.length > 0) {
-      const found = findRouteByPath(route.children, targetPath);
-      if (found) {
-        return found;
+const expectIndependentEntries = async (browser: Browser, appPort: number) => {
+  const entries = [
+    { path: '/two', marker: '.two-home', text: 'two home' },
+    { path: '/three', marker: '.user-btn', text: '/user' },
+    {
+      path: '/one',
+      marker: '.description',
+      text: 'Get started by editing src/App.tsx',
+    },
+  ];
+  // Visit both managed routes first so a missing App entry cannot mask a
+  // broken application in the OFF run.
+  for (const entry of entries) {
+    const page = await browser.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    try {
+      const response = await page.goto(
+        `http://localhost:${appPort}${entry.path}`,
+        { waitUntil: 'networkidle0' },
+      );
+      expect(response?.status(), entry.path).toBe(200);
+      expect(new URL(page.url()).pathname).toBe(entry.path);
+      const content = await page.waitForSelector(entry.marker, {
+        visible: true,
+      });
+      expect(await content?.evaluate(el => el.textContent?.trim())).toBe(
+        entry.text,
+      );
+      for (const other of entries.filter(other => other !== entry)) {
+        expect(await page.$(other.marker)).toBeNull();
       }
+      expect(errors).toEqual([]);
+    } finally {
+      await page.close();
     }
   }
-  return null;
-};
-
-const renderSelfRoute = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/one`, {
-    waitUntil: ['networkidle0'],
-  });
-  const description = await page.$('.description');
-  const targetText = await page.evaluate(el => el?.textContent, description);
-  expect(targetText?.trim()).toEqual('Get started by editing src/App.tsx');
-  expect(errors.length).toEqual(0);
 };
 
 const supportNestedRoutes = async (
@@ -51,279 +60,326 @@ const supportNestedRoutes = async (
   errors: string[],
   appPort: number,
 ) => {
-  await page.goto(`http://localhost:${appPort}/three/user`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('root layout')).toBeTruthy();
-  expect(text?.includes('user layout')).toBeTruthy();
-  expect(text?.includes('user page')).toBeTruthy();
+  const origin = `http://localhost:${appPort}`;
+  const root = '[data-testid="route-root-layout"]';
+  const user = 'section[aria-label="User"]';
+  const profile = 'section[aria-label="Profile"]';
+  const home = '[data-testid="user-home"]';
+  const assertProfile = async () => {
+    await page.waitForSelector(`${root} ${user} ${profile} .user-profile`, {
+      visible: true,
+    });
+    expect(new URL(page.url()).pathname).toBe('/three/user/profile');
+    for (const layout of [root, user, profile]) {
+      expect(await page.$$eval(layout, matches => matches.length)).toBe(1);
+    }
+    expect(await page.$(home)).toBeNull();
+  };
 
-  await page.goto(`http://localhost:${appPort}/three/user/profile`, {
-    waitUntil: ['networkidle0'],
+  const direct = await page.goto(`${origin}/three/user/profile`, {
+    waitUntil: 'networkidle0',
   });
-  const rootElm1 = await page.$('#root');
-  const text1 = await page.evaluate(el => el?.textContent, rootElm1);
-  expect(text1?.includes('root layout')).toBeTruthy();
-  expect(text1?.includes('user layout')).toBeTruthy();
-  expect(text1?.includes('profile layout')).toBeTruthy();
-  expect(text1?.includes('profile page')).toBeTruthy();
+  expect(direct?.status()).toBe(200);
+  await assertProfile();
 
-  expect(errors.length).toEqual(0);
+  const index = await page.goto(`${origin}/three/user`, {
+    waitUntil: 'networkidle0',
+  });
+  expect(index?.status()).toBe(200);
+  const openProfile = `${root} ${user} ${home} a`;
+  await page.waitForSelector(openProfile, { visible: true });
+  expect(await page.$(profile)).toBeNull();
+  const documentRequests: string[] = [];
+  const onRequest = (request: import('puppeteer').HTTPRequest) => {
+    if (request.isNavigationRequest()) documentRequests.push(request.url());
+  };
+  page.on('request', onRequest);
+  try {
+    await page.click(openProfile);
+    await assertProfile();
+    expect(documentRequests).toEqual([]);
+  } finally {
+    page.off('request', onRequest);
+  }
+  expect(errors).toEqual([]);
 };
 
-const supportDynamaicPaths = async (
+const supportDynamicPaths = async (
   page: Page,
   errors: string[],
   appPort: number,
 ) => {
-  await page.goto(`http://localhost:${appPort}/three/user/1234`, {
-    waitUntil: ['networkidle0'],
+  const origin = `http://localhost:${appPort}`;
+  const user = '[data-testid="route-root-layout"] section[aria-label="User"]';
+  const userProfileId = '[data-testid="user-profile-id"]';
+  const profilePath = '/three/user/5678/profile';
+  const assertProfile = async () => {
+    await page.waitForSelector(`${user} ${userProfileId}`, { visible: true });
+    expect(new URL(page.url()).pathname).toBe(profilePath);
+    expect(await page.$eval(userProfileId, el => el.textContent)).toBe(
+      `item page, param is 5678`,
+    );
+    expect(await page.$('section[aria-label="Profile"]')).toBeNull();
+    expect(await page.$('.item-page')).toBeNull();
+  };
+
+  const direct = await page.goto(`${origin}${profilePath}`, {
+    waitUntil: 'networkidle0',
   });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('root layout')).toBeTruthy();
-  expect(text?.includes('1234')).toBeTruthy();
-  expect(errors.length).toEqual(0);
+  expect(direct?.status()).toBe(200);
+  await assertProfile();
+
+  for (const id of ['1234', '5678']) {
+    const pathname = `/three/user/${id}`;
+    const response = await page.goto(`${origin}${pathname}`, {
+      waitUntil: 'networkidle0',
+    });
+    expect(response?.status()).toBe(200);
+    expect(new URL(page.url()).pathname).toBe(pathname);
+    const content = await page.$(`${user} .item-page`);
+    expect(await content?.evaluate(el => el.textContent)).toBe(
+      `item page, param is ${id}`,
+    );
+    expect(await page.$(userProfileId)).toBeNull();
+  }
+
+  await expectSameDocument(page, async () => {
+    await page.click(`a[aria-label="Open this user's profile"]`);
+    await assertProfile();
+  });
+  expect(errors).toEqual([]);
 };
 
-const supportNoLayoutDir = async (
+const supportOptionalSegment = async (page: Page, appPort: number) => {
+  const origin = `http://localhost:${appPort}`;
+  for (const [pathname, title] of [
+    ['/three/act/42', 'Activity 42'],
+    ['/three/act', 'All activities'],
+  ]) {
+    const response = await page.goto(`${origin}${pathname}`, {
+      waitUntil: 'networkidle0',
+    });
+    expect(response?.status(), pathname).toBe(200);
+    expect(new URL(page.url()).pathname).toBe(pathname);
+    const heading = await page.$('h1.act');
+    expect(await heading?.evaluate(el => el.innerText)).toBe(title);
+  }
+
+  const unmatched = await fetch(`${origin}/three/act/42/extra`);
+  expect(unmatched.status).toBe(404);
+  expect(await unmatched.text()).not.toContain('Activity 42');
+};
+
+const supportPathlessLayout = async (
   page: Page,
   errors: string[],
   appPort: number,
 ) => {
-  await page.goto(`http://localhost:${appPort}/three/user/1234/profile`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('root layout')).toBeTruthy();
-  expect(text?.includes('user layout')).toBeTruthy();
-  expect(text?.includes('item page, param is 1234')).toBeTruthy();
-  expect(errors.length).toEqual(0);
+  const origin = `http://localhost:${appPort}`;
+  const root = '[data-testid="route-root-layout"]';
+  const account = 'section[aria-label="Account"]';
+  const shop = 'section[aria-label="Shop"]';
+  const visit = async (pathname: string) => {
+    const response = await page.goto(`${origin}${pathname}`, {
+      waitUntil: 'networkidle0',
+    });
+    expect(response?.status(), pathname).toBe(200);
+    expect(new URL(page.url()).pathname).toBe(pathname);
+  };
+
+  await visit('/three');
+  await page.waitForSelector(`${root} .root-btn`, { visible: true });
+  expect(await page.$(account)).toBeNull();
+  expect(await page.$(shop)).toBeNull();
+
+  await visit('/three/login');
+  const login = await page.$(`${root} ${account} h1`);
+  expect(await login?.evaluate(el => el.innerText)).toBe('Sign in');
+  expect(await page.$(shop)).toBeNull();
+
+  await visit('/three/item');
+  const item = await page.$(`${root} ${account} ${shop} h1`);
+  expect(await item?.evaluate(el => el.innerText)).toBe('Manage item');
+
+  for (const pathname of ['/three/__auth/login', '/three/__auth/__shop/item']) {
+    const response = await fetch(`${origin}${pathname}`, {
+      redirect: 'manual',
+    });
+    expect(response.status, pathname).toBe(404);
+    await response.body?.cancel();
+  }
+  expect(errors).toEqual([]);
 };
 
-const supportPathLessLayout = async (
+const supportDottedPath = async (
   page: Page,
   errors: string[],
   appPort: number,
 ) => {
-  await page.goto(`http://localhost:${appPort}/three`, {
-    waitUntil: ['networkidle0'],
+  const pathname = '/three/user/profile/name';
+  const response = await page.goto(`http://localhost:${appPort}${pathname}`, {
+    waitUntil: 'networkidle0',
   });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('root layout')).toBeTruthy();
-  expect(text?.includes('auth layout')).toBeFalsy();
-
-  await page.goto(`http://localhost:${appPort}/three/item`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm1 = await page.$('#root');
-  const text1 = await page.evaluate(el => el?.textContent, rootElm1);
-  expect(text1?.includes('root layout')).toBeTruthy();
-  expect(text1?.includes('auth layout')).toBeTruthy();
-  expect(text1?.includes('shop layout')).toBeTruthy();
-  expect(text1?.includes('item page')).toBeTruthy();
-  expect(errors.length).toEqual(0);
-};
-
-const supportPathWithoutLayout = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/three/user/profile/name`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('root layout')).toBeTruthy();
-  expect(text?.includes('user layout')).toBeFalsy();
-  expect(text?.includes('user profile name layout')).toBeTruthy();
-  expect(text?.includes('profile name page')).toBeTruthy();
-  expect(errors.length).toEqual(0);
-};
-
-const supportHandleLoaderError = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/three`, {
-    waitUntil: ['domcontentloaded'],
-  });
-
-  await page.waitForSelector('.loader-error-btn');
-
-  await Promise.all([
-    page.click('.loader-error-btn'),
-    page.waitForSelector('.error-loader-page'),
-  ]);
-  const errorElm = await page.$('.error-loader-page');
-  const text = await page.evaluate(el => el?.textContent, errorElm);
-  expect(text).toBe('render by client loader');
-  expect(errors.length).toBe(0);
-};
-
-const supportLoadChunksParallelly = async () => {
-  const distDir = path.join(appDir, './dist');
-  const manifestFile = path.join(distDir, ROUTE_MANIFEST_FILE);
-  expect(await fs.pathExists(manifestFile)).toBeTruthy();
-  const threeHtmlPath = path.join(distDir, 'html/three/index.html');
-  const threeHtml = await fs.readFile(threeHtmlPath);
-  expect(threeHtml.includes(ROUTE_MANIFEST)).toBeTruthy();
-};
-
-const supportHandleConfig = async (page: Page, appPort: number) => {
-  await page.goto(`http://localhost:${appPort}/three/user/profile/name`, {
-    waitUntil: ['networkidle0'],
-  });
-
-  await expectPageToMatchTextContent(
-    page,
-    'root/user.profile.name.layout/user.profile.name.page',
-  );
-};
-
-const supportLoader = async (page: Page, errors: string[], appPort: number) => {
-  await page.goto(`http://localhost:${appPort}/three/user`, {
-    waitUntil: ['domcontentloaded'],
-  });
-  await Promise.all([page.waitForSelector('.user-layout')]);
-  const userLayout = await page.$('.user-layout');
-  const text = await page.evaluate(el => {
-    console.info(el);
-    return el?.textContent;
-  }, userLayout);
-  expect(text).toBe('user layout');
-  expect(errors.length).toBe(0);
-};
-
-const supportThrowError = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  const response = await page.goto(
-    `http://localhost:${appPort}/three/error/response?type=throw_error`,
-    {
-      waitUntil: ['domcontentloaded'],
-    },
-  );
   expect(response?.status()).toBe(200);
-  await page.waitForSelector('.error-content');
-  const errorStatusElm = await page.$('.error-content');
-  const text = await page.evaluate(el => el?.textContent, errorStatusElm);
-  expect(text?.includes('500')).toBeFalsy();
-  expect(text?.includes("can't found the user")).toBeTruthy();
-};
-
-const supportThrowResponse = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-  code: number,
-) => {
-  const response = await page.goto(
-    `http://localhost:${appPort}/three/error/response?type=throw_response&code=${code}`,
-    {
-      waitUntil: ['domcontentloaded'],
-    },
+  expect(new URL(page.url()).pathname).toBe(pathname);
+  const layout =
+    '[data-testid="route-root-layout"] section[aria-label="Profile settings"]';
+  const heading = await page.waitForSelector(`${layout} h1`, { visible: true });
+  expect(await heading?.evaluate(el => el.innerText)).toBe('Profile name');
+  expect(await page.$('section[aria-label="User"]')).toBeNull();
+  expect(await page.$('section[aria-label="Profile"]')).toBeNull();
+  const labels = await page.$$eval(
+    `${layout} nav[aria-label="Breadcrumb"] li`,
+    items => items.map(item => item.innerText),
   );
-  expect(response?.status()).toBe(200);
-  await page.waitForSelector('.response-status');
-  const errorStatusElm = await page.$('.response-status');
-  const text = await page.evaluate(el => el?.textContent, errorStatusElm);
-  expect(text?.includes(`${code}`)).toBeTruthy();
-  const errorContentElm = await page.$('.response-content');
-  const text1 = await page.evaluate(el => el?.textContent, errorContentElm);
-  expect(text1?.includes("can't found the user")).toBeTruthy();
-  expect(errors.length).toBe(0);
+  expect(labels).toEqual(['Home', 'Profile settings', 'Name']);
+  expect(errors).toEqual([]);
 };
 
-const supportReturnResponse = async (
+const supportLayoutLoader = async (
   page: Page,
   errors: string[],
   appPort: number,
-  code: number,
 ) => {
-  const response = await page.goto(
-    `http://localhost:${appPort}/three/error/response?type=return_response&code=${code}`,
-    {
-      waitUntil: ['domcontentloaded'],
-    },
+  const origin = `http://localhost:${appPort}`;
+  const response = await fetch(`${origin}/three/user?section=saved`);
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  expect(html).toContain('<span class="user-layout">saved layout</span>');
+  expect(html).not.toContain('<span class="user-layout">user layout</span>');
+
+  await page.goto(`${origin}/three`, { waitUntil: 'networkidle0' });
+  await expectSameDocument(page, async () => {
+    await page.click('.recent-users-link');
+    await page.waitForSelector(
+      'section[aria-label="User"] [data-testid="user-home"]',
+      { visible: true },
+    );
+    const url = new URL(page.url());
+    expect(url.pathname).toBe('/three/user');
+    expect(url.searchParams.get('section')).toBe('recent');
+    expect(await page.$eval('.user-layout', el => el.textContent)).toBe(
+      'recent layout',
+    );
+  });
+  expect(errors).toEqual([]);
+};
+
+const supportLoaderResponses = async (
+  page: Page,
+  errors: string[],
+  appPort: number,
+) => {
+  const origin = `http://localhost:${appPort}`;
+  const visit = async (type: string, status: number, code?: number) => {
+    const params = new URLSearchParams({ type });
+    if (code !== undefined) params.set('code', String(code));
+    const pathname = '/three/error/response';
+    const url = `${origin}${pathname}?${params}`;
+    const throws = type.startsWith('throw_');
+    let retried = false;
+    const onFinished = (request: import('puppeteer').HTTPRequest) => {
+      const requestUrl = new URL(request.url());
+      if (
+        !request.isNavigationRequest() &&
+        requestUrl.origin === origin &&
+        requestUrl.pathname === pathname
+      )
+        retried = true;
+    };
+    page.on('requestfinished', onFinished);
+    try {
+      const response = await page.goto(url, { waitUntil: 'networkidle0' });
+      expect(response?.status(), `${type} ${code ?? ''}`).toBe(status);
+      expect(page.url()).toBe(url);
+      if (throws) {
+        expect(await response?.text()).not.toMatch(
+          /<[^>]+class="(?:error-content|response-status)"/,
+        );
+        expect(retried, `browser retry for ${type} ${code ?? ''}`).toBe(true);
+      }
+    } finally {
+      page.off('requestfinished', onFinished);
+    }
+  };
+
+  const errorMessage = "can't found the user";
+  await visit('throw_error', 200);
+  expect(await page.$eval('.error-content', el => el.textContent)).toBe(
+    errorMessage,
   );
-  expect(response?.status()).toBe(code);
-  await page.waitForSelector('.response-content');
-  const el = await page.$('.response-content');
-  const text = await page.evaluate(el => el?.textContent, el);
-  expect(text?.includes('Response Page')).toBeTruthy();
+  expect(await page.$('.response-page, .response-status')).toBeNull();
+
+  for (const code of [200, 500]) {
+    await visit('throw_response', 200, code);
+    expect(await page.$eval('.response-content', el => el.textContent)).toBe(
+      errorMessage,
+    );
+    expect(await page.$eval('.response-status', el => el.textContent)).toBe(
+      String(code),
+    );
+    expect(await page.$('.response-page, .error-content')).toBeNull();
+
+    await visit('return_response', code, code);
+    const article = await page.waitForSelector('.response-page', {
+      visible: true,
+    });
+    expect(await article?.evaluate(el => el.textContent)).toBe('Response Page');
+    expect(
+      await page.$('.response-content, .response-status, .error-content'),
+    ).toBeNull();
+  }
+  expect(errors).toEqual([]);
 };
 
-const supportLoaderForSSRAndCSR = async (
+const expectSameDocument = async (page: Page, run: () => Promise<void>) => {
+  const documentRequests: string[] = [];
+  const onRequest = (request: import('puppeteer').HTTPRequest) => {
+    if (request.isNavigationRequest()) documentRequests.push(request.url());
+  };
+  page.on('request', onRequest);
+  try {
+    await run();
+    expect(documentRequests).toEqual([]);
+  } finally {
+    page.off('request', onRequest);
+  }
+};
+
+const supportLoaderRedirect = async (
   page: Page,
   errors: string[],
   appPort: number,
 ) => {
-  await page.goto(`http://localhost:${appPort}/three`, {
-    waitUntil: ['domcontentloaded'],
-  });
-  await page.waitForSelector('.user-btn');
-  const button = await page.$('.user-btn');
-  await button?.click();
-  await page.waitForSelector('.user-layout');
-  const userLayout = await page.$(`.user-layout`);
-  const text = await page.evaluate(el => {
-    return el?.textContent;
-  }, userLayout);
-  expect(text).toBe('user layout');
-  expect(errors.length).toBe(0);
-};
+  const origin = `http://localhost:${appPort}`;
+  const source = `${origin}/three/redirect`;
+  const target = `${origin}/three/user/profile`;
+  const response = await fetch(source, { redirect: 'manual' });
+  expect(response.status).toBe(302);
+  expect(new URL(response.headers.get('location') ?? '', source).href).toBe(
+    target,
+  );
+  await response.body?.cancel();
 
-const supportLoaderForCSR = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/four/user/123`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('user layout')).toBeTruthy();
-  expect(errors.length).toBe(0);
-};
+  const assertProfile = async () => {
+    await page.waitForSelector('section[aria-label="Profile"] .user-profile', {
+      visible: true,
+    });
+    expect(page.url()).toBe(target);
+    expect(
+      await page.$('.redirect-source, [data-testid="user-home"]'),
+    ).toBeNull();
+  };
+  const followed = await page.goto(source, { waitUntil: 'networkidle0' });
+  expect(followed?.status()).toBe(200);
+  await assertProfile();
 
-const supportRedirectForSSR = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/three/redirect`, {
-    waitUntil: ['networkidle0'],
+  await page.goto(`${origin}/three/user`, { waitUntil: 'networkidle0' });
+  await expectSameDocument(page, async () => {
+    await page.click('.redirect-btn');
+    await assertProfile();
   });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('profile page')).toBeTruthy();
-  expect(errors.length).toBe(0);
-};
-
-const supportRedirectForCSR = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/three/user`, {
-    waitUntil: ['networkidle0'],
-  });
-  await page.click('.redirect-btn');
-  await page.waitForSelector('.user-profile');
-  const rootElm = await page.$('.user-profile');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('profile page')).toBeTruthy();
-  expect(errors.length).toBe(0);
+  expect(errors).toEqual([]);
 };
 
 const supportClientLoader = async (
@@ -332,92 +388,116 @@ const supportClientLoader = async (
   appPort: number,
 ) => {
   await page.goto(`http://localhost:${appPort}/three`, {
-    waitUntil: ['networkidle0'],
+    waitUntil: 'networkidle0',
   });
-  await Promise.all([
-    page.click('.client-loader-btn'),
-    page.waitForSelector('.client-loader-layout'),
-  ]);
-  const clientLoaderLayout = await page.$('.client-loader-layout');
-  const text = await page.evaluate(el => el?.textContent, clientLoaderLayout);
-  expect(text).toBe('layout from client loader');
-
-  await page.waitForSelector('.client-loader-page', { timeout: 5000 });
-  const clientLoaderPage = await page.$('.client-loader-page');
-  const text1 = await page.evaluate(el => el?.textContent, clientLoaderPage);
-  expect(text1?.includes('page from server loader')).toBeTruthy();
-  expect(errors.length).toBe(0);
-};
-
-const supportCatchAll = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/four/user/1234/1234`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('root layout')).toBeTruthy();
-  expect(text?.includes('catch all')).toBeTruthy();
-  expect(errors.length).toEqual(0);
-};
-
-const getStaticJSDir = (appDir: string) =>
-  path.join(appDir, './dist/static/js');
-
-const getHtmlDir = (appDir: string) => path.join(appDir, './dist/html');
-
-const getEntryFile = async (staticJSDir: string) => {
-  const files = await fs.readdir(staticJSDir);
-  return files.find(file => /^three(\.\w+)?\.js$/.test(file));
-};
-
-const testRouterPlugin = async (appDir: string) => {
-  const htmlDir = getHtmlDir(appDir);
-  const threeHtmlPath = path.join(htmlDir, 'three', 'index.html');
-  const threeHtml = await fs.readFile(threeHtmlPath);
-  expect(threeHtml.includes('three.')).toBe(true);
-  expect(!threeHtml.includes('four.')).toBe(true);
-};
-
-const hasHashCorrectly = async (appDir: string) => {
-  const staticJSDir = getStaticJSDir(appDir);
-  const entryFile = await getEntryFile(staticJSDir);
-  expect(entryFile).toBeDefined();
-
-  const htmlDir = getHtmlDir(appDir);
-  const threeHtmlPath = path.join(htmlDir, 'three', 'index.html');
-  const threeHtml = (await fs.readFile(threeHtmlPath)).toString();
-
-  const threeUserFiles = await fs.readdir(
-    path.join(staticJSDir, 'async/three_user'),
+  await page.click('.client-loader-btn');
+  await page.waitForSelector('.client-loader-page', { visible: true });
+  expect(new URL(page.url()).pathname).toBe('/three/client-loader');
+  expect(await page.$eval('.client-loader-layout', el => el.textContent)).toBe(
+    'layout from client loader',
   );
-  const testFile = threeUserFiles.find(
-    file => file.startsWith('page') && file.endsWith('.js'),
+  expect(await page.$eval('.client-loader-page', el => el.textContent)).toBe(
+    'page from server loader',
   );
+  expect(await page.$('.error-loader-page, .error-content')).toBeNull();
 
-  const matched = testFile!.match(/page\.(\w+)\.js$/);
-  expect(matched).toBeDefined();
-  const hash = matched![1];
-  expect(threeHtml.includes(hash)).toBe(true);
+  await page.click('.loader-error-btn');
+  await page.waitForSelector('.error-loader-page', { visible: true });
+  expect(new URL(page.url()).pathname).toBe('/three/error/loader');
+  expect(await page.$eval('.error-loader-page', el => el.textContent)).toBe(
+    'render by client loader',
+  );
+  expect(
+    await page.$('.client-loader-layout, .client-loader-page, .error-content'),
+  ).toBeNull();
+  expect(errors).toEqual([]);
 };
 
-const supportActionInCSR = async (
-  page: Page,
-  errors: string[],
+const supportEntryAndLazyAssets = async (
+  browser: Browser,
   appPort: number,
+  production: boolean,
 ) => {
-  await page.goto(`http://localhost:${appPort}/four/user/profile`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  await page.click('.action-btn');
-  await page.waitForSelector('.data-wrapper');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('profile page')).toBeTruthy();
-  expect(text?.includes('modern_four_action')).toBeTruthy();
+  const origin = `http://localhost:${appPort}`;
+  const entries = [
+    ['one', '.description'],
+    ['two', '.two-home'],
+    ['three', '.recent-users-link'],
+  ];
+  const filename = (url: string) => path.posix.basename(new URL(url).pathname);
+  const versioned = (url: string) => /\.[a-f0-9]{8,}\.js$/.test(filename(url));
+
+  for (const [entry, marker] of entries) {
+    const page = await browser.newPage();
+    const requested = new Set<string>();
+    const delivered = new Set<string>();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    page.on('request', request => {
+      if (
+        request.resourceType() === 'script' &&
+        new URL(request.url()).origin === origin
+      )
+        requested.add(request.url());
+    });
+    page.on('response', response => {
+      if (requested.has(response.url()) && response.ok())
+        delivered.add(response.url());
+    });
+    try {
+      await page.setCacheEnabled(false);
+      const response = await page.goto(`${origin}/${entry}`, {
+        waitUntil: 'networkidle0',
+      });
+      expect(response?.status()).toBe(200);
+      await page.waitForSelector(marker, { visible: true });
+      expect(delivered).toEqual(requested);
+      const bootstrap = [...delivered].filter(
+        url => filename(url).split('.')[0] === entry,
+      );
+      expect(bootstrap.length, `${entry} startup scripts`).toBeGreaterThan(0);
+      for (const [other] of entries) {
+        if (other !== entry)
+          expect(
+            [...requested].some(url => filename(url).split('.')[0] === other),
+          ).toBe(false);
+      }
+      if (production) expect(bootstrap.every(versioned)).toBe(true);
+
+      if (entry === 'three') {
+        await expectSameDocument(page, async () => {
+          for (const [link, marker, target] of [
+            [
+              '.recent-users-link',
+              '[data-testid="user-home"] a',
+              '/three/user',
+            ],
+            [
+              '[data-testid="user-home"] a',
+              '.user-profile',
+              '/three/user/profile',
+            ],
+          ]) {
+            const before = new Set(delivered);
+            await page.click(link);
+            await page.waitForSelector(marker, { visible: true });
+            expect(new URL(page.url()).pathname).toBe(target);
+            await page.waitForNetworkIdle();
+            expect(delivered).toEqual(requested);
+            const lazy = [...delivered].filter(url => !before.has(url));
+            expect(lazy.length, `scripts loaded for ${target}`).toBeGreaterThan(
+              0,
+            );
+            if (production)
+              expect(lazy.filter(url => !versioned(url))).toEqual([]);
+          }
+        });
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  }
 };
 
 const supportActionInSSR = async (
@@ -425,112 +505,198 @@ const supportActionInSSR = async (
   errors: string[],
   appPort: number,
 ) => {
-  expect(errors.length).toBe(0);
-  await page.goto(`http://localhost:${appPort}/three/user/1234/profile`, {
-    waitUntil: ['networkidle0'],
+  const url = `http://localhost:${appPort}/three/user/${randomUUID()}/profile`;
+  const output = 'output[aria-label="Saved display name"]';
+  const response = await page.goto(url, { waitUntil: 'networkidle0' });
+  expect(response?.status()).toBe(200);
+  expect(await page.$eval(output, el => el.textContent)).toBe('Not saved yet');
+
+  await expectSameDocument(page, async () => {
+    let previous = 'Not saved yet';
+    for (const [name, saved] of [
+      ['sandy', 'SANDY'],
+      ['harper', 'HARPER'],
+    ]) {
+      await page.locator('input[name="name"]').fill(name);
+      expect(await page.$eval(output, el => el.textContent)).toBe(previous);
+      await page.locator('button[type="submit"]').click();
+      await page.waitForFunction(
+        (selector, value) =>
+          document.querySelector(selector)?.textContent === value,
+        {},
+        output,
+        saved,
+      );
+      expect(page.url()).toBe(url);
+      previous = saved;
+    }
   });
-  const rootElm = await page.$('#root');
-  await page.click('.action-btn');
-  await page.waitForSelector('.data-wrapper');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('modern_three_action')).toBeTruthy();
+  expect(errors).toEqual([]);
 };
 
-async function checkActionRedirect(page: Page, appPort: number, mode: string) {
-  await page.goto(`http://localhost:${appPort}/three/user/profile`, {
-    waitUntil: 'networkidle0',
-  });
-  await page.click(`button[name="mode"][value="${mode}"]`);
-  const id = mode === 'throw' ? '5678' : '1234';
-  await page.waitForFunction(
-    path => location.pathname === path,
-    {},
-    `/three/user/${id}`,
-  );
-  await expectPageToMatchTextContent(page, `item page, param is ${id}`);
-}
+const checkActionRedirect = async (
+  page: Page,
+  errors: string[],
+  appPort: number,
+) => {
+  const origin = `http://localhost:${appPort}`;
+  for (const [mode, id] of [
+    ['return', '1234'],
+    ['throw', '5678'],
+  ]) {
+    await page.goto(`${origin}/three/user/profile`, {
+      waitUntil: 'networkidle0',
+    });
+    await expectSameDocument(page, async () => {
+      await page.click(`.user-profile button[name="mode"][value="${mode}"]`);
+      await page.waitForSelector('section[aria-label="User"] .item-page', {
+        visible: true,
+      });
+      expect(page.url()).toBe(`${origin}/three/user/${id}`);
+      expect(await page.$eval('.item-page', el => el.textContent)).toBe(
+        `item page, param is ${id}`,
+      );
+      expect(
+        await page.$('.user-profile, .error-content, .response-status'),
+      ).toBeNull();
+    });
+  }
+  expect(errors).toEqual([]);
+};
 
 const supportShouldRevalidateInSSR = async (
   page: Page,
   errors: string[],
   appPort: number,
 ) => {
-  expect(errors.length).toBe(0);
-  await page.goto(`http://localhost:${appPort}/three`, {
-    waitUntil: ['networkidle0'],
+  const origin = `http://localhost:${appPort}`;
+  await page.goto(`${origin}/three`, { waitUntil: 'networkidle0' });
+  await expectSameDocument(page, async () => {
+    for (const [link, selectedId, query, displayedId] of [
+      ['.should-revalidate', '111', '', '111'],
+      ['.skip-revalidation-on-click', '222', '?revalidate=false', '111'],
+      ['.force-revalidate', '333', '?revalidate=true', '333'],
+    ]) {
+      const url = `${origin}/three/user/${selectedId}${query}`;
+      await page.click(link);
+      await page.waitForFunction(
+        (expected, heading) =>
+          location.href === expected &&
+          document.querySelector('[data-testid="selected-user"]')
+            ?.textContent === heading,
+        {},
+        url,
+        `User ${selectedId}`,
+      );
+      const content = await page.waitForSelector('.item-page', {
+        visible: true,
+      });
+      expect(await content?.evaluate(el => el.textContent)).toBe(
+        `item page, param is ${displayedId}`,
+      );
+    }
   });
-  await page.click('.should-revalidate');
-  await page.waitForSelector('.item-page', { timeout: 5000 });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('param is 111')).toBeTruthy();
-  await page.click('.should-not-revalidate');
-  await page.waitForSelector('.item-page', { timeout: 5000 });
-  const text1 = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text1?.includes('param is 111')).toBeTruthy();
-};
-
-const supportShouldRevalidateInCSR = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  expect(errors.length).toBe(0);
-  await page.goto(`http://localhost:${appPort}/four/user/111`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('param is 111')).toBeTruthy();
-  await page.click('.should-not-revalidate');
-  await new Promise(resolve => setTimeout(resolve, 400));
-  const text1 = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text1?.includes('param is 111')).toBeTruthy();
+  expect(errors).toEqual([]);
 };
 
 const supportPrefetchInIntentMode = async (
-  page: Page,
-  errors: string[],
+  browser: Browser,
   appPort: number,
 ) => {
-  expect(errors.length).toBe(0);
-  await page.goto(`http://localhost:${appPort}/three`, {
-    waitUntil: ['networkidle0'],
+  const origin = `http://localhost:${appPort}`;
+  const root = `${origin}/three`;
+  const profilePath = '/three/user/profile';
+  const scriptsIn = (page: Page) => {
+    const delivered = new Set<string>();
+    page.on('requestfinished', request => {
+      if (
+        request.resourceType() === 'script' &&
+        new URL(request.url()).origin === origin &&
+        request.response()?.ok()
+      ) {
+        delivered.add(request.url());
+      }
+    });
+    return delivered;
+  };
+
+  const cold = await browser.newPage();
+  const coldScripts = scriptsIn(cold);
+  let required: string[];
+  try {
+    await cold.setCacheEnabled(false);
+    await cold.goto(`${root}?cold-profile`, { waitUntil: 'networkidle0' });
+    const startup = new Set(coldScripts);
+    await expectSameDocument(cold, async () => {
+      await cold.click('.user-profile-btn');
+      await cold.waitForSelector('.user-profile', { visible: true });
+      expect(new URL(cold.url()).pathname).toBe(profilePath);
+      await cold.waitForNetworkIdle();
+    });
+    required = [...coldScripts].filter(url => !startup.has(url)).sort();
+    expect(required.length).toBeGreaterThan(0);
+  } finally {
+    await cold.close();
+  }
+
+  const page = await browser.newPage();
+  const scripts = scriptsIn(page);
+  const dataPaths = new Set<string>();
+  const requested = new Set<string>();
+  const received = new Map<string, string | undefined>();
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(String(error)));
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (
+      url.origin === origin &&
+      !request.isNavigationRequest() &&
+      url.pathname.startsWith('/three/')
+    ) {
+      dataPaths.add(url.pathname);
+      if (url.pathname === profilePath) requested.add(url.href);
+    }
   });
-  let isRequestJS = false;
-  let isRequestProfileLayoutData = false;
-  let isRequestProfilePageData = false;
-  page.on('request', interceptedRequest => {
-    if (
-      /three_user\/profile\/layout\.([^.]*\.)?js/.test(interceptedRequest.url())
-    ) {
-      isRequestJS = true;
-    }
-
-    if (
-      interceptedRequest
-        .url()
-        .includes('user/profile?__loader=three_user%2Fprofile%2Flayout')
-    ) {
-      isRequestProfileLayoutData = true;
-    }
-
-    if (
-      interceptedRequest
-        .url()
-        .includes('user/profile?__loader=three_user%2Fprofile%2Fpage')
-    ) {
-      isRequestProfilePageData = true;
+  page.on('requestfinished', request => {
+    const response = request.response();
+    if (requested.has(request.url()) && response?.ok()) {
+      received.set(request.url(), response.headers()['x-fixture-loader']);
     }
   });
+  try {
+    await page.setCacheEnabled(false);
+    await page.goto(root, { waitUntil: 'networkidle0' });
+    expect(requested.size).toBe(0);
+    expect(required.filter(url => scripts.has(url))).toEqual([]);
+    const startup = new Set(scripts);
+    await page.hover('.user-profile-btn');
+    await expect
+      .poll(() => [...received.values()], { timeout: 15_000 })
+      .toEqual(expect.arrayContaining(['profile-layout', 'profile-page']));
+    await page.waitForNetworkIdle();
 
-  await page.waitForSelector('.user-profile-btn');
-
-  await page.hover('.user-profile-btn');
-  await new Promise(resolve => setTimeout(resolve, 400));
-  expect(isRequestJS).toBe(true);
-  expect(isRequestProfileLayoutData).toBe(true);
-  expect(isRequestProfilePageData).toBe(true);
+    expect([...scripts].filter(url => !startup.has(url)).sort()).toEqual(
+      required,
+    );
+    expect([...dataPaths]).toEqual([profilePath]);
+    expect(new Set(received.keys())).toEqual(requested);
+    expect(
+      [...received.values()].filter(
+        label =>
+          ![
+            'root-layout',
+            'user-layout',
+            'profile-layout',
+            'profile-page',
+          ].includes(label ?? ''),
+      ),
+    ).toEqual([]);
+    expect(page.url()).toBe(root);
+    expect(await page.$('.user-profile')).toBeNull();
+    expect(errors).toEqual([]);
+  } finally {
+    await page.close();
+  }
 };
 
 const supportPrefetchWithShouldRevalidate = async (
@@ -538,67 +704,82 @@ const supportPrefetchWithShouldRevalidate = async (
   errors: string[],
   appPort: number,
 ) => {
-  expect(errors.length).toBe(0);
-  await page.goto(`http://localhost:${appPort}/three/user/222`, {
-    waitUntil: ['networkidle0'],
+  const origin = `http://localhost:${appPort}`;
+  await page.goto(`${origin}/three/user/222`, { waitUntil: 'networkidle0' });
+  expect(await page.$eval('.item-page', el => el.textContent)).toBe(
+    'item page, param is 222',
+  );
+  await expectSameDocument(page, async () => {
+    await page.click('.root-btn');
+    await page.waitForFunction(() => /^\/three\/?$/.test(location.pathname));
+    await page.waitForSelector('.item-page', { hidden: true });
   });
-  // make sure assets have been loaded
-  await new Promise(resolve => setTimeout(resolve, 800));
-  await page.click('.root-btn');
-  await new Promise(resolve => setTimeout(resolve, 400));
+  const home = page.url();
 
-  let isRequestLayoutData = false;
-  let isRequestPageData = false;
-  page.on('request', interceptedRequest => {
-    if (interceptedRequest.url().includes('__loader=three_user%2Flayout')) {
-      isRequestLayoutData = true;
+  const matchesTarget = (value: string) => {
+    const url = new URL(value);
+    return url.origin === origin && url.pathname === '/three/user/222';
+  };
+  const requested = new Set<string>();
+  const received = new Map<string, string | undefined>();
+  const onRequest = (request: import('puppeteer').HTTPRequest) => {
+    if (matchesTarget(request.url()) && !request.isNavigationRequest())
+      requested.add(request.url());
+  };
+  const onFinished = (request: import('puppeteer').HTTPRequest) => {
+    const response = request.response();
+    if (requested.has(request.url()) && response?.ok()) {
+      received.set(request.url(), response.headers()['x-fixture-loader']);
     }
-
-    if (
-      interceptedRequest.url().includes('__loader=three_user%2F%28id%29%2Fpage')
-    ) {
-      isRequestPageData = true;
-    }
-  });
-  await page.hover('.should-not-revalidate');
-  await new Promise(resolve => setTimeout(resolve, 400));
-  expect(isRequestLayoutData).toBe(true);
-  expect(isRequestPageData).toBe(false);
+  };
+  page.on('request', onRequest);
+  page.on('requestfinished', onFinished);
+  try {
+    await page.hover('.should-not-revalidate');
+    await expect
+      .poll(() => [...received.values()], { timeout: 15_000 })
+      .toContain('user-layout');
+    await page.waitForNetworkIdle();
+    expect(new Set(received.keys())).toEqual(requested);
+    expect(
+      [...received.values()].filter(
+        label => label !== 'root-layout' && label !== 'user-layout',
+      ),
+    ).toEqual([]);
+    expect(page.url()).toBe(home);
+    expect(await page.$('.item-page')).toBeNull();
+    expect(errors).toEqual([]);
+  } finally {
+    page.off('request', onRequest);
+    page.off('requestfinished', onFinished);
+  }
 };
 
 // config-only routes (entry "two")
-const supportConfigOnlyRoutesRender = async (
+const supportConfigOnlyRoutes = async (
   page: Page,
   errors: string[],
   appPort: number,
 ) => {
-  await page.goto(`http://localhost:${appPort}/two`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('two root layout')).toBeTruthy();
-  const home = await page.$('.two-home');
-  const homeText = await page.evaluate(el => el?.textContent, home);
-  expect(homeText).toBe('two home');
-  expect(errors.length).toBe(0);
-};
-
-const supportConfigOnlyCatchAll = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/two/unknown/path`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('two root layout')).toBeTruthy();
-  const catchAll = await page.$('.two-catch-all');
-  const catchAllText = await page.evaluate(el => el?.textContent, catchAll);
-  expect(catchAllText).toBe('catch all route');
-  expect(errors.length).toBe(0);
+  const cases = [
+    ['/two', '.two-home', 'two home'],
+    ['/two/user/567', '.two-user', 'user id: 567'],
+    ['/two/user/901', '.two-user', 'user id: 901'],
+    ['/two/unknown/path', '.two-catch-all', 'catch all route'],
+  ];
+  for (const [pathname, marker, text] of cases) {
+    const response = await page.goto(`http://localhost:${appPort}${pathname}`, {
+      waitUntil: 'networkidle0',
+    });
+    expect(response?.status(), pathname).toBe(200);
+    expect(new URL(page.url()).pathname).toBe(pathname);
+    const content = await page.$(`main[aria-label="User directory"] ${marker}`);
+    expect(await content?.evaluate(el => el.textContent)).toBe(text);
+    for (const other of ['.two-home', '.two-user', '.two-catch-all']) {
+      if (other !== marker) expect(await page.$(other)).toBeNull();
+    }
+  }
+  expect(errors).toEqual([]);
 };
 
 const supportConfigOnlyErrorBoundary = async (
@@ -606,81 +787,70 @@ const supportConfigOnlyErrorBoundary = async (
   errors: string[],
   appPort: number,
 ) => {
-  await page.goto(`http://localhost:${appPort}/two/boom`, {
-    waitUntil: ['domcontentloaded'],
+  const boundary = 'section[aria-label="Directory error"]';
+  const response = await page.goto(`http://localhost:${appPort}/two/boom`, {
+    waitUntil: 'networkidle0',
   });
-  await page.waitForSelector('.two-error');
-  const el = await page.$('.two-error');
-  const text = await page.evaluate(el => el?.textContent, el);
-  expect(text?.includes('boom test')).toBeTruthy();
-  expect(errors.length).toBe(0);
-};
+  expect(response?.status()).toBe(200);
+  expect(new URL(page.url()).pathname).toBe('/two/boom');
+  const alert = await page.$(`${boundary} [role="alert"]`);
+  expect(await alert?.evaluate(el => el.textContent)).toBe('boom test');
+  expect(await page.$('.two-catch-all, .two-home')).toBeNull();
 
-const supportConfigOnlyRoutesLoader = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/two/user/567`, {
-    waitUntil: ['networkidle0'],
+  await page.click(`${boundary} a`);
+  await page.waitForSelector('main[aria-label="User directory"] .two-home', {
+    visible: true,
   });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  expect(text?.includes('two root layout')).toBeTruthy();
-  const user = await page.$('.two-user');
-  const userText = await page.evaluate(el => el?.textContent, user);
-  expect(userText?.includes('user id: 567')).toBeTruthy();
-  expect(errors.length).toBe(0);
+  expect(new URL(page.url()).pathname).toMatch(/^\/two\/?$/);
+  expect(await page.$(boundary)).toBeNull();
+  expect(errors).toEqual([]);
 };
 
 // Hybrid routes test functions
-const supportConfigOverridesConventional = async (
+const supportHybridRoutes = async (
   page: Page,
   errors: string[],
   appPort: number,
 ) => {
-  await page.goto(`http://localhost:${appPort}/three/shop`, {
-    waitUntil: ['networkidle0'],
-  });
-  const shopElm = await page.$('.config-shop');
-  const text = await page.evaluate(el => el?.textContent, shopElm);
-  expect(text).toBe('config shop page');
-  const conventionalShop = await page.$('.conventional-shop');
-  expect(conventionalShop).toBeNull();
-  expect(errors.length).toBe(0);
-};
-
-const supportConfigSupplementsConventional = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/three/settings`, {
-    waitUntil: ['networkidle0'],
-  });
-  const settingsElm = await page.$('.settings-page');
-  const text = await page.evaluate(el => el?.textContent, settingsElm);
-  expect(text).toBe('settings page from config route');
-  expect(errors.length).toBe(0);
-};
-
-const supportMixedNestedRoutes = async (
-  page: Page,
-  errors: string[],
-  appPort: number,
-) => {
-  await page.goto(`http://localhost:${appPort}/three/user/custom-tab`, {
-    waitUntil: ['networkidle0'],
-  });
-  const rootElm = await page.$('#root');
-  const text = await page.evaluate(el => el?.textContent, rootElm);
-  // Should include conventional 'user' layout content
-  expect(text?.includes('user layout')).toBeTruthy();
-  // Should include config 'custom-tab' page content
-  const customTab = await page.$('.custom-tab');
-  const tabText = await page.evaluate(el => el?.textContent, customTab);
-  expect(tabText).toBe('custom tab from config route');
-  expect(errors.length).toBe(0);
+  const root = '[data-testid="route-root-layout"]';
+  const user = `${root} section[aria-label="User"]`;
+  const cases = [
+    [
+      '/three/shop',
+      `${root} .config-shop`,
+      'config shop page',
+      '.conventional-shop',
+    ],
+    [
+      '/three/settings',
+      `${root} .settings-page`,
+      'settings page from config route',
+      '.config-shop',
+    ],
+    [
+      '/three/user/42',
+      `${user} .item-page`,
+      'item page, param is 42',
+      '.custom-tab',
+    ],
+    [
+      '/three/user/custom-tab',
+      `${user} .custom-tab`,
+      'custom tab from config route',
+      '.item-page',
+    ],
+  ];
+  for (const [pathname, selector, text, unexpected] of cases) {
+    const response = await page.goto(`http://localhost:${appPort}${pathname}`, {
+      waitUntil: 'networkidle0',
+    });
+    expect(response?.status(), pathname).toBe(200);
+    expect(new URL(page.url()).pathname).toBe(pathname);
+    const content = await page.$(selector);
+    expect(await content?.evaluate(el => el.textContent)).toBe(text);
+    expect(await page.$(unexpected)).toBeNull();
+  }
+  expect(errors).toEqual([]);
 };
 
 const supportConfigWithCompanionFiles = async (
@@ -688,28 +858,112 @@ const supportConfigWithCompanionFiles = async (
   errors: string[],
   appPort: number,
 ) => {
-  // Should load data via server loader
-  await page.goto(`http://localhost:${appPort}/three/product/123`, {
-    waitUntil: ['networkidle0'],
-  });
-  const productPage = await page.$('.product-page');
-  expect(productPage).not.toBeNull();
-  const productId = await page.$('.product-id');
-  const idText = await page.evaluate(el => el?.textContent, productId);
-  expect(idText).toBe('product id: 123');
-  const productName = await page.$('.product-name');
-  const nameText = await page.evaluate(el => el?.textContent, productName);
-  expect(nameText).toBe('product name: Product 123');
+  const origin = `http://localhost:${appPort}`;
+  for (const id of ['123', '456']) {
+    const response = await page.goto(`${origin}/three/product/${id}`, {
+      waitUntil: 'networkidle0',
+    });
+    expect(response?.status()).toBe(200);
+    expect(new URL(page.url()).pathname).toBe(`/three/product/${id}`);
+    expect(
+      await page.$eval('.product-page .product-id', el => el.textContent),
+    ).toBe(`product id: ${id}`);
+    expect(
+      await page.$eval('.product-page .product-data-id', el => el.textContent),
+    ).toBe(`data id: ${id}`);
+    expect(
+      await page.$eval('.product-page .product-name', el => el.textContent),
+    ).toBe(`product name: Product ${id}`);
+    expect(await page.$('.product-error')).toBeNull();
+  }
 
-  // Should render error boundary when loader throws
-  await page.goto(`http://localhost:${appPort}/three/product/error`, {
-    waitUntil: ['domcontentloaded'],
+  await page.goto(`${origin}/three/product/error`, {
+    waitUntil: 'networkidle0',
   });
-  await page.waitForSelector('.product-error');
-  const errorElm = await page.$('.product-error');
-  const errorText = await page.evaluate(el => el?.textContent, errorElm);
-  expect(errorText?.includes('Product Error Boundary')).toBeTruthy();
-  expect(errorText?.includes('Product load error')).toBeTruthy();
+  expect(new URL(page.url()).pathname).toBe('/three/product/error');
+  const message = await page.$('.product-error .error-message');
+  expect(await message?.evaluate(el => el.textContent)).toBe(
+    'Product load error',
+  );
+  expect(await page.$('.product-page, .error-content')).toBeNull();
+  expect(errors).toEqual([]);
+};
+
+const supportMemoryHistory = async (
+  page: Page,
+  errors: string[],
+  appPort: number,
+) => {
+  const origin = `http://localhost:${appPort}`;
+  const marker = (name: string) => `[data-testid="memory-${name}"]`;
+  const text = (name: string) => page.$eval(marker(name), el => el.textContent);
+
+  for (const [mode, state] of [
+    ['csr', 'initial'],
+    ['ssr', 'ssr-card'],
+  ]) {
+    const host = `${origin}/memory-${mode}?host=outer#outside`;
+    const initialPath = `/user/42?tab=${mode}`;
+    const initialData = `user:42:${mode}`;
+    if (mode === 'ssr') {
+      const response = await fetch(host);
+      expect(response.status).toBe(200);
+      const html = (await response.text()).replace(/<!--\s*-->/g, '');
+      expect(html).toContain(
+        `<p data-testid="memory-location">${initialPath}</p>`,
+      );
+      expect(html).toContain(
+        `<p data-testid="memory-user-data">${initialData}</p>`,
+      );
+      expect(html).toContain(`<p data-testid="memory-user-state">${state}</p>`);
+    }
+
+    const duplicated: string[] = [];
+    const onRequest = (request: import('puppeteer').HTTPRequest) => {
+      const url = new URL(request.url());
+      if (
+        mode === 'ssr' &&
+        url.origin === origin &&
+        url.pathname === '/memory-ssr/user/42'
+      ) {
+        duplicated.push(url.href);
+      }
+    };
+    page.on('request', onRequest);
+    try {
+      const response = await page.goto(host, { waitUntil: 'networkidle0' });
+      expect(response?.status()).toBe(200);
+      await page.waitForSelector(`${marker('layout')} ${marker('user-data')}`, {
+        visible: true,
+      });
+      expect(await text('enabled')).toBe('memory-enabled:true');
+      expect(await text('location')).toBe(initialPath);
+      expect(await text('user-data')).toBe(initialData);
+      expect(await text('user-state')).toBe(state);
+      expect(await page.$(marker('home'))).toBeNull();
+      expect(page.url()).toBe(host);
+
+      await expectSameDocument(page, async () => {
+        await page.click(marker('back'));
+        await page.waitForSelector(marker('home'), { visible: true });
+        expect(await text('location')).toBe('/');
+        expect(await page.$(marker('user'))).toBeNull();
+        expect(page.url()).toBe(host);
+
+        await page.click(marker('to-user-99'));
+        await page.waitForSelector(marker('user-data'), { visible: true });
+        expect(await text('location')).toBe('/user/99?tab=next');
+        expect(await text('user-data')).toBe('user:99:next');
+        expect(await text('user-state')).toBe('');
+        expect(await page.$(marker('home'))).toBeNull();
+        expect(page.url()).toBe(host);
+      });
+      expect(duplicated).toEqual([]);
+    } finally {
+      page.off('request', onRequest);
+    }
+  }
+  expect(errors).toEqual([]);
 };
 
 describe('dev with rspack', () => {
@@ -728,128 +982,99 @@ describe('dev with rspack', () => {
         BUNDLER: 'rspack',
       },
     );
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-    page.on('pageerror', error => {
-      errors.push((error as Error).message);
-    });
+    browser = await puppeteer.launch({ ...launchOptions, headless: true });
   });
 
-  describe('self control route', () => {
-    test('should render correctly', async () =>
-      renderSelfRoute(page, errors, appPort));
+  beforeEach(async () => {
+    errors.length = 0;
+    page = await browser.newPage();
+    page.on('pageerror', error => errors.push(String(error)));
+  });
+
+  afterEach(async () => {
+    await page?.close();
+  });
+
+  test('serves App and managed routes at their own entry URLs', async () => {
+    await expectIndependentEntries(browser, appPort);
   });
 
   describe('nested routes', () => {
-    test('basic usage', async () => supportNestedRoutes(page, errors, appPort));
+    test('shows only the active child inside its nested layouts', async () =>
+      supportNestedRoutes(page, errors, appPort));
 
-    test('dynamic path', async () =>
-      supportDynamaicPaths(page, errors, appPort));
+    test('passes URL parameters through a directory without a layout', async () =>
+      supportDynamicPaths(page, errors, appPort));
 
-    test('support catch all', async () =>
-      supportCatchAll(page, errors, appPort));
+    test('accepts one optional URL segment without swallowing extra segments', async () =>
+      supportOptionalSegment(page, appPort));
 
-    test('no layout dir', async () =>
-      supportNoLayoutDir(page, errors, appPort));
+    test('scopes pathless layouts to their descendants without exposing directory names', async () =>
+      supportPathlessLayout(page, errors, appPort));
 
-    test('pathless layout', async () =>
-      supportPathLessLayout(page, errors, appPort));
-
-    test('path without layout', async () =>
-      supportPathWithoutLayout(page, errors, appPort));
-
-    test('support load chunks Parallelly', supportLoadChunksParallelly);
-
-    test('support handle config', async () =>
-      supportHandleConfig(page, appPort));
-
-    test('support handle loader error', async () =>
-      supportHandleLoaderError(page, errors, appPort));
+    test('shows breadcrumbs only for the layouts matched by a dotted path', async () =>
+      supportDottedPath(page, errors, appPort));
   });
 
   describe('loader', () => {
-    test('support loader', async () => supportLoader(page, errors, appPort));
-    test('support loader for ssr and csr', async () =>
-      supportLoaderForSSRAndCSR(page, errors, appPort));
+    test('renders request-specific layout data in HTML and after navigation', async () =>
+      supportLayoutLoader(page, errors, appPort));
 
-    test('support loader for csr', () =>
-      supportLoaderForCSR(page, errors, appPort));
-    test('support redirect for ssr', () =>
-      supportRedirectForSSR(page, errors, appPort));
-    test('support redirect for csr', () =>
-      supportRedirectForCSR(page, errors, appPort));
-    test('support throw error', async () =>
-      supportThrowError(page, errors, appPort));
-    test('support throw response', async () => {
-      await supportThrowResponse(page, errors, appPort, 500);
-      await supportThrowResponse(page, errors, appPort, 200);
-    });
-    test('support return response', async () => {
-      await supportReturnResponse(page, errors, appPort, 500);
-      await supportReturnResponse(page, errors, appPort, 200);
-    });
+    test('redirects within the entry for direct requests and client navigation', async () =>
+      supportLoaderRedirect(page, errors, appPort));
+    test('distinguishes thrown errors from returned loader responses', async () =>
+      supportLoaderResponses(page, errors, appPort));
   });
 
-  describe('router plugin', () => {
-    test('basic usage', async () => {
-      await testRouterPlugin(appDir);
-    });
-  });
+  test('serves the current entry and lazy route scripts needed for navigation', async () =>
+    supportEntryAndLazyAssets(browser, appPort, false));
 
   describe('client data', () => {
-    test('support client data', async () => {
+    test('uses client and server loader results for the routes that declare them', async () => {
       await supportClientLoader(page, errors, appPort);
     });
   });
 
   describe('support action', () => {
-    test.each(['return', 'throw'])(
-      'follows a %s redirect under the entry basename',
-      async mode => {
-        await checkActionRedirect(page, appPort, mode);
-      },
-    );
-    test('support action in CSR', async () => {
-      await supportActionInCSR(page, errors, appPort);
-    });
-    test('support action in SSR', async () => {
+    test('follows both action redirects to their distinct URLs under the entry basename', async () =>
+      checkActionRedirect(page, errors, appPort));
+    test('refreshes saved loader data after an action without reloading', async () => {
       await supportActionInSSR(page, errors, appPort);
     });
   });
 
   describe('prefetch', () => {
-    test('suppport prefetch', async () => {
-      await supportPrefetchInIntentMode(page, errors, appPort);
-    });
-    test('support prefetch with shouldRevalidate', async () => {
+    test('loads only the hovered route resources before the user navigates', async () =>
+      supportPrefetchInIntentMode(browser, appPort));
+    test('prefetches layout data while skipping page data disallowed by shouldRevalidate', async () => {
       await supportPrefetchWithShouldRevalidate(page, errors, appPort);
     });
   });
 
   describe('support shouldRevalidate', () => {
-    test('support shouldRevalidate in ssr', async () => {
+    test('updates the URL but only changes loader data when revalidation is allowed', async () => {
       await supportShouldRevalidateInSSR(page, errors, appPort);
-    });
-    test('support shouldRevalidate in csr', async () => {
-      await supportShouldRevalidateInCSR(page, errors, appPort);
     });
   });
 
   describe('config-only routes (two)', () => {
-    test('render correctly', async () =>
-      supportConfigOnlyRoutesRender(page, errors, appPort));
-    test('loader works', async () =>
-      supportConfigOnlyRoutesLoader(page, errors, appPort));
-    test('catch all route works', async () =>
-      supportConfigOnlyCatchAll(page, errors, appPort));
-    test('error boundary works', async () =>
+    test('matches only the configured index, dynamic, or catch-all page', async () =>
+      supportConfigOnlyRoutes(page, errors, appPort));
+    test('shows the configured layout error and can return to the index', async () =>
       supportConfigOnlyErrorBoundary(page, errors, appPort));
   });
 
+  describe('memory route', () => {
+    test('uses independent in-memory history and reuses streaming SSR data', async () =>
+      supportMemoryHistory(page, errors, appPort));
+  });
+
   afterAll(async () => {
-    await killApp(app);
-    await page.close();
-    await browser.close();
+    try {
+      await browser?.close();
+    } finally {
+      if (app) await killApp(app);
+    }
   });
 });
 
@@ -867,238 +1092,224 @@ describe('build with rspack', () => {
       },
     });
 
-    if (buildResult.code !== 0) {
-      console.log('ut test build failed, err: ', buildResult.stderr);
-      console.log('ut test build failed, output: ', buildResult.stdout);
-    }
+    expect(
+      buildResult.code,
+      `${buildResult.stderr}\n${buildResult.stdout}`,
+    ).toBe(0);
     app = await modernServe(appDir, appPort, {
       cwd: appDir,
     });
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-    page.on('pageerror', error => {
-      errors.push((error as Error).message);
-    });
+    browser = await puppeteer.launch({ ...launchOptions, headless: true });
   });
 
-  describe('self control route', () => {
-    test('should render correctly', async () =>
-      renderSelfRoute(page, errors, appPort));
+  beforeEach(async () => {
+    errors.length = 0;
+    page = await browser.newPage();
+    page.on('pageerror', error => errors.push(String(error)));
+  });
+
+  afterEach(async () => {
+    await page?.close();
+  });
+
+  test('serves App and managed routes at their own entry URLs', async () => {
+    await expectIndependentEntries(browser, appPort);
   });
 
   describe('nested routes', () => {
-    test('basic usage', async () => supportNestedRoutes(page, errors, appPort));
+    test('shows only the active child inside its nested layouts', async () =>
+      supportNestedRoutes(page, errors, appPort));
 
-    test('dynamic path', async () =>
-      supportDynamaicPaths(page, errors, appPort));
+    test('passes URL parameters through a directory without a layout', async () =>
+      supportDynamicPaths(page, errors, appPort));
 
-    test('support catch all', async () =>
-      supportCatchAll(page, errors, appPort));
+    test('accepts one optional URL segment without swallowing extra segments', async () =>
+      supportOptionalSegment(page, appPort));
 
-    test('no layout dir', async () =>
-      supportNoLayoutDir(page, errors, appPort));
+    test('scopes pathless layouts to their descendants without exposing directory names', async () =>
+      supportPathlessLayout(page, errors, appPort));
 
-    test('pathless layout', async () =>
-      supportPathLessLayout(page, errors, appPort));
-
-    test('path without layout', async () =>
-      supportPathWithoutLayout(page, errors, appPort));
-
-    test('support handle loader error', async () =>
-      supportHandleLoaderError(page, errors, appPort));
+    test('shows breadcrumbs only for the layouts matched by a dotted path', async () =>
+      supportDottedPath(page, errors, appPort));
   });
 
   describe('loader', () => {
-    test('support loader', async () => supportLoader(page, errors, appPort));
-    test('support loader for ssr and csr', async () =>
-      supportLoaderForSSRAndCSR(page, errors, appPort));
+    test('renders request-specific layout data in HTML and after navigation', async () =>
+      supportLayoutLoader(page, errors, appPort));
 
-    test('support loader for csr', () =>
-      supportLoaderForCSR(page, errors, appPort));
-    test('support redirect for ssr', () =>
-      supportRedirectForSSR(page, errors, appPort));
-    test('support redirect for csr', () =>
-      supportRedirectForCSR(page, errors, appPort));
-    test('support throw error', async () =>
-      supportThrowError(page, errors, appPort));
-    test('support throw response', async () => {
-      await supportThrowResponse(page, errors, appPort, 500);
-      await supportThrowResponse(page, errors, appPort, 200);
-    });
-    test('support return response', async () => {
-      await supportReturnResponse(page, errors, appPort, 500);
-      await supportReturnResponse(page, errors, appPort, 200);
-    });
+    test('redirects within the entry for direct requests and client navigation', async () =>
+      supportLoaderRedirect(page, errors, appPort));
+    test('distinguishes thrown errors from returned loader responses', async () =>
+      supportLoaderResponses(page, errors, appPort));
   });
 
-  describe('router plugin', () => {
-    test('basic usage', async () => {
-      await testRouterPlugin(appDir);
-    });
-    test('the correct hash should be included in the bundler-runtime chunk', async () =>
-      hasHashCorrectly(appDir));
-  });
+  test('serves the current entry and lazy route scripts needed for navigation', async () =>
+    supportEntryAndLazyAssets(browser, appPort, true));
 
   describe('client data', () => {
-    test('support client data', async () => {
+    test('uses client and server loader results for the routes that declare them', async () => {
       await supportClientLoader(page, errors, appPort);
     });
   });
 
   describe('support action', () => {
-    test.each(['return', 'throw'])(
-      'follows a %s redirect under the entry basename',
-      async mode => {
-        await checkActionRedirect(page, appPort, mode);
-      },
-    );
-    test('support action in CSR', async () => {
-      await supportActionInCSR(page, errors, appPort);
-    });
-    test('support action in SSR', async () => {
+    test('follows both action redirects to their distinct URLs under the entry basename', async () =>
+      checkActionRedirect(page, errors, appPort));
+    test('refreshes saved loader data after an action without reloading', async () => {
       await supportActionInSSR(page, errors, appPort);
     });
   });
 
   describe('prefetch', () => {
-    test('suppport prefetch', async () => {
-      await supportPrefetchInIntentMode(page, errors, appPort);
-    });
-    test('support prefetch with shouldRevalidate', async () => {
+    test('loads only the hovered route resources before the user navigates', async () =>
+      supportPrefetchInIntentMode(browser, appPort));
+    test('prefetches layout data while skipping page data disallowed by shouldRevalidate', async () => {
       await supportPrefetchWithShouldRevalidate(page, errors, appPort);
     });
   });
 
   describe('support shouldRevalidate', () => {
-    test('support shouldRevalidate in ssr', async () => {
+    test('updates the URL but only changes loader data when revalidation is allowed', async () => {
       await supportShouldRevalidateInSSR(page, errors, appPort);
-    });
-    test('support shouldRevalidate in csr', async () => {
-      await supportShouldRevalidateInCSR(page, errors, appPort);
     });
   });
 
   describe('config-only routes (two)', () => {
-    test('render correctly', async () =>
-      supportConfigOnlyRoutesRender(page, errors, appPort));
-    test('loader works', async () =>
-      supportConfigOnlyRoutesLoader(page, errors, appPort));
-    test('catch all route works', async () =>
-      supportConfigOnlyCatchAll(page, errors, appPort));
-    test('error boundary works', async () =>
+    test('matches only the configured index, dynamic, or catch-all page', async () =>
+      supportConfigOnlyRoutes(page, errors, appPort));
+    test('shows the configured layout error and can return to the index', async () =>
       supportConfigOnlyErrorBoundary(page, errors, appPort));
   });
 
   describe('hybrid routes (three)', () => {
-    test('config route overrides conventional route', async () =>
-      supportConfigOverridesConventional(page, errors, appPort));
-    test('config route supplements conventional routes', async () =>
-      supportConfigSupplementsConventional(page, errors, appPort));
-    test('mixed nested routes work correctly', async () =>
-      supportMixedNestedRoutes(page, errors, appPort));
-    test('config route with auto-discovered companion files', async () =>
+    test('replaces and adds configured pages without losing filesystem siblings', async () =>
+      supportHybridRoutes(page, errors, appPort));
+    test('loads product data and handles its failure with the configured page companions', async () =>
       supportConfigWithCompanionFiles(page, errors, appPort));
   });
 
+  describe('memory route', () => {
+    test('uses independent in-memory history and reuses streaming SSR data', async () =>
+      supportMemoryHistory(page, errors, appPort));
+  });
+
   afterAll(async () => {
-    await killApp(app);
-    await page.close();
-    await browser.close();
+    try {
+      await browser?.close();
+    } finally {
+      if (app) await killApp(app);
+    }
   });
 });
 
-describe('routes inspect report', () => {
-  beforeAll(async () => {
-    const distDir = path.join(appDir, './dist');
-    if (await fs.pathExists(distDir)) {
-      await fs.remove(distDir);
-    }
+type ReportRoute = {
+  path?: string;
+  component: string;
+  children?: ReportRoute[];
+};
 
-    await runModernCommand(['routes'], {
-      cwd: appDir,
-      stdout: true,
-      stderr: true,
+const sourceFile = (name: string) =>
+  expect.stringMatching(
+    new RegExp(
+      `(?:^|/)${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\.[cm]?[jt]sx?)?$`,
+    ),
+  );
+
+const childAt = (route: ReportRoute | undefined, pathname: string) => {
+  const child = route?.children?.find(child => child.path === pathname);
+  expect(child, `reported child ${pathname}`).toBeDefined();
+  return child;
+};
+
+test('reports the merged route tree and its source files by entry', async () => {
+  const reportPath = path.join(appDir, 'dist/routes-inspect.json');
+  await rm(reportPath, { force: true });
+  const result = await runModernCommand(['routes'], {
+    cwd: appDir,
+    stderr: true,
+  });
+  expect(result.code, result.stderr).toBe(0);
+  const report = JSON.parse(await readFile(reportPath, 'utf8')) as Record<
+    string,
+    { routes: ReportRoute[] }
+  >;
+
+  expect(Object.keys(report).sort()).toEqual([
+    'memory-csr',
+    'memory-ssr',
+    'three',
+    'two',
+  ]);
+  for (const entry of ['memory-csr', 'memory-ssr', 'three', 'two']) {
+    expect(report[entry].routes, `${entry} route roots`).toHaveLength(1);
+  }
+  for (const entry of ['memory-csr', 'memory-ssr']) {
+    expect(report[entry].routes[0]).toMatchObject({
+      path: '/',
+      component: sourceFile(`${entry}/routes/layout`),
     });
+  }
+  const [two] = report.two.routes;
+  expect(two).toMatchObject({
+    component: sourceFile('two/routes/MainLayout'),
+    error: sourceFile('two/routes/MainLayout.error'),
   });
-  test('should generate correct routes inspect report', async () => {
-    const reportPath = path.join(appDir, './dist/routes-inspect.json');
-
-    expect(await fs.pathExists(reportPath)).toBeTruthy();
-
-    const report = await fs.readJSON(reportPath);
-
-    expect(report).toHaveProperty('four');
-    expect(report).toHaveProperty('three');
-    expect(report.four).toHaveProperty('routes');
-    expect(report.three).toHaveProperty('routes');
-
-    const fourRoutes = report.four.routes;
-    expect(fourRoutes).toHaveLength(1);
-
-    const fourRoot = fourRoutes[0];
-    expect(fourRoot.path).toBe('/');
-    expect(fourRoot.component).toContain('@_modern_js_src/four/routes/layout');
-    expect(fourRoot.children).toBeDefined();
-
-    const fourChildren = fourRoot.children!;
-    expect(fourChildren.length).toBeGreaterThan(0);
-
-    const dynamicRoute = findRouteByPath(fourChildren, ':id');
-    expect(dynamicRoute).toBeDefined();
-    expect(dynamicRoute?.params).toEqual(['id']);
-    expect(dynamicRoute?.data).toContain(
-      '@_modern_js_src/four/routes/user/[id]/page.data',
-    );
-
-    const catchAllRoute = findRouteByPath(fourChildren, '*');
-    expect(catchAllRoute).toBeDefined();
-
-    const optionalRoute = findRouteByPath(fourChildren, 'act/:bid?');
-    expect(optionalRoute).toBeDefined();
-    expect(optionalRoute?.params).toEqual(['bid?']);
-
-    const threeRoutes = report.three.routes;
-    expect(threeRoutes).toHaveLength(1);
-
-    const threeRoot = threeRoutes[0];
-    expect(threeRoot.path).toBe('/');
-    expect(threeRoot.component).toContain(
-      '@_modern_js_src/three/routes/layout',
-    );
-    expect(threeRoot.error).toContain('@_modern_js_src/three/routes/error');
-    expect(threeRoot.loading).toContain('@_modern_js_src/three/routes/loading');
-    expect(threeRoot.config).toContain(
-      '@_modern_js_src/three/routes/layout.config',
-    );
-
-    const threeChildren = threeRoot.children!;
-
-    const authShopRoute = findRouteByPath(threeChildren, 'item');
-    expect(authShopRoute).toBeDefined();
-    expect(authShopRoute?.component).toContain(
-      '@_modern_js_src/three/routes/__auth/__shop/item/page',
-    );
-
-    const clientLoaderRoute = findRouteByPath(threeChildren, 'client-loader');
-    expect(clientLoaderRoute).toBeDefined();
-    expect(clientLoaderRoute?.data).toContain(
-      '@_modern_js_src/three/routes/client-loader/layout.data',
-    );
-    expect(clientLoaderRoute?.clientData).toContain(
-      '@_modern_js_src/three/routes/client-loader/layout.data.client',
-    );
-
-    const errorRoute = findRouteByPath(threeChildren, 'error');
-    expect(errorRoute).toBeDefined();
-    expect(errorRoute?.component).toBe('');
-
-    const dotRoute = findRouteByPath(threeChildren, 'user/profile/name');
-    expect(dotRoute).toBeDefined();
-    expect(dotRoute?.component).toContain(
-      '@_modern_js_src/three/routes/user.profile.name/layout',
-    );
-    expect(dotRoute?.config).toContain(
-      '@_modern_js_src/three/routes/user.profile.name/layout.config',
-    );
+  expect(childAt(two, '*')).toMatchObject({
+    component: sourceFile('two/routes/CatchAll'),
   });
+  const user = childAt(two, 'user');
+  expect(user?.component).toBe('');
+  expect(childAt(user, ':id')).toMatchObject({
+    component: sourceFile('two/routes/User'),
+    data: sourceFile('two/routes/User.data'),
+    params: ['id'],
+  });
+
+  const [three] = report.three.routes;
+  expect(three).toMatchObject({
+    path: '/',
+    component: sourceFile('three/routes/layout'),
+    error: sourceFile('three/routes/error'),
+    loading: sourceFile('three/routes/loading'),
+    config: sourceFile('three/routes/layout.config'),
+  });
+  expect(childAt(childAt(three, 'user'), ':id')).toMatchObject({
+    component: sourceFile('three/routes/user/[id]/page'),
+    data: sourceFile('three/routes/user/[id]/page.data'),
+    params: ['id'],
+  });
+  expect(childAt(three, 'act/:bid?')).toMatchObject({
+    component: sourceFile('three/routes/act/[bid$]/page'),
+    params: ['bid?'],
+  });
+  const auth = three.children?.find(route =>
+    route.children?.some(child => child.path === 'login'),
+  );
+  expect(auth?.path ?? '').toBe('');
+  expect(auth?.component).toEqual(sourceFile('three/routes/__auth/layout'));
+  const shopGroup = auth?.children?.find(route =>
+    route.children?.some(child => child.path === 'item'),
+  );
+  expect(shopGroup?.path ?? '').toBe('');
+  expect(childAt(shopGroup, 'item')).toMatchObject({
+    component: sourceFile('three/routes/__auth/__shop/item/page'),
+  });
+  expect(childAt(three, 'client-loader')).toMatchObject({
+    data: sourceFile('three/routes/client-loader/layout.data'),
+    clientData: sourceFile('three/routes/client-loader/layout.data.client'),
+  });
+  expect(childAt(three, 'error')).toMatchObject({
+    component: '',
+    error: sourceFile('three/routes/error/error'),
+  });
+  expect(childAt(three, 'user/profile/name')).toMatchObject({
+    component: sourceFile('three/routes/user.profile.name/layout'),
+    config: sourceFile('three/routes/user.profile.name/layout.config'),
+  });
+  expect(three.children?.filter(route => route.path === 'shop')).toEqual([
+    expect.objectContaining({
+      component: sourceFile('three/routes/CustomShop'),
+    }),
+  ]);
+  expect(two.children?.some(route => route.path === 'shop')).toBe(false);
 });

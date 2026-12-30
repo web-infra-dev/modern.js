@@ -11,6 +11,9 @@ import { z } from 'zod';
 
 export default async () => ({
   message: 'Hello Modern.js get client',
+  ...(useHonoContext().req.query('payload') === 'large' && {
+    payload: 'bff payload '.repeat(700),
+  }),
 });
 
 export const post = async () => ({

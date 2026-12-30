@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/source-code-build/app",
+    "fixtureRoot": "tests/integration/source-code-build",
+    "testFile": "tests/integration/source-code-build/index.test.ts",
+    "testNamePattern": "hot-updates a workspace component without losing page input"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "sourceBuild: true",
+    "to": "sourceBuild: false"
+  },
+  "matrix": [
+    {
+      "name": "eager-dev-compilation",
+      "configAppend": "dev: { lazyCompilation: false }"
+    }
+  ]
+}

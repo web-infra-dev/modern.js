@@ -1,4 +1,4 @@
-import type { AliasOption } from '@modern-js/utils';
+import type { AliasOption, TsconfigUpgradeHint } from '@modern-js/utils';
 import type {
   ConfigChain,
   ConfigChainWithContext,
@@ -62,6 +62,8 @@ export type CreateBuilderCommonOptions = {
   rscClientRuntimePath?: string;
   rscServerRuntimePath?: string;
   internalDirectory?: string;
+  /** Rewords the tsconfig base change hint (set by upper frameworks). */
+  tsconfigUpgradeHint?: TsconfigUpgradeHint;
 };
 
 export type BundlerType = 'rspack';

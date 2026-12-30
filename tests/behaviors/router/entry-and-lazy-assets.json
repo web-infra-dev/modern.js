@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/routes",
+    "testFile": "tests/integration/routes/tests/index.test.ts",
+    "testNamePattern": "serves the current entry and lazy route scripts needed for navigation"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "filenameHash: true,",
+    "to": "filenameHash: false,"
+  },
+  "matrix": [
+    {
+      "name": "external-route-assets",
+      "configAppend": "html: { outputStructure: 'flat' }, output: { disableInlineRouteManifests: true }"
+    }
+  ]
+}

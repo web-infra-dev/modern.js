@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/deploy",
+    "buildInRepo": true,
+    "testFile": "tests/integration/deploy/tests/index.test.ts",
+    "testNamePattern": "publishes Netlify CSR deep links for the correct entries"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "tests/index.test.ts",
+    "from": "deploy('csr', 'netlify')",
+    "to": "deploy('csr', 'ghPages')"
+  },
+  "matrix": [
+    {
+      "name": "flat-html-output",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

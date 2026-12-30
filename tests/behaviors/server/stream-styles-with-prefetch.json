@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming-inline",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/streaming-inline.test.ts",
+    "testNamePattern": "applies the prefetched route stylesheet to the custom streaming response"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/routes/about/About.tsx",
+    "from": "import './about.css';",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "custom-mount-id",
+      "configAppend": "html: { mountId: 'prefetch-shell' }"
+    }
+  ]
+}

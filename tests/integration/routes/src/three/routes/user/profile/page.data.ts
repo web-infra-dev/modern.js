@@ -1,7 +1,9 @@
 import { type ActionFunction, redirect } from '@modern-js/runtime/router';
 
 export const loader = () => {
-  return 'request profile page';
+  return Response.json('request profile page', {
+    headers: { 'x-fixture-loader': 'profile-page' },
+  });
 };
 
 export const action: ActionFunction = async ({ request }) => {

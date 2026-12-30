@@ -18,6 +18,8 @@ coverage/
 release/
 
 # git ignore for local test projects
+/.behavior-verifier-*/
+**/.isolated-*/
 local-test-project/*/
 local-test-project/*
 
@@ -44,6 +46,7 @@ website/**/.temp
 .wireit/
 .nx-cache/
 .nx/
+.turbo/
 playground/
 
 

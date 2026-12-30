@@ -1,0 +1,169 @@
+name: PR Triage
+
+concurrency:
+  group: pr-triage-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+jobs:
+  triage:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Pnpm
+        run: |
+          npm install -g corepack@latest --force
+          corepack enable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Install Dependencies
+        run: pnpm install --ignore-scripts
+
+      - name: Run PR Triage and Sync Labels/Comment
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_HEAD_SHA: ${{ github.sha }}
+        run: |
+          node --input-type=module <<'EOF'
+          import { readFileSync } from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+
+          const {
+            GITHUB_TOKEN: token,
+            GITHUB_REPOSITORY: repo,
+            PR_NUMBER: prNumber,
+            PR_AUTHOR: author,
+            PR_HEAD_SHA: headSha,
+          } = process.env;
+
+          const baseSha = execFileSync(
+            'git',
+            ['rev-parse', '--verify', `${headSha}^1`],
+            { encoding: 'utf8' },
+          ).trim();
+
+          const cliArgs = [
+            'scripts/pr-triage/cli.mjs',
+            '--base',
+            baseSha,
+            '--head',
+            headSha,
+            '--author',
+            author,
+          ];
+          const result = JSON.parse(
+            execFileSync('node', [...cliArgs, '--json'], { encoding: 'utf8' }),
+          );
+          const card = result.shouldComment
+            ? execFileSync('node', [...cliArgs, '--markdown'], {
+                encoding: 'utf8',
+              }).trimEnd()
+            : '';
+
+          console.log(
+            `PR #${prNumber}: ${result.label} (${result.score}/100), shouldComment=${result.shouldComment}`,
+          );
+
+          const apiBase = `https://api.github.com/repos/${repo}`;
+          const headers = {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'User-Agent': 'modern-js-pr-triage',
+            'X-GitHub-Api-Version': '2022-11-28',
+          };
+
+          async function gh(method, path, body) {
+            const res = await fetch(`${apiBase}${path}`, {
+              method,
+              headers: body
+                ? { ...headers, 'Content-Type': 'application/json' }
+                : headers,
+              body: body ? JSON.stringify(body) : undefined,
+            });
+            if (!res.ok) {
+              const text = await res.text();
+              const err = new Error(`${method} ${path} -> ${res.status}: ${text}`);
+              err.status = res.status;
+              throw err;
+            }
+            return res.status === 204 ? null : res.json();
+          }
+
+          const { tiers, card: { marker } } = JSON.parse(
+            readFileSync('scripts/pr-triage/rules.json', 'utf8'),
+          );
+          const labels = Object.values(tiers).map(({ label: name, color, description }) => ({
+            name, color, description,
+          }));
+
+          const targetMeta = labels.find(l => l.name === result.label);
+          if (targetMeta) {
+            try {
+              await gh('POST', '/labels', targetMeta);
+            } catch (err) {
+              if (err.status !== 422) throw err;
+            }
+          }
+
+          const currentLabels = await gh('GET', `/issues/${prNumber}/labels?per_page=100`);
+          const currentNames = new Set(currentLabels.map(l => l.name));
+          for (const meta of labels) {
+            if (meta.name !== result.label && currentNames.has(meta.name)) {
+              try {
+                await gh(
+                  'DELETE',
+                  `/issues/${prNumber}/labels/${encodeURIComponent(meta.name)}`,
+                );
+              } catch (err) {
+                if (err.status !== 404) throw err;
+              }
+            }
+          }
+          if (!currentNames.has(result.label)) {
+            await gh('POST', `/issues/${prNumber}/labels`, {
+              labels: [result.label],
+            });
+          }
+
+          const comments = await gh('GET', `/issues/${prNumber}/comments?per_page=100`);
+          const existing = comments.find(
+            c =>
+              c.user?.login === 'github-actions[bot]' &&
+              typeof c.body === 'string' &&
+              c.body.startsWith(marker),
+          );
+
+          if (result.shouldComment) {
+            if (!existing) {
+              await gh('POST', `/issues/${prNumber}/comments`, { body: card });
+            } else if (existing.body.trimEnd() !== card) {
+              await gh('PATCH', `/issues/comments/${existing.id}`, {
+                body: card,
+              });
+            }
+          } else if (existing) {
+            await gh('DELETE', `/issues/comments/${existing.id}`);
+          }
+          EOF

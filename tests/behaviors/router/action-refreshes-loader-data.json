@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/routes",
+    "testFile": "tests/integration/routes/tests/index.test.ts",
+    "testNamePattern": "refreshes saved loader data after an action without reloading"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/three/routes/user/[id]/profile/page.data.ts",
+    "from": "export const action:",
+    "to": "const action:"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

@@ -1,86 +1,64 @@
-import path, { join } from 'path';
-import { fs } from '@modern-js/utils';
-import axios from 'axios';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import type { ChildProcess } from 'node:child_process';
+import path from 'node:path';
+import puppeteer, { type Browser } from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../utils/modernTestUtils';
-import { expectPageToMatchTextContent } from '../../../utils/rstestPuppeteer';
 
-const fixtureDir = path.resolve(__dirname, '../fixtures');
-const chunkLoadingGlobal = 'modernJsLoadableChunks';
+const source = path.resolve(__dirname, '../fixtures/loadable');
 
-async function loadableUsage(page: Page, appPort: number) {
-  await page.goto(`http://localhost:${appPort}`, {
-    waitUntil: ['networkidle0'],
-  });
-  await expectPageToMatchTextContent(page, 'Hello, Loadable Component!');
-}
-
-describe('loadable', () => {
-  let app: any;
-  let appPort: number;
-  let page: Page;
-  let browser: Browser;
-
-  beforeAll(async () => {
-    const appDir = join(fixtureDir, 'loadable');
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
-
+test('hydrates the split loadable component using the final custom chunk global', async () => {
+  const fixture = await createIsolatedTestApp(source);
+  let app: ChildProcess | undefined;
+  let browser: Browser | undefined;
+  try {
+    const port = await getPort();
+    app = await launchApp(fixture.appDir, port);
     browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-  });
-
-  afterAll(async () => {
-    if (browser) {
-      await browser.close();
-    }
-    if (app) {
-      await killApp(app);
-    }
-  });
-
-  test('should have correct content in loadable-stats.json', async () => {
-    const appDir = join(fixtureDir, 'loadable');
-    const loadableStatsFile = join(appDir, 'dist', 'loadable-stats.json');
-    const stats = JSON.parse(fs.readFileSync(loadableStatsFile, 'utf-8'));
-    expect(stats.assetsByChunkName['components-MyComponent']).toEqual([
-      'static/js/async/components-MyComponent.js',
-    ]);
-  });
-
-  test('should have Hello, Loadable Component! in html', async () => {
-    const { data: html } = await axios.get(`http://localhost:${appPort}`);
-    expect(html).toMatch('Hello, Loadable Component!');
-  });
-
-  test(`basic usage`, async () => {
-    await loadableUsage(page, appPort);
-  });
-
-  test('should preserve chunkLoadingGlobal modified by a builder plugin', async () => {
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
+    const page = await browser.newPage();
+    const scripts = new Set<string>();
+    page.on('response', response => {
+      if (response.ok() && response.request().resourceType() === 'script')
+        scripts.add(new URL(response.url()).pathname);
     });
-
-    const hasCustomChunkLoadingGlobal = await page.evaluate(
-      name => Array.isArray((window as any)[name]),
-      chunkLoadingGlobal,
+    const response = await page.goto(`http://localhost:${port}`, {
+      waitUntil: 'networkidle0',
+    });
+    expect(response?.status()).toBe(200);
+    const initial = await page.evaluate(
+      html => {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const button = doc.querySelector('#loadable-hydration-button');
+        return {
+          control: button?.textContent,
+          component: button?.parentElement?.textContent,
+        };
+      },
+      await response!.text(),
     );
-
-    expect(hasCustomChunkLoadingGlobal).toBe(true);
-  });
-
-  test('should hydrate with chunkLoadingGlobal modified by a builder plugin', async () => {
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-
+    expect(initial.control).toBe('Hydration count: 0');
+    expect(initial.component).toContain('Hello, Loadable Component!');
+    expect(
+      [...scripts].some(url => /\/interactive-card(?:\.[^/]+)?\.js$/.test(url)),
+    ).toBe(true);
+    expect(
+      await page.evaluate(() =>
+        Array.isArray(Reflect.get(window, 'modernJsLoadableChunks')),
+      ),
+    ).toBe(true);
     await page.click('#loadable-hydration-button');
-    await expectPageToMatchTextContent(page, 'Hydration count: 1');
-  });
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#loadable-hydration-button')?.textContent ===
+        'Hydration count: 1',
+    );
+  } finally {
+    await browser?.close();
+    if (app) await killApp(app);
+    await fixture.cleanup();
+  }
 });

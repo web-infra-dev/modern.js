@@ -51,6 +51,7 @@ export const dev = async (
     {
       moduleType: appContext.moduleType,
       tsconfigPath: normalizedConfig?.server?.tsconfigPath,
+      metaName: appContext.metaName,
     },
   );
 

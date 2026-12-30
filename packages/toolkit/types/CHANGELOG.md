@@ -1,5 +1,25 @@
 # @modern-js/types
 
+## 3.19.0
+
+## 3.18.0
+
+## 3.17.0
+
+## 3.16.1
+
+## 3.16.0
+
+## 3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- 6b8fe32: feat: move the tsconfig baseline to bundler mode, and compile server code with the project's own tsc command
+
+  feat: tsconfig 基线切换到 bundler 模式，服务端代码改用项目自己的 tsc 命令行编译
+
 ## 3.13.0
 
 ## 3.12.0

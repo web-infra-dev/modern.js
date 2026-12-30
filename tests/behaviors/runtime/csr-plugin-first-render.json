@@ -1,0 +1,20 @@
+{
+  "runtime": "browser",
+  "modern": {
+    "appDir": "tests/integration/csr",
+    "testFile": "tests/integration/csr/tests/index.test.ts",
+    "testNamePattern": "shows the loaded theme on the first visible account settings frame"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/modern.runtime.ts",
+    "from": "plugins: [entry === 'account' ? accountTheme : workspaceRouter],",
+    "to": "plugins: entry === 'account' ? [] : [workspaceRouter],"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

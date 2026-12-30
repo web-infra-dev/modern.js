@@ -27,7 +27,7 @@ pnpm check-test-governance --help
 
 ## 检查范围与规则
 
-- **扫描范围**：`packages/` 下无论 diff 是否为空，都会对目标快照中的全部测试及测试辅助文件做全量检查；`packages/` 之外（如 `tests/e2e/builder/`、`examples/`）仅检查 diff 新增行，不阻断未触及的历史代码。
+- **扫描范围**：`packages/` 下无论 diff 是否为空，都会对目标快照中的全部测试及测试辅助文件做全量检查；`packages/` 之外（如 `examples/`）仅检查 diff 新增行，不阻断未触及的历史代码。
 - **文件匹配**：匹配 `.test` / `.spec` 的 JS/TS 文件、`__tests__/`，以及 `packages/` 或 `scripts/` 下 `tests/` 中的辅助代码，统一排除 `fixture/`、`fixtures/` 和 `node_modules/`。
 
 | 规则                    | 检查内容                                             | 生效范围                                    |
@@ -43,6 +43,12 @@ pnpm check-test-governance --help
 关于 `internal-src-import`：检查器按包的 `package.json`（`exports` 和 `main`）识别公开入口，无需预构建；跨包需通过包名和公开子路径导入，同一测试目录内允许相对导入辅助代码。若公开入口和现有 `tests/integration/` 均无法覆盖内部细节，应在 PR 中记录临时验证证据，不要为此提交内部单测或扩大包导出。
 
 测试必要性、重复覆盖、快照粒度等质量判断由人工 review 把关，不作自动阻断。
+
+### 单测的变异检查
+
+新增或修改 Rstest 单测来验证同包源码行为时，先运行单测，再用 [`verify-unit.mjs`](../behavior-verifier/README.md#用变异实验改进单测) 检查目标输入和断言能否发现有意义的行为变化。这是本地验证，不由 `check-test-governance` 执行，也不按变异分数阻断 CI。
+
+存活的变异说明当前用例没有区分该变化，未执行的变异提示可能缺少分支输入。所有生成的变异都被识别，也不等于覆盖所有回归。例如，`ensureAbsolutePath` 的单测若只断言结果是绝对路径，即使变异全部被识别，仍可能放过忽略 `base` 的实现。对工具未生成的已知回归，可在临时副本中手动引入该变化，确认单测在正确实现上通过、在错误实现上因预期断言失败。把对照结果记入 PR。
 
 ## 审批与豁免
 

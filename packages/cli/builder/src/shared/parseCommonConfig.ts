@@ -2,7 +2,6 @@ import {
   type ResolveConfig,
   type RsbuildConfig,
   type RsbuildPlugin,
-  type ToolsConfig,
   mergeRsbuildConfig,
 } from '@rsbuild/core';
 import { pluginCssMinimizer } from '@rsbuild/plugin-css-minimizer';
@@ -129,7 +128,13 @@ export async function parseCommonConfig(
     environments,
   };
 
-  rsbuildConfig.tools!.htmlPlugin = htmlPlugin as ToolsConfig['htmlPlugin'];
+  // In a merged config chain, a bare `true` would replace the HTML options
+  // from earlier plugins instead of keeping them for the next callback.
+  const normalizeHtmlPluginOption = <T>(option: T) =>
+    option === true ? {} : option;
+  rsbuildConfig.tools!.htmlPlugin = Array.isArray(htmlPlugin)
+    ? htmlPlugin.map(normalizeHtmlPluginOption)
+    : normalizeHtmlPluginOption(htmlPlugin);
 
   rsbuildConfig.tools!.lightningcssLoader ??= false;
 
@@ -248,6 +253,11 @@ export async function parseCommonConfig(
         tsCheckerOptions: tsChecker,
       }),
     );
+    const { pluginTsconfigUpgradeHint } =
+      await import('../plugins/tsconfigUpgradeHint');
+    rsbuildPlugins.push(
+      pluginTsconfigUpgradeHint(options?.tsconfigUpgradeHint),
+    );
   }
 
   if (convertToRem) {
@@ -261,6 +271,12 @@ export async function parseCommonConfig(
     const { pluginTypedCSSModules } =
       await import('@rsbuild/plugin-typed-css-modules');
     rsbuildPlugins.push(pluginTypedCSSModules());
+
+    if (!disableTsChecker) {
+      const { pluginTypedCssModulesTypeCheckOrder } =
+        await import('../plugins/typedCssModulesTypeCheckOrder');
+      rsbuildPlugins.push(pluginTypedCssModulesTypeCheckOrder());
+    }
   }
 
   rsbuildPlugins.push(

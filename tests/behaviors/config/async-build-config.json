@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/load-config/fixtures/async-config-function",
+    "fixtureRoot": "tests/integration/load-config",
+    "testFile": "tests/integration/load-config/tests/async-config-function.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "async () =>\n  applyBaseConfig({ output, html: { title: await readSiteTitle() } })",
+    "to": "applyBaseConfig({ output })"
+  },
+  "matrix": [
+    {
+      "name": "unminified-html",
+      "configAppend": "tools: { htmlPlugin: { minify: false } }"
+    }
+  ]
+}

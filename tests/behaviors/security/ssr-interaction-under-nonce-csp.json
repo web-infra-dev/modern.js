@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/nonce",
+    "testFile": "tests/integration/nonce/tests/index.test.ts",
+    "testNamePattern": "keeps the server-rendered button interactive"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "nonce: 'test-nonce',",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "string-ssr",
+      "configAppend": "server: { ssr: { mode: 'string' } }"
+    }
+  ]
+}

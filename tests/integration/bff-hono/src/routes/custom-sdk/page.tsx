@@ -7,8 +7,7 @@ configure({
     return async (url, params) => {
       const res = await request(url, params);
       const data = await res.json();
-      data.message = 'Hello Custom SDK';
-      return data;
+      return { ...data, message: `Custom SDK: ${data.message}` };
     };
   },
 });

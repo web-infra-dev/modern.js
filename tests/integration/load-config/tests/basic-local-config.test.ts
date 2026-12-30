@@ -1,30 +1,18 @@
-import { existsSync } from 'fs';
-import path from 'path';
-import {
-  getPort,
-  killApp,
-  launchApp,
-  modernBuild,
-} from '../../../utils/modernTestUtils';
+import path from 'node:path';
+import { builtHomepage, devHomepage } from './homepage';
 
-const fixtures = path.resolve(__dirname, '../fixtures');
+const appDir = path.resolve(__dirname, '../fixtures/basic-local-config');
 
-const appDir = path.resolve(fixtures, 'basic-local-config');
-
-describe('basic local config', () => {
-  test(`should load local config when running dev command`, async () => {
-    const appPort = await getPort();
-    const app = await launchApp(appDir, appPort);
-    expect(
-      existsSync(path.join(appDir, 'dist/bar/html/index/index.html')),
-    ).toBeTruthy();
-    await killApp(app);
+test('dev overrides only the homepage title from the local config object', async () => {
+  expect(await devHomepage(appDir)).toEqual({
+    titles: ['Handbook preview'],
+    descriptions: ['Guides for contributors'],
   });
+});
 
-  test(`should not load local config when running build command`, async () => {
-    await modernBuild(appDir);
-    expect(
-      existsSync(path.join(appDir, 'dist/foo/html/index/index.html')),
-    ).toBeTruthy();
+test('build publishes the shared homepage without the local override', async () => {
+  expect(await builtHomepage(appDir)).toEqual({
+    titles: ['Project handbook'],
+    descriptions: ['Guides for contributors'],
   });
 });

@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs';
 import { generatePostParams, getPublishedPosts } from '@posts';
 
 export const ssgParams = generatePostParams;
@@ -9,6 +10,12 @@ export const loader = ({
   params: { language: string; slug: string };
   request: Request;
 }) => {
+  if (process.env.SSG_RENDERED_PATHS) {
+    appendFileSync(
+      process.env.SSG_RENDERED_PATHS,
+      `${new URL(request.url).pathname}\n`,
+    );
+  }
   if (params.slug === 'explicit') {
     return 'Explicit route';
   }

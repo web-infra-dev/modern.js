@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-hono",
+    "testFile": "tests/integration/bff-hono/tests/index.test.ts",
+    "testNamePattern": "transforms the BFF reply only in the configured client"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/routes/custom-sdk/page.tsx",
+    "from": "configure({",
+    "to": "configure({ requestId: 'another-client',"
+  },
+  "matrix": [
+    {
+      "name": "string-ssr",
+      "configAppend": "server: { ssr: { mode: 'string' } }"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/routes",
+    "testFile": "tests/integration/routes/tests/index.test.ts",
+    "testNamePattern": "renders request-specific layout data in HTML and after navigation"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/three/routes/user/layout.loader.ts"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

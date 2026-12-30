@@ -47,3 +47,33 @@ describe('watch ignored paths', () => {
     },
   );
 });
+
+it('uses the ordinary web module rules for explicit server and node imports', async () => {
+  const rsbuild = await createRsbuild({
+    rsbuildConfig: {
+      source: { entry: { main: __filename } },
+      plugins: [
+        builderPluginAdapterBasic({
+          appContext: { internalDirectory: '/app/node_modules/.modern-js' },
+        } as BuilderOptions),
+      ],
+    },
+  });
+  const [config] = await rsbuild.initConfigs();
+  const matchingRules = (filename: string) =>
+    config.module?.rules?.filter(rule => {
+      if (!rule || typeof rule !== 'object' || !(rule.test instanceof RegExp)) {
+        return false;
+      }
+      const exclusions = [rule.exclude].flat();
+      return (
+        rule.test.test(filename) &&
+        !exclusions.some(item => item instanceof RegExp && item.test(filename))
+      );
+    });
+
+  const ordinaryRules = matchingRules('example.tsx');
+  expect(ordinaryRules?.length).toBeGreaterThan(0);
+  expect(matchingRules('example.server.tsx')).toEqual(ordinaryRules);
+  expect(matchingRules('example.node.tsx')).toEqual(ordinaryRules);
+});

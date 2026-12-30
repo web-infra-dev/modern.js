@@ -3,15 +3,11 @@ import { Outlet } from '@modern-js/runtime/router';
 import { use } from 'react';
 
 export default () => {
-  const { context } = use(RuntimeContext);
-  let exist = false;
-
-  if (!context.isBrowser) {
-    const monitors = getMonitors();
-    exist = Boolean(monitors);
-    monitors.warn('monitors in component');
-  } else {
-    exist = true;
+  const { isBrowser } = use(RuntimeContext);
+  const monitors = getMonitors();
+  const exist = typeof monitors.warn === 'function';
+  if (!isBrowser) {
+    monitors.warn('report:layout');
   }
 
   return (

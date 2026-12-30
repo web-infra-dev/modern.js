@@ -1,5 +1,123 @@
 # @modern-js/plugin-i18n
 
+## 3.19.0
+
+### Patch Changes
+
+- 41aab84: fix(i18n): let CSR and SSR applications update the language cookie on language switches so subsequent redirects honor the selection
+
+  fix(i18n): 修复 CSR 和 SSR 应用切换语言后无法更新语言 Cookie，导致再次访问时重定向到旧语言的问题
+
+- 15937a4: fix(plugin-i18n): require i18next 26.3.4 or later when using the optional i18next integration
+
+  fix(plugin-i18n): 使用可选的 i18next 集成时，要求 i18next 版本为 26.3.4 或更高
+
+- 0460313: fix(runtime): accept React 18.0 and later in peer dependencies again
+
+  fix(runtime): peerDependencies 重新支持 React 18.0 及以上版本
+
+- Updated dependencies [fc27b4a]
+- Updated dependencies [66e99ab]
+- Updated dependencies [0460313]
+- Updated dependencies [6b4195d]
+- Updated dependencies [576f4f8]
+  - @modern-js/runtime-utils@3.19.0
+  - @modern-js/plugin@3.19.0
+  - @modern-js/utils@3.19.0
+  - @modern-js/server-core@3.19.0
+  - @modern-js/server-runtime@3.19.0
+  - @modern-js/types@3.19.0
+
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [bbf4a8a]
+- Updated dependencies [c41cdee]
+- Updated dependencies [3f36fb1]
+- Updated dependencies [fc0cd34]
+  - @modern-js/plugin@3.18.0
+  - @modern-js/runtime-utils@3.18.0
+  - @modern-js/server-core@3.18.0
+  - @modern-js/server-runtime@3.18.0
+  - @modern-js/utils@3.18.0
+  - @modern-js/types@3.18.0
+
+## 3.17.0
+
+### Patch Changes
+
+- Updated dependencies [d4aa1e0]
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/runtime-utils@3.17.0
+  - @modern-js/utils@3.17.0
+  - @modern-js/server-core@3.17.0
+  - @modern-js/server-runtime@3.17.0
+  - @modern-js/plugin@3.17.0
+  - @modern-js/types@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- Updated dependencies [da347ba]
+  - @modern-js/server-core@3.16.1
+  - @modern-js/server-runtime@3.16.1
+  - @modern-js/plugin@3.16.1
+  - @modern-js/runtime-utils@3.16.1
+  - @modern-js/types@3.16.1
+  - @modern-js/utils@3.16.1
+
+## 3.16.0
+
+### Patch Changes
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [a5c80e8]
+- Updated dependencies [2d231e6]
+  - @modern-js/utils@3.16.0
+  - @modern-js/plugin@3.16.0
+  - @modern-js/server-core@3.16.0
+  - @modern-js/runtime-utils@3.16.0
+  - @modern-js/server-runtime@3.16.0
+  - @modern-js/types@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- Updated dependencies [6b9a177]
+  - @modern-js/server-core@3.15.0
+  - @modern-js/server-runtime@3.15.0
+  - @modern-js/plugin@3.15.0
+  - @modern-js/runtime-utils@3.15.0
+  - @modern-js/types@3.15.0
+  - @modern-js/utils@3.15.0
+
+## 3.14.0
+
+### Patch Changes
+
+- Updated dependencies [3fb216e]
+- Updated dependencies [6b8fe32]
+  - @modern-js/plugin@3.14.0
+  - @modern-js/utils@3.14.0
+  - @modern-js/types@3.14.0
+  - @modern-js/server-core@3.14.0
+  - @modern-js/runtime-utils@3.14.0
+  - @modern-js/server-runtime@3.14.0
+
 ## 3.13.0
 
 ### Patch Changes

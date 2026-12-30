@@ -344,6 +344,103 @@ describe('should render html correctly', () => {
   });
 });
 
+function createContextForceCSRPlugin(value: string): ServerPlugin {
+  return {
+    name: 'context-force-csr',
+    setup(api) {
+      api.onPrepare(() => {
+        const { middlewares } = api.getServerContext();
+        middlewares.push({
+          name: 'context-force-csr',
+          handler: async (c, next) => {
+            c.set('forceCSR', value);
+            return next();
+          },
+        });
+      });
+    },
+  };
+}
+
+describe('context forceCSR without ssr.forceCSR', () => {
+  const ssrPwd = path.join(__dirname, '../fixtures/render/ssr');
+
+  async function request(
+    server: Awaited<ReturnType<typeof createSSRServer>>,
+    url: string,
+    headers: Record<string, string> = {},
+  ) {
+    const res = await server.request(
+      url,
+      { headers: new Headers(headers) },
+      {},
+    );
+    return {
+      html: await res.text(),
+      fallbackHeader: res.headers.get('x-modern-ssr-fallback'),
+    };
+  }
+
+  it('ignores ?csr=1 and the fallback request header from the client', async () => {
+    const server = await createSSRServer(ssrPwd, { ssr: true });
+
+    const byQuery = await request(server, '/?csr=1');
+    expect(byQuery.html).toBe('SSR Render');
+    expect(byQuery.fallbackHeader).toBeNull();
+
+    const byHeader = await request(server, '/', {
+      'x-modern-ssr-fallback': '1;reason=forged',
+    });
+    expect(byHeader.html).toBe('SSR Render');
+    expect(byHeader.fallbackHeader).toBeNull();
+  });
+
+  it('falls back to CSR when a server middleware sets forceCSR', async () => {
+    const monitorEvents: MonitorEvent[] = [];
+    const server = await createSSRServer(ssrPwd, { ssr: true }, [
+      createMonitorCapturePlugin(monitorEvents),
+      createContextForceCSRPlugin('1'),
+    ]);
+
+    const result = await request(server, '/');
+    expect(result.html).toMatch(/Hello Modern/);
+    expect(result.html).toContain(
+      `<script id="__modern_ssr_fallback_reason__" type="application/json">{"reason":"header"}</script>`,
+    );
+    expect(result.fallbackHeader).toBe('1;reason=header');
+    expectFallbackReport(monitorEvents, 'header');
+  });
+
+  it('does not report the client fallback reason when a server middleware sets forceCSR', async () => {
+    const monitorEvents: MonitorEvent[] = [];
+    const server = await createSSRServer(ssrPwd, { ssr: true }, [
+      createMonitorCapturePlugin(monitorEvents),
+      createContextForceCSRPlugin('1'),
+    ]);
+
+    const result = await request(server, '/?csr=1', {
+      'x-modern-ssr-fallback': '1;reason=</script><script>alert(1)',
+    });
+    expect(result.html).toMatch(/Hello Modern/);
+    expect(result.html).not.toContain('alert(1)');
+    expect(result.html).toContain(
+      `<script id="__modern_ssr_fallback_reason__" type="application/json">{"reason":"header"}</script>`,
+    );
+    expect(result.fallbackHeader).toBe('1;reason=header');
+    expectFallbackReport(monitorEvents, 'header');
+  });
+
+  it('keeps SSR when a server middleware sets forceCSR to an empty string', async () => {
+    const server = await createSSRServer(ssrPwd, { ssr: true }, [
+      createContextForceCSRPlugin(''),
+    ]);
+
+    const result = await request(server, '/?csr=1');
+    expect(result.html).toBe('SSR Render');
+    expect(result.fallbackHeader).toBeNull();
+  });
+});
+
 describe('getRenderHandler', () => {
   const route = {
     urlPath: '/',
@@ -368,11 +465,12 @@ describe('getRenderHandler', () => {
   async function createTestRender(
     metaName: string,
     requestHandler: (request: Request) => Response,
+    logger?: ServerUserConfig['logger'],
   ) {
     const render = await getRenderHandler({
       routes: [route],
       pwd: '',
-      config: { server: { ssr: { forceCSR: true } } },
+      config: { server: { ssr: { forceCSR: true }, logger } },
       metaName,
     });
     const serverManifest = {
@@ -415,24 +513,37 @@ describe('getRenderHandler', () => {
     expect((await render({})).html).toBe('SSR');
   });
 
-  it('reports render errors with the request headers except cookie', async () => {
+  it('omits built-in and configured headers from SSR error logs', async () => {
     const error = new Error('render failed');
-    const render = await createTestRender('modern-js', () => {
-      throw error;
-    });
+    const render = await createTestRender(
+      'modern-js',
+      () => {
+        throw error;
+      },
+      { redactHeaders: ['X-Internal-Token'] },
+    );
 
-    const result = await render({
-      cookie: 'token=secret',
-      'x-custom': 'custom',
-    });
+    const headers = {
+      Cookie: 'sample',
+      'Set-Cookie': 'sample',
+      Authorization: 'sample',
+      'Proxy-Authorization': 'sample',
+      'X-Api-Key': 'sample',
+      'X-Proxy-Auth': 'sample',
+      'x-internal-token': 'sample',
+      'x-request-id': 'request-1',
+    };
+    const request = new Request('http://localhost/', { headers });
+    const result = await render(headers, request);
 
+    expect(request.headers.get('x-internal-token')).toBe('sample');
     expect(result.headers.get('x-modern-ssr-fallback')).toBe('1;reason=error');
     expect(result.monitors.error).toHaveBeenCalledTimes(1);
     expect(result.monitors.error).toHaveBeenCalledWith(
       expect.stringContaining('SSR Error - '),
       error.stack,
       '/',
-      { 'x-custom': 'custom' },
+      { 'x-request-id': 'request-1' },
     );
   });
 });

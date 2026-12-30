@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-hono",
+    "testFile": "tests/integration/bff-hono/tests/index.test.ts",
+    "testNamePattern": "delivers BFF data before JavaScript runs"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/routes/ssr/page.data.ts"
+  },
+  "matrix": [
+    {
+      "name": "string-ssr",
+      "configAppend": "server: { ssr: { mode: 'string' } }"
+    }
+  ]
+}

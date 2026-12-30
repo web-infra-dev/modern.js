@@ -6,6 +6,7 @@ export default defineConfig({
     polyfill: 'off',
     disableTsChecker: true,
     minify: false,
+    filenameHash: true,
   },
   server: {
     ssrByEntries: {
@@ -15,7 +16,10 @@ export default defineConfig({
         mode: 'stream',
         loaderFailureMode: 'clientRender',
       },
-      four: false,
+      'memory-csr': false,
+      'memory-ssr': {
+        mode: 'stream',
+      },
     },
   },
   performance: {

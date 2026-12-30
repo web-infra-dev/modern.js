@@ -1,4 +1,11 @@
-import { isEmpty, isSSGEntry, isSSR, isTest, isUseSSRBundle } from '../src';
+import {
+  isEmpty,
+  isSSGEntry,
+  isSSR,
+  isStreamSSRConfig,
+  isTest,
+  isUseSSRBundle,
+} from '../src';
 
 describe('validate', () => {
   afterEach(() => {
@@ -49,6 +56,15 @@ describe('validate', () => {
         server: { ssr: {} },
       }),
     ).toBeTruthy();
+  });
+
+  it('should detect the stream ssr option correctly', () => {
+    expect(isStreamSSRConfig(undefined)).toBe(false);
+    expect(isStreamSSRConfig(false)).toBe(false);
+    expect(isStreamSSRConfig(true)).toBe(true);
+    expect(isStreamSSRConfig({})).toBe(true);
+    expect(isStreamSSRConfig({ mode: 'stream' })).toBe(true);
+    expect(isStreamSSRConfig({ mode: 'string' })).toBe(false);
   });
 
   it('should validate test env correctly', () => {

@@ -1,0 +1,20 @@
+{
+  "runtime": "browser",
+  "modern": {
+    "appDir": "tests/integration/csr",
+    "testFile": "tests/integration/csr/tests/index.test.ts",
+    "testNamePattern": "keeps the runtime router basename on direct visits and link navigation"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/modern.runtime.ts",
+    "from": "plugins: [entry === 'account' ? accountTheme : workspaceRouter],",
+    "to": "plugins: entry === 'account' ? [accountTheme] : [],"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

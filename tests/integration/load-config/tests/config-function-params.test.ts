@@ -1,38 +1,12 @@
-import { readFileSync } from 'fs';
-import path from 'path';
-import {
-  killApp,
-  launchApp,
-  modernBuild,
-} from '../../../utils/modernTestUtils';
+import path from 'node:path';
+import { builtHomepage, devHomepage } from './homepage';
 
-const fixtures = path.resolve(__dirname, '../fixtures');
+const appDir = path.resolve(__dirname, '../fixtures/config-function-params');
 
-const appDir = path.resolve(fixtures, 'config-function-params');
+test('the development/dev configuration serves the preview title', async () => {
+  expect((await devHomepage(appDir)).titles).toEqual(['Handbook preview']);
+});
 
-describe('local config', () => {
-  test(`should passing correct config params when running dev command`, async () => {
-    const app = await launchApp(appDir);
-    const rawParams = readFileSync(
-      path.join(appDir, 'dist/params.json'),
-      'utf-8',
-    );
-    expect(JSON.parse(rawParams)).toEqual({
-      env: 'development',
-      command: 'dev',
-    });
-    await killApp(app);
-  });
-
-  test(`should passing correct config params when running build command`, async () => {
-    await modernBuild(appDir);
-    const rawParams = readFileSync(
-      path.join(appDir, 'dist/params.json'),
-      'utf-8',
-    );
-    expect(JSON.parse(rawParams)).toEqual({
-      env: 'production',
-      command: 'build',
-    });
-  });
+test('the production/build configuration publishes the release title', async () => {
+  expect((await builtHomepage(appDir)).titles).toEqual(['Published handbook']);
 });

@@ -6,53 +6,70 @@ import {
   launchApp,
   launchOptions,
 } from '../../../../utils/modernTestUtils';
+import {
+  clickUntilText,
+  newCleanPage,
+  sameDocument,
+  waitForPath,
+  waitForText,
+} from '../../test-utils';
 
 const projectDir = path.resolve(__dirname, '..');
 
 describe('app-ssr-html-lang', () => {
-  let app: unknown;
-  let page: Page;
+  let app: Awaited<ReturnType<typeof launchApp>>;
   let browser: Browser;
-  let appPort: number;
+  let origin: string;
 
   beforeAll(async () => {
-    const appDir = projectDir;
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
-
+    const port = await getPort();
+    origin = `http://localhost:${port}`;
+    app = await launchApp(projectDir, port);
     browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
   });
 
   afterAll(async () => {
-    if (browser) {
-      await browser.close();
-    }
+    await browser?.close();
     if (app) {
       await killApp(app);
     }
   });
 
-  test('should render html lang attribute in SSR and update on navigation', async () => {
-    // Check SSR response for 'en'
-    await page.goto(`http://localhost:${appPort}/en`);
-    // Verify initial HTML contains correct lang attribute
-    const langEn = await page.evaluate(() =>
-      document.documentElement.getAttribute('lang'),
+  const waitForLang = (page: Page, lang: string) =>
+    page.waitForFunction(
+      expected => document.documentElement.getAttribute('lang') === expected,
+      {},
+      lang,
     );
-    expect(langEn).toBe('en');
 
-    // Check SSR response for 'zh'
-    await page.goto(`http://localhost:${appPort}/zh`);
-    const langZh = await page.evaluate(() =>
-      document.documentElement.getAttribute('lang'),
-    );
-    expect(langZh).toBe('zh');
+  test('renders html lang in the SSR response and updates it on language switch', async () => {
+    const page = await newCleanPage(browser, origin);
 
-    // Check validation of initial HTML source (optional but good for SSR)
-    const response = await page.goto(`http://localhost:${appPort}/zh`);
-    const content = await response!.text();
-    // Simple check if the source HTML has lang="zh"
-    expect(content).toContain('lang="zh"');
+    try {
+      let response = await page.goto(`${origin}/en`, {
+        waitUntil: ['networkidle0'],
+      });
+      expect(await response?.text()).toMatch(/<html[^>]*\blang="en"/);
+      await waitForText(page, '#key', 'Hello World');
+      await waitForLang(page, 'en');
+
+      response = await page.goto(`${origin}/zh`, {
+        waitUntil: ['networkidle0'],
+      });
+      expect(await response?.text()).toMatch(/<html[^>]*\blang="zh"/);
+      await waitForText(page, '#key', '你好，世界');
+      await waitForLang(page, 'zh');
+
+      expect(
+        await sameDocument(page, async () => {
+          await clickUntilText(page, '#en-button', '#key', 'Hello World');
+        }),
+      ).toBe(true);
+      await waitForPath(page, '/en');
+      await waitForLang(page, 'en');
+      expect(page.url()).toBe(`${origin}/en`);
+    } finally {
+      await page.close();
+    }
   });
 });

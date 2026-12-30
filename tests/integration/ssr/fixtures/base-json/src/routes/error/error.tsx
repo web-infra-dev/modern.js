@@ -4,9 +4,7 @@ const ErrorBoundary = () => {
   const error = useRouteError() as Error;
   return (
     <div className="error">
-      <h2>
-        <h2>{error.message}</h2>
-      </h2>
+      <h2>{error.message}</h2>
     </div>
   );
 };

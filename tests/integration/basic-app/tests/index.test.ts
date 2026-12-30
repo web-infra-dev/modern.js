@@ -1,6 +1,10 @@
-import path from 'path';
-import { fs } from '@modern-js/utils';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import fs from 'node:fs';
+import path from 'node:path';
+import puppeteer, {
+  type Browser,
+  type LaunchOptions,
+  type Page,
+} from 'puppeteer';
 import {
   getPort,
   killApp,
@@ -10,138 +14,106 @@ import {
   modernServe,
 } from '../../../utils/modernTestUtils';
 
-const appDir = path.resolve(__dirname, '../');
+const appDir = path.resolve(__dirname, '..');
+const dist = path.join(appDir, 'dist');
 
-function existsSync(filePath: string) {
-  return fs.existsSync(path.join(appDir, 'dist', filePath));
+// Leave fixture variables unset in the child so dotenv, not the caller's shell,
+// supplies their values. Node omits undefined entries when spawning a process.
+const fixtureEnv = {
+  MODERN_ENV: undefined,
+  MODERN_TEST_VAR: undefined,
+  MODERN_LOCAL_VAR: undefined,
+  MODERN_DEV_ONLY: undefined,
+  MODERN_PROD_ONLY: undefined,
+  BASIC_APP_PRIVATE: undefined,
+};
+
+for (const mode of ['development', 'production'] as const) {
+  describe(mode, () => {
+    let app: Awaited<ReturnType<typeof launchApp>>;
+    let browser: Browser | undefined;
+    let page: Page;
+    let url: string;
+
+    beforeAll(async () => {
+      if (mode === 'production') {
+        fs.rmSync(dist, { recursive: true, force: true });
+        const build = await modernBuild(appDir, [], { env: fixtureEnv });
+        expect(build.code, build.stderr).toBe(0);
+      }
+      const port = await getPort();
+      url = `http://localhost:${port}/`;
+      if (mode === 'development') {
+        app = await launchApp(appDir, port, {}, fixtureEnv);
+      } else {
+        app = await modernServe(appDir, port, {
+          env: {
+            ...fixtureEnv,
+            PORT: String(port),
+            NODE_ENV: 'production',
+            // Serving must not replace the value baked into the client build.
+            MODERN_TEST_VAR: 'serve_time_value',
+          },
+        });
+      }
+      browser = await puppeteer.launch(launchOptions as LaunchOptions);
+      page = await browser.newPage();
+    });
+
+    afterAll(async () => {
+      await Promise.all([browser?.close(), app && killApp(app)]);
+    });
+
+    async function expectHomepage() {
+      const response = await page.goto(url);
+      expect(response?.status()).toBe(200);
+      const heading = await page.waitForSelector('main h1', { visible: true });
+      expect(await heading?.evaluate(el => el.innerText)).toBe(
+        'Basic app home',
+      );
+    }
+
+    test('renders the conventional app at the root URL', expectHomepage);
+
+    if (mode === 'production') {
+      test('deploys the homepage named by the production route manifest', async () => {
+        await expectHomepage();
+        const { routes } = JSON.parse(
+          fs.readFileSync(path.join(dist, 'route.json'), 'utf8'),
+        );
+        const home = routes.find(
+          (route: { urlPath: string }) => route.urlPath === '/',
+        );
+        expect(home?.entryPath).toBe('html/index/index.html');
+        expect(fs.statSync(path.join(dist, home.entryPath)).isFile()).toBe(
+          true,
+        );
+      });
+    }
+
+    test(`exposes only the ${mode} environment to the page`, async () => {
+      await page.goto(url);
+      const list = await page.waitForSelector(
+        'dl[aria-label="Client environment"]',
+        { visible: true },
+      );
+      const values = await list?.evaluate(el =>
+        Object.fromEntries(
+          Array.from(el.querySelectorAll('dt'), term => [
+            term.innerText,
+            term.nextElementSibling?.textContent,
+          ]),
+        ),
+      );
+      expect(values).toEqual({
+        NODE_ENV: mode,
+        MODERN_TEST_VAR:
+          mode === 'development' ? 'modern_dev_value' : 'modern_prod_value',
+        MODERN_LOCAL_VAR: 'local_value',
+        MODERN_DEV_ONLY: mode === 'development' ? 'dev_only_value' : 'not set',
+        MODERN_PROD_ONLY: mode === 'production' ? 'prod_only_value' : 'not set',
+        BASIC_APP_PRIVATE: 'not set',
+      });
+    });
+  });
 }
-
-describe('test dev', () => {
-  let app: unknown;
-  let page: Page;
-  let browser: Browser;
-  let appPort: number;
-  beforeAll(async () => {
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort, {}, {});
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-  });
-  afterAll(async () => {
-    await killApp(app);
-    await page.close();
-    await browser.close();
-  });
-  test(`should render page correctly`, async () => {
-    const errors = [];
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-
-    const root = await page.$('.description');
-    const targetText = await page.evaluate(el => el?.textContent, root);
-    expect(targetText?.trim()).toEqual('Get started by editing src/App.tsx');
-    expect(errors.length).toEqual(0);
-  });
-
-  test('should load env variables correctly in development', async () => {
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-
-    // Test if MODERN_ prefixed environment variables are loaded correctly
-    const modernTestVar = await page.$eval(
-      '[data-testid="modern-test-var"]',
-      el => el.textContent,
-    );
-    expect(modernTestVar).toContain('modern_dev_value'); // Should use value from .env.development
-
-    // Test if NODE_ENV is set correctly
-    const nodeEnv = await page.$eval(
-      '[data-testid="node-env"]',
-      el => el.textContent,
-    );
-    expect(nodeEnv).toContain('development');
-
-    // Test if variables from .env.local are loaded correctly
-    const modernLocalVar = await page.$eval(
-      '[data-testid="modern-local-var"]',
-      el => el.textContent,
-    );
-    expect(modernLocalVar).toContain('local_value');
-  });
-});
-
-describe('test build', () => {
-  let port = 8080;
-  let buildRes: { code: number };
-  let app: unknown;
-  let page: Page;
-  let browser: Browser;
-  const host = `http://localhost`;
-  beforeAll(async () => {
-    port = await getPort();
-
-    process.env.DEBUG = 'rsbuild';
-    buildRes = await modernBuild(appDir);
-
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-
-    app = await modernServe(appDir, port, {
-      cwd: appDir,
-    });
-  });
-
-  afterAll(async () => {
-    await page.close();
-    await browser.close();
-    await killApp(app);
-    delete process.env.DEBUG;
-  });
-
-  test(`should get right alias build!`, async () => {
-    expect(buildRes.code === 0).toBe(true);
-    expect(existsSync('route.json')).toBe(true);
-    expect(existsSync('html/index/index.html')).toBe(true);
-  });
-
-  test('should visit page correctly', async () => {
-    expect(buildRes.code === 0).toBe(true);
-    await page.goto(`${host}:${port}`);
-
-    const description = await page.$('.description');
-    const targetText = await page.evaluate(
-      (el: any) => el?.textContent,
-      description,
-    );
-    expect(targetText?.trim()).toEqual('Get started by editing src/App.tsx');
-  });
-
-  test('should load env variables correctly in production', async () => {
-    await page.goto(`${host}:${port}`, {
-      waitUntil: ['networkidle0'],
-    });
-
-    // Test if MODERN_ prefixed environment variables are loaded correctly
-    const modernTestVar = await page.$eval(
-      '[data-testid="modern-test-var"]',
-      el => el.textContent,
-    );
-    expect(modernTestVar).toContain('modern_prod_value'); // Should use value from .env.production
-
-    // Test if NODE_ENV is set correctly
-    const nodeEnv = await page.$eval(
-      '[data-testid="node-env"]',
-      el => el.textContent,
-    );
-    expect(nodeEnv).toContain('production');
-
-    // Test if variables from .env.local are loaded correctly
-    const modernLocalVar = await page.$eval(
-      '[data-testid="modern-local-var"]',
-      el => el.textContent,
-    );
-    expect(modernLocalVar).toContain('local_value');
-  });
-});

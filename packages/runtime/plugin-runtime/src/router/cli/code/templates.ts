@@ -257,7 +257,7 @@ export const fileSystemRoutes = async ({
     inValidSSRRoute,
   }: {
     loaderId: string;
-    clientData?: boolean;
+    clientData?: string;
     action: string | false;
     inline: boolean;
     routeId: string;
@@ -267,7 +267,9 @@ export const fileSystemRoutes = async ({
       return '';
     }
 
-    const clientDataStr = clientData ? `&clientData=${clientData}` : '';
+    const clientDataStr = clientData
+      ? `&clientData=${encodeURIComponent(formatImportPath(clientData))}`
+      : '';
     const retain = inValidSSRRoute ?? false;
     if (nestedRoutesEntry) {
       return `?loaderId=${loaderId}${clientDataStr}&action=${
@@ -503,7 +505,7 @@ export const fileSystemRoutes = async ({
           loaderInfo.loaderId
         } } from "${slash(loaderInfo.filePath)}${getDataLoaderPath({
           loaderId: key,
-          clientData: loaderInfo.clientData,
+          clientData: loaderInfo.route.clientData,
           action: route.action,
           inline: loaderInfo.inline,
           routeId: loaderInfo.routeId,
@@ -514,7 +516,7 @@ export const fileSystemRoutes = async ({
           loaderInfo.filePath,
         )}${getDataLoaderPath({
           loaderId: key,
-          clientData: loaderInfo.clientData,
+          clientData: loaderInfo.route.clientData,
           action: false,
           inline: loaderInfo.inline,
           routeId: route.id!,
@@ -526,7 +528,7 @@ export const fileSystemRoutes = async ({
         loaderInfo.filePath,
       )}${getDataLoaderPath({
         loaderId: key,
-        clientData: loaderInfo.clientData,
+        clientData: loaderInfo.route.clientData,
         action: false,
         inline: loaderInfo.inline,
         routeId: loaderInfo.routeId,

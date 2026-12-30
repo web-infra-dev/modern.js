@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/server",
+    "testFile": "tests/integration/server/tests/index.test.ts",
+    "testNamePattern": "delivers loadable CommonJS server configuration using the project tsconfig"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "tsconfig.json",
+    "from": "\"declaration\": false,",
+    "to": "\"declaration\": false,\n    \"module\": \"ESNext\","
+  },
+  "matrix": [
+    {
+      "name": "client-rendered-main-entry",
+      "configAppend": "server: { ssrByEntries: { index: false } }"
+    }
+  ]
+}

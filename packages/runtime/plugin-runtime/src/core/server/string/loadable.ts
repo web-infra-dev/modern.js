@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import {
   attributesToString,
   checkIsNode,
-  hasStylesheetLink,
+  createStylesheetLinkChecker,
   readAssetWithCache,
 } from '../utils';
 import type { ChunkSet, Collector } from './types';
@@ -213,6 +213,8 @@ export class LoadableCollector implements Collector {
 
     const atrributes = attributesToString(this.generateAttributes());
 
+    const hasStylesheetLink = createStylesheetLinkChecker(template);
+
     const css = await Promise.all(
       chunks
         .filter(chunk => {
@@ -220,7 +222,7 @@ export class LoadableCollector implements Collector {
           // stylesheet we are about to inject. A `<link rel="prefetch">` for the
           // same css URL (e.g. from `performance.prefetch`) must not block it.
           return (
-            !hasStylesheetLink(template, chunk.url) &&
+            !hasStylesheetLink(chunk.url) &&
             !this.existsAssets?.includes(chunk.path)
           );
         })

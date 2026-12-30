@@ -1,7 +1,7 @@
 import os from 'os';
 import path from 'path';
 import { fs, logger } from '@modern-js/utils';
-import { compile } from '../src';
+import { compile, getEmittedPath } from '../src';
 
 const REAL_TSC = require.resolve('typescript/bin/tsc');
 
@@ -301,7 +301,11 @@ describe('server compile', () => {
         noEmit: false,
       });
       expect(config.compilerOptions.ignoreDeprecations).toBeUndefined();
-      expect(config.include).toEqual([]);
+      // No `include` in the tsconfig: its default `**/*` keeps ambient
+      // declarations in the program.
+      expect(config.include).toEqual([
+        `${appDir.replace(/\\/g, '/')}/**/*.d.ts`,
+      ]);
       expect(config.files).toEqual([
         path.join(appDir, 'api/index.ts').replace(/\\/g, '/'),
       ]);
@@ -620,6 +624,41 @@ describe('server compile', () => {
         }),
       ).rejects.toThrow('incompatible compiler');
     } finally {
+      await fs.remove(appDir);
+    }
+  });
+
+  it('points type errors caused by the base preset change at the upgrade guide', async () => {
+    const { appDir } = await createStubTypeScriptApp('5.9.3');
+    const presetDir = path.join(appDir, 'node_modules/@modern-js/tsconfig');
+    await fs.copy(path.resolve(__dirname, '../../../tsconfig'), presetDir, {
+      filter: file => !file.includes('node_modules'),
+    });
+    await fs.outputJSON(path.join(appDir, 'tsconfig.json'), {
+      extends: '@modern-js/tsconfig/base',
+      compilerOptions: { types: [] },
+    });
+    await fs.outputFile(path.join(appDir, 'api/lib.ts'), 'export = 1;\n');
+    await fs.outputFile(
+      path.join(appDir, 'api/index.ts'),
+      "import lib = require('./lib');\nexport default () => lib;\n",
+    );
+    const error = rstest.spyOn(logger, 'error').mockImplementation(() => {});
+    const warn = rstest.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      await compile(appDir, { alias: {} } as any, {
+        sourceDirs: [path.join(appDir, 'api')],
+        distDir: path.join(appDir, 'dist'),
+        tsconfigPath: path.join(appDir, 'tsconfig.json'),
+        throwErrorInsteadOfExit: true,
+        tsconfigUpgradeHint: { message: count => `hint: ${count}` },
+      });
+      expect(error.mock.calls[0][0]).toContain('TS1202');
+      // TS1202 in index.ts and TS1203 in lib.ts.
+      expect(warn).toBeCalledWith('hint: 2');
+    } finally {
+      error.mockRestore();
+      warn.mockRestore();
       await fs.remove(appDir);
     }
   });
@@ -1048,5 +1087,252 @@ describe('server compile', () => {
     } finally {
       await fs.remove(distDir);
     }
+  });
+
+  describe('required server entries', () => {
+    const tmpRoot = path.join(__dirname, '.server-entries-tmp');
+
+    const createApp = async (
+      name: string,
+      {
+        compilerOptions = {},
+        include = ['src'],
+        files = {},
+      }: {
+        compilerOptions?: Record<string, unknown>;
+        include?: string[];
+        files?: Record<string, string>;
+      } = {},
+    ) => {
+      const appDirectory = path.join(tmpRoot, name);
+      await fs.remove(appDirectory);
+      await fs.outputJSON(path.join(appDirectory, 'tsconfig.json'), {
+        compilerOptions: {
+          target: 'ES2020',
+          module: 'CommonJS',
+          moduleResolution: 'node',
+          strict: true,
+          skipLibCheck: true,
+          ...compilerOptions,
+        },
+        include,
+      });
+      for (const [file, content] of Object.entries({
+        'src/index.ts': 'export const page = 1;\n',
+        'shared/marker.ts': "export const marker = 'SHARED_MARKER';\n",
+        'server/modern.server.ts':
+          "import { marker } from '../shared/marker';\nexport default { marker };\n",
+        ...files,
+      })) {
+        await fs.outputFile(path.join(appDirectory, file), content);
+      }
+      return appDirectory;
+    };
+
+    const compileEntries = (
+      appDirectory: string,
+      entries: string[],
+      distDir = path.join(appDirectory, 'dist'),
+    ) =>
+      compile(appDirectory, { alias: {} } as any, {
+        sourceDirs: [
+          path.join(appDirectory, 'server'),
+          path.join(appDirectory, 'shared'),
+        ],
+        distDir,
+        tsconfigPath: path.join(appDirectory, 'tsconfig.json'),
+        moduleType: 'commonjs',
+        entries,
+      });
+
+    afterAll(async () => {
+      await fs.remove(tmpRoot);
+    });
+
+    it('maps source entries to the emitted JavaScript path', () => {
+      const appDirectory = '/app';
+      const distDir = '/app/dist';
+      // getEmittedPath returns platform separators; normalize both sides so
+      // Windows backslashes and POSIX slashes are compared equivalently.
+      const expectEmitted = (entry: string, expected: string) =>
+        expect(
+          path.normalize(getEmittedPath(entry, appDirectory, distDir)),
+        ).toBe(path.normalize(expected));
+      expectEmitted(
+        '/app/server/modern.server.ts',
+        '/app/dist/server/modern.server.js',
+      );
+      expectEmitted('/app/server/cache.js', '/app/dist/server/cache.js');
+      expectEmitted('/app/server/view.tsx', '/app/dist/server/view.js');
+      expectEmitted('/app/server/mod.mts', '/app/dist/server/mod.mjs');
+      expectEmitted('/app/server/mod.cts', '/app/dist/server/mod.cjs');
+    });
+
+    it('emits runnable entries a type-check-only tsconfig leaves out, on every build', async () => {
+      const appDirectory = await createApp('type-check-only', {
+        compilerOptions: { noEmit: true, incremental: true },
+        files: { 'server/cache.ts': "export const cache = 'CACHE';\n" },
+      });
+      const distDir = path.join(appDirectory, 'build/output');
+      const entries = [
+        path.join(appDirectory, 'server/modern.server.ts'),
+        path.join(appDirectory, 'server/cache.ts'),
+      ];
+
+      for (const _ of [1, 2]) {
+        await fs.remove(distDir);
+        await compileEntries(appDirectory, entries, distDir);
+
+        const serverFile = path.join(distDir, 'server/modern.server.js');
+        const cacheFile = path.join(distDir, 'server/cache.js');
+        delete require.cache[serverFile];
+        delete require.cache[cacheFile];
+        expect(require(serverFile).default).toEqual({
+          marker: 'SHARED_MARKER',
+        });
+        expect(require(cacheFile).cache).toBe('CACHE');
+      }
+    });
+
+    it('emits JavaScript when the tsconfig sets emitDeclarationOnly', async () => {
+      const appDirectory = await createApp('declaration-only', {
+        compilerOptions: { declaration: true, emitDeclarationOnly: true },
+      });
+
+      await compileEntries(appDirectory, [
+        path.join(appDirectory, 'server/modern.server.ts'),
+      ]);
+
+      const output = path.join(appDirectory, 'dist/server/modern.server.js');
+      delete require.cache[output];
+      expect(require(output).default).toEqual({ marker: 'SHARED_MARKER' });
+    });
+
+    it('compiles a JavaScript entry even when the tsconfig does not enable allowJs', async () => {
+      const appDirectory = await createApp('js-entry', {
+        compilerOptions: { noEmit: true },
+        files: {
+          'server/modern.server.js':
+            "const { marker } = require('../shared/marker');\nexports.default = { marker };\n",
+        },
+      });
+      await fs.remove(path.join(appDirectory, 'server/modern.server.ts'));
+
+      await compileEntries(appDirectory, [
+        path.join(appDirectory, 'server/modern.server.js'),
+      ]);
+
+      const output = path.join(appDirectory, 'dist/server/modern.server.js');
+      delete require.cache[output];
+      expect(require(output).default).toEqual({ marker: 'SHARED_MARKER' });
+    });
+
+    it('adds the entries to the temp tsconfig files and enables allowJs for JS entries', async () => {
+      const { appDir, lastConfig } = await createStubTypeScriptApp(
+        '5.9.3',
+        0,
+        false,
+      );
+      try {
+        await fs.outputJSON(path.join(appDir, 'tsconfig.json'), {
+          compilerOptions: { target: 'ES2022', module: 'commonjs' },
+          include: ['src'],
+        });
+        await fs.outputFile(
+          path.join(appDir, 'server/modern.server.ts'),
+          'export default 1;\n',
+        );
+        await fs.outputFile(
+          path.join(appDir, 'server/cache.js'),
+          'module.exports = { cache: true };\n',
+        );
+        const tsEntry = path.join(appDir, 'server/modern.server.ts');
+        const jsEntry = path.join(appDir, 'server/cache.js');
+
+        // The stub does not emit, so the missing-entry check rejects.
+        await expect(
+          compile(appDir, { alias: {} } as any, {
+            sourceDirs: [path.join(appDir, 'server')],
+            distDir: path.join(appDir, 'dist'),
+            tsconfigPath: path.join(appDir, 'tsconfig.json'),
+            entries: [tsEntry, jsEntry],
+          }),
+        ).rejects.toThrow(/not emitted/);
+
+        const config = await lastConfig();
+        expect(config.files).toContain(tsEntry.replace(/\\/g, '/'));
+        expect(config.files).toContain(jsEntry.replace(/\\/g, '/'));
+        expect(config.compilerOptions.allowJs).toBe(true);
+      } finally {
+        await fs.remove(appDir);
+      }
+    });
+
+    it('deduplicates entries already covered by the tsconfig include', async () => {
+      const { appDir, lastConfig } = await createStubTypeScriptApp(
+        '5.9.3',
+        0,
+        false,
+      );
+      try {
+        const apiEntry = path.join(appDir, 'api/index.ts');
+        await expect(
+          compile(appDir, { alias: {} } as any, {
+            sourceDirs: [path.join(appDir, 'api')],
+            distDir: path.join(appDir, 'dist'),
+            tsconfigPath: path.join(appDir, 'tsconfig.json'),
+            entries: [apiEntry],
+          }),
+        ).rejects.toThrow(/not emitted/);
+
+        const config = await lastConfig();
+        expect(
+          config.files.filter((file: string) => file.endsWith('api/index.ts')),
+        ).toHaveLength(1);
+      } finally {
+        await fs.remove(appDir);
+      }
+    });
+
+    it('fails with posix relative output and source paths when an entry is not emitted', async () => {
+      const { appDir, lastConfig } = await createStubTypeScriptApp(
+        '5.9.3',
+        0,
+        false,
+      );
+      try {
+        await fs.outputJSON(path.join(appDir, 'tsconfig.json'), {
+          compilerOptions: { target: 'ES2022', module: 'commonjs' },
+          include: ['src'],
+        });
+        await fs.outputFile(
+          path.join(appDir, 'server/modern.server.ts'),
+          'export default 1;\n',
+        );
+        const entry = path.join(appDir, 'server/modern.server.ts');
+        let error: unknown;
+        try {
+          await compile(appDir, { alias: {} } as any, {
+            sourceDirs: [path.join(appDir, 'server')],
+            distDir: path.join(appDir, 'dist'),
+            tsconfigPath: path.join(appDir, 'tsconfig.json'),
+            entries: [entry],
+          });
+        } catch (caught) {
+          error = caught;
+        }
+
+        expect(error).toBeInstanceOf(Error);
+        const message = (error as Error).message;
+        expect(message).toContain('server/modern.server.js');
+        expect(message).toContain('server/modern.server.ts');
+        expect(message).toContain('tsconfig.json');
+        expect(message).toContain('server.tsconfigPath');
+        // The recorded config carries the appended entry as a posix path.
+        expect((await lastConfig()).files).toContain(entry.replace(/\\/g, '/'));
+      } finally {
+        await fs.remove(appDir);
+      }
+    });
   });
 });

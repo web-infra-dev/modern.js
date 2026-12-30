@@ -22,3 +22,4 @@ export * from './route';
 export * from './modulePath';
 export * from './routeComponentFiles';
 export * from './tsconfig';
+export * from './upgradeTypeErrors';

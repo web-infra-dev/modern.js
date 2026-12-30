@@ -1,13 +1,18 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createSwcOptions, registerSwc } from '@modern-js/server-utils';
+import {
+  createSwcOptions,
+  readTsNodeOptions,
+  registerSwc,
+  resolveRuntimeCompilerOptions,
+  usesNativePackageImports,
+} from '@modern-js/server-utils';
 import {
   fs,
   type Alias,
   getAliasConfig,
   mergeAlias,
-  readTsConfigWithExtends,
   resolveServerTsconfigInfo,
 } from '@modern-js/utils';
 import type { ConfigChain } from '@rsbuild/core';
@@ -21,6 +26,8 @@ interface TsRuntimeSetupOptions {
    * then `<appDir>/tsconfig.json` when unset.
    */
   tsconfigPath?: string;
+  /** Meta name of the framework, to recognize its tsconfig preset. */
+  metaName?: string;
 }
 
 const normalizePathValue = ({
@@ -147,6 +154,7 @@ export const setupTsRuntime = async (
       options.moduleType === 'module' || options.moduleType === 'commonjs'
         ? options.moduleType
         : undefined,
+    metaName: options.metaName,
   });
   const tsconfigPath = tsconfigInfo.path;
   if (!(await fs.pathExists(tsconfigPath))) {
@@ -166,12 +174,10 @@ export const setupTsRuntime = async (
 
   // The tsconfig `"ts-node"` section keeps working without ts-node: its
   // `compilerOptions` win over the project file and `require` is preloaded.
-  const { raw, compilerOptions } = readTsConfigWithExtends(tsconfigPath);
-  const tsNodeOptions = raw['ts-node'] ?? {};
-  const swcCompilerOptions = {
-    ...compilerOptions,
-    ...tsNodeOptions.compilerOptions,
-  };
+  const swcCompilerOptions = resolveRuntimeCompilerOptions(
+    appDir,
+    tsconfigPath,
+  );
 
   if (options.moduleType === 'module') {
     const { registerSwcModuleHooks } = await import('../esm/register-esm.mjs');
@@ -210,11 +216,13 @@ export const setupTsRuntime = async (
     distDir,
     compilerOptions: swcCompilerOptions,
     moduleType: options.moduleType === 'module' ? 'module' : 'commonjs',
+    nativePackageImports: usesNativePackageImports(appDir, swcCompilerOptions)
+      ? { aliases: Object.keys(runtimePaths) }
+      : undefined,
   });
 
   const appRequire = createRequire(path.join(appDir, 'package.json'));
-  const preloads: string[] = [].concat(tsNodeOptions.require ?? []);
-  for (const request of preloads) {
+  for (const request of readTsNodeOptions(tsconfigPath).require) {
     try {
       appRequire(request);
     } catch (error) {
