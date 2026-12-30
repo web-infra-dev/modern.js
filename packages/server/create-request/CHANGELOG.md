@@ -1,5 +1,14 @@
 # @modern-js/create-request
 
+## 3.19.0
+
+### Patch Changes
+
+- Updated dependencies [fc27b4a]
+- Updated dependencies [0460313]
+  - @modern-js/runtime-utils@3.19.0
+  - @modern-js/utils@3.19.0
+
 ## 3.18.0
 
 ### Patch Changes

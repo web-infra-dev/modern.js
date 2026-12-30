@@ -1,12 +1,36 @@
 import { appendFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realPath, wrapMutation } from '../core/mutation-runtime.mjs';
-import { instrumentSpreads } from '../core/property-mutant.mjs';
+import { isInternalThread, threadId } from 'node:worker_threads';
+import {
+  realPath,
+  recordHitKey,
+  wrapMutation,
+} from '../core/mutation-runtime.mjs';
+import {
+  instrumentSpreads,
+  observeKey,
+  spreadRecorder,
+} from '../core/property-mutant.mjs';
 import { targetsBuilder, instrumentBuilder } from './builder-hook.mjs';
 
 const spec = JSON.parse(process.env.LAYER3_MUTATION_SPEC ?? 'null');
 const target = spec?.filePath && realPath(spec.filePath);
 const targetsFile = file => target && realPath(file) === target;
+
+// The preload imports this module in the application, and Node also loads it
+// in the asynchronous hook thread. Each needs its own spread recorder.
+if (spec?.spreadDir)
+  globalThis[Symbol.for(observeKey)] = spreadRecorder(
+    join(spec.spreadDir, `${process.pid}-${threadId}.spreads`),
+  );
+
+if (isInternalThread && spec?.targetRuntime !== 'browser' && spec?.markerFile) {
+  // Node's asynchronous hook thread does not run the process preload.
+  // Append at the hit so loader shutdown cannot drop a buffered tail.
+  globalThis[Symbol.for(recordHitKey)] = () =>
+    appendFileSync(spec.markerFile, '1\n');
+}
 
 const observe = file =>
   spec?.spreadDir &&
