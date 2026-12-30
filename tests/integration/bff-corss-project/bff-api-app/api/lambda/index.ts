@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   Api,
   Data,
@@ -9,9 +10,12 @@ import {
 import { useHonoContext } from '@modern-js/server-runtime';
 import { z } from 'zod';
 
-export default async () => {
+export default async (input?: { query?: { personalized?: string } }) => {
+  const personalized = input?.query?.personalized === '1';
   return {
-    message: 'Hello get bff-api-app',
+    message: personalized
+      ? `Welcome, visitor ${randomUUID()}!`
+      : 'Hello get bff-api-app',
   };
 };
 

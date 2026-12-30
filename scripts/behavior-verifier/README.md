@@ -9,7 +9,7 @@
 
 ## 查阅工具契约
 
-编写绑定、传参或解释门禁错误码前，先运行 `node scripts/behavior-verifier/verify.mjs --help`。需要独立预检或全仓集成兼容性普查时，运行 `node scripts/behavior-verifier/preflight.mjs --help`。这两个入口的 `--help` 是工具契约的唯一最新来源。
+编写绑定、传参或解释门禁错误码前，先运行 `node scripts/behavior-verifier/verify.mjs --help`。需要独立预检或全仓集成兼容性普查时，运行 `node scripts/behavior-verifier/preflight.mjs --help`。各入口的 `--help` 提供当前命令选项。
 
 ## 并行迁移时验证单条行为
 
@@ -25,6 +25,30 @@ node scripts/behavior-verifier/verify.mjs --behavior builder/clean-dist-path
 未命中完整 ID 时，`--behavior` 会在所有行为的 ID 和标题中查找包含该文本的条目，可能选中多条。全量验证、`--list` 和 `--scan-integration` 都会读取整个目录，检查跨文件问题，如重复标题或缺少契约的绑定。清单和扫描允许契约暂未绑定。
 
 默认将应用副本放在系统临时目录。如果部署打包需要收集本仓库中通过 `workspace:*` 链接的源码包，可在该绑定中设置 `modern.buildInRepo: true`。验证器会在仓库根目录下创建独立的浅层副本，将带 scope 的依赖逐包链接，确保部署追踪器能找到它们。副本在结束时清理，不修改 `TMPDIR`。部署用例仍应只把最终产物搬到仓库外启动，避免从工作区借用运行依赖。
+
+## 用临时反例审核断言
+
+例如，测试可能通过了所有门禁，但只能确认容器可见。让应用把正文放进隐藏的子元素，保留容器大小和原始文字，再检查同一组测试能否识别用户看不到正文。
+
+```bash
+node scripts/behavior-verifier/counterexample.mjs --help
+node scripts/behavior-verifier/counterexample.mjs \
+  --behavior server/dev-string-ssr-deferred-regions \
+  --patch /tmp/hidden-text.patch
+```
+
+使用默认清单中的完整 ID。把临时副本中的改动保存成带上下文的统一 diff，文件头使用 `--- a/tests/integration/...` 和 `+++ b/tests/integration/...`。可用普通的 `diff -u --label "a/$file" --label "b/$file" "$file" "$copy"` 生成，两个文件不同时 diff 返回 1。一次只验证一个假设。补丁只能编辑 `modern.appDir` 内已有的应用文本文件，不得改测试、依赖、构建输出或通过符号链接改文件。补丁中的代码会以当前用户身份执行，共享工作区依赖，仅运行可信补丁。
+
+命令先预检绑定，在两个独立副本上分别运行原测试和应用补丁后的同一组测试，退出时移除副本。只执行基线和反例，不计入 Gate 4，也不替代完整验证。标准输出为一份 JSON，包含行为 ID、文件列表、用例名、错误消息、调用栈和浏览器异常证据。按 `status` 解读结果：
+
+| 状态              | 退出码 | 审核动作                                                              |
+| ----------------- | ------ | --------------------------------------------------------------------- |
+| `SURVIVED`        | 0      | 原测试仍通过。另行确认用户确实遇到了契约禁止的结果，再判定漏检。      |
+| `TEST_FAILED`     | 0      | Rstest 报告断言失败。核对具体用例、位置和实际值，排除钩子和无关断言。 |
+| `BASELINE_FAILED` | 1      | 正常应用运行异常，未执行反例。先排查基线。                            |
+| `INVALID`         | 1      | 检查补丁、用例选择、构建、超时和浏览器错误。不得据此宣称检出回归。    |
+
+审核完成前将补丁留在临时目录。修正测试后重放同一补丁，核对目标断言，再完整验证受影响的行为。PR 只记录反例和证据。
 
 ## 并发和时序检查
 
