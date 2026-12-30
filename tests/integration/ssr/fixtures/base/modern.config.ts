@@ -6,6 +6,7 @@ export default applyBaseConfig({
       mode: 'string',
       loaderFailureMode: 'errorBoundary',
       unsafeHeaders: ['Host'],
+      deferredDataTimeout: 100,
     },
   },
   tools: {

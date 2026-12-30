@@ -19,6 +19,7 @@ release/
 
 # git ignore for local test projects
 /.behavior-verifier-*/
+**/.isolated-*/
 local-test-project/*/
 local-test-project/*
 

@@ -1,6 +1,11 @@
-import { createDebugger, logger } from '@modern-js/utils';
+import { pathToFileURL } from 'node:url';
+import {
+  createDebugger,
+  dynamicImport,
+  logger,
+  tryResolve,
+} from '@modern-js/utils';
 import { program } from '@modern-js/utils/commander';
-import { loadEnv } from '@rsbuild/core';
 import { createPluginManager } from '../../manager';
 import type { InternalContext } from '../../types/cli/context';
 import type { CLIPlugin, CLIPluginExtends } from '../../types/cli/plugin';
@@ -71,6 +76,13 @@ export const createCli = <Extends extends CLIPluginExtends>() => {
     setProgramVersion(version);
 
     const envName = metaName === 'modern-js' ? 'MODERN' : metaName;
+    // Rsbuild's optional Rsdoctor integration references an HTML client. Load
+    // Rsbuild at the point of use so production-only CLI commands do not include
+    // that build-time dependency in their static startup graph, notably Bun AOT.
+    const corePath = tryResolve('@rsbuild/core', __dirname);
+    const { loadEnv } = (await dynamicImport(
+      pathToFileURL(corePath).href,
+    )) as typeof import('@rsbuild/core');
     loadEnv({
       cwd: appDirectory,
       mode: process.env[`${envName.toUpperCase()}_ENV`] || process.env.NODE_ENV,

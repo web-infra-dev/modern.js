@@ -10,5 +10,5 @@ test('renders the main page', () => {
       <App />
     </Router>,
   );
-  expect(screen.getByText(testMessage)).toBeInTheDocument();
+  expect(screen.getByText(testMessage).isConnected).toBe(true);
 });

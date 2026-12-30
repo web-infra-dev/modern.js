@@ -10,7 +10,7 @@ import {
   isDevCommand,
 } from '@modern-js/utils';
 import { getMeta } from '@modern-js/utils';
-import { createBuilderGenerator } from '../../builder';
+import { createBuilderGenerator } from '../../builder/createBuilderGenerator';
 import {
   createConfigDigest,
   getBuildWorkerPayload,
