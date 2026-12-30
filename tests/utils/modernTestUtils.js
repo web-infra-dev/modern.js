@@ -1,3 +1,5 @@
+const { randomInt } = require('node:crypto');
+const net = require('node:net');
 const path = require('path');
 const spawn = require('cross-spawn');
 const treeKill = require('tree-kill');
@@ -247,16 +249,53 @@ async function killApp(instance, ignoreError = false) {
   });
 }
 
-const portMap = new Map();
+// get-port closes its probe before the app binds. Reserve one slot per
+// process using a loopback socket, including across separate Rstest runs
+// where worker IDs repeat. The OS releases the slot when the process exits.
+const portSlots = 128;
+const portsPerSlot = 128;
+const usedPorts = new Set();
+let slotPromise;
+
+async function reservePortSlot() {
+  const start = randomInt(portSlots);
+  for (let offset = 0; offset < portSlots; offset++) {
+    const slot = (start + offset) % portSlots;
+    const reserved = await new Promise((resolve, reject) => {
+      const server = net.createServer(socket => socket.destroy());
+      server.once('error', error => {
+        if (error.code === 'EADDRINUSE' || error.code === 'EACCES') {
+          resolve(false);
+        } else {
+          reject(error);
+        }
+      });
+      server.listen(12000 + slot, '127.0.0.1', () => {
+        server.unref();
+        resolve(true);
+      });
+    });
+    if (reserved) return slot;
+  }
+  throw new Error('No free E2E port slot');
+}
 
 async function getPort() {
-  while (true) {
-    const port = await getRandomPort();
-    if (!portMap.get(port)) {
-      portMap.set(port, 1);
+  slotPromise ??= reservePortSlot();
+  const workerSlot = await slotPromise;
+  const start = randomInt(portsPerSlot);
+  for (let offset = 0; offset < portsPerSlot; offset++) {
+    const index = (start + offset) % portsPerSlot;
+    const port = 12000 + (index + 1) * portSlots + workerSlot;
+    if (usedPorts.has(port)) continue;
+    usedPorts.add(port);
+    // A wildcard probe can miss a loopback listener on macOS. Reject the
+    // fallback ephemeral port returned by get-port if this port is busy.
+    if ((await getRandomPort({ host: '127.0.0.1', port })) === port) {
       return port;
     }
   }
+  throw new Error(`No free E2E port for worker slot ${workerSlot}`);
 }
 
 function sleep(t) {

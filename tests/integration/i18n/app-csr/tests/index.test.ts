@@ -16,22 +16,22 @@ import {
 
 const projectDir = path.resolve(__dirname, '..');
 
+let app: Awaited<ReturnType<typeof launchApp>>;
+let origin: string;
+
+beforeAll(async () => {
+  const port = await getPort();
+  origin = `http://localhost:${port}`;
+  app = await launchApp(projectDir, port);
+});
+
+afterAll(async () => {
+  if (app) {
+    await killApp(app);
+  }
+});
+
 describe('app-csr-i18n redirects', () => {
-  let app: Awaited<ReturnType<typeof launchApp>>;
-  let origin: string;
-
-  beforeAll(async () => {
-    const port = await getPort();
-    origin = `http://localhost:${port}`;
-    app = await launchApp(projectDir, port);
-  });
-
-  afterAll(async () => {
-    if (app) {
-      await killApp(app);
-    }
-  });
-
   test('redirects unlocalized lang entry paths by request language without redirecting the index entry', async () => {
     const redirect = (url: string, headers: Record<string, string> = {}) =>
       fetch(`${origin}${url}`, { headers, redirect: 'manual' });
@@ -94,22 +94,14 @@ describe('app-csr-i18n redirects', () => {
 });
 
 describe('app-csr-i18n switching', () => {
-  let app: Awaited<ReturnType<typeof launchApp>>;
   let browser: Browser;
-  let origin: string;
 
   beforeAll(async () => {
-    const port = await getPort();
-    origin = `http://localhost:${port}`;
-    app = await launchApp(projectDir, port);
     browser = await puppeteer.launch(launchOptions as any);
   });
 
   afterAll(async () => {
     await browser?.close();
-    if (app) {
-      await killApp(app);
-    }
   });
 
   const openPage = async (httpOnly = false) => {

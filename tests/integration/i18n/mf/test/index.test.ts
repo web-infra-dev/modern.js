@@ -1,5 +1,4 @@
 import path from 'path';
-import getPort from 'get-port';
 import puppeteer, {
   type Browser,
   type HTTPResponse,
@@ -7,6 +6,7 @@ import puppeteer, {
 } from 'puppeteer';
 import {
   createIsolatedTestApp,
+  getPort,
   killApp,
   launchApp,
   launchOptions,
@@ -19,8 +19,7 @@ async function startApp(name: string, env: Record<string, string> = {}) {
     path.resolve(__dirname, '..', name),
   );
   try {
-    // A wildcard bind can miss another listener on the IPv4 loopback.
-    const port = await getPort({ host: '127.0.0.1' });
+    const port = await getPort();
     const app = await launchApp(isolated.appDir, port, {}, env);
     return {
       origin: `http://localhost:${port}`,
