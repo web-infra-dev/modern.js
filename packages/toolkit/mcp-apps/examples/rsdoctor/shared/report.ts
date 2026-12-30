@@ -1,3 +1,4 @@
+export const reportPath = '/api/report';
 export const samplePath = '/api/rsdoctor-data.json';
 export const maxBytes = 128 * 1024 * 1024;
 export class ReportError extends Error {}

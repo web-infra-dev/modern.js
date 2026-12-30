@@ -37,7 +37,7 @@ export function ReportProvider({
           setError(
             err instanceof ReportError
               ? err.message
-              : '浏览器无法直接读取报告，请检查链接有效期、跨域访问（CORS）和宿主连接权限（CSP）。',
+              : '报告服务连接失败，请重试或在宿主中刷新卡片资源。',
           );
       });
     return () => controller.abort();

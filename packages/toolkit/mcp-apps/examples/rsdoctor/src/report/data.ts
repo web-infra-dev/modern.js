@@ -12,7 +12,7 @@ import {
 } from '../../shared/data';
 import {
   maxBytes,
-  samplePath,
+  reportPath,
   ReportError,
   type Data,
   type Focus,
@@ -43,19 +43,32 @@ function indexModules(value: unknown) {
 }
 
 export async function fetchReport(dataUrl: string, signal: AbortSignal) {
-  const url = new URL(dataUrl);
-  // ngrok free domains return an HTML interstitial to browser clients.
-  // Only the demo endpoint opts into this extra CORS request header.
-  const sampleTunnel =
-    url.hostname.endsWith('.ngrok-free.dev') && url.pathname === samplePath;
-  const response = await fetch(url, {
-    headers: sampleTunnel ? { 'ngrok-skip-browser-warning': '1' } : undefined,
+  // Inline cards receive the public endpoint at resources/read. The
+  // standalone preview can resolve the same route against its own origin.
+  const endpoint = new URL(
+    document.querySelector<HTMLMetaElement>('meta[name="rsdoctor-report"]')
+      ?.content ?? reportPath,
+    location.href,
+  );
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  if (endpoint.hostname.endsWith('.ngrok-free.dev'))
+    headers.set('ngrok-skip-browser-warning', '1');
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ dataUrl }),
     signal,
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
   });
-  if (!response.ok || !response.body)
-    throw new ReportError('报告请求失败，HTTP ' + response.status);
+  if (!response.ok || !response.body) {
+    const result = await response.json().catch(() => null);
+    throw new ReportError(
+      typeof result?.error === 'string'
+        ? result.error
+        : '报告请求失败，HTTP ' + response.status,
+    );
+  }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let bytes = 0;

@@ -5,23 +5,10 @@ import { createBffHandlers, resolveUiViews } from '@modern-js/mcp-apps/server';
 import { isElementNode } from '@openuidev/lang-core';
 import { z } from 'zod';
 import { examples, library } from '../../shared/catalog';
-import { ReportError, samplePath } from '../../shared/report';
+import { ReportError, reportPath, samplePath } from '../../shared/report';
 import { analyze } from '../server/analyze';
+import { dataUrl, publicOrigin } from '../server/source';
 
-const dataUrl = z
-  .string()
-  .trim()
-  .max(8192)
-  .refine(input => {
-    const url = URL.parse(input);
-    return (
-      url &&
-      ['http:', 'https:'].includes(url.protocol) &&
-      !url.username &&
-      !url.password
-    );
-  }, '请提供 rsdoctor-data.json 的 HTTP(S) 直链。')
-  .describe('原样使用用户给出的 rsdoctor-data.json 直链，保留查询参数。');
 const text = (text: string) => ({ type: 'text' as const, text });
 function failure(error: unknown) {
   const message =
@@ -60,27 +47,24 @@ const registerOpenUI = createOpenUITools({
   },
 });
 
-const reportOrigins = (process.env.RSDOCTOR_DATA_ORIGINS ?? '')
-  .split(',')
-  .map(value => value.trim())
-  .filter(Boolean)
-  .map(value => new URL(dataUrl.parse(value)).origin);
-
-// The inline card's JSON origin depends on the host serving this request.
-// Declare it at discovery time, before the model supplies a report URL.
+// Inline cards run on a host-owned origin. Supply the BFF address with
+// the resource, independently of the report URL and the model's DSL.
 async function registerReport(
   server: McpServer,
   request: Request,
   origin: string,
 ) {
   const { diagnosis } = await resolveUiViews({ request });
-  const uri = 'ui://app/rsdoctor-report-v2.html';
+  const uri = 'ui://app/rsdoctor-report-v3.html';
+  const endpoint = new URL(reportPath, origin).href
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;');
   const mimeType = RESOURCE_MIME_TYPE;
   const _meta = {
     ui: {
       ...diagnosis.ui,
       csp: {
-        connectDomains: [...new Set([origin, ...reportOrigins])],
+        connectDomains: [origin],
         resourceDomains: [],
       },
     },
@@ -94,7 +78,11 @@ async function registerReport(
         {
           uri,
           mimeType,
-          text: await diagnosis.render(extra.mcpReq.signal),
+          text: (await diagnosis.render(extra.mcpReq.signal)).replace(
+            /<head\b[^>]*>/i,
+            head =>
+              head + `<meta name="rsdoctor-report" content="${endpoint}">`,
+          ),
           _meta,
         },
       ],
@@ -105,12 +93,8 @@ async function registerReport(
 
 async function createServer(request: Request) {
   const server = new McpServer({ name: 'rsdoctor', version: '1.0.0' });
-  const base = new URL(request.url);
-  if (
-    request.headers.get('x-forwarded-proto')?.split(',')[0].trim() === 'https'
-  )
-    base.protocol = 'https:';
-  const resourceUri = await registerReport(server, request, base.origin);
+  const origin = publicOrigin(request);
+  const resourceUri = await registerReport(server, request, origin);
   server.registerTool(
     'analyze_build',
     {
@@ -121,7 +105,7 @@ async function createServer(request: Request) {
     },
     async ({ dataUrl }) => {
       try {
-        const report = await analyze(dataUrl, new URL(samplePath, base).href);
+        const report = await analyze(dataUrl, new URL(samplePath, origin).href);
         return { content: [text(JSON.stringify(report))] };
       } catch (error) {
         return failure(error);

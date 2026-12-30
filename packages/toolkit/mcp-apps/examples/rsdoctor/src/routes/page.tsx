@@ -248,8 +248,7 @@ export default function Page() {
               ，这个项目构建有什么问题？只展示相关的分析面板。
             </p>
             <p>
-              使用其他构建时，请换成允许浏览器跨域读取的 rsdoctor-data.json
-              直链。
+              使用其他构建时，请换成服务端可访问的 rsdoctor-data.json 直链。
             </p>
           </>
         ) : (
