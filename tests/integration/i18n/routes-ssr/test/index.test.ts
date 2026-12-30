@@ -102,6 +102,13 @@ describe('router-ssr-i18n rendered routes', () => {
   test('renders translated SSR routes and updates the URL and content when switching language', async () => {
     const page = await newCleanPage(browser, origin);
     try {
+      await page.setCookie({
+        url: origin,
+        name: 'i18next',
+        value: 'en',
+        httpOnly: true,
+        secure: true,
+      });
       await page.goto(`${origin}/zh`, { waitUntil: ['networkidle0'] });
       await waitForText(page, '#key', '你好，世界');
       expect(
@@ -130,6 +137,11 @@ describe('router-ssr-i18n rendered routes', () => {
       ).toBe(true);
       await waitForPath(page, '/zh/about');
       expect(page.url()).toBe(`${origin}/zh/about`);
+
+      await waitForIdle(page);
+      await page.goto(`${origin}/about`);
+      expect(page.url()).toBe(`${origin}/zh/about`);
+      await waitForText(page, '#about', '关于');
     } finally {
       await waitForIdle(page);
       await page.close();

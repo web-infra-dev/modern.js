@@ -1,4 +1,5 @@
 import {
+  readFileSync,
   mkdtempSync,
   mkdirSync,
   rmSync,
@@ -15,7 +16,17 @@ import {
   discoverBrowserMutants,
   discoverMutants,
 } from './coverage-mutants.mjs';
-import { readHitCount, wrapMutation } from './mutation-runtime.mjs';
+import {
+  instrumentSpreads,
+  observeKey,
+  spreadRecorder,
+} from './property-mutant.mjs';
+import {
+  readHitCount,
+  realPath,
+  recordHitKey,
+  wrapMutation,
+} from './mutation-runtime.mjs';
 import { verifyBehavior } from './pipeline.mjs';
 import { formatJsonReport, formatTextReport } from './report.mjs';
 
@@ -122,6 +133,130 @@ function scriptCoverage(file, source, counts) {
   }));
   return { url: pathToFileURL(file).href, functions: [{ ranges }] };
 }
+it('discovers spread omissions alongside branches at original offsets', () =>
+  temporary(rootDir => {
+    const source =
+      'const a = {...config.tools}; const b = {...config.tools}; if (flag) run();';
+    const file = path.join(rootDir, 'input.js');
+    writeFileSync(file, source);
+    const { code, originalOffset } = instrumentSpreads(source, file);
+    expect(originalOffset(code.indexOf('behaviorVerifier.spread'))).toBe(
+      source.indexOf('config.tools'),
+    );
+    let reads = 0;
+    const symbol = Symbol('preserved');
+    const tools = {
+      get feature() {
+        reads++;
+        return true;
+      },
+      common: 1,
+      [symbol]: 2,
+    };
+    for (const mode of ['on', 'off']) {
+      const dir = path.join(rootDir, mode);
+      mkdirSync(dir);
+      const record = spreadRecorder(path.join(dir, 'worker.spreads'));
+      const execute = value =>
+        runInNewContext(code + ' [a,b]', {
+          config: { tools: value },
+          flag: false,
+          [Symbol.for(observeKey)]: record,
+        });
+      execute(null);
+      execute({ common: 0 });
+      execute({ common: 1 });
+      const [copy] = execute(mode === 'on' ? tools : { offOnly: true });
+      if (mode === 'on') {
+        expect(copy[symbol]).toBe(2);
+        expect(copy.feature).toBe(true);
+      }
+      expect(
+        readFileSync(path.join(dir, 'worker.spreads'), 'utf8')
+          .trim()
+          .split('\n'),
+      ).toHaveLength(6);
+      if (mode === 'on') record([file, 0, 1, 1], { unpaired: true });
+      writeFileSync(
+        path.join(dir, 'coverage.json'),
+        JSON.stringify({
+          result: [
+            scriptCoverage(file, code, [
+              [code, 1],
+              ['run();', mode === 'on' ? 1 : 0],
+            ]),
+          ],
+        }),
+      );
+    }
+    expect(reads).toBe(2);
+    expect(
+      discoverMutants(path.join(rootDir, 'on'), path.join(rootDir, 'off'), {
+        rootDir,
+        inScope: () => false,
+      }),
+    ).toEqual([]);
+    const [branch, first, second, ...rest] = discoverMutants(
+      path.join(rootDir, 'on'),
+      path.join(rootDir, 'off'),
+      { rootDir, inScope: () => true },
+    );
+    expect(branch).toMatchObject({
+      operator: 'FlipCondition',
+      before: 'flag',
+      start: source.indexOf('flag'),
+    });
+    expect(rest).toEqual([]);
+    expect(first).toMatchObject({
+      operator: 'omitProperty',
+      property: 'feature',
+      before: 'config.tools',
+      start: source.indexOf('config.tools'),
+    });
+    expect(second.start).toBe(source.lastIndexOf('config.tools'));
+    let hits = 0;
+    const run = value =>
+      runInNewContext(wrapMutation(source, first) + ' [a,b]', {
+        config: { tools: value },
+        flag: false,
+        [Symbol.for(recordHitKey)]: () => hits++,
+      });
+    const [a, b] = run(tools);
+    expect({ ...a }).toEqual({ common: 1, [symbol]: 2 });
+    expect(b.feature).toBe(true);
+    expect(reads).toBe(4);
+    run(null);
+    run(Object.create({ feature: true }));
+    expect(hits).toBe(1);
+  }));
+
+it('observes nested object spreads without instrumenting arrays or rest bindings', () => {
+  expect(
+    instrumentSpreads(
+      'const {...rest} = {...input}; [...rest]',
+      'file',
+    ).code.match(/behaviorVerifier.spread/g),
+  ).toHaveLength(1);
+  expect(
+    instrumentSpreads('const {...rest} = input; [...rest]', 'file'),
+  ).toBeUndefined();
+  expect(instrumentSpreads('const value = 1;', 'file')).toBeUndefined();
+  const { code } = instrumentSpreads('({...{...input}})', 'file');
+  const sites = [];
+  const value = runInNewContext(code, {
+    input: { a: 1 },
+    [Symbol.for(observeKey)]: (site, copy) => {
+      sites.push(site);
+      return copy;
+    },
+  });
+  expect({ ...value }).toEqual({ a: 1 });
+  expect(sites).toEqual([
+    ['file', 9, 14, 1],
+    ['file', 5, 15, 1],
+  ]);
+});
+
 function mappedEntry(file, source, counts) {
   const text = '/* generated */' + source;
   return {
@@ -246,6 +381,34 @@ it.each([
     ]);
   },
 );
+it.each(['browser', 'node'])(
+  'keeps real %s mutations alongside oversized virtual sources',
+  runtime =>
+    temporary(rootDir => {
+      const source = 'if (enabled) run();';
+      writeFileSync(path.join(rootDir, 'entry.js'), source);
+      const entry = mappedEntry('entry.js', source, [['run()', 1]]);
+      entry.map.sources.push('x'.repeat(8192) + '.js');
+      entry.map.sourcesContent.push('virtual()');
+      const inScope = name => realPath(name).endsWith('.js');
+      const on = path.join(rootDir, 'on');
+      const off = path.join(rootDir, 'off');
+      mkdirSync(on);
+      mkdirSync(off);
+      const mutations =
+        runtime === 'browser'
+          ? discoverBrowserMutants([entry], [], { rootDir, inScope })
+          : discoverMutants(on, off, { rootDir, inScope, bundledOn: [entry] });
+      expect(mutations).toMatchObject([
+        {
+          operator: 'FlipCondition',
+          before: 'enabled',
+          targetRuntime: runtime,
+        },
+      ]);
+    }),
+);
+
 it.each([0, 1])(
   'merges direct and mapped predicates without duplicate IDs (OFF count %i)',
   off => {

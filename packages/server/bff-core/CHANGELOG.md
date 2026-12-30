@@ -1,5 +1,12 @@
 # @modern-js/bff-core
 
+## 3.19.0
+
+### Patch Changes
+
+- Updated dependencies [0460313]
+  - @modern-js/utils@3.19.0
+
 ## 3.18.0
 
 ### Patch Changes
