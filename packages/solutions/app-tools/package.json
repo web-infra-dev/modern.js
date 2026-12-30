@@ -108,7 +108,7 @@
     "@modern-js/types": "workspace:*",
     "@modern-js/utils": "workspace:*",
     "@rsbuild/core": "2.4.0",
-    "@rspack/core": "~2.3.7",
+    "@rspack/core": "~2.4.0",
     "@swc/core": "1.16.32",
     "@swc/helpers": "^0.5.24",
     "es-module-lexer": "^1.7.0",
