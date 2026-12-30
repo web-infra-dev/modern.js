@@ -39,9 +39,22 @@ const compile = async (payload: WorkerPayload) => {
   await builder.build();
 };
 
+/**
+ * Resolves once everything written to `stream` so far has been handed to the
+ * OS. The main process reads the worker's stdout and stderr through pipes,
+ * where writes are asynchronous: `process.exit` drops the ones still queued
+ * and cuts off the end of the worker's log.
+ */
+const flush = (stream: NodeJS.WriteStream) =>
+  new Promise<void>(resolve => {
+    stream.write('', () => resolve());
+  });
+
 const finish = (result: WorkerResult) => {
   process.send?.(result, undefined, undefined, () => {
-    process.exit(result.ok ? 0 : 1);
+    Promise.all([flush(process.stdout), flush(process.stderr)]).finally(() => {
+      process.exit(result.ok ? 0 : 1);
+    });
   });
 };
 

@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.17.0",
+  "version": "3.19.0",
   "engines": {
     "node": ">=20"
   },
@@ -223,7 +223,7 @@
     "@modern-js/runtime-utils": "workspace:*",
     "@modern-js/types": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@swc/core": "1.16.22",
+    "@swc/core": "1.16.32",
     "@swc/helpers": "^0.5.24",
     "@swc/plugin-loadable-components": "^12.0.0",
     "@types/loadable__component": "^5.13.10",
@@ -233,13 +233,13 @@
     "es-module-lexer": "^1.7.0",
     "invariant": "^2.2.4",
     "isbot": "3.8.0",
-    "parse5": "7.3.0",
+    "parse5": "8.1.1",
     "react-helmet": "^6.1.0",
     "react-is": "^18.3.1"
   },
   "peerDependencies": {
-    "react": ">=18.3.1",
-    "react-dom": ">=18.3.1"
+    "react": ">=18.0.0",
+    "react-dom": ">=18.0.0"
   },
   "devDependencies": {
     "@modern-js/app-tools": "workspace:*",

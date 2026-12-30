@@ -20,6 +20,8 @@ export type CompilerOverrides = {
   module?: string;
   /** tsconfig `moduleResolution` value, e.g. `NodeNext`. */
   moduleResolution?: string;
+  /** Force `allowJs`, e.g. when a required entry is a `.js` file. */
+  allowJs?: boolean;
 };
 
 export interface CompileOptions {
@@ -36,6 +38,13 @@ export interface CompileOptions {
   throwErrorInsteadOfExit?: boolean;
   /** Rewords the tsconfig base change hint (set by upper frameworks). */
   tsconfigUpgradeHint?: TsconfigUpgradeHint;
+  /**
+   * Absolute paths of files that must be emitted, such as
+   * `server/<meta>.server.ts` and `server/cache.ts`. They are added to the
+   * compile program even when the tsconfig `include`/`files` leaves them out,
+   * and the compile fails if their JavaScript output is missing.
+   */
+  entries?: string[];
 }
 
 export type CompileFunc = (

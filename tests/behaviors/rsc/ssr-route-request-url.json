@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-routes",
+    "testFile": "tests/integration/rsc-ssr-routes/tests/index.test.ts",
+    "testNamePattern": "shows the current document request path and query on each visit$"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/component/routes/layout.tsx",
+    "from": "const request = getRequest();",
+    "to": "const request = { url: '/component' };"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}
