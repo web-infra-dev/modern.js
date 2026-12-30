@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/load-config/fixtures/basic-local-config",
+    "fixtureRoot": "tests/integration/load-config",
+    "testFile": "tests/integration/load-config/tests/basic-local-config.test.ts"
+  },
+  "control": { "type": "removeFile", "file": "modern.config.local.ts" },
+  "matrix": [
+    {
+      "name": "in-memory-dev-output",
+      "configAppend": "dev: { writeToDisk: false }"
+    }
+  ]
+}

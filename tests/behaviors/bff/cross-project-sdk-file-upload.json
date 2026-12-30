@@ -1,0 +1,15 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-corss-project/bff-indep-client-app",
+    "fixtureRoot": "tests/integration/bff-corss-project",
+    "testFile": "tests/integration/bff-corss-project/tests/index.test.ts",
+    "testNamePattern": "uploads a selected file through the generated SDK"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/upload/App.tsx",
+    "from": "images: files,",
+    "to": "images: new File(['fallback'], 'fallback.txt'),"
+  }
+}

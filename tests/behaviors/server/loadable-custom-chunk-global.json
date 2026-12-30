@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/loadable",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/loadable.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/routes/layout.tsx",
+    "from": "loadable(\n  () =>\n    import(\n      /* webpackChunkName: \"interactive-card\" */ '../components/MyComponent'\n    ),\n)",
+    "to": "require('../components/MyComponent').default"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

@@ -1,6 +1,11 @@
 {
   "name": "@modern-js/plugin-styled-components",
   "description": "A Modern.js plugin for styled-components.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/web-infra-dev/modern.js",
+    "directory": "packages/cli/plugin-styled-components"
+  },
   "license": "MIT",
   "keywords": [
     "react",
@@ -8,7 +13,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.11.3",
+  "version": "3.19.0",
   "types": "./src/index.ts",
   "main": "./dist/cjs/index.js",
   "export": {
@@ -31,7 +36,7 @@
   },
   "dependencies": {
     "@rsbuild/plugin-styled-components": "1.7.0",
-    "@swc/helpers": "^0.5.17"
+    "@swc/helpers": "^0.5.24"
   },
   "devDependencies": {
     "@modern-js/app-tools": "workspace:*",

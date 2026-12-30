@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/dev-server",
+    "testFile": "tests/integration/dev-server/tests/index.test.ts",
+    "testNamePattern": "serves the app through configured and plugin middleware"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "middlewares.unshift((req, res, next)",
+    "to": "middlewares.push((req, res, next)"
+  },
+  "matrix": [
+    {
+      "name": "in-memory-app",
+      "configAppend": "dev: { writeToDisk: false }"
+    }
+  ]
+}

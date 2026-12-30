@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/dev-server",
+    "testFile": "tests/integration/dev-server/tests/serverReload.test.ts",
+    "testNamePattern": "keeps serving the last working version"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "routes: testDeepLinks",
+    "to": "watchOptions: { ignored: '**/shared/serverReload.ts' }, routes: testDeepLinks"
+  },
+  "matrix": [
+    {
+      "name": "in-memory-app",
+      "configAppend": "dev: { writeToDisk: false }"
+    }
+  ]
+}

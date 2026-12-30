@@ -1,0 +1,12 @@
+{
+  "modern": {
+    "appDir": "tests/integration/deploy",
+    "buildInRepo": true,
+    "fixtureRoot": "tests/integration",
+    "testFile": "tests/integration/ssr/tests/bun.test.ts",
+    "testNamePattern": "serves BFF JSON and SSR data on Bun and AOT entrypoints"
+  },
+  "control": {
+    "type": "none"
+  }
+}

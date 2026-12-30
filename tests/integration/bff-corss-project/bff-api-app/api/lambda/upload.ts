@@ -9,11 +9,12 @@ const FileSchema = z.object({
 export const upload = Api(
   Upload('/upload', FileSchema),
   async ({ formData }) => {
-    // do somethings
     return {
       data: {
         code: 0,
-        file_name: formData.images.name as string,
+        file_name: formData.images.name,
+        size: formData.images.size,
+        from: 'bff-api-app',
         params: JSON.parse(formData.params),
       },
     };

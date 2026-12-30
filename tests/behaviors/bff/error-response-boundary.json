@@ -1,0 +1,26 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-hono",
+    "testFile": "tests/integration/bff-hono/tests/index.test.ts",
+    "testNamePattern": "distinguishes default and managed BFF errors"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "server/modern.server.ts",
+    "from": "return c.json({ error: 'Handled by the application' }, 501)",
+    "to": "return"
+  },
+  "safety": {
+    "allowErrors": [
+      "/^500 http:\\/\\/localhost:\\d+\\/bff-api\\/error$/",
+      "/^401 http:\\/\\/localhost:\\d+\\/bff-api\\/exception$/",
+      "/^501 http:\\/\\/localhost:\\d+\\/bff-api\\/(?:error\\/managed|managed\\/exception)$/"
+    ]
+  },
+  "matrix": [
+    {
+      "name": "string-ssr",
+      "configAppend": "server: { ssr: { mode: 'string' } }"
+    }
+  ]
+}

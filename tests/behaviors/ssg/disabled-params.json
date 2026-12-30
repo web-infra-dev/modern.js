@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssg/fixtures/nested-routes",
+    "fixtureRoot": "tests/integration/ssg",
+    "configFile": "modern.params.config.ts",
+    "testFile": "tests/integration/ssg/tests/nested-routes.test.ts",
+    "testNamePattern": "disabling SSG does not execute parameter generators"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "? false",
+    "to": "? { routes: ['/about'] }"
+  },
+  "matrix": [
+    {
+      "name": "synchronous-entry",
+      "configAppend": "source: { enableAsyncEntry: false }"
+    }
+  ]
+}

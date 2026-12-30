@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "configFile": "resource-stages.control.json",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "testNamePattern": "maps every declaration|recognizes \\.then|warns about an unknown stage"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "\"enabled\": true",
+    "to": "\"enabled\": false"
+  }
+}

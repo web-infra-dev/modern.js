@@ -20,3 +20,32 @@ export default defineConfig({
   },
 });
 ```
+
+### 使用 Bun 运行
+
+Bun 1.5.0 及以上版本可以运行开发、构建和生产服务命令，无需修改现有 Node.js 脚本：
+
+```bash
+bun --bun run dev
+bun --bun run build
+bun --bun run serve
+```
+
+验证范围为 Linux x64、Bun 1.5.0，以及字符串 SSR、流式 SSR 和 BFF/API 生产独立流程，其他平台及渲染或部署组合按 best-effort 支持。
+
+如需为生产 SSR 服务显式启用 Bun 的实验性 AOT，先构建应用，再通过本地文件入口启动 `modern serve`：
+
+```bash
+bun --bun run build
+bun --aot --aot-allow-code-from-disk ./node_modules/@modern-js/app-tools/bin/modern.js serve
+```
+
+如需使用独立的部署产物，可以改用现有 Node.js 输出：
+
+```bash
+bun --bun run build
+MODERNJS_DEPLOY=node bun --bun x modern deploy --skip-build
+bun --aot --aot-allow-code-from-disk .output/index.js
+```
+
+直接通过 `bun --aot` 启动 CLI `serve` 或独立入口时，建议携带 `--aot-allow-code-from-disk`，以避免按需从磁盘加载代码时产生 TS100064 诊断。对于由 `bun build --compile --aot` 生成并通过 `--aot-program-file` 运行的程序，该参数是必需的。CI 覆盖字符串 SSR、流式 SSR 和 BFF/API 的 CLI serve 与独立入口 AOT 启动冒烟，不断言完整 AOT 代码生成或编译代码执行。开发和构建命令不在 CI 支持的 AOT 范围内。AOT 可能增加启动耗时，启用前请对目标应用进行基准测试。默认 Node.js 和 Bun 启动方式不会开启 AOT。

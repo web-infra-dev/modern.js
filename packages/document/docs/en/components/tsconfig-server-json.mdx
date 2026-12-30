@@ -1,0 +1,14 @@
+```json title="tsconfig.server.json"
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noEmit": false,
+    "declaration": false
+  },
+  "include": ["api", "server", "shared"]
+}
+```
+
+This file is used to compile `api/`, `server/` and `shared/`, and to run server code in development. Its `compilerOptions` override only the options of the same name; everything else, including `paths`, is inherited from `tsconfig.json`. The options are the same as `@modern-js/tsconfig/server`, written inline for ts-node 10, which does not support `extends` arrays.

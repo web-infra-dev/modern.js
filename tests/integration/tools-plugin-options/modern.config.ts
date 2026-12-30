@@ -14,7 +14,7 @@ export default applyBaseConfig({
       parallel: true,
       lessLoaderOptions: {
         lessOptions: {
-          javascriptEnabled: false,
+          modifyVars: { 'less-color': '#2864a0' },
         },
       },
     },

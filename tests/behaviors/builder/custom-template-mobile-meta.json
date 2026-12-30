@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/custom-template",
+    "testFile": "tests/integration/custom-template/tests/index.test.ts",
+    "configFile": "modern.meta.config.ts",
+    "testNamePattern": "applies mobile metadata only when requested"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "meta: ({ value }) => ({\n      ...value,\n      viewport: `${value.viewport}, viewport-fit=cover`,\n      'format-detection': 'telephone=no',\n    })",
+    "to": "meta: {}"
+  },
+  "matrix": [
+    {
+      "name": "object-form-meta",
+      "configAppend": "html: { meta: { viewport: 'width=device-width, initial-scale=1, viewport-fit=cover', 'format-detection': 'telephone=no' } }"
+    }
+  ]
+}

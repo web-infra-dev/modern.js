@@ -1,7 +1,12 @@
-import dns from 'node:dns';
-import path from 'path';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import puppeteer, {
+  type Browser,
+  type LaunchOptions,
+  type Page,
+} from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
@@ -10,335 +15,313 @@ import {
   modernServe,
 } from '../../../utils/modernTestUtils';
 
-rstest.setConfig({ testTimeout: 1000 * 60 * 2, hookTimeout: 1000 * 60 * 2 });
-
-// Skip flaky tests on CI, but run them locally
-const conditionalTest = process.env.LOCAL_TEST === 'true' ? test : test.skip;
-
-dns.setDefaultResultOrder('ipv4first');
+rstest.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const apiAppDir = path.resolve(__dirname, '../bff-api-app');
-const appDir = path.resolve(__dirname, '../bff-client-app');
-const indepAppDir = path.resolve(__dirname, '../bff-indep-client-app');
+const integratedAppDir = path.resolve(__dirname, '../bff-client-app');
+const independentAppDir = path.resolve(__dirname, '../bff-indep-client-app');
+const producerPrefix = '/api-app';
+const localPrefix = '/api';
+const producerGreeting = 'Hello get bff-api-app';
+const localGreeting = 'Hello Modern.js get client';
+const originFor = (port: number) => `http://127.0.0.1:${port}`;
 
-const testApiWorked = async ({
-  host,
-  port,
-  prefix,
-}: {
-  host: string;
-  port: number;
-  prefix: string;
-}) => {
-  const expectedText = 'Hello get bff-api-app';
-  const res = await fetch(`${host}:${port}${prefix}`);
-  expect(res.status).toBe(200);
-  const text = await res.text();
-  expect(text).toBe(JSON.stringify({ message: expectedText }));
-};
-describe('corss project bff', () => {
-  describe('bff client-app in dev', () => {
-    const expectedText = 'Hello get bff-api-app';
-    const port = 3401;
-    const apiPort = 3399;
-    const SSR_PAGE = 'ssr';
-    const BASE_PAGE = 'base';
-    const CUSTOM_PAGE = 'custom-sdk';
-    const UPLOAD_PAGE = 'upload';
-    const host = `http://localhost`;
-    const prefix = '/api-app';
-    let app: any;
-    let apiApp: any;
-    let page: Page;
-    let browser: Browser;
+async function buildApp(appDir: string, env: Record<string, string> = {}) {
+  const build = await modernBuild(appDir, [], { env });
+  expect(build.code, `${build.stdout}\n${build.stderr}`).toBe(0);
+}
 
-    beforeAll(async () => {
-      apiApp = await launchApp(apiAppDir, apiPort, {});
+async function expectText(page: Page, selector: string, expected: string) {
+  await page.waitForFunction(
+    (selector, expected) =>
+      document.querySelector(selector)?.textContent === expected,
+    {},
+    selector,
+    expected,
+  );
+  await page.waitForSelector(selector, { visible: true });
+}
 
-      app = await launchApp(appDir, port, {});
-      browser = await puppeteer.launch(launchOptions as any);
-      page = await browser.newPage();
-    });
+async function readGreeting(url: string) {
+  const response = await fetch(url);
+  expect(response.status, url).toBe(200);
+  return (await response.json()).message;
+}
 
-    test('api-app should works', async () => {
-      await testApiWorked({
-        host,
-        port: apiPort,
-        prefix,
+for (const mode of ['dev', 'production'] as const) {
+  for (const client of ['integrated', 'independent'] as const) {
+    describe(`cross-project BFF: ${client} in ${mode}`, () => {
+      const appDir =
+        client === 'integrated' ? integratedAppDir : independentAppDir;
+      const cleanups: Array<() => Promise<void>> = [];
+      let consumer: Awaited<ReturnType<typeof launchApp>>;
+      let producer: Awaited<ReturnType<typeof launchApp>>;
+      let browser: Browser | undefined;
+      let consumerOrigin: string;
+      let producerOrigin: string;
+
+      beforeAll(async () => {
+        const apiPort = await getPort();
+        const clientPort = await getPort();
+        producerOrigin = originFor(apiPort);
+        consumerOrigin = originFor(clientPort);
+        // Both modes generate SDK files and rewrite the producer's manifest.
+        // Run both apps from fresh copies and resolve the SDK from this pair.
+        const producerFixture = await createIsolatedTestApp(apiAppDir, {
+          exclude: ['dist-1'],
+        });
+        cleanups.push(producerFixture.cleanup);
+        const consumerFixture = await createIsolatedTestApp(appDir);
+        cleanups.push(consumerFixture.cleanup);
+        const sdk = path.join(
+          consumerFixture.appDir,
+          'node_modules',
+          'bff-api-app',
+        );
+        await fs.rm(sdk, { force: true });
+        await fs.symlink(producerFixture.appDir, sdk, 'junction');
+
+        if (mode === 'production') await buildApp(producerFixture.appDir);
+        producer =
+          mode === 'dev'
+            ? await launchApp(producerFixture.appDir, apiPort)
+            : await modernServe(producerFixture.appDir, apiPort);
+        expect(await readGreeting(`${producerOrigin}${producerPrefix}`)).toBe(
+          producerGreeting,
+        );
+        const env = { MODERN_BFF_API_ORIGIN: producerOrigin };
+        if (mode === 'production') await buildApp(consumerFixture.appDir, env);
+        consumer =
+          mode === 'dev'
+            ? await launchApp(consumerFixture.appDir, clientPort, {}, env)
+            : await modernServe(consumerFixture.appDir, clientPort, {
+                env: {
+                  ...env,
+                  PORT: String(clientPort),
+                  NODE_ENV: 'production',
+                },
+              });
+      });
+
+      afterAll(async () => {
+        try {
+          await browser?.close();
+        } finally {
+          try {
+            await Promise.all(
+              [consumer, producer].filter(Boolean).map(app => killApp(app)),
+            );
+          } finally {
+            await Promise.all(cleanups.map(cleanup => cleanup()));
+          }
+        }
+      });
+
+      async function withPage(run: (page: Page) => Promise<void>) {
+        browser ??= await puppeteer.launch(launchOptions as LaunchOptions);
+        const page = await browser.newPage();
+        try {
+          await run(page);
+        } finally {
+          await page.close();
+        }
+      }
+
+      if (client === 'independent') {
+        test('calls the configured producer without changing the local SDK address', async () => {
+          await withPage(async page => {
+            const [remote, local, document] = await Promise.all([
+              page.waitForRequest(
+                request => new URL(request.url()).pathname === producerPrefix,
+              ),
+              page.waitForResponse(
+                response => new URL(response.url()).pathname === localPrefix,
+              ),
+              page.goto(`${consumerOrigin}/base`),
+            ]);
+            expect(document?.status()).toBe(200);
+            expect(remote.url()).toBe(`${producerOrigin}${producerPrefix}`);
+            expect(local.url()).toBe(`${consumerOrigin}${localPrefix}`);
+            expect(local.status()).toBe(200);
+            expect(await local.json()).toEqual({ message: localGreeting });
+            await expectText(page, '.hello', `hello：${producerGreeting}`);
+            await expectText(
+              page,
+              '.inner-hello',
+              `inner-hello：${localGreeting}`,
+            );
+          });
+        });
+
+        if (mode === 'dev') {
+          test('excludes BFF JSON from default dev compression', async () => {
+            const headers = { 'accept-encoding': 'gzip' };
+            const [html, api] = await Promise.all([
+              fetch(`${consumerOrigin}/base`, { headers }),
+              fetch(`${consumerOrigin}${localPrefix}?payload=large`, {
+                headers,
+              }),
+            ]);
+            expect(html.status).toBe(200);
+            expect(html.headers.get('content-type')).toContain('text/html');
+            expect(html.headers.get('content-encoding')).toBe('gzip');
+            expect(api.status).toBe(200);
+            expect(api.headers.get('content-type')).toContain(
+              'application/json',
+            );
+            expect(await api.json()).toEqual({
+              message: localGreeting,
+              payload: 'bff payload '.repeat(700),
+            });
+            expect(api.headers.get('content-encoding')).toBeNull();
+          });
+        }
+      } else {
+        test('calls the mounted producer SDK from the consumer origin', async () => {
+          await withPage(async page => {
+            const [api, document] = await Promise.all([
+              page.waitForResponse(
+                response => new URL(response.url()).pathname === producerPrefix,
+              ),
+              page.goto(`${consumerOrigin}/base`),
+            ]);
+            expect(document?.status()).toBe(200);
+            expect(api.url()).toBe(`${consumerOrigin}${producerPrefix}`);
+            expect(api.status()).toBe(200);
+            const { message } = await api.json();
+            expect(message).toBe(producerGreeting);
+            await expectText(page, '.hello', message);
+          });
+        });
+
+        test('preserves the producer handler response headers at the consumer origin', async () => {
+          const [mounted, direct, greeting] = await Promise.all([
+            fetch(`${consumerOrigin}${producerPrefix}/context?id=mounted`),
+            fetch(`${producerOrigin}${producerPrefix}/context`),
+            fetch(`${consumerOrigin}${producerPrefix}`),
+          ]);
+          expect(mounted.status).toBe(200);
+          expect(await mounted.json()).toEqual({
+            message: 'Hello Modern.js',
+            from: 'bff-api-app',
+          });
+          expect(mounted.headers.get('x-id')).toBe('mounted');
+          expect(direct.status).toBe(200);
+          expect(direct.headers.get('x-id')).toBe('1');
+          expect(greeting.status).toBe(200);
+          expect(greeting.headers.get('x-id')).toBeNull();
+        });
+      }
+
+      test('loads BFF data after opening the CSR entry', async () => {
+        const apiOrigin =
+          client === 'integrated' ? consumerOrigin : producerOrigin;
+        await withPage(async page => {
+          const [api, document] = await Promise.all([
+            page.waitForResponse(
+              response => new URL(response.url()).pathname === producerPrefix,
+            ),
+            page.goto(`${consumerOrigin}/ssr`),
+          ]);
+          expect(document?.status()).toBe(200);
+          expect(api.url()).toBe(`${apiOrigin}${producerPrefix}`);
+          expect(api.status()).toBe(200);
+          const { message } = await api.json();
+          expect(message).toBe(producerGreeting);
+          await expectText(page, '.hello', message);
+        });
+      });
+
+      test('transforms the producer response only in the configured SDK', async () => {
+        const apiOrigin =
+          client === 'integrated' ? consumerOrigin : producerOrigin;
+        const url = `${apiOrigin}${producerPrefix}`;
+        await withPage(async page => {
+          const [response, document] = await Promise.all([
+            page.waitForResponse(
+              response => new URL(response.url()).pathname === producerPrefix,
+            ),
+            page.goto(`${consumerOrigin}/custom-sdk`),
+          ]);
+          expect(document?.status()).toBe(200);
+          expect(response.url()).toBe(url);
+          expect(response.status()).toBe(200);
+          const { message } = await response.json();
+          expect(message).toBe(producerGreeting);
+          await expectText(page, '.hello', `Custom SDK: ${message}`);
+          expect(await readGreeting(url)).toBe(message);
+        });
+      });
+
+      test('uploads a selected file through the generated SDK', async () => {
+        const apiOrigin =
+          client === 'integrated' ? consumerOrigin : producerOrigin;
+        const url = `${apiOrigin}${producerPrefix}/upload`;
+        const name = 'tsconfig.json';
+        const file = path.join(appDir, name);
+        const { size } = await fs.stat(file);
+        await withPage(async page => {
+          expect((await page.goto(`${consumerOrigin}/upload`))?.status()).toBe(
+            200,
+          );
+          const picker = await page.waitForSelector(
+            'input[type="file"]:enabled',
+          );
+          if (!picker) throw new Error('Missing file picker');
+          expect(await page.$eval('output', el => el.textContent)).toBe('');
+          await picker.uploadFile(file);
+          await page.waitForSelector('button[type="submit"]:enabled');
+          expect(await page.$eval('output', el => el.textContent)).toBe('');
+
+          // Observe the real response before allowing the browser to deliver it.
+          const network = await page.createCDPSession();
+          await network.send('Fetch.enable', {
+            patterns: [{ urlPattern: url, requestStage: 'Response' }],
+          });
+          try {
+            const paused = new Promise<string>(resolve =>
+              network.once('Fetch.requestPaused', event =>
+                resolve(event.requestId),
+              ),
+            );
+            const [response] = await Promise.all([
+              page.waitForResponse(
+                res =>
+                  new URL(res.url()).pathname === `${producerPrefix}/upload` &&
+                  res.request().method() === 'POST',
+              ),
+              (async () => {
+                await page.click('button[type="submit"]');
+                const requestId = await paused;
+                try {
+                  expect(await page.$eval('output', el => el.textContent)).toBe(
+                    '',
+                  );
+                } finally {
+                  await network.send('Fetch.continueResponse', { requestId });
+                }
+              })(),
+            ]);
+            expect(response.url()).toBe(url);
+            expect(response.status()).toBe(200);
+            const { data } = await response.json();
+            expect(data).toEqual({
+              code: 0,
+              file_name: name,
+              size,
+              from: 'bff-api-app',
+              params: { album: 'A + B & C' },
+            });
+            await expectText(
+              page,
+              'output',
+              `${data.from}: ${name} (${size} bytes), ${data.params.album}`,
+            );
+          } finally {
+            await network.detach();
+          }
+        });
       });
     });
-
-    test('basic usage', async () => {
-      await page.goto(`${host}:${port}/${BASE_PAGE}`, {
-        timeout: 50000,
-      });
-      await new Promise(resolve => setTimeout(resolve, 3000));
-      const text = await page.$eval('.hello', el => el?.textContent);
-      expect(text).toBe(expectedText);
-    });
-
-    conditionalTest('basic usage with csr', async () => {
-      await page.goto(`${host}:${port}/${SSR_PAGE}`);
-      await page.waitForFunction(() => {
-        const loadingEl = document.querySelector('.loading');
-        const helloEl = document.querySelector('.hello');
-        return !loadingEl && helloEl;
-      });
-      await new Promise(resolve => setTimeout(resolve, 3000));
-      const text1 = await page.$eval('.hello', el => el?.textContent);
-      expect(text1).toBe(expectedText);
-    });
-
-    test('support useContext', async () => {
-      const res = await fetch(`${host}:${port}${prefix}/context`);
-      const info = await res.json();
-      expect(res.headers.get('x-id')).toBe('1');
-      expect(info.message).toBe('Hello Modern.js');
-    });
-
-    test('support custom sdk', async () => {
-      await page.goto(`${host}:${port}/${CUSTOM_PAGE}`);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      const text = await page.$eval('.hello', el => el?.textContent);
-      expect(text).toBe('Hello Custom SDK');
-    });
-
-    test('support upload', async () => {
-      await page.goto(`${host}:${port}/${UPLOAD_PAGE}`);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      const text = await page.$eval('.mock_file', el => el?.textContent);
-      expect(text).toBe('mock_image.png');
-    });
-
-    afterAll(async () => {
-      await killApp(app);
-      await killApp(apiApp);
-      await page.close();
-      await browser.close();
-    });
-  });
-
-  describe('bff client-app in prod', () => {
-    const expectedText = 'Hello get bff-api-app';
-    const port = 3401;
-    const apiPort = 3399;
-    const SSR_PAGE = 'ssr';
-    const BASE_PAGE = 'base';
-    const CUSTOM_PAGE = 'custom-sdk';
-    const UPLOAD_PAGE = 'upload';
-    const host = `http://127.0.0.1`;
-    const prefix = '/api-app';
-    let app: any;
-    let apiApp: any;
-    let page: Page;
-    let browser: Browser;
-
-    beforeAll(async () => {
-      await modernBuild(apiAppDir, [], {});
-      apiApp = await modernServe(apiAppDir, apiPort, {});
-
-      await modernBuild(appDir, [], {});
-      app = await modernServe(appDir, port, {});
-
-      browser = await puppeteer.launch(launchOptions as any);
-      page = await browser.newPage();
-
-      page.on('console', msg => {
-        // 打印所有类型的日志
-        console.log('[browser]', msg.type(), msg.text());
-      });
-    });
-
-    test('api-app should works', async () => {
-      await testApiWorked({
-        host,
-        port: apiPort,
-        prefix,
-      });
-    });
-
-    test('basic usage', async () => {
-      await page.goto(`${host}:${port}/${BASE_PAGE}`, {
-        timeout: 50000,
-      });
-      await new Promise(resolve => setTimeout(resolve, 3000));
-      const text = await page.$eval('.hello', el => el?.textContent);
-      expect(text).toBe(expectedText);
-    });
-
-    conditionalTest('basic usage with csr', async () => {
-      await page.goto(`${host}:${port}/${SSR_PAGE}`);
-      await page.waitForFunction(() => {
-        const loadingEl = document.querySelector('.loading');
-        const helloEl = document.querySelector('.hello');
-        return !loadingEl && helloEl;
-      });
-      await new Promise(resolve => setTimeout(resolve, 3000));
-      const text1 = await page.$eval('.hello', el => el?.textContent);
-      expect(text1).toBe(expectedText);
-    });
-
-    test('support useContext', async () => {
-      const res = await fetch(`${host}:${port}${prefix}/context`);
-      const info = await res.json();
-      expect(res.headers.get('x-id')).toBe('1');
-      expect(info.message).toBe('Hello Modern.js');
-    });
-
-    test('support custom sdk', async () => {
-      await page.goto(`${host}:${port}/${CUSTOM_PAGE}`);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      const text = await page.$eval('.hello', el => el?.textContent);
-      expect(text).toBe('Hello Custom SDK');
-    });
-
-    test('support upload', async () => {
-      await page.goto(`${host}:${port}/${UPLOAD_PAGE}`);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      const text = await page.$eval('.mock_file', el => el?.textContent);
-      expect(text).toBe('mock_image.png');
-    });
-
-    afterAll(async () => {
-      await killApp(app);
-      await killApp(apiApp);
-      await page.close();
-      await browser.close();
-    });
-  });
-
-  describe('bff indep-client-app in dev', () => {
-    const apiPort = 3399;
-    let port = 8080;
-    const SSR_PAGE = 'ssr';
-    const BASE_PAGE = 'base';
-    const CUSTOM_PAGE = 'custom-sdk';
-    const UPLOAD_PAGE = 'upload';
-    const host = `http://localhost`;
-    const prefix = '/api';
-    let indepClientApp: any;
-    let apiApp: any;
-    let page: Page;
-    let browser: Browser;
-
-    beforeAll(async () => {
-      apiApp = await launchApp(apiAppDir, apiPort, {});
-
-      port = await getPort();
-      indepClientApp = await launchApp(indepAppDir, port, {});
-      browser = await puppeteer.launch(launchOptions as any);
-      page = await browser.newPage();
-
-      page.on('console', msg => {
-        // 打印所有类型的日志
-        console.log('[browser]', msg.type(), msg.text());
-      });
-    });
-
-    test('basic usage', async () => {
-      await page.goto(`${host}:${port}/${BASE_PAGE}`, {
-        timeout: 50000,
-      });
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      const text = await page.$eval('.hello', el => el?.textContent);
-      expect(text).toBe('hello：Hello get bff-api-app');
-    });
-
-    conditionalTest('basic usage with csr', async () => {
-      await page.goto(`${host}:${port}/${SSR_PAGE}`);
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      const text1 = await page.$eval('.hello', el => el?.textContent);
-      expect(text1).toBe('node-fetch：Hello get bff-api-app');
-    });
-
-    test('support custom sdk', async () => {
-      await page.goto(`${host}:${port}/${CUSTOM_PAGE}`);
-      await new Promise(resolve => setTimeout(resolve, 3000));
-      const text = await page.$eval('.hello', el => el?.textContent);
-      expect(text).toBe('interceptor return：Hello Custom SDK');
-    });
-
-    test('support upload', async () => {
-      await page.goto(`${host}:${port}/${UPLOAD_PAGE}`);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      const text = await page.$eval('.mock_file', el => el?.textContent);
-      expect(text).toBe('mock_image.png');
-    });
-
-    test('bff response should not be compressed', async () => {
-      const pageRes = await fetch(`${host}:${port}/${BASE_PAGE}`);
-      expect(pageRes.headers.get('content-encoding')).toBe('gzip');
-      const bffRes = await fetch(`${host}:${port}${prefix}`);
-      expect(bffRes.headers.get('content-encoding')).toBeNull();
-    });
-
-    afterAll(async () => {
-      await killApp(indepClientApp);
-      await killApp(apiApp);
-      await page.close();
-      await browser.close();
-    });
-  });
-
-  describe('bff indep-client-app in prod', () => {
-    const apiPort = 3399;
-    let port = 8080;
-    const SSR_PAGE = 'ssr';
-    const BASE_PAGE = 'base';
-    const CUSTOM_PAGE = 'custom-sdk';
-    const UPLOAD_PAGE = 'upload';
-    const host = `http://localhost`;
-    let indepClientApp: any;
-    let apiApp: any;
-    let page: Page;
-    let browser: Browser;
-
-    beforeAll(async () => {
-      await modernBuild(apiAppDir, [], {});
-      apiApp = await modernServe(apiAppDir, apiPort, {});
-
-      port = await getPort();
-      await modernBuild(indepAppDir, [], {});
-      indepClientApp = await modernServe(indepAppDir, port, {});
-
-      browser = await puppeteer.launch(launchOptions as any);
-      page = await browser.newPage();
-    });
-
-    test('basic usage', async () => {
-      await page.goto(`${host}:${port}/${BASE_PAGE}`, {
-        timeout: 50000,
-      });
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      const text = await page.$eval('.hello', el => el?.textContent);
-      expect(text).toBe('hello：Hello get bff-api-app');
-    });
-
-    conditionalTest('basic usage with csr', async () => {
-      await page.goto(`${host}:${port}/${SSR_PAGE}`);
-      const text1 = await page.$eval('.hello', el => el?.textContent);
-      expect(text1).toBe('node-fetch：Hello get bff-api-app');
-    });
-
-    test('support custom sdk', async () => {
-      await page.goto(`${host}:${port}/${CUSTOM_PAGE}`);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      const text = await page.$eval('.hello', el => el?.textContent);
-      expect(text).toBe('interceptor return：Hello Custom SDK');
-    });
-
-    test('support upload', async () => {
-      await page.goto(`${host}:${port}/${UPLOAD_PAGE}`);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      const text = await page.$eval('.mock_file', el => el?.textContent);
-      expect(text).toBe('mock_image.png');
-    });
-
-    afterAll(async () => {
-      await killApp(indepClientApp);
-      await killApp(apiApp);
-      await page.close();
-      await browser.close();
-    });
-  });
-});
+  }
+}

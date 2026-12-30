@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "connects with the printed stdio command from an unrelated working directory"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "process.env.MCP_INLINE === 'dev'",
+    "to": "false"
+  },
+  "matrix": [
+    {
+      "name": "custom-work-directory",
+      "configAppend": "output: { tempDir: 'node_modules/.custom-work' }"
+    }
+  ]
+}

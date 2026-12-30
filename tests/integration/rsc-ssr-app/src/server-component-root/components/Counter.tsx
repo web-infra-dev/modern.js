@@ -1,13 +1,14 @@
 'use client';
-import React, { Suspense } from 'react';
+import React, { Suspense, useActionState, useEffect, useState } from 'react';
 import './Counter.css';
-import { useActionState, useState } from 'react';
 import { increment, incrementByForm } from './action';
 
 const DynamicMessage = React.lazy(() => import('./DynamicMessage'));
 
 export const Counter = () => {
   const [count, setCount] = useState(0);
+  const [interactive, setInteractive] = useState(false);
+  useEffect(() => setInteractive(true), []);
   const [inputValue, setInputValue] = useState(1);
   const [result, formAction, isPending] = useActionState(incrementByForm, 0);
 
@@ -22,6 +23,7 @@ export const Counter = () => {
         <p className="client-count">{count}</p>
         <button
           className="client-increment"
+          disabled={!interactive}
           onClick={() => setCount(count + 1)}
         >
           Increment
@@ -29,7 +31,9 @@ export const Counter = () => {
       </div>
       <div className="client-component">
         Server State
-        <button onClick={() => increment(1)}>Increment</button>
+        <button disabled={!interactive} onClick={() => increment(1)}>
+          Increment on server
+        </button>
         <p className="server-count">{result}</p>
         <form action={formAction}>
           <input

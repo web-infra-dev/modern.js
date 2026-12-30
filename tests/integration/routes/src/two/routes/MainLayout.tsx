@@ -2,10 +2,9 @@ import { Outlet } from '@modern-js/runtime/router';
 
 const MainLayout = () => {
   return (
-    <div id="root">
-      <div>two root layout</div>
+    <main aria-label="User directory">
       <Outlet />
-    </div>
+    </main>
   );
 };
 

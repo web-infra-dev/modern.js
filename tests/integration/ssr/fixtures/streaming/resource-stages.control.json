@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "streamingRoutePreload": true,
+  "r8RemoveEditor": false,
+  "r8Indirect": false
+}

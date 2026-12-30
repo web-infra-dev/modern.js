@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/init",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/index.test.ts"
+  },
+  "control": { "type": "removeFile", "file": "src/modern.runtime.ts" },
+  "matrix": [
+    {
+      "name": "json-initial-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

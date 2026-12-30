@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/server",
+    "testFile": "tests/integration/server/tests/index.test.ts",
+    "testNamePattern": "keeps the middleware cache policy only on its selected static file"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "server/modern.server.ts",
+    "from": "c.header('Cache-Control', 'private, no-store');",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "explicit-static-policy",
+      "configAppend": "server: { staticCacheControl: { unhashed: 'public, max-age=60' } }"
+    }
+  ]
+}

@@ -6,15 +6,18 @@ export default applyBaseConfig({
   },
   source: {
     alias: {
-      '@aliasTest': './src/utils/aliasModule',
+      '../test/App$': './src/utils/aliasModule',
     },
   },
   output: {
     distPath: {
       root: 'dist-1',
+      js: 'static/js',
     },
     convertToRem: {
       inlineRuntime: false,
+      screenWidth: 400,
+      rootFontSize: 60,
     },
   },
   performance: {

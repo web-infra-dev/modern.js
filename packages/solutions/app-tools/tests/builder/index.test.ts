@@ -1,167 +1,88 @@
-import path from 'path';
-import { createBuilderProviderConfig } from '../../src/builder/generator/createBuilderProviderConfig';
-import { getBuilderEnvironments } from '../../src/builder/generator/getBuilderEnvironments';
+import { join } from 'node:path';
+import { createConfigOptions } from '@modern-js/plugin/cli';
+import { type AppTools, type AppUserConfig, appTools } from '../../src';
+import { createBuilderGenerator } from '../../src/builder';
 
-describe('create builder Options', () => {
-  it('test create builder environments config', () => {
-    const appContext = {
+const cwd = join(__dirname, '../fixtures/subcommand');
+
+async function createAppBuilder(config: AppUserConfig) {
+  const { config: normalizedConfig, getAppContext } =
+    await createConfigOptions<AppTools>({
+      command: 'dev',
+      cwd,
+      configFile: join(cwd, 'config.ts'),
+      config: { ...config, plugins: [appTools()] },
+    });
+  const createBuilder = await createBuilderGenerator();
+  const builder = await createBuilder({
+    normalizedConfig,
+    appContext: {
+      ...getAppContext(),
       entrypoints: [
-        {
-          entryName: 'main',
-          entry: './src/index.ts',
-        },
-        {
-          entryName: 'main',
-          entry: './src/main.ts',
-        },
-        {
-          entryName: 'next',
-          entry: './src/next.ts',
-        },
-        {
-          entryName: 'error',
-          entry: '',
-        },
+        { entryName: 'main', entry: './index.jsx', isMainEntry: true },
+        { entryName: 'main', entry: './bootstrap.jsx', isMainEntry: true },
+        { entryName: 'ignored', entry: './other.ts', isMainEntry: false },
       ],
-      checkedEntries: ['main', 'next'],
-      configFile: 'modern.config.ts',
-      appDirectory: 'appDirectory',
-    };
-
-    expect(
-      getBuilderEnvironments({} as any, appContext as any, {} as any),
-    ).toMatchSnapshot();
-
-    expect(
-      getBuilderEnvironments(
-        {
-          server: {
-            ssr: true,
-          },
-        } as any,
-        appContext as any,
-        {} as any,
-      ),
-    ).toMatchSnapshot();
-
-    expect(
-      getBuilderEnvironments(
-        {
-          output: {
-            ssg: true,
-          },
-          deploy: {
-            worker: {
-              ssr: true,
-            },
-          },
-        } as any,
-        appContext as any,
-        {
-          output: {
-            copy: [
-              {
-                from: '**/*',
-                to: 'upload',
-              },
-            ],
-          },
-        } as any,
-      ),
-    ).toMatchSnapshot();
+      checkedEntries: ['main'],
+    },
   });
-});
+  return {
+    rsbuildConfig: builder.getRsbuildConfig('original'),
+    normalizedConfig,
+  };
+}
 
-describe('create builder provider config', () => {
-  it('should add default config', () => {
-    const config = {
-      output: {
-        assetPrefix: '/x',
-        copy: [{ from: 'xxx', to: 'yyy' }],
-      },
-      source: {},
-      performance: {},
-      dev: {},
-      html: {},
-    };
-    const appContext = {
-      appDirectory: path.join(__dirname, '../fixtures'),
-      configDir: './icons',
-    };
-
-    const builderConfig = createBuilderProviderConfig(
-      config as any,
-      appContext as any,
-    );
-
-    expect(builderConfig).toMatchSnapshot();
+describe('createBuilderGenerator', () => {
+  it('groups the selected entries and their server counterparts for SSR', async () => {
+    const { rsbuildConfig } = await createAppBuilder({ server: { ssr: true } });
+    const { client, server } = rsbuildConfig.environments!;
+    expect(client.source?.entry).toEqual({
+      main: ['./index.jsx', './bootstrap.jsx'],
+    });
+    expect(server.source?.entry).toEqual({
+      main: ['./index.server.jsx', './bootstrap.server.jsx'],
+    });
+    expect(server.output?.target).toBe('node');
   });
 
-  it('should passing dev.startUrl config', () => {
-    const config = {
-      source: {},
-      output: {},
-      dev: {
-        startUrl: '/xxx',
-      },
-    };
-    const appContext = {
-      appDirectory: `/fixtrues`,
-      configDir: './icons',
-    };
-
-    const builderConfig = createBuilderProviderConfig(
-      config as any,
-      appContext as any,
-    );
-
-    expect(builderConfig.dev?.startUrl).toEqual('/xxx');
+  it('copies user assets and the framework upload directory only on the client', async () => {
+    const pattern = { from: 'extra', to: 'assets' };
+    const { rsbuildConfig } = await createAppBuilder({
+      deploy: { worker: { ssr: true } },
+      output: { ssg: true, copy: [pattern] },
+    });
+    const { client, workerSSR } = rsbuildConfig.environments!;
+    expect(client.output?.copy).toEqual({
+      patterns: [
+        pattern,
+        expect.objectContaining({
+          context: join(cwd, 'config/upload').replaceAll('\\', '/'),
+          to: 'upload',
+        }),
+      ],
+    });
+    expect(workerSSR.output?.target).toBe('web-worker');
+    expect(workerSSR.output?.copy).toBeUndefined();
+    expect(rsbuildConfig.output?.copy).toBeUndefined();
   });
 
-  it('should not pass dev.mockDir to Builder', () => {
-    const config = {
-      source: {},
-      output: {},
-      dev: {
-        mockDir: './mocks',
-      },
-    };
-    const appContext = {
-      appDirectory: `/fixtures`,
-      configDir: './icons',
-    };
-
-    const builderConfig = createBuilderProviderConfig(
-      config as any,
-      appContext as any,
-    );
-
-    expect(builderConfig.dev?.mockDir).toBeUndefined();
-    expect(config.dev.mockDir).toBe('./mocks');
-  });
-
-  it('should not mutate source.preEntry when removing it from builder config', () => {
-    const config = {
+  it('keeps mockDir and asynchronous preEntry in the Modern config only', async () => {
+    const { rsbuildConfig, normalizedConfig } = await createAppBuilder({
+      dev: { mockDir: './mocks' },
       source: {
         enableAsyncEntry: true,
         enableAsyncPreEntry: true,
         preEntry: ['./src/pre.ts'],
       },
-      output: {},
-      dev: {},
-      html: {},
-    };
-    const appContext = {
-      appDirectory: `/fixtrues`,
-      configDir: './icons',
-    };
+    });
+    expect(rsbuildConfig.dev).not.toHaveProperty('mockDir');
+    expect(normalizedConfig.dev.mockDir).toBe('./mocks');
+    expect(rsbuildConfig.source?.preEntry).toBeUndefined();
+    expect(normalizedConfig.source.preEntry).toEqual(['./src/pre.ts']);
+  });
 
-    const builderConfig = createBuilderProviderConfig(
-      config as any,
-      appContext as any,
-    );
-
-    expect(builderConfig.source?.preEntry).toBeUndefined();
-    expect(config.source.preEntry).toEqual(['./src/pre.ts']);
+  it('disables lazy compilation by default for RSC', async () => {
+    const { rsbuildConfig } = await createAppBuilder({ server: { rsc: true } });
+    expect(rsbuildConfig.dev?.lazyCompilation).toBe(false);
   });
 });

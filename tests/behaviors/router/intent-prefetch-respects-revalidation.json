@@ -1,0 +1,20 @@
+{
+  "runtime": "browser",
+  "modern": {
+    "appDir": "tests/integration/routes",
+    "testFile": "tests/integration/routes/tests/index.test.ts",
+    "testNamePattern": "prefetches layout data while skipping page data disallowed by shouldRevalidate"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/three/routes/user/[id]/page.tsx",
+    "from": "export const shouldRevalidate:",
+    "to": "const shouldRevalidate:"
+  },
+  "matrix": [
+    {
+      "name": "external-route-assets",
+      "configAppend": "output: { disableInlineRouteManifests: true }"
+    }
+  ]
+}

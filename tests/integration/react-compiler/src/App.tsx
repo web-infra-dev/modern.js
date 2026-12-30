@@ -1,30 +1,36 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
-let staticChildRenderCount = 0;
+function CartSummary({ quantity }: { quantity: number }) {
+  const commits = useRef<HTMLOutputElement>(null);
+  // Count committed renders without changing React state or counting render attempts.
+  useLayoutEffect(() => {
+    const output = commits.current;
+    if (output) {
+      output.value = String(Number(output.value) + 1);
+    }
+  });
 
-// StaticChild intentionally mutates a module-level variable so React Compiler
-// bails out on it; the assertions target the parent's compiler-memoized
-// `<StaticChild />` element instead.
-function StaticChild() {
-  staticChildRenderCount += 1;
-  return <span data-testid="child-render-count">{staticChildRenderCount}</span>;
+  return (
+    <section aria-label="Cart summary">
+      Items: <output data-testid="quantity">{quantity}</output>
+      {' · '}Committed renders: <output ref={commits} data-testid="commits" />
+    </section>
+  );
 }
 
-const App = () => {
-  const [count, setCount] = useState(0);
+export default function App() {
+  const [quantity, setQuantity] = useState(1);
+  const [showHelp, setShowHelp] = useState(false);
   return (
-    <div>
-      <button
-        type="button"
-        data-testid="increment"
-        onClick={() => setCount(count + 1)}
-      >
-        increment
+    <main>
+      <button type="button" onClick={() => setQuantity(quantity + 1)}>
+        Add item
       </button>
-      <span data-testid="count">{count}</span>
-      <StaticChild />
-    </div>
+      <button type="button" onClick={() => setShowHelp(!showHelp)}>
+        Toggle help
+      </button>
+      {showHelp && <p role="note">Add an item to update your cart.</p>}
+      <CartSummary quantity={quantity} />
+    </main>
   );
-};
-
-export default App;
+}

@@ -1,51 +1,113 @@
-import path from 'path';
+import path from 'node:path';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 import {
   getPort,
   killApp,
   launchApp,
   launchOptions,
+  modernBuild,
+  modernServe,
 } from '../../../utils/modernTestUtils';
 
 rstest.setConfig({ testTimeout: 1000 * 60 * 2, hookTimeout: 1000 * 60 * 2 });
 
-const appPath = path.resolve(__dirname, '../');
+const appDir = path.resolve(__dirname, '..');
+let browser: Browser;
+let page: Page;
+beforeAll(async () => {
+  browser = await puppeteer.launch(launchOptions);
+  page = await browser.newPage();
+});
+afterAll(async () => {
+  await browser?.close();
+});
 
-describe('test nonce', () => {
-  let app: any;
-  let port: number;
-  let page: Page;
-  let browser: Browser;
-  beforeAll(async () => {
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-    await page.deleteCookie();
-    port = await getPort();
+test('marks inline and external scripts in the dev SSR response with the configured nonce', async () => {
+  const port = await getPort();
+  const app = await launchApp(appDir, port);
+  try {
+    const response = await page.goto(`http://127.0.0.1:${port}`);
+    expect(response?.status()).toBe(200);
 
-    app = await launchApp(appPath, port);
-  });
-
-  afterAll(async () => {
-    if (app) {
-      await killApp(app);
-    }
-    await page.close();
-    await browser.close();
-  });
-
-  test('should inject nonce correctly', async () => {
-    await new Promise(resolve => setTimeout(resolve, 1000));
-
-    await page.goto(`http://localhost:${port}`);
-    const scriptArr = await page.$$eval('head > script', scripts =>
-      scripts
-        .filter(script => script.type !== 'application/json')
-        .map(script => {
-          return script.nonce;
-        }),
+    // Parse the response so hydration cannot add or remove scripts under test.
+    const { hasServerButton, scripts } = await page.evaluate(
+      html => {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const scripts = Array.from(doc.scripts)
+          .filter(script => {
+            const type = script.type.trim().toLowerCase();
+            // Classic and module scripts execute. Other types are data blocks.
+            return (
+              !type ||
+              type === 'module' ||
+              /^(application|text)\/(x-)?(java|ecma)script$/.test(type) ||
+              /^text\/(javascript1\.[0-5]|jscript|livescript)$/.test(type)
+            );
+          })
+          .map(script => ({
+            src: script.getAttribute('src'),
+            nonce: script.nonce,
+          }));
+        return {
+          hasServerButton: Boolean(doc.querySelector('button')),
+          scripts,
+        };
+      },
+      await response!.text(),
     );
+    expect(hasServerButton).toBe(true);
+    expect(scripts.some(script => script.src === null)).toBe(true);
+    expect(scripts.some(script => script.src)).toBe(true);
+    for (const script of scripts) {
+      expect(script).toMatchObject({ nonce: 'test-nonce' });
+    }
+  } finally {
+    if (app) await killApp(app);
+  }
+});
 
-    const nonceArr = scriptArr.filter(nonce => nonce === 'test-nonce');
-    expect(nonceArr.length).toBe(scriptArr.length);
-  });
+test('keeps the server-rendered button interactive under a nonce-only CSP in production', async () => {
+  const build = await modernBuild(appDir);
+  expect(build.code, build.stderr || build.stdout).toBe(0);
+  const port = await getPort();
+  const app = await modernServe(appDir, port);
+  try {
+    const response = await page.goto(`http://127.0.0.1:${port}`);
+    expect(response?.status()).toBe(200);
+    expect(response!.headers()['content-security-policy']).toBe(
+      "script-src 'nonce-test-nonce'",
+    );
+    const initialState = await page.evaluate(
+      html => {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        return doc.querySelector('button')?.getAttribute('aria-pressed');
+      },
+      await response!.text(),
+    );
+    expect(initialState).toBe('false');
+
+    // The server-rendered button can appear before hydration attaches its handler.
+    let clicked = false;
+    await expect
+      .poll(
+        async () => {
+          const pressed = await page.$eval('button', button =>
+            button.getAttribute('aria-pressed'),
+          );
+          if (pressed === 'false') {
+            await page.click('button[aria-pressed="false"]');
+            clicked = true;
+          }
+          return clicked && pressed === 'true';
+        },
+        { timeout: 12000, interval: 250 },
+      )
+      .toBe(true);
+    await page.click('button[aria-pressed="true"]');
+    await page.waitForSelector('button[aria-pressed="false"]', {
+      timeout: 5000,
+    });
+  } finally {
+    if (app) await killApp(app);
+  }
 });

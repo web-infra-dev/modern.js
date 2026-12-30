@@ -1,21 +1,37 @@
-import path, { join } from 'path';
-import { fs } from '@modern-js/utils';
-import { modernBuild } from '../../../utils/modernTestUtils';
+import { readdir, readFile } from 'node:fs/promises';
+import { join, sep } from 'node:path';
+import {
+  createIsolatedTestApp,
+  modernBuild,
+} from '../../../utils/modernTestUtils';
 
-rstest.setConfig({ testTimeout: 1000 * 60 * 2, hookTimeout: 1000 * 60 * 2 });
-
-const fixtureDir = path.resolve(__dirname, '../fixtures');
-
-it('should render static mega list routes', async () => {
-  const appDir = join(fixtureDir, 'mega-list-routes');
-  await modernBuild(appDir);
-
-  const ids = [0, 100, 9999];
-  for (const id of ids) {
-    const htmlPath = path.join(appDir, `dist/html/index/user/${id}/index.html`);
-    const content = fs.readFileSync(htmlPath, 'utf-8');
-    expect(content).toContain(
-      `<div class="text-center" id="data">/user/${id}</div>`,
+it('publishes a static HTML file for every one of 10,000 user URLs', async () => {
+  const { appDir, cleanup } = await createIsolatedTestApp(
+    join(__dirname, '../fixtures/mega-list-routes'),
+  );
+  try {
+    const build = await modernBuild(appDir);
+    expect(build.code, build.stdout + build.stderr).toBe(0);
+    const root = join(appDir, 'dist/html/index');
+    const htmlFiles = (await readdir(root, { recursive: true })).filter(
+      file => file.startsWith(`user${sep}`) && file.endsWith('.html'),
     );
+    expect(htmlFiles).toHaveLength(10_000);
+    expect(new Set(htmlFiles)).toEqual(
+      new Set(
+        Array.from({ length: 10_000 }, (_, id) =>
+          join('user', String(id), 'index.html'),
+        ),
+      ),
+    );
+    for (const id of [0, 100, 5_000, 9_999]) {
+      const html = await readFile(
+        join(root, 'user', String(id), 'index.html'),
+        'utf8',
+      );
+      expect(html, String(id)).toContain(`>/user/${id}<`);
+    }
+  } finally {
+    await cleanup();
   }
-});
+}, 120_000);

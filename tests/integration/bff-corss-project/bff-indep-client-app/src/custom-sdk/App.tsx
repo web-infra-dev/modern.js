@@ -2,32 +2,24 @@ import hello from 'bff-api-app/api/index';
 import { configure } from 'bff-api-app/runtime';
 import { useLoader } from '../useLoader';
 
-configure({
-  interceptor(request) {
-    return async (url, params) => {
-      const urlString = typeof url === 'string' ? url : url.toString();
-      const path = new URL(urlString, window.location.href);
-      const pathString = path.toString().replace(/\:[0-9]+/, ':3399');
+const enableInterceptor = true;
 
-      const res = await request(pathString, params);
-      const data = await res.json();
-      data.message = 'Hello Custom SDK';
-      return data;
-    };
-  },
+configure({
+  setDomain: () => process.env.MODERN_BFF_API_ORIGIN!,
+  interceptor: enableInterceptor
+    ? request =>
+        async (...args) => {
+          const response = await request(...args);
+          const data = await response.json();
+          data.message = `Custom SDK: ${data.message}`;
+          return data;
+        }
+    : undefined,
 });
 
 const App = () => {
-  const { data, loading } = useLoader(async () => {
-    const res = await hello();
-    return res;
-  });
-
-  if (loading) {
-    return <div className="loading">Loading...</div>;
-  }
-  const { message = 'bff-express' } = data || {};
-  return <div className="hello">interceptor return：{message}</div>;
+  const { data, loading } = useLoader(hello);
+  return <div className="hello">{loading ? 'Loading…' : data?.message}</div>;
 };
 
 export default App;

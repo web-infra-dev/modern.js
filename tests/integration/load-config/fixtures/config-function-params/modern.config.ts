@@ -1,33 +1,11 @@
-import { writeFileSync } from 'fs';
-import path from 'path';
-import {
-  type AppTools,
-  type CliPlugin,
-  defineConfig,
-} from '@modern-js/app-tools';
+import { defineConfig } from '@modern-js/app-tools';
 import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 
-export default defineConfig(params => {
-  const testPlugin: CliPlugin<AppTools> = {
-    name: 'test-plugin',
-    setup: api => {
-      const write = () => {
-        writeFileSync(
-          path.resolve(api.getAppContext().distDirectory, 'params.json'),
-          JSON.stringify(params),
-        );
-      };
+const titles: Record<string, string> = {
+  'development/dev': 'Handbook preview',
+  'production/build': 'Published handbook',
+};
 
-      api.onAfterDev(() => {
-        write();
-      });
-      api.onAfterBuild(() => {
-        write();
-      });
-    },
-  };
-
-  return applyBaseConfig({
-    plugins: [testPlugin],
-  });
-});
+export default defineConfig(({ env, command }) =>
+  applyBaseConfig({ html: { title: titles[`${env}/${command}`] } }),
+);
