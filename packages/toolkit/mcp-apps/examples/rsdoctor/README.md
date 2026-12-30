@@ -41,6 +41,8 @@ pnpm --filter @examples/mcp-apps-rsdoctor serve
 ]
 ```
 
+通过 ngrok 连接时，运行 `ngrok http 8090`。在宿主选择服务器 URL，填写 `https://<你的域名>/api/mcp`，身份验证选择「无」。根路径是预览页。示例 JSON 地址也要改成同一个 HTTPS 域名下的 `/api/rsdoctor-data.json`。对于 ngrok 免费开发域名，卡片请求这个示例接口时会带上 [ngrok 的浏览器提示页控制请求头](https://ngrok.com/docs/pricing-limits/free-plan-limits)，示例接口处理相应的 CORS 预检。
+
 在宿主中尝试以下问题，把示例地址替换为实际报告地址。
 
 > 用 Rsdoctor 分析 http://127.0.0.1:8090/api/rsdoctor-data.json，这个项目构建有什么问题？区分实际告警和排查线索，只展示有证据的面板。
@@ -76,7 +78,8 @@ new RsdoctorRspackPlugin({
 
 - 提供单个编译器的 `rsdoctor-data.json` 的 HTTP(S) 直链。数据须内嵌在 `data` 中。不会跟随 `series` 中的文件路径。建议每次构建使用独立 URL，避免分析和渲染看到不同版本。
 - 外部报告会分别由服务端和浏览器各请求一次，每次上限 128 MiB。两端都需要直接访问权限，不会携带浏览器登录态。签名地址需保留查询参数并在卡片加载时仍然有效，链接会出现在宿主工具参数中。
-- 浏览器跨域读取需要报告源允许 CORS。公开示例使用 `Access-Control-Allow-Origin: *`。建议用 HTTPS。卡片在 [mcp-views.json](./mcp-views.json) 中声明 HTTP(S) 连接权限。如果宿主要求明确的域名，请将 `csp.connectDomains` 改为实际报告来源和示例服务的完整 origin 后重新构建。宿主若拦截连接，服务端仍可能分析成功。
+- 浏览器跨域读取需要报告源允许 CORS。公开示例使用 `Access-Control-Allow-Origin: *`。建议用 HTTPS。宿主若拦截浏览器连接，服务端仍可能分析成功。
+- 宿主在发现卡片时读取 [CSP 连接域名](https://developers.openai.com/plugins/reference)。[MCP 服务](./api/lambda/mcp.ts) 默认声明当前服务的来源，让示例数据可以直接加载。外部报告请在启动时设置 `RSDOCTOR_DATA_ORIGINS=https://reports.example.com,https://cdn.example.com`，包含重定向目标，每个来源只填写协议、域名和可选端口。更新后重启服务并在宿主刷新工具和资源。独立浏览器预览不受卡片 CSP 限制。
 - 完整报告可能包含源码、环境信息和构建配置。仅向可信宿主提供链接，并控制报告的访问范围。Agent CLI 读取私有临时目录里的单份分析输入，调用结束后删除。示例 MCP 服务没有身份认证，建议在可信网络使用。
 - [下载器](./api/server/source.ts) 默认拒绝服务端向保留网段和私网请求报告，重定向也会检查。如报告位于可信内网，启动时用 `RSDOCTOR_TRUSTED_ORIGINS=https://reports.example.com,https://cdn.example.com` 明确列出来源。若本机 VPN 将公网域名映射到 198.18.0.0/15，可在信任代理的前提下设置 `RSDOCTOR_PROXY_DNS=1` 允许这类 HTTPS 域名的默认端口。
 - JS 统计原始字节，按关联 chunk 的 `initial` 区分初始和异步。模块和依赖用 `parsedSize`，多版本统计仅包含体积大于零的记录。模块按关联 chunk 排名，跳过拼接模块的聚合记录。压缩属于子阶段，不重复计入总耗时。

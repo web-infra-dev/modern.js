@@ -12,6 +12,7 @@ import {
 } from '../../shared/data';
 import {
   maxBytes,
+  samplePath,
   ReportError,
   type Data,
   type Focus,
@@ -42,7 +43,13 @@ function indexModules(value: unknown) {
 }
 
 export async function fetchReport(dataUrl: string, signal: AbortSignal) {
-  const response = await fetch(dataUrl, {
+  const url = new URL(dataUrl);
+  // ngrok free domains return an HTML interstitial to browser clients.
+  // Only the demo endpoint opts into this extra CORS request header.
+  const sampleTunnel =
+    url.hostname.endsWith('.ngrok-free.dev') && url.pathname === samplePath;
+  const response = await fetch(url, {
+    headers: sampleTunnel ? { 'ngrok-skip-browser-warning': '1' } : undefined,
     signal,
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
