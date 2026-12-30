@@ -50,6 +50,20 @@ node scripts/behavior-verifier/counterexample.mjs \
 
 审核完成前将补丁留在临时目录。修正测试后重放同一补丁，核对目标断言，再完整验证受影响的行为。PR 只记录反例和证据。
 
+## 独立验证 Framework 并发稳定性（Gate 7）
+
+在仓库根目录安装依赖、构建工作区并安装 Puppeteer 浏览器后执行。
+
+```bash
+node scripts/behavior-verifier/verify-concurrency.mjs --workers 4 --rounds 3
+```
+
+默认执行三轮，省略 `--workers` 时沿用 `tests/rstest.config.mts` 的并行度。每轮以独立进程在同一工作区运行完整 Framework 测试，明确设定 `retry: 0`，保留 Rstest 的文件调度顺序。普通 `verify.mjs` 不触发此检查。单独的 Adapter 套件仍按 CI 流程运行。
+
+任一轮出现失败、重试、跳过、待办、未捕获错误、空集合、缺失文件或跨轮用例清单变化，命令最终退出码为 1。继续完成余下轮次，便于统计复现频率。全部通过也只能说明本次调度下未复现竞争。
+
+控制台打印临时目录。查看其中的 `report.json` 获取失败次数、执行顺序、每个文件耗时和每轮结果。通过 `round-N.log` 排查具体异常。在 macOS 和 Linux 上，每秒通过 `ps` 采样子进程树，估算 CPU 秒数与 RSS 峰值。短生命周期进程可能漏计，共享内存可能重复计算。工具不限制资源，性能对照须在外部固定 CPU、内存和缓存条件。
+
 ## 并发和时序检查
 
 - Gate 0 和 Gate 1 用 `RACE_ANTI_PATTERN` 拒绝固定等待、写死的正整数端口，以及用 `beforeAll` 启动服务后在本套件或子套件的测试中改文件的做法。检查 `listen(opts)` 时会考虑同一代码块内调用前对 `opts.port` 的直接赋值。可用 `expect.poll` 等待可观察状态，用 `getPort()` 或 `listen(0)` 分配端口。兼容性普查仍允许选择这些目录进行迁移。
