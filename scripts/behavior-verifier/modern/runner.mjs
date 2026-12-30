@@ -35,13 +35,16 @@ export async function runTest(
   testNamePattern,
   bail = false,
   config,
+  signal,
 ) {
+  signal?.throwIfAborted();
   const resultFile = path.join(testRoot, `rstest-result-${randomUUID()}.json`);
   const args = ['run', testFile, '--retry', '0'];
   if (config) args.push('--config', config, '--config-loader', 'jiti');
   if (testNamePattern) args.push('--testNamePattern', testNamePattern);
   if (bail) args.push('--bail', '1');
   const child = spawn(path.join(repo, 'node_modules/.bin/rstest'), args, {
+    signal,
     detached: process.platform !== 'win32',
     cwd: testRoot,
     env: {
@@ -81,7 +84,7 @@ export async function runTest(
   } finally {
     clearTimeout(timer);
     // Descendants can hold the pipes open after rstest exits. Signal them first.
-    await stopTestProcesses(child, timedOut);
+    await stopTestProcesses(child, timedOut || signal?.aborted);
     // A descendant outside our process group may still hold an inherited FD.
     const drainTimer = setTimeout(() => {
       child.stdout.destroy();
@@ -103,6 +106,7 @@ export async function runTest(
     failed: failedTests,
     total,
     filesFailed,
+    evidence,
   } = JSON.parse(readFileSync(resultFile, 'utf8'));
   rmSync(resultFile);
   // A hook can fail a file after collection without failing a test. A load
@@ -113,5 +117,5 @@ export async function runTest(
     (status === 0 && passed > 0) || (status === 1 && failed > 0),
     `Invalid execution evidence (exit ${status}, collected ${total}, passed ${passed}, failed ${failed})\n${output}`,
   );
-  return { passed, failed, failedTests, output };
+  return { passed, failed, failedTests, output, evidence };
 }

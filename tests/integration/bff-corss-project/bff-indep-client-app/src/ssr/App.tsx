@@ -5,7 +5,9 @@ import { useLoader } from '../useLoader';
 configure({ setDomain: () => process.env.MODERN_BFF_API_ORIGIN! });
 
 const App = () => {
-  const { data, loading } = useLoader(hello);
+  const { data, loading } = useLoader(() =>
+    hello({ query: { personalized: '1' } }),
+  );
   return <div className="hello">{loading ? 'Loading…' : data?.message}</div>;
 };
 

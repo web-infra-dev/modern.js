@@ -1,0 +1,34 @@
+---
+title: lockDistPath
+---
+
+# output.lockDistPath
+
+- **类型：** `'warn' | 'strict' | 'off'`
+- **默认值：** `'warn'`
+
+控制 Modern.js CLI 命令（`dev`、`start`、`build`、`deploy`、`inspect`）写入项目输出目录（[`output.distPath`](/configure/app/output/dist-path) 与 [`output.tempDir`](/configure/app/output/temp-dir)）时的并发锁策略。与 [`output.cleanDistPath`](/configure/app/output/clean-dist-path) 类似，该配置不改变编译产物内容，只控制命令启动写入前的目录保护行为。
+
+### 可选值
+
+- `'warn'`（默认）：登记当前命令。目录冲突时提示错误码、占用进程和处理建议，随后继续执行。并发写入仍可能覆盖文件。
+- `'strict'`：清理前检查冲突。仅 `build`、`deploy` 和 `inspect` 可以等待，且占用目录的任务必须都是一次性构建。若已有 `build --watch` 占用目录，新命令会立即退出。默认等待上限为 30 分钟，可用 `MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS` 设置正整数毫秒数。
+- `'off'`：跳过检查和登记。热重启切到 `off` 时会释放本进程的旧记录。
+
+临时目录和输出目录（包括 `inspect --output`）应与锁目录 `node_modules/.cache/modern-js/locks/v1` 分开。目录重叠时，`strict` 会在清理前报 `ELOCK_DIRECTORY_OVERLAP` 并退出，默认的 `warn` 会告警并继续执行，此时没有锁保护。例如，将 `output.tempDir` 从 `node_modules/.cache` 改为 `node_modules/.cache/modern-js/tmp` 即可避开锁目录。
+
+### 用法
+
+```ts
+import { defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  output: {
+    lockDistPath: 'strict',
+  },
+});
+```
+
+可通过环境变量 `MODERN_LOCK_MODE`（`strict` / `warn` / `off`）按次覆盖，优先级高于 `output.lockDistPath`。
+
+各类冲突的处理方式和并行构建示例见[并发命令保护](/apis/app/commands#并发命令保护)。

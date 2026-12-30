@@ -1,0 +1,34 @@
+---
+title: lockDistPath
+---
+
+# output.lockDistPath
+
+- **Type:** `'warn' | 'strict' | 'off'`
+- **Default:** `'warn'`
+
+Controls the concurrency lock policy when Modern.js CLI commands (`dev`, `start`, `build`, `deploy`, `inspect`) write to the project's output directories ([`output.distPath`](/configure/app/output/dist-path) and [`output.tempDir`](/configure/app/output/temp-dir)). Like [`output.cleanDistPath`](/configure/app/output/clean-dist-path), this option controls directory protection behavior at command startup without changing build output contents.
+
+### Modes
+
+- `'warn'` (default): Writes the lock file and logs a structured warning (with error code, holder PID/URL, heartbeat age, and suggestions) when another live command writes to an overlapping `output.distPath` or `output.tempDir`, then continues without blocking or queueing.
+- `'strict'`: Check for conflicts before cleanup. Only `build`, `deploy` and `inspect` can wait, and only for one-off builds. If `build --watch` is already running, a conflicting command exits immediately. The default limit is 30 minutes. Set `MODERN_DEV_LOCK_QUEUE_TIMEOUT_MS` to a positive integer in milliseconds to change it.
+- `'off'`: Skip checks and registration. Switching to `off` during a restart releases the previous record for this process.
+
+Keep temporary and output directories, including `inspect --output`, separate from `node_modules/.cache/modern-js/locks/v1`. If a directory overlaps this path, `strict` exits with `ELOCK_DIRECTORY_OVERLAP` before cleanup. The default `warn` mode continues without lock protection. For example, use `node_modules/.cache/modern-js/tmp` instead of `node_modules/.cache` for `output.tempDir`.
+
+### Usage
+
+```ts
+import { defineConfig } from '@modern-js/app-tools';
+
+export default defineConfig({
+  output: {
+    lockDistPath: 'strict',
+  },
+});
+```
+
+You can override this option per invocation with the `MODERN_LOCK_MODE` environment variable (`MODERN_LOCK_MODE=strict`, `warn`, or `off`), which takes precedence over `output.lockDistPath`.
+
+See [Concurrent Command Protection](/apis/app/commands#concurrent-command-protection) for the full conflict matrix and parallel isolation recipe.

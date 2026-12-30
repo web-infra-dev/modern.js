@@ -5,7 +5,9 @@ import { useLoader } from '../useLoader';
 configure({ setDomain: () => window.location.origin });
 
 const App = () => {
-  const { data, loading } = useLoader(hello);
+  const { data, loading } = useLoader(() =>
+    hello({ query: { personalized: '1' } }),
+  );
   return <div className="hello">{loading ? 'Loading…' : data?.message}</div>;
 };
 

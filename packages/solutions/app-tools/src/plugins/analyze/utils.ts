@@ -56,26 +56,51 @@ export const parseModule = async ({
   return await parse(content);
 };
 
+const buildCommands = [
+  'dev',
+  'start',
+  'build',
+  'inspect',
+  'deploy',
+  'dev-worker',
+];
+
 /**
- * `build --help` and `dev -h` only print help, so they are not a build and
- * must not clean or generate any output.
+ * Detects CLI invocations that only print help (`--help` / `-h`, including
+ * compound flags such as `dev --config foo.ts --help`) or the framework version
+ * (`--version` / `-V`). Stops scanning at `--`.
+ *
+ * Shared by the command lock plugin and both directory cleanups so help/version
+ * invocations never take locks or wipe output directories.
  */
 export const isHelpOnlyCommand = () => {
-  const [, ...options] = getArgv();
-  return (
-    options.length === 1 && (options[0] === '--help' || options[0] === '-h')
-  );
+  const argv = getArgv();
+  const doubleDashIndex = argv.indexOf('--');
+  const args = doubleDashIndex === -1 ? argv : argv.slice(0, doubleDashIndex);
+  // Other commands can own --version as an input (e.g. upgrade --version 3).
+  const builtIn = buildCommands.includes(args[0]);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--help' || arg === '-h') {
+      return true;
+    }
+    if ((i === 0 || builtIn) && (arg === '--version' || arg === '-V')) {
+      return true;
+    }
+    // A required option value is data, even when it looks like a flag.
+    if (
+      arg === '-c' ||
+      arg === '--config' ||
+      arg === '--output' ||
+      arg === '--env'
+    ) {
+      i++;
+    }
+  }
+  return false;
 };
 
 export const checkIsBuildCommands = () => {
-  const buildCommands = [
-    'dev',
-    'start',
-    'build',
-    'inspect',
-    'deploy',
-    'dev-worker',
-  ];
   const command = getCommand();
 
   return buildCommands.includes(command) && !isHelpOnlyCommand();
