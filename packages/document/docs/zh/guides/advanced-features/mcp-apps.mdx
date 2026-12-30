@@ -171,6 +171,37 @@ export const { POST, GET, DELETE } = createBffHandlers(createServer)
 
 独立 Hono 服务可通过 `app.all('/mcp', c => handle(c.req.raw))` 挂载 `createFetchHandler(createServer)`。适配器默认只允许同源浏览器请求，额外来源通过第二个参数的 `allowedOrigins` 配置。
 
+### 用 OpenUI 让宿主模型编排卡片
+
+可选入口 `@modern-js/mcp-apps/openui` 提供 `createOpenUITools`。项目需安装 `@openuidev/lang-core` 和 Zod 4，React 卡片另需 `@openuidev/react-lang`。在共享模块用 OpenUI 的 `defineComponent` 声明组件名、描述和属性，用 `createLibrary` 注册组件和根节点。服务端定义可使用 `component: null`，卡片复用定义并绑定实际的 React 组件。
+
+沿用上面的 MCP 服务端导入，在 `mcp-views.json` 声明 `report` 卡片，并在同一个 server 注册业务工具。以下示例假设组件库提供 `Report`、`Timings`，业务工具名为 `analyze_build`。
+
+{/* prettier-ignore */}
+```ts
+import { createOpenUITools } from '@modern-js/mcp-apps/openui'
+import { library } from '../../shared/catalog'
+import { z } from 'zod'
+
+const registerOpenUI = createOpenUITools({
+  library,
+  context: { manifestUrl: z.string().url() },
+  instructions: 'Call analyze_build first. Only show relevant panels.',
+  examples: ['root = Report("Build time", [Timings()])'],
+})
+
+async function createServer(request: Request) {
+  const server = new McpServer({ name: 'reports', version: '1.0.0' })
+  const views = await registerUiResources(server, { request })
+  registerOpenUI(server, views.report)
+  return server
+}
+```
+
+`get_openui_spec` 返回组件签名、描述、说明和示例。宿主模型根据业务工具的分析结果生成 DSL，调用 `render_ui`。服务端校验完整的静态组件树、引用和属性，拒绝状态、查询和变更语句。可传入 `validate(root)`，返回错误字符串以拒绝不符合业务要求的布局。
+
+`context` 是可选的 Zod 字段集合。成功时，`ui` 和通过校验的上下文字段一起作为 `structuredContent` 传给卡片。不要用 `ui` 或 `mcpApp` 作为上下文字段名。卡片用 OpenUI 的 `Renderer` 渲染 `response={ui}`，业务组件自行读取数据。详见 [Rsdoctor 示例](https://github.com/web-infra-dev/modern.js/tree/main/packages/toolkit/mcp-apps/examples/rsdoctor)。
+
 ## 使用应用入口和 URL 页面
 
 `mcp-views.json` 只声明视图及其构建、资源和页面配置。工具名称、输入 Schema、处理函数和宿主入口元数据在 SDK 注册代码中定义，不在视图 JSON 中声明工具。`registerUiResources` 注册 MCP 资源，`resolveUiViews` 返回页面 URL、解析后的 UI 元数据和渲染函数，两者都不注册业务工具。

@@ -10,6 +10,7 @@ export default defineConfig({
           stdio: './src/cli/stdio.ts',
           'server-plugin': './src/cli/server-plugin.ts',
           server: './src/server/index.ts',
+          openui: './src/openui/index.ts',
         },
       },
       output: {

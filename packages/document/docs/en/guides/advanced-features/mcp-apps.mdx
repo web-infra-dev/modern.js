@@ -168,6 +168,37 @@ The adapter reconstructs BFF's consumed JSON body and returns the SDK Response. 
 
 For independent Hono servers, create `handle = createFetchHandler(createServer)` and mount `app.all('/mcp', c => handle(c.req.raw))`. Foreign browser origins are rejected unless listed in `allowedOrigins` in the adapter's second argument.
 
+### Compose cards with OpenUI
+
+The optional `@modern-js/mcp-apps/openui` entry exports `createOpenUITools`. Install `@openuidev/lang-core` and Zod 4, plus `@openuidev/react-lang` for React cards. In a shared module, use OpenUI's `defineComponent` for component names, descriptions and props. Use `createLibrary` to register the components and the root. The server can use `component: null` and the card can bind React implementations to the same definitions.
+
+Keep the MCP imports above, declare a `report` view in `mcp-views.json` and register the business tools on the same server. This example assumes the library provides `Report` and `Timings` and the app registers `analyze_build`.
+
+{/* prettier-ignore */}
+```ts
+import { createOpenUITools } from '@modern-js/mcp-apps/openui'
+import { library } from '../../shared/catalog'
+import { z } from 'zod'
+
+const registerOpenUI = createOpenUITools({
+  library,
+  context: { manifestUrl: z.string().url() },
+  instructions: 'Call analyze_build first. Only show relevant panels.',
+  examples: ['root = Report("Build time", [Timings()])'],
+})
+
+async function createServer(request: Request) {
+  const server = new McpServer({ name: 'reports', version: '1.0.0' })
+  const views = await registerUiResources(server, { request })
+  registerOpenUI(server, views.report)
+  return server
+}
+```
+
+`get_openui_spec` returns signatures, descriptions, instructions and examples. The host model uses the analysis to compose a layout and calls `render_ui`. The server checks the static component tree, references and props and rejects state, queries and mutations. Optionally provide `validate(root)` and return an error string to reject a layout.
+
+`context` accepts optional Zod field definitions. On success the card receives `ui` and the validated context fields as `structuredContent`. The names `ui` and `mcpApp` are reserved. Render `response={ui}` with the OpenUI `Renderer` and let the components load their own data. See the [Rsdoctor example](https://github.com/web-infra-dev/modern.js/tree/main/packages/toolkit/mcp-apps/examples/rsdoctor).
+
 ## Application entries and URL pages
 
 `mcp-views.json` declares views and their build, resource and page settings. Define tool names, input schemas, handlers and host entrypoint metadata in SDK registration code, rather than in the view JSON. `registerUiResources` registers MCP resources. `resolveUiViews` returns page URLs, resolved UI metadata and render functions. Neither registers business tools.

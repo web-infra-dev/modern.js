@@ -10,6 +10,12 @@ Install `react`, `react-dom`, `@modelcontextprotocol/server` and `@modelcontextp
 - `@modern-js/mcp-apps/server` exports `registerUiResources`, `createFetchHandler` and `createBffHandlers`
 - `@modern-js/mcp-apps/react` exports `McpViewProps`, `createMcpView`, `useMcpApp` and official host styling hooks
 
+## Optional OpenUI tools
+
+Install `@openuidev/lang-core` and Zod 4 for the server and `@openuidev/react-lang` for the React card. The separate `@modern-js/mcp-apps/openui` entry exports `createOpenUITools`. It builds a component reference from your library and registers `get_openui_spec` and `render_ui` on each MCP server. Existing server and React entries do not import OpenUI.
+
+The [Rsdoctor example](./examples/rsdoctor) shows host-generated layouts, shared data access, app-only tool calls and a browser preview.
+
 ## Build plugin
 
 Declare React cards in `mcp-views.json` and enable `mcpAppsPlugin({ views: './mcp-views.json' })`.
