@@ -60,6 +60,8 @@ export default defineConfig({
 
 默认情况下，当开启 RSC 时，Modern.js 中的所有组件默认是 **Server Component**。Server Component 允许你在服务端获取数据并渲染 UI。当需要交互性（如事件处理、状态管理）或使用浏览器 API 时，你可以使用 `"use client"` 指令将组件标记为 **Client Component**。
 
+启用流式 SSR 后，直接访问某个路由时，首屏 HTML 会引用匹配的路由布局和页面导入的样式。即使布局或页面使用了 `"use client"`，它的样式也不需要等到水合后才生效。
+
 ### 组件类型选择
 
 #### 何时使用 Client Component

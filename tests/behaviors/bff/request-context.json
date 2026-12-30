@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-hono",
+    "testFile": "tests/integration/bff-hono/tests/index.test.ts",
+    "testNamePattern": "passes middleware values and route-specific response headers"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "server/modern.server.ts",
+    "from": "method: 'get'",
+    "to": "method: 'post'"
+  },
+  "matrix": [
+    {
+      "name": "relocated-server-output",
+      "configAppend": "output: { distPath: { root: 'dist-context' } }"
+    }
+  ]
+}

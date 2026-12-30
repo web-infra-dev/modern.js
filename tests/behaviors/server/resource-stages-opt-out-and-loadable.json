@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "configFile": "resource-stages.control.json",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "testNamePattern": "adds nothing to an application without the config|renders a staged loadable component on the server"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "\"r8Indirect\": false",
+    "to": "\"r8Indirect\": true"
+  }
+}

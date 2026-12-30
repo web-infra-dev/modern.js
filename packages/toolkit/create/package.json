@@ -19,7 +19,7 @@
   "engines": {
     "node": "^22.18.0 || >=24.3.0"
   },
-  "version": "3.14.0",
+  "version": "3.19.0",
   "main": "./dist/index.js",
   "bin": {
     "create": "./bin/run.js"
@@ -33,24 +33,6 @@
     "bin.js",
     "templates"
   ],
-  "nx": {
-    "targets": {
-      "build": {
-        "dependsOn": [
-          {
-            "projects": [
-              "@modern-js/i18n-utils",
-              "@modern-js/rslib"
-            ],
-            "target": "build"
-          }
-        ],
-        "metadata": {
-          "description": "Build locale and bundler dependencies. MCP Apps supplies only template version metadata."
-        }
-      }
-    }
-  },
   "scripts": {
     "build": "rs lib",
     "dev": "rs lib -w",
@@ -63,7 +45,7 @@
     "@modern-js/rslib": "workspace:*",
     "@scripts/rstest-config": "workspace:*",
     "@types/node": "^20",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   },
   "publishConfig": {

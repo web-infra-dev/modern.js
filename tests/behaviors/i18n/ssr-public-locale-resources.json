@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/i18n/app-ssr",
+    "fixtureRoot": "tests/integration/i18n",
+    "testFile": "tests/integration/i18n/app-ssr/tests/index.test.ts",
+    "testNamePattern": "serves public locale resources and SSR translations"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "enabled: true,",
+    "to": "enabled: false,"
+  },
+  "matrix": [
+    {
+      "name": "flat-html-output",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

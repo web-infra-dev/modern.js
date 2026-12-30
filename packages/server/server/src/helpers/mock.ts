@@ -48,20 +48,6 @@ export const resolveMockDirectory = (
   mockDir = AGGRED_DIR.mock,
 ): string => path.resolve(pwd, mockDir);
 
-export const isPathInsideDirectory = (
-  filepath: string,
-  directory: string,
-): boolean => {
-  const relativePath = path.relative(directory, path.resolve(filepath));
-
-  return (
-    relativePath === '' ||
-    (relativePath !== '..' &&
-      !relativePath.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relativePath))
-  );
-};
-
 const parseKey = (key: string): { method: string; path: string } => {
   const _blank = ' ';
   // 'Method /pathname' | '/pathname'

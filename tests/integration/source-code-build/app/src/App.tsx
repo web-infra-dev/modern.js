@@ -6,6 +6,9 @@ const App = () => (
   <div className="container">
     <main>
       <Card title="App" content="hello world" />
+      <label>
+        Notes <input name="notes" />
+      </label>
       <Button>click</Button>
     </main>
   </div>

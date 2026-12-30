@@ -1,3 +1,4 @@
+import { setResourceStageRoutes } from '../../core/resources/bridge';
 import type { RuntimePluginAPI } from '@modern-js/plugin/runtime';
 import { merge } from '@modern-js/runtime-utils/merge';
 import type { RouterSubscriber } from '@modern-js/runtime-utils/router';
@@ -8,6 +9,7 @@ import {
   createHashRouter,
   createMemoryRouter,
   createRoutesFromElements,
+  matchRoutes,
   useHref,
   useLocation,
   useMatches,
@@ -23,6 +25,7 @@ import {
 } from '../../core/context';
 import { getGlobalIsRscClient } from '../../core/context';
 
+import { restoreDeferredPending } from './deferredData';
 import {
   type RouterExtendsHooks,
   modifyRoutes as modifyRoutesHook,
@@ -201,6 +204,19 @@ export const routerPlugin = (
             }
 
             cachedRouter = routerResult.router;
+            if (process.env.MODERN_RESOURCE_STAGES) {
+              // Client rendered pages pick the resource stage lists of the
+              // matched routes here, and of the new routes after each client
+              // side navigation; server rendered pages got them in the HTML.
+              const setRoutes = (state?: {
+                matches?: { route: { id: string } }[];
+              }) =>
+                setResourceStageRoutes(
+                  (state?.matches ?? []).map(match => match.route.id),
+                );
+              setRoutes(cachedRouter?.state);
+              cachedRouter?.subscribe?.(setRoutes);
+            }
             return cachedRouter;
           }, []);
           const { routes, memoryState } = routerResult;
@@ -363,6 +379,30 @@ function useRouterCreation(props: any, options: UseRouterCreationOptions) {
     }
 
     const modifiedRoutes = hooks.modifyRoutes.call(routes);
+
+    // Deferred loader data that string SSR did not get in time: load it for its route.
+    if (hydrationData?.deferredPending) {
+      // the location the router starts at
+      const initialPath = normalizedMemory
+        ? normalizedMemory.activePath
+        : supportHtml5History
+          ? currentBrowserPath
+          : window.location.hash.slice(1) || '/';
+      const matches = matchRoutes(modifiedRoutes, initialPath, _basename) || [];
+      hydrationData = {
+        ...hydrationData,
+        loaderData: restoreDeferredPending(
+          hydrationData.loaderData || {},
+          hydrationData.deferredPending,
+          modifiedRoutes,
+          {
+            url: new URL(initialPath, window.location.origin).href,
+            params: routeId =>
+              matches.find(match => match.route.id === routeId)?.params || {},
+          },
+        ),
+      };
+    }
 
     const router = normalizedMemory
       ? createMemoryRouter(modifiedRoutes, {

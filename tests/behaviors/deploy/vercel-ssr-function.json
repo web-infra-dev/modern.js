@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/deploy",
+    "buildInRepo": true,
+    "testFile": "tests/integration/deploy/tests/index.test.ts",
+    "testNamePattern": "routes Vercel SSR pages to the packaged function"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "tests/index.test.ts",
+    "from": "deploy('ssr', 'vercel')",
+    "to": "deploy('ssr', 'ghPages')"
+  },
+  "matrix": [
+    {
+      "name": "string-rendering",
+      "configAppend": "server: { ssr: { mode: 'string' } }"
+    }
+  ]
+}

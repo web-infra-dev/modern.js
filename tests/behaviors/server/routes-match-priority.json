@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/routes-match",
+    "testFile": "tests/integration/routes-match/tests/index.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "b: '/detail/1',",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "flat-html-output",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

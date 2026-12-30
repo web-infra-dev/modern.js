@@ -1,18 +1,36 @@
-import path, { join } from 'path';
-import { fs } from '@modern-js/utils';
-import { modernBuild } from '../../../utils/modernTestUtils';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import puppeteer, { type LaunchOptions } from 'puppeteer';
+import {
+  createIsolatedTestApp,
+  launchOptions,
+  modernBuild,
+} from '../../../utils/modernTestUtils';
 
-rstest.setConfig({ testTimeout: 1000 * 60 * 2, hookTimeout: 1000 * 60 * 2 });
+test('publishes a homepage that can be read without JavaScript', async () => {
+  const { appDir, cleanup } = await createIsolatedTestApp(
+    join(__dirname, '../fixtures/simple'),
+  );
+  try {
+    const build = await modernBuild(appDir);
+    expect(build.code, build.stdout + build.stderr).toBe(0);
+    const html = await readFile(
+      join(appDir, 'dist/html/index/index.html'),
+      'utf8',
+    );
 
-const fixtureDir = path.resolve(__dirname, '../fixtures');
-
-describe('ssg', () => {
-  test('should simple ssg work correctly', async () => {
-    const appDir = join(fixtureDir, 'simple');
-    await modernBuild(appDir);
-
-    const htmlPath = path.join(appDir, './dist/html/index/index.html');
-    const content = fs.readFileSync(htmlPath, 'utf-8');
-    expect(content).toMatch('Hello, Modern.js');
-  });
+    const browser = await puppeteer.launch(launchOptions as LaunchOptions);
+    try {
+      const page = await browser.newPage();
+      await page.setJavaScriptEnabled(false);
+      await page.setContent(html);
+      expect(await page.evaluate(() => document.body.innerText.trim())).toBe(
+        'Hello, Modern.js',
+      );
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await cleanup();
+  }
 });

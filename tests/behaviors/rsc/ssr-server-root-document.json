@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-app",
+    "testFile": "tests/integration/rsc-ssr-app/tests/index.test.ts",
+    "testNamePattern": "serves the counter shell and reveals both deferred messages"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "rsc: true,",
+    "to": "rsc: true, ssrByEntries: { 'server-component-root': false },"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

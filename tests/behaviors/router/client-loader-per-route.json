@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/routes",
+    "testFile": "tests/integration/routes/tests/index.test.ts",
+    "testNamePattern": "uses client and server loader results for the routes that declare them"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/three/routes/client-loader/layout.data.client.ts"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

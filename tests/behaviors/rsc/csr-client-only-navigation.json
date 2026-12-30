@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-csr-routes",
+    "testFile": "tests/integration/rsc-csr-routes/tests/index.test.ts",
+    "testNamePattern": "opens the interactive client-only route without requesting route data"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/loader/routes/client-only/layout.tsx",
+    "from": "'use client';",
+    "to": "import 'server-only';"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

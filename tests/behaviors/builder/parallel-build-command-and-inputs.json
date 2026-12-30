@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "configFile": "modern.parallel-build.config.ts",
+    "testFile": "tests/integration/ssr/tests/parallel-build.test.ts",
+    "testNamePattern": "evaluates deploy for the same command|compiles the server environment after onBeforeBuild"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "parallelBuild: process.env.TEST_PARALLEL_BUILD === 'true'",
+    "to": "parallelBuild: false"
+  }
+}

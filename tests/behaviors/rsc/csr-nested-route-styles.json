@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-csr-routes",
+    "testFile": "tests/integration/rsc-csr-routes/tests/index.test.ts",
+    "testNamePattern": "styles each nested route on navigation and direct entry"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/loader/routes/user/page.tsx",
+    "from": "import './page.css';",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

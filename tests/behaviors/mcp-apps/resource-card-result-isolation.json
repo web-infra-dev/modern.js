@@ -1,0 +1,20 @@
+{
+  "runtime": "browser",
+  "modern": {
+    "appDir": "tests/integration/mcp-apps",
+    "testFile": "tests/integration/mcp-apps/tests/index.test.ts",
+    "testNamePattern": "clears successful card data on new input, cancellation, or failure"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "mcp-views.json",
+    "from": "\"http\": false",
+    "to": "\"http\": true"
+  },
+  "matrix": [
+    {
+      "name": "custom-work-directory",
+      "configAppend": "output: { tempDir: 'node_modules/.custom-work' }"
+    }
+  ]
+}

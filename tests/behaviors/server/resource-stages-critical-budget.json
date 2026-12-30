@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "configFile": "resource-stages.control.json",
+    "testFile": "tests/integration/ssr/tests/resource-stages.test.ts",
+    "testNamePattern": "combines the entry, the layout and the page into one budget|counts an entry stylesheet once and keeps route JS in the budget|does not preload a stylesheet the HTML already has"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "\"enabled\": true",
+    "to": "\"enabled\": false"
+  }
+}

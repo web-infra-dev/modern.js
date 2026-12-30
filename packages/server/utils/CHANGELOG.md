@@ -1,5 +1,72 @@
 # @modern-js/server-utils
 
+## 3.19.0
+
+### Patch Changes
+
+- 82c0c54: fix(server-utils, app-tools): always emit the server config and server cache. The server build now adds `server/<meta>.server.ts|js` and `server/cache.ts|js` to the `tsc` program even when the project tsconfig `include`/`files` leaves them out or it only type-checks (`noEmit`/`emitDeclarationOnly`). JavaScript entries are compiled with `allowJs` enabled, and the build fails with the expected and source paths when a required entry has no emitted JavaScript after a successful compile.
+
+  fix(server-utils, app-tools)：服务端构建始终产出服务端配置和缓存文件。即使项目 tsconfig 的 `include`/`files` 没有包含 `server/<meta>.server.ts|js`、`server/cache.ts|js`，或配置只做类型检查（`noEmit`/`emitDeclarationOnly`），这些入口也会加入 `tsc` 编译程序并产出。JavaScript 入口会在开启 `allowJs` 后编译；成功编译后必需入口仍没有 JS 产物时，构建失败并给出期望产物与源文件路径。
+
+- Updated dependencies [0460313]
+  - @modern-js/utils@3.19.0
+
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [3f36fb1]
+  - @modern-js/utils@3.18.0
+
+## 3.17.0
+
+### Patch Changes
+
+- Updated dependencies [626f9f8]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2b3359b]
+- Updated dependencies [2be0440]
+  - @modern-js/utils@3.17.0
+
+## 3.16.1
+
+### Patch Changes
+
+- @modern-js/utils@3.16.1
+
+## 3.16.0
+
+### Patch Changes
+
+- ee495ab: fix(server-utils): write the generated server tsconfig per output directory so parallel builds of one app no longer overwrite each other's
+
+  fix(server-utils): 服务端编译的临时 tsconfig 按输出目录分别生成，同一应用并行构建时不再互相覆盖
+
+- ee495ab: fix(server-utils): keep the server compile and dev loading of projects upgrading from 3.13 or earlier as before
+
+  fix(server-utils): 从 3.13 及更早版本升级的项目，服务端编译与 dev 加载行为保持不变
+
+- 2d231e6: feat: point type errors caused by the 3.14 tsconfig base change at the upgrade guide
+
+  feat: 类型检查报错中由 3.14 tsconfig base 变更导致的错误会提示查看升级指南
+
+- Updated dependencies [ee495ab]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+- Updated dependencies [2d231e6]
+  - @modern-js/utils@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- @modern-js/utils@3.15.0
+
 ## 3.14.0
 
 ### Patch Changes

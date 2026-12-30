@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-app",
+    "testFile": "tests/integration/rsc-ssr-app/tests/index.test.ts",
+    "testNamePattern": "follows each document redirect to the other entry"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/client-component-root/App.tsx",
+    "from": "redirect('/server-component-root', 307);",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

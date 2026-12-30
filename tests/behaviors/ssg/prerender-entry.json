@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssg/fixtures/simple",
+    "fixtureRoot": "tests/integration/ssg",
+    "testFile": "tests/integration/ssg/tests/simple.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "ssg: true",
+    "to": "ssg: false"
+  },
+  "matrix": [
+    {
+      "name": "async-entry",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}

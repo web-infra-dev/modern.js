@@ -68,7 +68,7 @@ export interface BaseResponseLike {
   locals: Record<string, any>;
 }
 
-export type BaseSSRServerContext<T extends 'node' | 'worker' = 'node'> = {
+export type BaseSSRServerContext<_T extends 'node' | 'worker' = 'node'> = {
   baseUrl: string;
   request: {
     params: Record<string, string>;

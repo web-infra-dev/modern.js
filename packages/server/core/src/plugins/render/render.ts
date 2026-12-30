@@ -119,6 +119,7 @@ export async function createRender({
       monitors,
       nodeReq,
       templates,
+      loadSsgHtml,
       serverManifest,
       rscClientManifest,
       rscSSRManifest,
@@ -155,7 +156,11 @@ export async function createRender({
       });
     }
 
-    const html = templates[uniqueKeyByRoute(routeInfo)];
+    const html =
+      templates[uniqueKeyByRoute(routeInfo)] ??
+      (routeInfo.isSSG && routeInfo.entryName
+        ? await loadSsgHtml?.(routeInfo.entryPath)
+        : undefined);
     if (!html) {
       return new Response(createErrorHtml(404), {
         status: 404,
@@ -380,6 +385,14 @@ async function getRenderMode(
         const reason = fallbackHeaderValue?.split(';')[1]?.split('=')[1];
         await onFallback?.(reason ? `header,${reason}` : 'header');
       }
+      return 'csr';
+    }
+
+    // `c.set('forceCSR', ...)` is set by server code, so it also applies when
+    // `ssr.forceCSR` is off. The request header may come from the client in
+    // this case, so its reason is not reported.
+    if (contextForceCSR) {
+      await onFallback?.('header');
       return 'csr';
     }
     return 'ssr';

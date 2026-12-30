@@ -3,6 +3,10 @@ import {
   createFromReadableStream,
 } from '@modern-js/render/client';
 import {
+  CSSLinks,
+  getClientReferenceCssFiles,
+} from '@modern-js/render/css-links';
+import {
   type DataStrategyMatch,
   type DataStrategyResult,
   type RouteObject,
@@ -15,7 +19,6 @@ import {
 } from '@modern-js/runtime-utils/router';
 import React from 'react';
 import type { PayloadRoute, ServerPayload } from '../../core/context';
-import { CSSLinks } from './CSSLinks';
 import type {
   LazyComponentDescriptor,
   ModernRouteObject,
@@ -46,6 +49,7 @@ const safeUse = (value: unknown): unknown => {
 function collectCssFilesFromRoutes(
   matches: StaticHandlerContext['matches'],
   routes: RouteObject[],
+  documentStyles?: Set<string>,
 ): string[] {
   const cssFiles: string[] = [];
 
@@ -59,7 +63,20 @@ function collectCssFilesFromRoutes(
 
     // Try to get entryCssFiles from Component property
     const component = route.Component as
-      (React.ComponentType & { entryCssFiles?: string[] }) | undefined;
+      | (React.ComponentType & {
+          entryCssFiles?: string[];
+          $$typeof?: symbol;
+          $$id?: string;
+        })
+      | undefined;
+    if (
+      documentStyles &&
+      component?.$$typeof === Symbol.for('react.client.reference') &&
+      typeof component.$$id === 'string'
+    ) {
+      for (const href of getClientReferenceCssFiles(component.$$id))
+        documentStyles.add(href);
+    }
     if (
       component &&
       typeof component === 'function' &&
@@ -79,18 +96,35 @@ function collectCssFilesFromRoutes(
 export const createServerPayload = (
   routerContext: StaticHandlerContext,
   routes: RouteObject[],
+  documentStyles?: Set<string>,
 ): ServerPayload => {
-  const cssFiles = collectCssFilesFromRoutes(routerContext.matches, routes);
+  // A loader error replaces its boundary's element and all descendants. Only
+  // ancestors can deliver route styles alongside the initial error UI.
+  const { errors, matches } = routerContext;
+  const boundary =
+    documentStyles && errors
+      ? matches.findIndex(match => Object.hasOwn(errors, match.route.id))
+      : -1;
+  const renderedMatches = boundary < 0 ? matches : matches.slice(0, boundary);
+  const cssFiles = collectCssFilesFromRoutes(
+    renderedMatches,
+    routes,
+    documentStyles,
+  );
 
   // Find the deepest non-client-component route for CSS injection.
   // Client component routes have their element replaced with Component during
   // hydration, so injecting CSSLinks there causes a hydration mismatch.
   let cssInjectionIndex = -1;
   if (cssFiles.length > 0) {
-    for (let i = routerContext.matches.length - 1; i >= 0; i--) {
+    let leaf = -1;
+    for (let i = renderedMatches.length - 1; i >= 0; i--) {
+      // An error-boundary-only group has no element to carry initial CSS.
+      if (documentStyles && !renderedMatches[i].route.element) continue;
+      if (leaf === -1) leaf = i;
       const matchRoute = findRouteInTree(
         routes,
-        routerContext.matches[i].route.id,
+        renderedMatches[i].route.id,
       ) as ModernRouteObject | null;
       if (matchRoute && !matchRoute.isClientComponent) {
         cssInjectionIndex = i;
@@ -99,7 +133,11 @@ export const createServerPayload = (
     }
     // Fallback to leaf route if all routes are client components
     if (cssInjectionIndex === -1) {
-      cssInjectionIndex = routerContext.matches.length - 1;
+      cssInjectionIndex = leaf;
+    }
+    // CSSLinks below already delivers these exact hrefs in the initial HTML.
+    if (documentStyles && cssInjectionIndex >= 0) {
+      for (const href of cssFiles) documentStyles.delete(href);
     }
   }
 

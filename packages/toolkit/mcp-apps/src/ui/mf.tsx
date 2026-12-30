@@ -4,7 +4,11 @@ import * as ReactDOM from 'react-dom';
 import * as ReactDOMClient from 'react-dom/client';
 import * as JsxRuntime from 'react/jsx-runtime';
 import * as JsxDevRuntime from 'react/jsx-dev-runtime';
-import { createMcpView, type McpCapabilities } from './react';
+import {
+  createMcpView,
+  type McpCapabilities,
+  type McpErrorViewProps,
+} from './react';
 
 export interface MfViewConfig {
   name: string;
@@ -42,6 +46,7 @@ export function createMfView(config: MfViewConfig) {
     const mod = await runtime.loadRemote<{
       default: React.ComponentType<Record<string, unknown>>;
       mcpCapabilities?: McpCapabilities;
+      mcpErrorView?: React.ComponentType<McpErrorViewProps>;
     }>(
       config.expose === './'
         ? config.name
@@ -55,6 +60,7 @@ export function createMfView(config: MfViewConfig) {
         mod.default,
         { name: config.view, version: '1.0.0' },
         mod.mcpCapabilities,
+        { errorView: mod.mcpErrorView },
       ),
     };
   });

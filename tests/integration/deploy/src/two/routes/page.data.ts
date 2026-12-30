@@ -1,3 +1,3 @@
 export const loader = () => {
-  return 'Hello Modern.js';
+  return 'Hello from entry two';
 };

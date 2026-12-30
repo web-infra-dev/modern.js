@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsbuild-hook",
+    "testFile": "tests/integration/rsbuild-hook/tests/index.test.ts",
+    "testNamePattern": "publishes the entry and its scripts under the final release path"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": ", assetLayout()",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "external-runtime-chunk",
+      "configAppend": "output: { disableInlineRuntimeChunk: true }"
+    }
+  ]
+}

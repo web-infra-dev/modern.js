@@ -1,5 +1,8 @@
 import { renderSSRStream } from '@modern-js/render/ssr';
 import { storage } from '@modern-js/runtime-utils/node';
+import type { DefaultTreeAdapterTypes } from 'parse5';
+import type { TInternalRuntimeContext } from '../../context';
+import { escapeAttribute } from '../../resources/html';
 import { RenderLevel } from '../../constants';
 import { enqueueFromEntries, hasDeferredResolvers } from './deferredScript';
 import { DeferredScriptOutputCoordinator } from './deferredScriptOutputCoordinator';
@@ -12,6 +15,53 @@ import {
   resolveStreamingMode,
 } from './shared';
 import { getTemplates } from './template';
+
+async function includeClientRouteStyles(
+  shell: string,
+  { rscDocumentStyles }: TInternalRuntimeContext,
+) {
+  if (!rscDocumentStyles?.size) return shell;
+  const hrefs = new Set(rscDocumentStyles);
+  // Use HTML locations rather than serializing the shell: custom inline scripts,
+  // comments and attribute escaping must remain byte-for-byte intact.
+  const { parse } = await import('parse5');
+  const doc = parse(shell, { sourceCodeLocationInfo: true });
+  let offset: number | undefined;
+  function visit(node: DefaultTreeAdapterTypes.Node) {
+    if ('tagName' in node) {
+      const location = node.sourceCodeLocation;
+      if (node.tagName === 'head')
+        offset = location?.endTag?.startOffset ?? location?.endOffset;
+      if (node.tagName === 'body') offset ??= location?.startOffset;
+      if (node.tagName === 'link') {
+        const rel = node.attrs
+          .find(attr => attr.name === 'rel')
+          ?.value.toLowerCase()
+          .split(/\s+/);
+        const href = node.attrs.find(attr => attr.name === 'href')?.value;
+        if (
+          href &&
+          rel?.includes('stylesheet') &&
+          !rel.includes('alternate') &&
+          !node.attrs.some(
+            attr =>
+              attr.name === 'disabled' ||
+              (attr.name === 'media' &&
+                !['', 'all'].includes(attr.value.trim().toLowerCase())),
+          )
+        )
+          hrefs.delete(href);
+      }
+    }
+    if ('childNodes' in node) for (const child of node.childNodes) visit(child);
+  }
+  visit(doc);
+  if (offset === undefined || !hrefs.size) return shell;
+  const links = [...hrefs]
+    .map(href => `<link rel="stylesheet" href="${escapeAttribute(href)}" />`)
+    .join('');
+  return shell.slice(0, offset) + links + shell.slice(offset);
+}
 
 export const createReadableStreamFromElement: CreateReadableStreamFromElement =
   async (request, rootElement, options) => {
@@ -26,14 +76,21 @@ export const createReadableStreamFromElement: CreateReadableStreamFromElement =
       rscRoot,
     } = options;
 
-    const { shellBefore, shellAfter } = await getTemplates(htmlTemplate, {
-      renderLevel: RenderLevel.SERVER_RENDER,
-      runtimeContext,
-      ssrConfig,
-      request,
-      config,
-      entryName,
-    });
+    const { shellBefore: before, shellAfter } = await getTemplates(
+      htmlTemplate,
+      {
+        renderLevel: RenderLevel.SERVER_RENDER,
+        runtimeContext,
+        ssrConfig,
+        request,
+        config,
+        entryName,
+      },
+    );
+
+    const shellBefore = rscRoot
+      ? await includeClientRouteStyles(before, runtimeContext)
+      : before;
 
     try {
       const readableOriginal = await renderSSRStream(rootElement, {

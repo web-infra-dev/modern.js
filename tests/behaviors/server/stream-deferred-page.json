@@ -1,0 +1,21 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/streaming.test.ts",
+    "testNamePattern": "shows pending UI before deferred data is released|renders deferred results on navigation and reports rejected data in the document"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/routes/user/[id]/page.loader.ts",
+    "from": "return defer({ data: user });",
+    "to": "return { data: await user };"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

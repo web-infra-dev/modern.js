@@ -7,7 +7,7 @@
   "exports": {
     ".": {
       "source": "./src/index.tsx",
-      "default": "./dist/index.js"
+      "default": "./prebuilt.cjs"
     },
     "./card": {
       "source": "./src/card/index.tsx",

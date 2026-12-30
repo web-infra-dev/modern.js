@@ -1,18 +1,11 @@
-import { existsSync } from 'fs';
-import path from 'path';
-import { getPort, killApp, launchApp } from '../../../utils/modernTestUtils';
+import path from 'node:path';
+import { devHomepage } from './homepage';
 
-describe('local config', () => {
-  test(`should load local config in function format correctly`, async () => {
-    const fixtures = path.resolve(__dirname, '../fixtures');
+const appDir = path.resolve(__dirname, '../fixtures/local-config-function');
 
-    const appDir = path.resolve(fixtures, 'local-config-function');
-    const appPort = await getPort();
-    const app = await launchApp(appDir, appPort);
-
-    expect(
-      existsSync(path.join(appDir, 'dist/bar/html/index/index.html')),
-    ).toBeTruthy();
-    await killApp(app);
+test('dev combines the title computed by the local function with the shared description', async () => {
+  expect(await devHomepage(appDir)).toEqual({
+    titles: ['Handbook (development)'],
+    descriptions: ['Guides for contributors'],
   });
 });

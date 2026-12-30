@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-app",
+    "testFile": "tests/integration/rsc-ssr-app/tests/index.test.ts",
+    "testNamePattern": "styles the counter region without relying on production hydration"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/server-component-root/App.tsx",
+    "from": "import styles from './App.module.less';",
+    "to": "const styles = { root: '' };"
+  },
+  "matrix": [
+    {
+      "name": "single-initial-bundle",
+      "configAppend": "performance: { chunkSplit: { strategy: 'all-in-one' } }"
+    }
+  ]
+}

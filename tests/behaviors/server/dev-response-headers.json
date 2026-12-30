@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/dev-server",
+    "testFile": "tests/integration/dev-server/tests/index.test.ts",
+    "testNamePattern": "delivers custom server headers"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "{ 'X-Server-Header': 'test-server-header' }",
+    "to": "undefined"
+  },
+  "matrix": [
+    {
+      "name": "in-memory-app",
+      "configAppend": "dev: { writeToDisk: false }"
+    }
+  ]
+}

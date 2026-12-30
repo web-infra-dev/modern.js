@@ -8,26 +8,32 @@ const Page = () => {
   const params = useParams<{
     id: string;
   }>();
-  const data = useLoaderData() as string;
-  const dataWrap = data && <span className="data-wrapper">{data}</span>;
-  const { submit } = useFetcher();
-  const handleClick = () => {
-    const user = {
-      name: 'modern_three_action',
-    };
-    return submit(user, {
-      method: 'post',
-      encType: 'application/json',
-    });
-  };
+  const savedName = useLoaderData() as string | null;
+  const fetcher = useFetcher();
 
   return (
     <div>
-      <span>item page, param is {params.id}</span>
-      <span className="modern-test-name">{dataWrap}</span>
-      <div className="action-btn" onClick={handleClick}>
-        update
-      </div>
+      <span data-testid="user-profile-id">item page, param is {params.id}</span>
+      <output aria-label="Saved display name">
+        {savedName ?? 'Not saved yet'}
+      </output>
+      <form
+        onSubmit={event => {
+          event.preventDefault();
+          const name = new FormData(event.currentTarget).get('name');
+          fetcher.submit(
+            { name },
+            { method: 'post', encType: 'application/json' },
+          );
+        }}
+      >
+        <label>
+          Display name <input name="name" required />
+        </label>
+        <button type="submit" disabled={fetcher.state !== 'idle'}>
+          Save name
+        </button>
+      </form>
     </div>
   );
 };

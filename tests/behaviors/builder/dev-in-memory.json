@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/write-to-dist",
+    "testFile": "tests/integration/write-to-dist/tests/index.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "writeToDisk: false",
+    "to": "writeToDisk: true"
+  },
+  "matrix": [
+    {
+      "name": "custom-output-paths",
+      "configAppend": "output: { distPath: { html: 'pages', js: 'scripts' } }"
+    }
+  ]
+}
