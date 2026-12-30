@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-routes",
+    "testFile": "tests/integration/rsc-ssr-routes/tests/index.test.ts",
+    "testNamePattern": "keeps the server home value on hydration and uses the client loader when returning from a deep link$"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/loader/routes/page.data.client.ts"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

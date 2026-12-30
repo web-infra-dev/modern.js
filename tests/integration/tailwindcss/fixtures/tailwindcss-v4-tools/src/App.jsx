@@ -30,10 +30,9 @@ const App = () => {
       <section className="mb-10 bg-white dark:bg-gray-800 p-6 rounded-lg shadow-md dark:shadow-gray-900/30 transition-colors duration-300">
         <div className="flex flex-wrap gap-4">
           <div className="flex flex-col items-center">
-            <div className="w-12 h-12 rounded-full bg-primary dark:bg-dark-primary mb-1" />
-            <span className="text-xs text-gray-600 dark:text-gray-300">
-              bg-primary
-            </span>
+            <div className="rounded-full bg-primary dark:bg-dark-primary px-2 text-white">
+              Project theme color
+            </div>
           </div>
           <div className="flex flex-col items-center">
             <div className="w-12 h-12 rounded-full bg-secondary dark:bg-dark-secondary mb-1" />
@@ -48,8 +47,8 @@ const App = () => {
         <div className="space-y-6">
           <div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="p-4 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200">
-                text
+              <div className="plain-css-sample p-4 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200">
+                Plain CSS sample
               </div>
               <div className="p-4 bg-gray-100 dark:bg-gray-700 text-shadow text-gray-800 dark:text-gray-200">
                 shadow text

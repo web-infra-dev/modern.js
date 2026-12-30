@@ -19,7 +19,7 @@
   "engines": {
     "node": ">=20"
   },
-  "version": "3.18.0",
+  "version": "3.19.0",
   "main": "./dist/index.js",
   "bin": {
     "create": "./bin/run.js"
@@ -45,7 +45,7 @@
     "@modern-js/rslib": "workspace:*",
     "@scripts/rstest-config": "workspace:*",
     "@types/node": "^20",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   },
   "publishConfig": {
