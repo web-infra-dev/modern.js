@@ -1,4 +1,0 @@
-{
-  "views": { "diagnosis": "./src/report/Diagnosis.tsx" },
-  "prefersBorder": true
-}

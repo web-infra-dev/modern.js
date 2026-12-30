@@ -1,0 +1,4 @@
+{
+  "views": { "product": "./src/Card.tsx" },
+  "prefersBorder": true
+}

@@ -170,34 +170,31 @@ For independent Hono servers, create `handle = createFetchHandler(createServer)`
 
 ### Compose cards with OpenUI
 
-The optional `@modern-js/mcp-apps/openui` entry exports `createOpenUITools`. Install `@openuidev/lang-core` and Zod 4, plus `@openuidev/react-lang` for React cards. In a shared module, use OpenUI's `defineComponent` for component names, descriptions and props. Use `createLibrary` to register the components and the root. The server can use `component: null` and the card can bind React implementations to the same definitions.
+Install `@openuidev/lang-core`, `@openuidev/react-lang` and Zod 4. Define a component name, description, props and React implementation with `defineComponent` in a shared module. Use `createLibrary` to set the root. The [product card example](https://github.com/web-infra-dev/modern.js/tree/main/packages/toolkit/mcp-apps/examples/openui) uses `Product` as its root and declares the `product` view in `mcp-views.json`.
 
-Keep the MCP imports above, declare a `report` view in `mcp-views.json` and register the business tools on the same server. This example assumes the library provides `Report` and `Timings` and the app registers `analyze_build`.
+Keep the MCP server imports above and use `createOpenUITools` to register both tools.
 
 {/* prettier-ignore */}
 ```ts
 import { createOpenUITools } from '@modern-js/mcp-apps/openui'
-import { library } from '../../shared/catalog'
-import { z } from 'zod'
+import { library } from '../../shared/product'
 
 const registerOpenUI = createOpenUITools({
   library,
-  context: { dataUrl: z.string().url() },
-  instructions: 'Call analyze_build first. Only show relevant panels.',
-  examples: ['root = Report("Build time", [Timings()])'],
+  examples: ['root = Product("Headphones", 299)'],
 })
 
 async function createServer(request: Request) {
-  const server = new McpServer({ name: 'reports', version: '1.0.0' })
+  const server = new McpServer({ name: 'openui', version: '1.0.0' })
   const views = await registerUiResources(server, { request })
-  registerOpenUI(server, views.report)
+  registerOpenUI(server, views.product)
   return server
 }
 ```
 
-`get_openui_spec` returns signatures, descriptions, instructions and examples. The host model uses the analysis to compose a layout and calls `render_ui`. The server checks the static component tree, references and props and rejects state, queries and mutations. Optionally provide `validate(root)` and return an error string to reject a layout.
+The host model reads component signatures, descriptions and examples from `get_openui_spec`, generates the DSL and calls `render_ui({ ui })`. The server checks the static component tree, references and props and rejects state, queries and mutations. The card receives `ui` in `structuredContent` and renders `<Renderer library={library} response={ui} isStreaming={false} />` with the same library.
 
-`context` accepts optional Zod field definitions. On success the card receives `ui` and the validated context fields as `structuredContent`. The names `ui` and `mcpApp` are reserved. Render `response={ui}` with the OpenUI `Renderer` and let the components load their own data. See the [Rsdoctor example](https://github.com/web-infra-dev/modern.js/tree/main/packages/toolkit/mcp-apps/examples/rsdoctor).
+Optionally use `instructions` to guide the model or return an error string from `validate(root)` to reject a layout. The `context` option accepts extra Zod field definitions. Validated values are passed to the card alongside `ui`. The names `ui` and `mcpApp` are reserved.
 
 ## Application entries and URL pages
 

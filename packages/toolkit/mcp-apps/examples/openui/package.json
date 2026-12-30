@@ -1,15 +1,14 @@
 {
   "private": true,
-  "name": "@examples/mcp-apps-rsdoctor",
+  "name": "@examples/mcp-apps-openui",
   "version": "0.1.0",
   "scripts": {
-    "dev": "pnpm build && modern dev",
+    "dev": "modern dev",
     "build": "modern build",
     "serve": "modern serve",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "2.3.1",
     "@modelcontextprotocol/ext-apps": "2.0.4",
     "@modelcontextprotocol/server": "2.3.1",
     "@modern-js/mcp-apps": "workspace:*",
@@ -18,9 +17,6 @@
     "@modern-js/server-runtime": "workspace:*",
     "@openuidev/lang-core": "1.4.3",
     "@openuidev/react-lang": "1.4.3",
-    "@rsdoctor/agent-cli": "0.1.2",
-    "ipaddr.js": "2.5.0",
-    "lucide-react": "0.575.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^4.6.7"
@@ -28,8 +24,6 @@
   "devDependencies": {
     "@modern-js/app-tools": "workspace:*",
     "@modern-js/tsconfig": "workspace:*",
-    "@rsdoctor/core": "2.0.5",
-    "@rspack/core": "2.3.7",
     "@types/node": "^20",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

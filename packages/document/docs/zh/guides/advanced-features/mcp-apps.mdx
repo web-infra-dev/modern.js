@@ -173,34 +173,31 @@ export const { POST, GET, DELETE } = createBffHandlers(createServer)
 
 ### 用 OpenUI 让宿主模型编排卡片
 
-可选入口 `@modern-js/mcp-apps/openui` 提供 `createOpenUITools`。项目需安装 `@openuidev/lang-core` 和 Zod 4，React 卡片另需 `@openuidev/react-lang`。在共享模块用 OpenUI 的 `defineComponent` 声明组件名、描述和属性，用 `createLibrary` 注册组件和根节点。服务端定义可使用 `component: null`，卡片复用定义并绑定实际的 React 组件。
+安装 `@openuidev/lang-core`、`@openuidev/react-lang` 和 Zod 4。在共享模块里用 `defineComponent` 声明组件名、描述、属性和 React 实现，再用 `createLibrary` 指定根组件。下面的[商品卡片示例](https://github.com/web-infra-dev/modern.js/tree/main/packages/toolkit/mcp-apps/examples/openui)将 `Product` 注册为根组件，在 `mcp-views.json` 中声明 `product` 视图。
 
-沿用上面的 MCP 服务端导入，在 `mcp-views.json` 声明 `report` 卡片，并在同一个 server 注册业务工具。以下示例假设组件库提供 `Report`、`Timings`，业务工具名为 `analyze_build`。
+沿用上面的 MCP 服务端导入，用 `createOpenUITools` 一次注册两个工具。
 
 {/* prettier-ignore */}
 ```ts
 import { createOpenUITools } from '@modern-js/mcp-apps/openui'
-import { library } from '../../shared/catalog'
-import { z } from 'zod'
+import { library } from '../../shared/product'
 
 const registerOpenUI = createOpenUITools({
   library,
-  context: { dataUrl: z.string().url() },
-  instructions: 'Call analyze_build first. Only show relevant panels.',
-  examples: ['root = Report("Build time", [Timings()])'],
+  examples: ['root = Product("降噪耳机", 299)'],
 })
 
 async function createServer(request: Request) {
-  const server = new McpServer({ name: 'reports', version: '1.0.0' })
+  const server = new McpServer({ name: 'openui', version: '1.0.0' })
   const views = await registerUiResources(server, { request })
-  registerOpenUI(server, views.report)
+  registerOpenUI(server, views.product)
   return server
 }
 ```
 
-`get_openui_spec` 返回组件签名、描述、说明和示例。宿主模型根据业务工具的分析结果生成 DSL，调用 `render_ui`。服务端校验完整的静态组件树、引用和属性，拒绝状态、查询和变更语句。可传入 `validate(root)`，返回错误字符串以拒绝不符合业务要求的布局。
+宿主模型通过 `get_openui_spec` 获取组件签名、描述和示例，生成 DSL 后调用 `render_ui({ ui })`。服务端校验静态组件树、引用和属性，拒绝状态、查询和变更语句。卡片从 `structuredContent` 接收 `ui`，使用同一个组件库渲染 `<Renderer library={library} response={ui} isStreaming={false} />`。
 
-`context` 是可选的 Zod 字段集合。成功时，`ui` 和通过校验的上下文字段一起作为 `structuredContent` 传给卡片。不要用 `ui` 或 `mcpApp` 作为上下文字段名。卡片用 OpenUI 的 `Renderer` 渲染 `response={ui}`，业务组件自行读取数据。详见 [Rsdoctor 示例](https://github.com/web-infra-dev/modern.js/tree/main/packages/toolkit/mcp-apps/examples/rsdoctor)。
+可选参数 `instructions` 用来补充生成说明，`validate(root)` 可以返回错误字符串来拒绝布局。`context` 接受额外的 Zod 字段定义，校验后的值会和 `ui` 一起传给卡片。`ui` 和 `mcpApp` 是保留字段名。
 
 ## 使用应用入口和 URL 页面
 

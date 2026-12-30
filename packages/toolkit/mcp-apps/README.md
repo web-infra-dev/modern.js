@@ -14,7 +14,7 @@ Install `react`, `react-dom`, `@modelcontextprotocol/server` and `@modelcontextp
 
 Install `@openuidev/lang-core` and Zod 4 for the server and `@openuidev/react-lang` for the React card. The separate `@modern-js/mcp-apps/openui` entry exports `createOpenUITools`. It builds a component reference from your library and registers `get_openui_spec` and `render_ui` on each MCP server. Existing server and React entries do not import OpenUI.
 
-The [Rsdoctor example](./examples/rsdoctor) shows host-generated layouts, server-side Agent CLI analysis, a streaming BFF route for `rsdoctor-data.json`, shared browser-side parsing and a standalone preview.
+The [minimal product card](./examples/openui) shares one component definition between the MCP server and the React renderer.
 
 ## Build plugin
 
