@@ -18,25 +18,25 @@ import {
 
 const projectDir = path.resolve(__dirname, '..');
 
+let isolated: Awaited<ReturnType<typeof createIsolatedTestApp>>;
+let app: Awaited<ReturnType<typeof launchApp>>;
+let origin: string;
+
+beforeAll(async () => {
+  isolated = await createIsolatedTestApp(projectDir);
+  const port = await getPort();
+  origin = `http://localhost:${port}`;
+  app = await launchApp(isolated.appDir, port);
+});
+
+afterAll(async () => {
+  if (app) {
+    await killApp(app);
+  }
+  await isolated?.cleanup();
+});
+
 describe('router-ssr-i18n redirects', () => {
-  let isolated: Awaited<ReturnType<typeof createIsolatedTestApp>>;
-  let app: Awaited<ReturnType<typeof launchApp>>;
-  let origin: string;
-
-  beforeAll(async () => {
-    isolated = await createIsolatedTestApp(projectDir);
-    const port = await getPort();
-    origin = `http://localhost:${port}`;
-    app = await launchApp(isolated.appDir, port);
-  });
-
-  afterAll(async () => {
-    if (app) {
-      await killApp(app);
-    }
-    await isolated?.cleanup();
-  });
-
   test('redirects unlocalized route paths by request language', async () => {
     const redirect = (url: string, headers: Record<string, string> = {}) =>
       fetch(`${origin}${url}`, { headers, redirect: 'manual' });
@@ -78,25 +78,14 @@ describe('router-ssr-i18n redirects', () => {
 });
 
 describe('router-ssr-i18n rendered routes', () => {
-  let isolated: Awaited<ReturnType<typeof createIsolatedTestApp>>;
-  let app: Awaited<ReturnType<typeof launchApp>>;
   let browser: Browser;
-  let origin: string;
 
   beforeAll(async () => {
-    isolated = await createIsolatedTestApp(projectDir);
-    const port = await getPort();
-    origin = `http://localhost:${port}`;
-    app = await launchApp(isolated.appDir, port);
     browser = await puppeteer.launch(launchOptions as any);
   });
 
   afterAll(async () => {
     await browser?.close();
-    if (app) {
-      await killApp(app);
-    }
-    await isolated?.cleanup();
   });
 
   test('renders translated SSR routes and updates the URL and content when switching language', async () => {

@@ -11,9 +11,9 @@ export default defineConfig({
   // Framework tests spawn many build/dev-server/puppeteer tasks; cap file-level
   // concurrency to avoid CI resource contention without changing assertions.
   pool: {
-    maxWorkers: '50%',
+    maxWorkers: 4,
   },
-  retry: 1,
+  retry: 0,
   testTimeout: 60_000,
   hookTimeout: 60_000,
 });

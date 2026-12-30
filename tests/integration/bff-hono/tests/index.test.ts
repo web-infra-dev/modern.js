@@ -171,8 +171,8 @@ for (const mode of ['dev', 'production'] as const) {
     });
 
     test('transforms the BFF reply only in the configured client', async () => {
-      await withPage(async page => {
-        for (const name of ['River', 'Ocean']) {
+      for (const name of ['River', 'Ocean']) {
+        await withPage(async page => {
           await page.setExtraHTTPHeaders({ 'x-greeting-name': name });
           const [response] = await Promise.all([
             page.waitForResponse(res => new URL(res.url()).pathname === prefix),
@@ -182,8 +182,8 @@ for (const mode of ['dev', 'production'] as const) {
           const raw = await response.json();
           expect(raw.message).toBe(`Hello ${name}`);
           await expectText(page, '.hello', `Custom SDK: ${raw.message}`);
-        }
-      });
+        });
+      }
     });
 
     test('uploads the file selected by the user', async () => {

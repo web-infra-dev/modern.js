@@ -35,7 +35,7 @@ const expectIndependentEntries = async (browser: Browser, appPort: number) => {
     try {
       const response = await page.goto(
         `http://localhost:${appPort}${entry.path}`,
-        { waitUntil: 'networkidle0' },
+        { waitUntil: 'load' },
       );
       expect(response?.status(), entry.path).toBe(200);
       expect(new URL(page.url()).pathname).toBe(entry.path);

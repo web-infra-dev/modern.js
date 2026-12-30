@@ -379,12 +379,12 @@ describe.sequential('deploy server', () => {
       env: { DEPLOY_MODE: 'server' },
     });
     expect(build.code, build.stderr || build.stdout).toBe(0);
+    await deploy('server', 'node');
   });
 
   afterAll(cleanOutputs);
 
   test('serves SSR navigation and BFF from a standalone Node deployment', async () => {
-    await deploy('server', 'node');
     await withStandaloneNodeOutput(async host => {
       await expectBffResponse(await fetch(`${host}/api/context`));
       const browser = await puppeteer.launch({
@@ -432,7 +432,6 @@ describe.sequential('deploy server', () => {
   });
 
   test('preserves static cache control in the deployed Node server', async () => {
-    await deploy('server', 'node');
     await withStandaloneNodeOutput(checkStaticCacheControl);
   });
 });
