@@ -4,12 +4,7 @@ import {
   StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client';
 import { ArrowRight, Check, Code2, Copy, Link2, Plug, X } from 'lucide-react';
-import {
-  sample,
-  type Payload,
-  type ReadSection,
-  type Section,
-} from '../../shared/report';
+import { samplePath, type Payload, type Section } from '../../shared/report';
 import { Report } from '../report/Diagnosis';
 import './page.css';
 
@@ -27,13 +22,11 @@ async function call(name: string, args: Record<string, unknown> = {}) {
     const first = result.content[0];
     const text = first?.type === 'text' ? first.text : '';
     if (result.isError) throw new Error(text || '调用失败');
-    return { text, props: result.structuredContent, data: result._meta?.data };
+    return { text, props: result.structuredContent };
   } finally {
     await client.close();
   }
 }
-const read: ReadSection = async query =>
-  (await call('read_manifest', query)).data;
 
 // The standalone preview has no model. Derive editable examples from the
 // sections present in this report. Real hosts compose their own OpenUI Lang.
@@ -72,6 +65,7 @@ function presets(analysis: {
 }
 
 export default function Page() {
+  const sample = new URL(samplePath, location.origin).href;
   const [url, setUrl] = useState('');
   const [payload, setPayload] = useState<Payload>();
   const [summary, setSummary] = useState('');
@@ -91,7 +85,7 @@ export default function Page() {
     setDraft(payload?.ui ?? '');
     dialog.current?.showModal();
   };
-  async function render(manifestUrl: string, ui?: string) {
+  async function render(dataUrl: string, ui?: string) {
     setBusy(true);
     setError('');
     try {
@@ -100,7 +94,7 @@ export default function Page() {
         setTemplates({});
         setFailed([]);
         const [analysis, catalog] = await Promise.all([
-          call('analyze_build', { manifestUrl }),
+          call('analyze_build', { dataUrl }),
           call('get_openui_spec'),
         ]);
         const data = JSON.parse(analysis.text);
@@ -111,7 +105,7 @@ export default function Page() {
         setSpec(catalog.text);
         ui = layouts['诊断概览'];
       }
-      const result = await call('render_ui', { manifestUrl, ui });
+      const result = await call('render_ui', { dataUrl, ui });
       setPayload(result.props as Payload);
       dialog.current?.close();
     } catch (err) {
@@ -156,13 +150,13 @@ export default function Page() {
         >
           <Link2 size={18} />
           <input
-            aria-label="Manifest URL"
+            aria-label="Rsdoctor data URL"
             value={url}
             onChange={e => setUrl(e.target.value)}
             disabled={busy}
             autoComplete="off"
             spellCheck={false}
-            placeholder="粘贴 manifest.json 地址或 Rsdoctor 分享链接"
+            placeholder="粘贴 rsdoctor-data.json 直链"
           />
           {url && (
             <button
@@ -185,9 +179,9 @@ export default function Page() {
         <div className="hint">
           <span>
             {payload &&
-              (payload.manifestUrl === sample
+              (payload.dataUrl === sample
                 ? '示例报告 · 当前应用的生产构建'
-                : '当前报告 · ' + new URL(payload.manifestUrl).hostname)}
+                : '当前报告 · ' + new URL(payload.dataUrl).hostname)}
           </span>
           <span>预览使用可编辑的 DSL 示例，连接宿主后由模型编排。</span>
         </div>
@@ -205,13 +199,13 @@ export default function Page() {
                   key={name}
                   disabled={busy}
                   aria-pressed={payload.ui === ui}
-                  onClick={() => render(payload.manifestUrl, ui)}
+                  onClick={() => render(payload.dataUrl, ui)}
                 >
                   {name}
                 </button>
               ))}
             </div>
-            <Report {...payload} read={read} />
+            <Report {...payload} />
             <div className="source">
               单次构建 · JS 统计原始文件体积，不含 Source Map。
               <span>模块和依赖采用 parsedSize。</span>
@@ -254,8 +248,8 @@ export default function Page() {
               ，这个项目构建有什么问题？只展示相关的分析面板。
             </p>
             <p>
-              将示例地址换成你的 manifestUrl
-              即可分析其他构建。宿主需要支持卡片调用工具。
+              使用其他构建时，请换成允许浏览器跨域读取的 rsdoctor-data.json
+              直链。
             </p>
           </>
         ) : (
@@ -282,7 +276,7 @@ export default function Page() {
               <button
                 className="primary"
                 disabled={busy || !draft.trim()}
-                onClick={() => render(payload!.manifestUrl, draft)}
+                onClick={() => render(payload!.dataUrl, draft)}
               >
                 渲染报告
                 <ArrowRight size={16} />

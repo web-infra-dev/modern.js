@@ -1996,9 +1996,9 @@ importers:
       '@openuidev/react-lang':
         specifier: 1.4.3
         version: 1.4.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
-      '@rsdoctor/shared':
-        specifier: 2.0.5
-        version: 2.0.5(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(@types/node@20.19.43)
+      '@rsdoctor/agent-cli':
+        specifier: 0.1.2
+        version: 0.1.2
       ipaddr.js:
         specifier: 2.5.0
         version: 2.5.0
@@ -7977,6 +7977,11 @@ packages:
     peerDependenciesMeta:
       '@rsbuild/core':
         optional: true
+
+  '@rsdoctor/agent-cli@0.1.2':
+    resolution: {integrity: sha512-xjFWWtQodShNTdLCo13LoeYtnJ5nhTQ9mb7fkggrNGuY7HkAy4xFsHKqq3lHydTMvpX9+nR6g2uer+S105K0fw==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    hasBin: true
 
   '@rsdoctor/client@1.6.5':
     resolution: {integrity: sha512-k/k1X8Y+/7JbAiE7ELdSfTbRP51fKY0stHc1y1N2s0uF7RRBSozN5ENyD+5yJSIDgNP5N5lRnZF+1Pp4BOhhjA==}
@@ -22115,6 +22120,8 @@ snapshots:
   '@rsbuild/plugin-typed-css-modules@1.3.2(@rsbuild/core@2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0))':
     optionalDependencies:
       '@rsbuild/core': 2.3.9(@module-federation/runtime-tools@2.0.0)(core-js@3.50.0)
+
+  '@rsdoctor/agent-cli@0.1.2': {}
 
   '@rsdoctor/client@1.6.5': {}
 

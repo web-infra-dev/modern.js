@@ -282,6 +282,8 @@
   margin-top: 4px;
 }
 .rd-report .issue code {
+  flex-shrink: 0;
+  max-width: 30%;
   padding: 3px 6px;
   color: #9a5205;
   background: #fff3df;

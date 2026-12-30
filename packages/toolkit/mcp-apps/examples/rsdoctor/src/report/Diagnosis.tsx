@@ -1,4 +1,4 @@
-import { Suspense, createContext, useContext, type ReactNode } from 'react';
+import { Fragment } from 'react';
 import {
   createLibrary,
   defineComponent,
@@ -14,9 +14,14 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { McpViewProps } from '@modern-js/mcp-apps/react';
-import type { Payload, ReadSection } from '../../shared/report';
+import type { Payload } from '../../shared/report';
 import * as spec from '../../shared/catalog';
-import { ManifestProvider, useAssets, useSection } from './ManifestProvider';
+import {
+  AssetSelection,
+  ReportProvider,
+  useAssets,
+  useSection,
+} from './ReportProvider';
 import './report.css';
 
 const fmt = (value: number) =>
@@ -232,30 +237,14 @@ function Issues() {
   );
 }
 
-const Source = createContext<{ manifestUrl: string; read: ReadSection } | null>(
-  null,
-);
-function Panel({ children }: { children: ReactNode }) {
-  return (
-    <Suspense fallback={<p role="status">正在加载分区…</p>}>
-      {children}
-    </Suspense>
-  );
-}
-
 const library = createLibrary({
   root: spec.Report.name,
   components: [
     defineComponent({
       ...spec.Report,
       component: function Root({ props, renderNode }) {
-        const source = useContext(Source)!;
         return (
-          <ManifestProvider
-            {...source}
-            scope={props.scope ?? 'all'}
-            asset={props.asset}
-          >
+          <AssetSelection scope={props.scope ?? 'all'} asset={props.asset}>
             <div className="rd-report">
               <div className="caption">
                 <Layers3 size={16} />
@@ -264,11 +253,11 @@ const library = createLibrary({
               </div>
               <div className="sections">
                 {props.blocks.map((block, i) => (
-                  <Panel key={i}>{renderNode(block)}</Panel>
+                  <Fragment key={i}>{renderNode(block)}</Fragment>
                 ))}
               </div>
             </div>
-          </ManifestProvider>
+          </AssetSelection>
         );
       },
     }),
@@ -276,8 +265,8 @@ const library = createLibrary({
       ...spec.Split,
       component: ({ props, renderNode }) => (
         <div className="pair">
-          <Panel>{renderNode(props.left)}</Panel>
-          <Panel>{renderNode(props.right)}</Panel>
+          {renderNode(props.left)}
+          {renderNode(props.right)}
         </div>
       ),
     }),
@@ -293,47 +282,14 @@ const library = createLibrary({
   ],
 });
 
-export function Report({
-  manifestUrl,
-  ui,
-  read,
-}: Payload & { read: ReadSection }) {
+export function Report({ dataUrl, ui }: Payload) {
   return (
-    <Source.Provider value={{ manifestUrl, read }}>
-      <Renderer
-        key={JSON.stringify([manifestUrl, ui])}
-        library={library}
-        response={ui}
-        isStreaming={false}
-      />
-    </Source.Provider>
+    <ReportProvider key={dataUrl} dataUrl={dataUrl}>
+      <Renderer key={ui} library={library} response={ui} isStreaming={false} />
+    </ReportProvider>
   );
 }
 
-export default function Diagnosis({
-  ui,
-  manifestUrl,
-  mcpApp,
-}: McpViewProps<Payload>) {
-  return (
-    <Report
-      ui={ui}
-      manifestUrl={manifestUrl}
-      read={async query => {
-        const result = await mcpApp.callServerTool({
-          name: 'read_manifest',
-          arguments: query,
-        });
-        if (result.isError || !result._meta?.data) {
-          const first = result.content[0];
-          throw new Error(
-            first?.type === 'text'
-              ? first.text
-              : '请确认宿主支持卡片调用工具并转发 _meta。',
-          );
-        }
-        return result._meta.data;
-      }}
-    />
-  );
+export default function Diagnosis({ ui, dataUrl }: McpViewProps<Payload>) {
+  return <Report ui={ui} dataUrl={dataUrl} />;
 }

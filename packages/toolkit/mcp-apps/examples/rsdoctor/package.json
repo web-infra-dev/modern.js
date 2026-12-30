@@ -18,7 +18,7 @@
     "@modern-js/server-runtime": "workspace:*",
     "@openuidev/lang-core": "1.4.3",
     "@openuidev/react-lang": "1.4.3",
-    "@rsdoctor/shared": "2.0.5",
+    "@rsdoctor/agent-cli": "0.1.2",
     "ipaddr.js": "2.5.0",
     "lucide-react": "0.575.0",
     "react": "^19.3.1",

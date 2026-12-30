@@ -1,4 +1,6 @@
-export const sample = 'rsdoctor://sample';
+export const samplePath = '/api/rsdoctor-data.json';
+export const maxBytes = 128 * 1024 * 1024;
+export class ReportError extends Error {}
 export const scopes = ['all', 'initial', 'async'] as const;
 export type Scope = (typeof scopes)[number];
 export type Asset = { name: string; bytes: number; initial: boolean | null };
@@ -34,7 +36,4 @@ export type Data = {
   errors: { count: number; rows: Issue[] };
 };
 export type Query = { section: Section; scope?: Scope; asset?: string };
-export type Payload = { manifestUrl: string; ui: string };
-export type ReadSection = (
-  query: Query & { manifestUrl: string },
-) => Promise<unknown>;
+export type Payload = { dataUrl: string; ui: string };

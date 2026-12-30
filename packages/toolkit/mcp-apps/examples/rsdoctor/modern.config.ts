@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { appTools, defineConfig } from '@modern-js/app-tools';
 import { bffPlugin } from '@modern-js/plugin-bff';
 import { mcpAppsPlugin } from '@modern-js/mcp-apps/cli';
@@ -12,17 +13,25 @@ export default defineConfig({
     mcpAppsPlugin({ views: './mcp-views.json', inline: true }),
   ],
   tools: {
-    rspack(_config, { appendPlugins, isProd, target }) {
-      // Profile the preview itself. Keep source-bearing shards outside dist.
+    rspack(config, { appendPlugins, isProd, target }) {
+      // Profile the preview itself. Keep the full report outside dist.
       if (isProd && target === 'web') {
+        // Give the demo a real, reproducible JS size budget to diagnose.
+        config.performance = {
+          hints: 'warning',
+          assetFilter: name => name.endsWith('.js'),
+          maxAssetSize: 300 * 1024,
+          maxEntrypointSize: 600 * 1024,
+        };
         appendPlugins(
           new RsdoctorRspackPlugin({
             autoOpenBrowser: false,
             disableClientServer: true,
             output: {
-              mode: 'normal',
+              mode: 'brief',
+              options: { type: ['json'] },
               reportCodeType: 'noCode',
-              reportDir: process.cwd(),
+              reportDir: path.resolve(process.cwd(), '.rsdoctor'),
             },
           }),
         );

@@ -185,7 +185,7 @@ import { z } from 'zod'
 
 const registerOpenUI = createOpenUITools({
   library,
-  context: { manifestUrl: z.string().url() },
+  context: { dataUrl: z.string().url() },
   instructions: 'Call analyze_build first. Only show relevant panels.',
   examples: ['root = Report("Build time", [Timings()])'],
 })

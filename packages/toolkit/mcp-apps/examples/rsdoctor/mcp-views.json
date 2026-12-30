@@ -1,4 +1,5 @@
 {
   "views": { "diagnosis": "./src/report/Diagnosis.tsx" },
+  "csp": { "connectDomains": ["https:", "http:"] },
   "prefersBorder": true
 }

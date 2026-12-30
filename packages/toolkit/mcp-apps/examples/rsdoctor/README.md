@@ -1,6 +1,6 @@
 # 用 Modern.js MCP Apps 和 OpenUI 分析 Rsdoctor 报告
 
-把一份 Rsdoctor 报告交给支持 MCP Apps 的宿主。模型先查看构建证据，再选择值得展示的面板。卡片可以单独查明细，点击文件后无需重新调用模型。
+把一个 `rsdoctor-data.json` 直链交给支持 MCP Apps 的宿主。模型从 Agent CLI 的分析摘要中挑选证据，生成 OpenUI DSL。卡片在浏览器里直接读取同一份 JSON，点击产物查看模块时无需重新调用模型。
 
 ## 启动
 
@@ -12,10 +12,10 @@ pnpm --filter @examples/mcp-apps-rsdoctor build
 pnpm --filter @examples/mcp-apps-rsdoctor serve
 ```
 
-如果安装时禁用了脚本，先执行 `pnpm --filter '@examples/mcp-apps-rsdoctor^...' run build` 构建工作区依赖。示例生产构建会将自身的 Rsdoctor normal 报告写入本地 `.rsdoctor/`。使用 `rsdoctor://sample` 可立即验证，无需模型密钥或额外上传。指定 `PORT` 可以更换服务端口。
+如果安装时禁用了脚本，先执行 `pnpm --filter '@examples/mcp-apps-rsdoctor^...' run build` 构建工作区依赖。示例用 Rsdoctor 的 brief 模式分析自己的生产构建，把完整报告保存在本地 `.rsdoctor/`。构建时会对大于 300 KiB 的单个 JS 产物发出预算告警。[示例 JSON](http://127.0.0.1:8090/api/rsdoctor-data.json) 仅保留演示用字段。用 `PORT` 更换服务端口。
 
-- [浏览器预览](http://127.0.0.1:8090/)接受直接的 manifest URL 或含 `?manifest=` 的 Rsdoctor 分享链接。预览通过 MCP Client 调用服务，用可编辑的 DSL 示例模拟宿主选择。打开「OpenUI DSL」可查看模型能看到的摘要、组件规范并修改布局。
-- 在宿主添加 Streamable HTTP 地址 `http://127.0.0.1:8090/api/mcp`。跨设备连接时，把预览和 MCP 地址中的 `127.0.0.1` 换成宿主能访问的服务器 IP 或域名。宿主需支持 MCP Apps 的内联资源、卡片调用工具及转发工具结果的 `_meta`。只支持文本的客户端可查看摘要和规范。
+- 在[浏览器预览](http://127.0.0.1:8090/)粘贴自己的 JSON 直链。预览通过 MCP Client 调用服务，用可编辑的示例 DSL 模拟模型编排。打开「OpenUI DSL」可查看模型看到的摘要、组件规范并修改布局。
+- 在宿主添加 Streamable HTTP 地址 `http://127.0.0.1:8090/api/mcp`。跨设备时，将 MCP 地址和示例 JSON 地址中的 `127.0.0.1` 一起换成宿主和浏览器可访问的 IP 或域名。宿主需要支持内联 MCP Apps 资源，并允许卡片向报告来源发起网络请求。纯文本客户端能查看分析摘要和规范。
 
 ```json
 {
@@ -43,28 +43,40 @@ pnpm --filter @examples/mcp-apps-rsdoctor serve
 
 在宿主中尝试以下问题，把示例地址替换为实际报告地址。
 
-> 用 Rsdoctor 分析 rsdoctor://sample，这个项目构建有什么问题？区分实际告警和排查线索，只展示有证据的面板。
+> 用 Rsdoctor 分析 http://127.0.0.1:8090/api/rsdoctor-data.json，这个项目构建有什么问题？区分实际告警和排查线索，只展示有证据的面板。
 
 > 同一份报告，初始 JS 里哪个文件最大？只看初始 JS 和模块构成，允许我切换文件。
 
 ## 数据如何流动
 
-1. [业务工具](./api/lambda/mcp.ts) `analyze_build({manifestUrl})` 加载规则告警、产物、依赖和耗时，向模型返回有限的排名、计数和可用分区。单次构建只能提供排查线索。
-2. Modern.js 的 [createOpenUITools](../../src/openui/index.ts) 从[组件定义](./shared/catalog.ts)生成 `get_openui_spec`，注册 `render_ui` 并校验静态 DSL。由宿主模型决定组件组合。下面是一次可能的工具调用。
-3. [React 卡片](./src/report/Diagnosis.tsx) 根据 DSL 渲染。[ManifestProvider](./src/report/ManifestProvider.tsx) 让同一张卡片内的组件共享请求。组件通过仅对 App 可见的 `read_manifest` 读取分区，明细仅在结果的 `_meta.data` 内。宿主仍需按协议处理可见性。
-4. [服务端缓存](./api/server/manifest.ts)按完整报告 URL 共享索引和各分区的解析结果，最多 4 份，10 分钟过期。只有查看模块时才加载模块图，选择其他文件复用这份图。报告地址应指向固定的构建版本。
+1. [业务工具](./api/lambda/mcp.ts) `analyze_build({ dataUrl })` 在服务端下载报告。[分析逻辑](./api/server/analyze.ts) 使用 `@rsdoctor/agent-cli` 的进程内执行器运行 `build_summary` 和 `errors_list`，在数据规模允许时用 `bundle_optimize` 找出大 chunk 和相似包。工具补充 JS 与依赖排名，只返回有限的摘要、告警示例和可用分区。单次构建无法证明性能回退。
+2. 框架的 [createOpenUITools](../../src/openui/index.ts) 基于[组件定义](./shared/catalog.ts)生成 `get_openui_spec`，注册 `render_ui` 并校验静态 DSL。宿主模型根据用户问题和摘要选择布局，传入相同的 `dataUrl`。例如下面的调用只展示初始 JS 和关联模块。
+3. [React 卡片](./src/report/Diagnosis.tsx)收到的 `structuredContent` 只有 `dataUrl` 和 `ui`。[ReportProvider](./src/report/ReportProvider.tsx) 在浏览器里直接下载一次 JSON。[数据读取逻辑](./src/report/data.ts)按需索引各分区，组件共享解析结果，切换文件和布局复用缓存。更换 URL 或销毁卡片后释放缓存。不同宿主卡片各自加载。
 
 ```json
 {
-  "manifestUrl": "rsdoctor://sample",
+  "dataUrl": "http://127.0.0.1:8090/api/rsdoctor-data.json",
   "ui": "root = Report(\"初始 JS 分析\", [Split(Assets(), Modules())], \"initial\")"
 }
 ```
 
-## 报告和访问边界
+## 使用自己的报告
 
-- 使用单个 compiler 的 manifest。优先读取各分区的 `cloudData`，其次为 `data`。支持绝对 HTTP(S) 分片地址、相对地址及随整个报告目录复制的构建机路径。仅给出本地文件名或网页截图无法读取报告。多 compiler 报告需选定其中一个 manifest。
-- [加载器](./api/server/source.ts)只读取五类分区，忽略源码映射、构建配置和模块代码分片。产物分片本身可能含源码，服务端只向卡片提供筛选后的字段。manifest 限 8 MiB，每个分区最多 128 个分片、传输 48 MiB、解压 192 MiB。缺失或失败的分区在摘要中标明，其他分区可独立使用。
-- 示例没有身份认证，能连到服务的客户端均可调用工具。建议在可信网络使用，公网部署时在网关配置鉴权。远程报告及分片需要服务端能直接 GET，不会转发浏览器登录态。带签名的链接会出现在宿主工具参数中，只向可信宿主提供。
-- 默认拒绝保留网段和私网，重定向及分片也会检查。如报告确实在可信内网，启动时用 `RSDOCTOR_TRUSTED_ORIGINS=https://reports.example.com,https://cdn.example.com` 明确列出来源。若本机 VPN 将公网域名映射到 198.18.0.0/15，可设置 `RSDOCTOR_PROXY_DNS=1` 仅允许这类 HTTPS 域名的默认端口。仅在信任本机代理和网络时启用。
-- 统计 JS 原始字节，初始与异步按关联 chunk 的 `initial` 判断。模块和依赖用 `parsedSize`，多版本统计仅包含体积大于零的记录。模块按关联 chunk 排名，跳过拼接模块的聚合记录。压缩属于子阶段，不重复计入总耗时。
+在 Rsdoctor 2 的插件配置里启用 JSON 输出，参考[示例配置](./modern.config.ts)。
+
+```ts
+new RsdoctorRspackPlugin({
+  output: {
+    mode: 'brief',
+    options: { type: ['json'] },
+    reportCodeType: 'noCode',
+  },
+});
+```
+
+- 提供单个编译器的 `rsdoctor-data.json` 的 HTTP(S) 直链。数据须内嵌在 `data` 中。不会跟随 `series` 中的文件路径。建议每次构建使用独立 URL，避免分析和渲染看到不同版本。
+- 外部报告会分别由服务端和浏览器各请求一次，每次上限 128 MiB。两端都需要直接访问权限，不会携带浏览器登录态。签名地址需保留查询参数并在卡片加载时仍然有效，链接会出现在宿主工具参数中。
+- 浏览器跨域读取需要报告源允许 CORS。公开示例使用 `Access-Control-Allow-Origin: *`。建议用 HTTPS。卡片在 [mcp-views.json](./mcp-views.json) 中声明 HTTP(S) 连接权限。如果宿主要求明确的域名，请将 `csp.connectDomains` 改为实际报告来源和示例服务的完整 origin 后重新构建。宿主若拦截连接，服务端仍可能分析成功。
+- 完整报告可能包含源码、环境信息和构建配置。仅向可信宿主提供链接，并控制报告的访问范围。Agent CLI 读取私有临时目录里的单份分析输入，调用结束后删除。示例 MCP 服务没有身份认证，建议在可信网络使用。
+- [下载器](./api/server/source.ts) 默认拒绝服务端向保留网段和私网请求报告，重定向也会检查。如报告位于可信内网，启动时用 `RSDOCTOR_TRUSTED_ORIGINS=https://reports.example.com,https://cdn.example.com` 明确列出来源。若本机 VPN 将公网域名映射到 198.18.0.0/15，可在信任代理的前提下设置 `RSDOCTOR_PROXY_DNS=1` 允许这类 HTTPS 域名的默认端口。
+- JS 统计原始字节，按关联 chunk 的 `initial` 区分初始和异步。模块和依赖用 `parsedSize`，多版本统计仅包含体积大于零的记录。模块按关联 chunk 排名，跳过拼接模块的聚合记录。压缩属于子阶段，不重复计入总耗时。
