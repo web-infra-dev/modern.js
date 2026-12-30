@@ -58,6 +58,9 @@ const finish = (result: WorkerResult) => {
   });
 };
 
+// Stop delegated writes when the parent is killed without running exit hooks.
+process.once('disconnect', () => process.exit(1));
+
 process.once('message', (payload: WorkerPayload) => {
   compile(payload).then(
     () => finish({ ok: true }),

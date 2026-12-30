@@ -42,8 +42,11 @@ export async function resolveModernRsbuildConfig(
       modifyModernConfig: options.modifyModernConfig,
     });
 
+  const { lockDistPath: _lockDistPath, ...restOutput } =
+    modernConfig.output || {};
   const nonStandardConfig = {
     ...modernConfig,
+    output: modernConfig.output ? restOutput : modernConfig.output,
     plugins: modernConfig.builderPlugins,
   };
 

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { getArgv, getCommand, isUseRsc, logger } from '@modern-js/utils';
 import type { AppNormalizedConfig } from '../../types';
 import type { AppToolsContext } from '../../types/plugin';
+import { registerBuildWorker } from '../../utils/devLock';
 import type { RunOptions } from '../../run';
 
 const LOG_PREFIX = '[parallel-build]';
@@ -48,6 +49,7 @@ interface ParallelBuildPlan {
 let runOptions: RunOptions | undefined;
 let plan: ParallelBuildPlan | undefined;
 let running: Promise<void> | undefined;
+let stopWorker: (() => void) | undefined;
 let workerPayload: WorkerPayload | undefined;
 
 /**
@@ -214,6 +216,7 @@ export const startParallelBuild = (
       child.kill('SIGTERM');
     }
   };
+  stopWorker = stop;
   process.on('exit', stop);
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
@@ -226,12 +229,23 @@ export const startParallelBuild = (
     child.on('message', message => {
       result = message as WorkerResult;
     });
-    child.on('error', reject);
+    let releaseWorker: (() => void) | undefined;
+    let failure: Error | undefined;
+    child.on('error', error => {
+      failure = error;
+      stop();
+    });
     child.on('close', code => {
+      if (stopWorker === stop) {
+        stopWorker = undefined;
+      }
       process.off('exit', stop);
       process.off('SIGINT', stop);
       process.off('SIGTERM', stop);
-      if (result?.ok && code === 0) {
+      releaseWorker?.();
+      if (failure) {
+        reject(failure);
+      } else if (result?.ok && code === 0) {
         resolve();
       } else {
         reject(
@@ -245,7 +259,19 @@ export const startParallelBuild = (
         );
       }
     });
-    child.send(payload);
+    try {
+      if (child.pid) {
+        releaseWorker = registerBuildWorker(
+          appContext.appDirectory,
+          appContext.metaName,
+          child.pid,
+        );
+      }
+      child.send(payload);
+    } catch (error) {
+      failure = error as Error;
+      stop();
+    }
   });
   // The rejection is reported by `waitForParallelBuild`.
   running.catch(() => {});
@@ -258,6 +284,27 @@ export const waitForParallelBuild = async () => {
   }
   const current = running;
   running = undefined;
+  stopWorker = undefined;
   plan = undefined;
   await current;
+};
+
+/**
+ * Terminate and await any still-running worker process when the main build
+ * aborts early before `waitForParallelBuild` runs, so the build lock is not
+ * released while a worker is still writing output.
+ */
+export const abortParallelBuild = async () => {
+  if (!running) {
+    plan = undefined;
+    stopWorker = undefined;
+    return;
+  }
+  const current = running;
+  const stop = stopWorker;
+  running = undefined;
+  stopWorker = undefined;
+  plan = undefined;
+  stop?.();
+  await current.catch(() => {});
 };
