@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/csr",
+    "testFile": "tests/integration/csr/tests/index.test.ts",
+    "testNamePattern": "opens the configured and default filesystem entries independently"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "      account: 'src/custom',\n",
+    "to": ""
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

@@ -1,79 +1,60 @@
-import dns from 'node:dns';
-import path, { join } from 'path';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import type { ChildProcess } from 'node:child_process';
+import path from 'node:path';
+import puppeteer, { type Browser } from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../utils/modernTestUtils';
 
-dns.setDefaultResultOrder('ipv4first');
-const fixtureDir = path.resolve(__dirname, '../fixtures');
+const source = path.resolve(__dirname, '../fixtures/ssr-useid');
 
-describe('SSR useId Hydration', () => {
-  let app: any;
-  let appPort: number;
-  let page: Page;
-  let browser: Browser;
-
-  beforeAll(async () => {
-    const appDir = join(fixtureDir, 'ssr-useid');
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
-
+test('useId keeps each server-rendered field addressable after hydration', async () => {
+  const fixture = await createIsolatedTestApp(source);
+  let app: ChildProcess | undefined;
+  let browser: Browser | undefined;
+  try {
+    const port = await getPort();
+    app = await launchApp(fixture.appDir, port);
     browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-  });
-
-  afterAll(async () => {
-    if (browser) {
-      await browser.close();
-    }
-    if (app) {
-      await killApp(app);
-    }
-  });
-
-  test('SSR should generate useId with modern-js- prefix', async () => {
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-
-    const content = await page.content();
-    expect(content).toContain('modern-js-');
-    expect(content).toContain('React useId SSR Test');
-  });
-
-  test('should not have hydration mismatch', async () => {
-    const consoleErrors: string[] = [];
-    page.on('console', msg => {
-      if (msg.type() === 'error') {
-        consoleErrors.push(msg.text());
-      }
-    });
-
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-
-    const hydrationError = consoleErrors.find(
-      err =>
-        err.includes('Hydration') ||
-        err.includes('did not match') ||
-        err.includes('useId'),
+    const page = await browser.newPage();
+    const response = await page.goto(`http://localhost:${port}`);
+    expect(response?.status()).toBe(200);
+    const fields = await page.evaluate(
+      html => {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        return Array.from(doc.querySelectorAll('main input'), input => ({
+          id: (input as HTMLInputElement).id,
+          name: (input as HTMLInputElement).name,
+          label: (input as HTMLInputElement).labels?.[0]?.textContent,
+        }));
+      },
+      await response!.text(),
     );
-    expect(hydrationError).toBeUndefined();
-  });
-
-  test('SSR useId should work correctly', async () => {
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-
-    // Verify SSR rendered content with useId
-    const content = await page.content();
-    expect(content).toContain('React useId SSR Test');
-    expect(content).toContain('modern-js-');
-  });
+    expect(fields.map(field => field.name)).toEqual(['title', 'a', 'b', 'c']);
+    expect(new Set(fields.map(field => field.id)).size).toBe(fields.length);
+    for (const { id, name, label } of fields) {
+      expect(id).toContain('modern-js-');
+      expect(label).toBe(name);
+      // The click handler uses the ID computed by the client, not the existing DOM attribute.
+      await expect
+        .poll(
+          async () => {
+            await page.click(`input[name="${name}"] + button`);
+            return page.evaluate(() => ({
+              id: document.activeElement?.id,
+              name: document.activeElement?.getAttribute('name'),
+            }));
+          },
+          { timeout: 15000 },
+        )
+        .toEqual({ id, name });
+    }
+  } finally {
+    await browser?.close();
+    if (app) await killApp(app);
+    await fixture.cleanup();
+  }
 });

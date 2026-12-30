@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/entries/fixtures/app-server-entry",
+    "fixtureRoot": "tests/integration/entries",
+    "testFile": "tests/integration/entries/tests/entries.test.ts",
+    "testNamePattern": "publishes an HTML page that runs the manually mounted entry without a runtime dependency"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/manual/entry-1/entry.tsx"
+  },
+  "matrix": [
+    {
+      "name": "unhashed-assets",
+      "configAppend": "output: { filenameHash: false }"
+    }
+  ]
+}

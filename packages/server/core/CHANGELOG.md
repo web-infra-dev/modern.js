@@ -1,5 +1,50 @@
 # @modern-js/server-plugin
 
+## 3.19.0
+
+### Patch Changes
+
+- 6b4195d: perf(server-core): load RSC manifests once on prepare in production instead of on every request
+
+  perf(server-core): 生产环境在 prepare 阶段一次性加载 RSC manifest，不再在每个请求中重复加载
+
+- 576f4f8: feat: add `server.ssr.deferredDataTimeout` so string SSR waits that long for deferred loader data and the browser loads the late values per `<Await>` region; off unless set, and such pages skip the SSR cache
+
+  feat: 新增 `server.ssr.deferredDataTimeout`，字符串 SSR 在该时间内等待 loader 中的 deferred 数据，超时的数据由浏览器按 `<Await>` 区块补取；不配置时不生效，有补取数据的页面不写入 SSR 缓存
+
+- Updated dependencies [fc27b4a]
+- Updated dependencies [66e99ab]
+- Updated dependencies [0460313]
+  - @modern-js/runtime-utils@3.19.0
+  - @modern-js/plugin@3.19.0
+  - @modern-js/utils@3.19.0
+
+## 3.18.0
+
+### Patch Changes
+
+- 7f187c6: fix: provide @rspack/core in app-tools for builder plugins and align @swc/helpers with Rsbuild across packages
+
+  fix: 在 app-tools 中为构建插件提供 @rspack/core，并将各包的 @swc/helpers 依赖范围与 Rsbuild 对齐
+
+- bbf4a8a: fix(server): preserve the request context when Connect middleware resumes a request after compilation
+
+  fix(server): 修复 Connect 中间件在编译完成后继续处理请求时丢失请求上下文的问题
+
+- c41cdee: fix(server): read development SSR client manifests from the compiler output filesystem
+
+  fix(server): 开发时从编译器输出文件系统读取 SSR 所需的客户端资源清单
+
+- fc0cd34: perf(server): Load prerendered SSG pages on demand to reduce production server memory usage.
+
+  perf(server): 生产服务器按需读取 SSG 预渲染页面，减少常驻内存占用。
+
+- Updated dependencies [7f187c6]
+- Updated dependencies [3f36fb1]
+  - @modern-js/plugin@3.18.0
+  - @modern-js/runtime-utils@3.18.0
+  - @modern-js/utils@3.18.0
+
 ## 3.17.0
 
 ### Patch Changes

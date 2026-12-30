@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-app",
+    "testFile": "tests/integration/rsc-ssr-app/tests/index.test.ts",
+    "testNamePattern": "serves the client root content and links without JavaScript"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "rsc: true,",
+    "to": "rsc: true, ssrByEntries: { 'client-component-root': false },"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

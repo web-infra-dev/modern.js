@@ -1,5 +1,9 @@
 import { storage } from '@modern-js/runtime-utils/node';
-import { useLoaderData, useLocation } from '@modern-js/runtime-utils/router';
+import {
+  Outlet,
+  useLoaderData,
+  useLocation,
+} from '@modern-js/runtime-utils/router';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
 import {
@@ -10,6 +14,35 @@ import {
 import { registerPlugin } from '../../src/core/plugin';
 import { useMemoryRoute } from '../../src/router';
 import { type RouterConfig, routerPlugin } from '../../src/router/internal';
+
+async function renderMemoryRoute(
+  routerConfig: Partial<RouterConfig>,
+  mode: 'string' | 'stream' = 'string',
+) {
+  const runtime = registerPlugin([routerPlugin(routerConfig)], {
+    router: routerConfig,
+  });
+  const context = getInitialContext(false);
+  context.ssrContext = {
+    mode,
+    baseUrl: '/',
+    request: { raw: new Request('http://localhost/host-page') },
+  } as any;
+  runtime.pluginAPI.updateRuntimeContext(context);
+  const html = await storage.run(
+    { headers: new Headers(), activeDeferreds: new Map() } as any,
+    async () => {
+      await runtime.hooks.onBeforeRender.call(context);
+      const ServerRoot = runtime.hooks.wrapRoot.call(undefined as any);
+      return renderToString(
+        <InternalRuntimeContext.Provider value={context}>
+          <ServerRoot />
+        </InternalRuntimeContext.Provider>,
+      );
+    },
+  );
+  return { html, context };
+}
 
 describe('Modern.js memory router SSR (Node)', () => {
   it('renders SSR memory route at activePath and populates loaderData', async () => {
@@ -48,28 +81,8 @@ describe('Modern.js memory router SSR (Node)', () => {
     };
 
     setGlobalContext({ routes: serverRoutes });
-    const serverRuntime = registerPlugin([routerPlugin(routerConfig)], {
-      router: routerConfig,
-    });
-    const serverContext = getInitialContext(false);
-    serverContext.ssrContext = {
-      mode: 'string',
-      baseUrl: '/',
-      request: {
-        raw: new Request('http://localhost/host-page'),
-      },
-    } as any;
-    serverRuntime.pluginAPI.updateRuntimeContext(serverContext);
-    await storage.run(
-      { headers: new Headers(), activeDeferreds: new Map() } as any,
-      () => serverRuntime.hooks.onBeforeRender.call(serverContext),
-    );
-    const ServerRoot = serverRuntime.hooks.wrapRoot.call(undefined as any);
-    const ssrHtml = renderToString(
-      <InternalRuntimeContext.Provider value={serverContext}>
-        <ServerRoot />
-      </InternalRuntimeContext.Provider>,
-    );
+    const { html: ssrHtml, context: serverContext } =
+      await renderMemoryRoute(routerConfig);
 
     expect(serverLoads).toBe(1);
     expect(ssrHtml).toContain('server-second');
@@ -78,6 +91,45 @@ describe('Modern.js memory router SSR (Node)', () => {
     expect(serverContext.routerContext?.loaderData).toEqual({
       detail: { item: 'server-second' },
     });
+  });
+
+  describe.each(['string', 'stream'] as const)('%s SSR', mode => {
+    it.each([undefined, null, false, 0, ''])(
+      'renders the shell for loader result %j',
+      async value => {
+        function Detail() {
+          const data = useLoaderData();
+          return <p>{`Value: ${data}`}</p>;
+        }
+        const { html } = await renderMemoryRoute(
+          {
+            memory: { initialEntries: ['/detail'] },
+            createRoutes: () => [
+              {
+                path: '/',
+                element: (
+                  <main>
+                    <Outlet />
+                  </main>
+                ),
+                children: [
+                  {
+                    path: 'detail',
+                    loader: () => value,
+                    element: <Detail />,
+                    hydrateFallbackElement: <p>Loading detail</p>,
+                  },
+                ],
+              },
+            ],
+          },
+          mode,
+        );
+        const expected =
+          value === undefined ? 'Loading detail' : `Value: ${value}`;
+        expect(html).toContain(`<main><p>${expected}</p></main>`);
+      },
+    );
   });
 
   it('preserves active entry location.state during SSR to match client memory hydration', async () => {
@@ -111,25 +163,7 @@ describe('Modern.js memory router SSR (Node)', () => {
     };
 
     setGlobalContext({ routes });
-    const serverRuntime = registerPlugin([routerPlugin(routerConfig)], {
-      router: routerConfig,
-    });
-    const serverContext = getInitialContext(false);
-    serverContext.ssrContext = {
-      mode: 'string',
-      baseUrl: '/',
-      request: {
-        raw: new Request('http://localhost/host-page'),
-      },
-    } as any;
-    serverRuntime.pluginAPI.updateRuntimeContext(serverContext);
-    await serverRuntime.hooks.onBeforeRender.call(serverContext);
-    const ServerRoot = serverRuntime.hooks.wrapRoot.call(undefined as any);
-    const html = renderToString(
-      <InternalRuntimeContext.Provider value={serverContext}>
-        <ServerRoot />
-      </InternalRuntimeContext.Provider>,
-    );
+    const { html } = await renderMemoryRoute(routerConfig);
 
     expect(html).toContain('/detail/alpha');
     expect(html).toContain('catalog');

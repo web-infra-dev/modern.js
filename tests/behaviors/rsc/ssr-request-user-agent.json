@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-app",
+    "testFile": "tests/integration/rsc-ssr-app/tests/index.test.ts",
+    "testNamePattern": "shows each visitor's user agent before and after hydration"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/client-component-root/App.tsx",
+    "from": "{context.requestContext?.request?.userAgent}",
+    "to": "{typeof context.requestContext?.request?.userAgent}"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssg/fixtures/nested-routes",
+    "fixtureRoot": "tests/integration/ssg",
+    "testFile": "tests/integration/ssg/tests/nested-routes.test.ts",
+    "testNamePattern": "does not publish a loader 404"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/routes/user/[id]/page.data.ts",
+    "from": "id === 'missing'",
+    "to": "id === 'retired'"
+  },
+  "matrix": [
+    {
+      "name": "async-entry",
+      "configAppend": "source: { enableAsyncEntry: true }"
+    }
+  ]
+}

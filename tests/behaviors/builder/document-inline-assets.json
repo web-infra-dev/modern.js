@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/app-document",
+    "testFile": "tests/integration/app-document/tests/index.test.ts",
+    "testNamePattern": "applies the inline style and executes the inline script once"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/sub/Document.tsx",
+    "from": "{inlineAssets}",
+    "to": "{null}"
+  },
+  "matrix": [
+    {
+      "name": "unminified-html",
+      "configAppend": "output: { minify: false }"
+    }
+  ]
+}

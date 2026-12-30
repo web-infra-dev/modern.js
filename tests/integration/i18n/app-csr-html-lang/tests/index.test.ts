@@ -6,52 +6,75 @@ import {
   launchApp,
   launchOptions,
 } from '../../../../utils/modernTestUtils';
+import {
+  clickUntilText,
+  newCleanPage,
+  sameDocument,
+  waitForPath,
+  waitForText,
+} from '../../test-utils';
 
 const projectDir = path.resolve(__dirname, '..');
 
 describe('app-csr-html-lang', () => {
-  let app: unknown;
-  let page: Page;
+  let app: Awaited<ReturnType<typeof launchApp>>;
   let browser: Browser;
-  let appPort: number;
+  let origin: string;
 
   beforeAll(async () => {
-    const appDir = projectDir;
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort);
-
+    const port = await getPort();
+    origin = `http://localhost:${port}`;
+    app = await launchApp(projectDir, port);
     browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
   });
 
   afterAll(async () => {
-    if (browser) {
-      await browser.close();
-    }
+    await browser?.close();
     if (app) {
       await killApp(app);
     }
   });
 
-  test('should update html lang attribute when language changes', async () => {
-    // Check initial load (fallback or detected)
-    await page.goto(`http://localhost:${appPort}/lang/en`, {
-      waitUntil: 'networkidle0',
-    });
-    await page.waitForSelector('#root');
-    const langEn = await page.evaluate(() =>
-      document.documentElement.getAttribute('lang'),
+  const waitForLang = (page: Page, lang: string) =>
+    page.waitForFunction(
+      expected => document.documentElement.getAttribute('lang') === expected,
+      {},
+      lang,
     );
-    expect(langEn).toBe('en');
 
-    // Change to zh
-    await page.goto(`http://localhost:${appPort}/lang/zh`, {
-      waitUntil: 'networkidle0',
-    });
-    await page.waitForSelector('#root');
-    const langZh = await page.evaluate(() =>
-      document.documentElement.getAttribute('lang'),
-    );
-    expect(langZh).toBe('zh');
+  test('sets html lang for direct localized visits and updates it when switching language', async () => {
+    const page = await newCleanPage(browser, origin);
+    try {
+      await page.goto(`${origin}/lang/en`, { waitUntil: ['networkidle0'] });
+      await waitForText(page, '#key', 'Hello World');
+      await waitForLang(page, 'en');
+
+      expect(
+        await sameDocument(page, async () => {
+          await clickUntilText(
+            page,
+            'button:not([disabled])',
+            '#key',
+            '你好，世界',
+          );
+        }),
+      ).toBe(true);
+      await waitForPath(page, '/lang/zh');
+      await waitForLang(page, 'zh');
+      expect(page.url()).toBe(`${origin}/lang/zh`);
+    } finally {
+      await page.close();
+    }
+
+    const directPage = await newCleanPage(browser, origin);
+    try {
+      await directPage.goto(`${origin}/lang/zh`, {
+        waitUntil: ['networkidle0'],
+      });
+      await waitForText(directPage, '#key', '你好，世界');
+      await waitForLang(directPage, 'zh');
+    } finally {
+      await directPage.close();
+    }
   });
 });

@@ -1,0 +1,17 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-csr-routes",
+    "testFile": "tests/integration/rsc-csr-routes/tests/index.test.ts",
+    "testNamePattern": "follows the loader redirect within the same entry"
+  },
+  "control": {
+    "type": "removeFile",
+    "file": "src/loader/routes/redirect/page.data.ts"
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

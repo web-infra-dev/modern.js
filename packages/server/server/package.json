@@ -15,7 +15,7 @@
     "modern",
     "modern.js"
   ],
-  "version": "3.17.0",
+  "version": "3.19.0",
   "types": "./src/index.ts",
   "main": "./dist/cjs/index.js",
   "exports": {
@@ -48,11 +48,11 @@
     "@modern-js/server-utils": "workspace:*",
     "@modern-js/types": "workspace:*",
     "@modern-js/utils": "workspace:*",
-    "@swc/helpers": "^0.5.17",
+    "@swc/helpers": "^0.5.24",
     "axios": "^1.20.0",
     "connect-history-api-fallback": "^2.0.0",
     "http-compression": "1.0.6",
-    "minimatch": "^11.0.0",
+    "minimatch": "^11.0.28",
     "path-to-regexp": "^6.3.0",
     "ws": "^8.22.0"
   },

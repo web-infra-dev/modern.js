@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-hono",
+    "testFile": "tests/integration/bff-hono/tests/index.test.ts",
+    "testNamePattern": "uploads the file selected by the user"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/routes/upload/page.tsx",
+    "from": "images: files",
+    "to": "images: new File(['sample'], 'sample.txt')"
+  },
+  "matrix": [
+    {
+      "name": "string-ssr",
+      "configAppend": "server: { ssr: { mode: 'string' } }"
+    }
+  ]
+}

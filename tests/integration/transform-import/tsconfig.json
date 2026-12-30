@@ -5,9 +5,9 @@
     "jsx": "react-jsx",
     "baseUrl": "./",
     "paths": {
-      "@/*": ["./src/*"],
-      "@shared/*": ["./shared/*"]
+      "fixture-widgets": ["./src/widgets/index.tsx"],
+      "fixture-widgets/*": ["./src/widgets/*"]
     }
   },
-  "include": ["src", "shared", "config", "global.d.ts"]
+  "include": ["src", "modern.config.ts"]
 }

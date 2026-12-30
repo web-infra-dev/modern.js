@@ -666,12 +666,15 @@ it('partitions every real integration directory, reports evidence and counts eac
   ).toEqual(
     expect.arrayContaining([expect.objectContaining({ code: 'tempDir' })]),
   );
-  for (const name of ['bff-corss-project', 'i18n'])
-    expect(
-      r.redlineE2eFix.find(d => d.directory === name).redlineE2eFix,
-    ).toEqual(
-      expect.arrayContaining([expect.objectContaining({ code: 'MULTI_APP' })]),
-    );
+  expect(
+    r.redlineE2eFix.find(d => d.directory === 'bff-corss-project')
+      .redlineE2eFix,
+  ).toEqual(
+    expect.arrayContaining([expect.objectContaining({ code: 'MULTI_APP' })]),
+  );
+  expect(r.boundCoverage.bound.i18n.map(binding => binding.app)).toContain(
+    'i18n/mf/mf-component-provider',
+  );
   expect(active.flatMap(d => d.redlineE2eFix).map(f => f.code)).not.toContain(
     'SCAN_FAILED',
   );
@@ -1022,6 +1025,42 @@ it.each([
     expect(
       referencesApp(path.join(root, testFile), path.join(root, appDir)),
     ).toBe(expected);
+  }),
+);
+
+it.each([
+  ['launchApp(producer.appDir); launchApp(consumer.appDir);', true],
+  ['launchApp(consumer.appDir); modernServe(consumer.appDir);', false],
+  ['launchApp(producer.appDir); launchApp(unknown.appDir);', false],
+])('traces isolated lifecycle app paths in %s', (calls, multiApp) =>
+  temporary(root => {
+    const { write } = sample(root);
+    write('tests/behaviors/README.md', 'Empty suite');
+    for (const name of ['client-a', 'client-b'])
+      write(
+        `${fixture}/fixtures/${name}/modern.config.ts`,
+        'export default {}',
+      );
+    write(
+      testFile,
+      `import { createIsolatedTestApp as copy } from '../../../utils/modernTestUtils';
+       beforeAll(async () => {
+         const first = path.resolve(__dirname, '../fixtures/client-a');
+         const second = path.resolve(__dirname, '../fixtures/client-b');
+         const app = useFirst ? first : second;
+         const producer = await copy(path.resolve(__dirname, '../fixtures/app'));
+         const consumer = await copy(app);
+         const unknown = await arbitraryCopy(app);
+         ${calls}
+       });`,
+    );
+    const findings = scanIntegrationCompatibility(root).redlineE2eFix.flatMap(
+      item =>
+        item.redlineE2eFix.filter(finding => finding.code === 'MULTI_APP'),
+    );
+    expect(findings.map(finding => finding.message)).toEqual(
+      multiApp ? ['app, client-a, client-b'] : [],
+    );
   }),
 );
 

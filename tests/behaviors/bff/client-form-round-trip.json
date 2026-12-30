@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-hono",
+    "testFile": "tests/integration/bff-hono/tests/index.test.ts",
+    "testNamePattern": "echoes the submitted form name"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/routes/base/page.tsx",
+    "from": "formUrlencoded: params.toString()",
+    "to": "body: params.toString()"
+  },
+  "matrix": [
+    {
+      "name": "custom-bff-prefix",
+      "configAppend": "bff: { prefix: '/services' }"
+    }
+  ]
+}

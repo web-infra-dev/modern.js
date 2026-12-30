@@ -46,14 +46,16 @@ const App = ({ name }: { name: string }) => {
 
   const countStateFromServer = getCountState();
   return (
-    <div className={styles.root}>
+    <main className={styles.root}>
       <h1 data-testid="app-name">{name}</h1>
       <Suspense fallback={<div>Loading...</div>}>
         <Suspended />
       </Suspense>
       <Counter />
-      <div>countStateFromServer: {countStateFromServer}</div>
-    </div>
+      <p>
+        countStateFromServer: <output>{countStateFromServer}</output>
+      </p>
+    </main>
   );
 };
 

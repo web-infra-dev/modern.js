@@ -1,10 +1,18 @@
 export const routes = [
   {
     path: '/',
-    element: <div id="text">Index</div>,
+    element: (
+      <main>
+        <h1>Index</h1>
+      </main>
+    ),
   },
   {
     path: '/about',
-    element: <div id="text">About</div>,
+    element: (
+      <main>
+        <h1>About</h1>
+      </main>
+    ),
   },
 ];

@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/basic-app",
+    "testFile": "tests/integration/basic-app/tests/index.test.ts",
+    "testNamePattern": "deploys the homepage named by the production route manifest"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "applyBaseConfig({})",
+    "to": "applyBaseConfig({ html: { outputStructure: 'flat' } })"
+  },
+  "matrix": [
+    {
+      "name": "renamed-static-js-directory",
+      "configAppend": "output: { distPath: { js: 'assets/js' } }"
+    }
+  ]
+}

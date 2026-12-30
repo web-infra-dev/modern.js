@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/fallback",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/base-fallback.test.ts"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "forceCSR: process.env.ALLOW_EXTERNAL_FALLBACK !== 'false'",
+    "to": "forceCSR: false"
+  },
+  "matrix": [
+    {
+      "name": "custom-mount-id",
+      "configAppend": "html: { mountId: 'app-content' }"
+    }
+  ]
+}

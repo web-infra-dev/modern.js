@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-ssr-app",
+    "testFile": "tests/integration/rsc-ssr-app/tests/index.test.ts",
+    "testNamePattern": "keeps local clicks separate from persisted server actions"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "src/server-component-root/components/Counter.tsx",
+    "from": "useActionState(incrementByForm, 0)",
+    "to": "useActionState((previous: number, data: FormData) => previous + Number(data.get('count')), 0)"
+  },
+  "matrix": [
+    {
+      "name": "single-initial-bundle",
+      "configAppend": "performance: { chunkSplit: { strategy: 'all-in-one' } }"
+    }
+  ]
+}

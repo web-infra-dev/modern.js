@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "configFile": "modern.route-error.config.ts",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/route-module-error.test.ts",
+    "testNamePattern": "passes ChunkLoadError to the route error boundary"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "splitRouteChunks: true",
+    "to": "splitRouteChunks: false"
+  },
+  "matrix": [
+    {
+      "name": "custom-mount-id",
+      "configAppend": "html: { mountId: 'chunk-error-app' }"
+    }
+  ]
+}

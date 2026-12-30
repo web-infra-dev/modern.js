@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/server",
+    "testFile": "tests/integration/server/tests/index.test.ts",
+    "testNamePattern": "redirects requests that trigger the render middleware"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "server/modern.server.ts",
+    "from": "const auth = c.req.query('auth');",
+    "to": "const auth = c.req.query('requiresAuth');"
+  },
+  "matrix": [
+    {
+      "name": "main-entry-without-csr-fallback",
+      "configAppend": "server: { ssrByEntries: { index: { forceCSR: false, mode: 'string' } } }"
+    }
+  ]
+}
