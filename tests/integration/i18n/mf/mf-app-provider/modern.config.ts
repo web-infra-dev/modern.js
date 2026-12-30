@@ -3,8 +3,12 @@ import { i18nPlugin } from '@modern-js/plugin-i18n';
 import { moduleFederationPlugin } from '@module-federation/modern-js-v3';
 
 export default defineConfig({
+  dev: {
+    // Avoid route compilation and MF hot updates during navigation.
+    lazyCompilation: false,
+  },
   server: {
-    port: 3005,
+    port: Number(process.env.PORT) || 3005,
   },
   performance: {
     buildCache: false,
