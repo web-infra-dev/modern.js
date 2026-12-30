@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/deferred-data.test.ts",
+    "testNamePattern": "hydrates the regions"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "from": "deferredDataTimeout: 100,",
+    "to": "deferredDataTimeout: undefined,"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

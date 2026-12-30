@@ -1,5 +1,17 @@
 # @modern-js/render
 
+## 3.19.0
+
+### Patch Changes
+
+- 0460313: fix(runtime): accept React 18.0 and later in peer dependencies again
+
+  fix(runtime): peerDependencies 重新支持 React 18.0 及以上版本
+
+- Updated dependencies [0460313]
+  - @modern-js/utils@3.19.0
+  - @modern-js/types@3.19.0
+
 ## 3.18.0
 
 ### Patch Changes

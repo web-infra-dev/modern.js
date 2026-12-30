@@ -32,7 +32,7 @@ function isUsed(variable) {
   );
 }
 
-const noUnusedDestructuring = {
+export const noUnusedDestructuring = {
   meta: {
     type: 'problem',
     docs: {
@@ -87,9 +87,4 @@ const noUnusedDestructuring = {
       },
     };
   },
-};
-
-export const modernLintPlugin = {
-  meta: { name: 'modern-js-repository-lint' },
-  rules: { 'no-unused-destructuring': noUnusedDestructuring },
 };

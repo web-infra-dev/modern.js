@@ -39,6 +39,7 @@ const launchOptions = {
     '--password-store=basic',
     '--use-mock-keychain',
   ],
+  /** @type {NodeJS.ProcessEnv} */
   env: {
     ...process.env,
     // Prevent Chromium from attempting to use D-Bus

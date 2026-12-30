@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/server",
+    "testFile": "tests/integration/server/tests/index.test.ts",
+    "testNamePattern": "observes request monitor events in SSR and same-document navigation"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "server/modern.server.ts",
+    "from": "handler: reportMonitorEvents",
+    "to": "handler: async (_c, next) => next()"
+  },
+  "matrix": [
+    {
+      "name": "string-router-ssr",
+      "configAppend": "server: { ssrByEntries: { monitors: { mode: 'string' } } }"
+    }
+  ]
+}
