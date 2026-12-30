@@ -1,28 +1,5 @@
 import type { Browser, Page } from 'puppeteer';
 
-// Kept for the existing mf integration tests, which are not part of this migration.
-export const conditionalTest =
-  process.env.LOCAL_TEST === 'true' ? test : test.skip;
-
-export async function clearI18nTestState(page: Page): Promise<void> {
-  const cookies = await page.cookies();
-  for (const cookie of cookies) {
-    await page.deleteCookie(cookie);
-  }
-  try {
-    await page.evaluate(() => {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.clear();
-      }
-    });
-  } catch {
-    // Ignore SecurityError if the page is not loaded yet.
-  }
-  await page.setExtraHTTPHeaders({
-    'Accept-Language': 'en-US,en;q=0.9',
-  });
-}
-
 export async function newCleanPage(
   browser: Browser,
   origin: string,

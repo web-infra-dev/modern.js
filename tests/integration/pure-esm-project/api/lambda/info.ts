@@ -5,12 +5,12 @@ import { add } from 'lodash-es';
 export const get = () => {
   const context = useHonoContext();
   const parsedUrl = new URL(context.req.url);
-  const pathname = parsedUrl.pathname;
+  const increment = Number(parsedUrl.searchParams.get('increment') ?? 2);
 
   return {
     company: 'bytedance',
-    addRes: add(1, 2),
-    url: pathname,
+    addRes: add(1, increment),
+    url: parsedUrl.pathname + parsedUrl.search,
     user: getUser().name,
   };
 };

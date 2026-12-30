@@ -1,5 +1,16 @@
 # pure-esm-project
 
+## 2.66.16
+
+### Patch Changes
+
+- Updated dependencies [d43654a]
+- Updated dependencies [0460313]
+- Updated dependencies [576f4f8]
+  - @modern-js/runtime@3.19.0
+  - @modern-js/server-runtime@3.19.0
+  - @modern-js/plugin-bff@3.19.0
+
 ## 2.66.15
 
 ### Patch Changes
