@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/basic-app",
+    "testFile": "tests/integration/basic-app/tests/index.test.ts",
+    "testNamePattern": "exposes only the development environment to the page"
+  },
+  "control": { "type": "removeFile", "file": ".env.development" },
+  "matrix": [
+    {
+      "name": "write-dev-assets-to-disk",
+      "configAppend": "dev: { writeToDisk: true }"
+    }
+  ]
+}

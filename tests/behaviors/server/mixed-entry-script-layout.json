@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/streaming",
+    "fixtureRoot": "tests/integration/ssr",
+    "configFile": "mixed-script-loading.config.ts",
+    "testFile": "tests/integration/ssr/tests/mixed-script-loading.test.ts",
+    "testNamePattern": "keeps the .* entry script in its own rendering layout"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "stream: true,",
+    "to": "stream: { mode: 'string' },"
+  },
+  "matrix": [
+    {
+      "name": "custom-mount-id",
+      "configAppend": "html: { mountId: 'mixed-script-shell' }"
+    }
+  ]
+}

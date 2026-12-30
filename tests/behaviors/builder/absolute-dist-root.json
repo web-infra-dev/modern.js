@@ -1,0 +1,18 @@
+{
+  "modern": {
+    "appDir": "tests/integration/custom-dist-path",
+    "testFile": "tests/integration/custom-dist-path/tests/index.test.ts",
+    "testNamePattern": "previews the production build from the absolute output root"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "path.join(__dirname, 'dist/foo')",
+    "to": "'dist'"
+  },
+  "matrix": [
+    {
+      "name": "custom-script-directory",
+      "configAppend": "output: { distPath: { js: 'assets/scripts' } }"
+    }
+  ]
+}

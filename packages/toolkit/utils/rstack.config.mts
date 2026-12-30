@@ -159,7 +159,40 @@ const lib: RslibConfig['lib'] = rslibConfig.lib?.map(config => {
   return config;
 });
 
+// The Node ESM entry of `@modern-js/utils/lodash`: `lodash-es` in one file.
+// Node would otherwise read each of the 640 `lodash-es` files at startup.
+const lodashNodeEsm: NonNullable<RslibConfig['lib']>[number] = {
+  id: 'lodash-node-esm',
+  format: 'esm',
+  syntax: 'es2021',
+  bundle: true,
+  dts: false,
+  source: {
+    entry: {
+      'index.node': './compiled/lodash/index.mjs',
+    },
+  },
+  output: {
+    target: 'node',
+    autoExternal: false,
+    // Keep function names, so stack traces still show the lodash function.
+    minify: {
+      js: true,
+      jsOptions: {
+        minimizerOptions: {
+          mangle: { keep_fnames: true },
+          compress: { keep_fnames: true },
+        },
+      },
+    },
+    legalComments: 'none',
+    distPath: {
+      root: './dist/compiled/lodash',
+    },
+  },
+};
+
 define.lib({
   ...rslibConfig,
-  lib,
+  lib: [...(lib ?? []), lodashNodeEsm],
 });

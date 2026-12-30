@@ -14,4 +14,8 @@ export type BuilderOptions = {
    * compilation. Explicit param instead of a direct `_internalContext` read.
    */
   eagerRouteComponentFilesByEntry?: EagerRouteComponentFilesByEntry;
+  /**
+   * Only create these environments. Set in the build worker process.
+   */
+  environmentNames?: string[];
 };

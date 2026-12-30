@@ -1,6 +1,6 @@
-import fs from 'fs';
-import path from 'path';
-import puppeteer from 'puppeteer';
+import fs from 'node:fs';
+import path from 'node:path';
+import puppeteer, { type Browser, type LaunchOptions } from 'puppeteer';
 import {
   getPort,
   killApp,
@@ -9,51 +9,50 @@ import {
   modernBuild,
 } from '../../../utils/modernTestUtils';
 
-const appDir = path.resolve(__dirname, '../');
+const appDir = path.resolve(__dirname, '..');
+const expectedTitle = 'portal | Example site';
 
-function existsSync(filePath: string) {
-  return fs.existsSync(path.join(appDir, 'dist', filePath));
-}
-
-describe('test dev', () => {
-  test(`should render page correctly`, async () => {
-    const appPort = await getPort();
-    const app = await launchApp(appDir, appPort, {}, {});
-    const errors = [];
-    const browser = await puppeteer.launch(launchOptions as any);
+test('serves the renamed main entry at the root URL', async () => {
+  const port = await getPort();
+  const app = await launchApp(appDir, port);
+  let browser: Browser | undefined;
+  try {
+    browser = await puppeteer.launch(launchOptions as LaunchOptions);
     const page = await browser.newPage();
-    page.on('pageerror', error => {
-      errors.push((error as Error).message);
-    });
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
-
-    const root = await page.$('.description');
-    const targetText = await page.evaluate(el => el?.textContent, root);
-    expect(targetText?.trim()).toEqual('Get started by editing src/App.tsx');
-    expect(errors.length).toEqual(0);
-
-    await killApp(app);
-    await page.close();
-    await browser.close();
-  });
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    const response = await page.goto(`http://localhost:${port}/`);
+    expect(response?.status()).toBe(200);
+    const heading = await page.waitForSelector('h1', { visible: true });
+    expect(await heading?.evaluate(el => el.innerText)).toBe('Portal home');
+    expect(await page.title()).toBe(expectedTitle);
+    expect(errors).toEqual([]);
+  } finally {
+    await Promise.all([browser?.close(), killApp(app)]);
+  }
 });
 
-describe('test build', () => {
-  let buildRes: { code: number };
-  beforeAll(async () => {
-    buildRes = await modernBuild(appDir);
-  });
+test('emits the main HTML under its new name instead of the default', async () => {
+  const dist = path.join(appDir, 'dist');
+  fs.rmSync(dist, { recursive: true, force: true });
+  const build = await modernBuild(appDir);
+  expect(build.code, build.stderr).toBe(0);
 
-  test(`should get right entry name build!`, async () => {
-    expect(buildRes.code === 0).toBe(true);
-    expect(existsSync('route.json')).toBe(true);
-    expect(existsSync('html/index/index.html')).toBe(true);
-    const html = fs.readFileSync(
-      path.join(appDir, 'dist', 'html/index/index.html'),
-      'utf-8',
+  const html = fs.readFileSync(
+    path.join(dist, 'html/portal/index.html'),
+    'utf8',
+  );
+  expect(fs.existsSync(path.join(dist, 'html/index/index.html'))).toBe(false);
+
+  const browser = await puppeteer.launch(launchOptions as LaunchOptions);
+  try {
+    const page = await browser.newPage();
+    const title = await page.evaluate(
+      source => new DOMParser().parseFromString(source, 'text/html').title,
+      html,
     );
-    expect(html).toContain('TikTok');
-  });
+    expect(title).toBe(expectedTitle);
+  } finally {
+    await browser.close();
+  }
 });

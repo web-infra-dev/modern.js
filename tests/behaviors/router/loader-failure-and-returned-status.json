@@ -1,0 +1,24 @@
+{
+  "modern": {
+    "appDir": "tests/integration/routes",
+    "testFile": "tests/integration/routes/tests/index.test.ts",
+    "testNamePattern": "distinguishes thrown errors from returned loader responses"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "loaderFailureMode: 'clientRender',",
+    "to": "loaderFailureMode: 'errorBoundary',"
+  },
+  "safety": {
+    "allowErrors": [
+      "/^500 http:\\/\\/localhost:\\d+\\/three\\/error\\/response\\?type=return_response&code=500$/",
+      "/^500 http:\\/\\/localhost:\\d+\\/three\\/error\\/response\\?type=(?:throw_error|throw_response&code=500)&__loader=[^&]+&__ssrDirect=true$/"
+    ]
+  },
+  "matrix": [
+    {
+      "name": "flat-entry-html",
+      "configAppend": "html: { outputStructure: 'flat' }"
+    }
+  ]
+}

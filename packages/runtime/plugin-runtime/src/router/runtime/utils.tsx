@@ -1,14 +1,7 @@
 import { renderNestedRoute } from '@modern-js/runtime-utils/browser';
-import {
-  UNSAFE_ErrorResponseImpl as ErrorResponseImpl,
-  type StaticHandlerContext,
-} from '@modern-js/runtime-utils/router';
+import { UNSAFE_ErrorResponseImpl as ErrorResponseImpl } from '@modern-js/runtime-utils/router';
 import type { DataRouter } from '@modern-js/runtime-utils/router';
-import {
-  Route,
-  type RouteObject,
-  isRouteErrorResponse,
-} from '@modern-js/runtime-utils/router';
+import { Route, type RouteObject } from '@modern-js/runtime-utils/router';
 import type { NestedRoute, PageRoute, SSRMode } from '@modern-js/types';
 import React from 'react';
 import { DefaultNotFound } from './DefaultNotFound';
@@ -245,36 +238,6 @@ export function standardSlash(str: string) {
   }
 
   return addr;
-}
-
-/**
- * forked from https://github.com/remix-run/remix/blob/main/packages/remix-server-runtime/errors.ts
- * license at https://github.com/remix-run/remix/blob/main/LICENSE.md
- */
-export function serializeErrors(
-  errors: StaticHandlerContext['errors'],
-): StaticHandlerContext['errors'] {
-  if (!errors) {
-    return null;
-  }
-  const entries = Object.entries(errors);
-  const serialized: StaticHandlerContext['errors'] = {};
-  for (const [key, val] of entries) {
-    // Hey you!  If you change this, please change the corresponding logic in
-    // deserializeErrors
-    if (isRouteErrorResponse(val)) {
-      serialized[key] = { ...val, __type: 'RouteErrorResponse' };
-    } else if (val instanceof Error) {
-      serialized[key] = {
-        message: val.message,
-        stack: val.stack,
-        __type: 'Error',
-      };
-    } else {
-      serialized[key] = val;
-    }
-  }
-  return serialized;
 }
 
 /**

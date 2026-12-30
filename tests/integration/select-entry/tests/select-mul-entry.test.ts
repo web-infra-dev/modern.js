@@ -1,34 +1,10 @@
-import { existsSync } from 'fs';
-import path from 'path';
-import getPort from 'get-port';
-import { killApp, runModernCommandDev } from '../../../utils/modernTestUtils';
+import path from 'node:path';
+import { verifySelectedPages } from './verifySelectedPages';
 
-describe('select entry', () => {
-  test(`should allow to select multiple entry`, async () => {
-    const appDir = path.resolve(__dirname, '..', 'fixtures/select-mul-entry');
-    const port = await getPort();
-    const app = await runModernCommandDev(
-      ['dev', '--entry', 'foo,bar'],
-      undefined,
-      {
-        cwd: appDir,
-        env: {
-          NODE_ENV: 'development',
-          PORT: port,
-        },
-      },
-    );
-
-    expect(existsSync(path.join(appDir, 'dist/html/foo/index.html'))).toBe(
-      true,
-    );
-    expect(existsSync(path.join(appDir, 'dist/html/bar/index.html'))).toBe(
-      true,
-    );
-    expect(existsSync(path.join(appDir, 'dist/html/baz/index.html'))).toBe(
-      false,
-    );
-
-    await killApp(app);
-  });
+test('opens both comma-selected pages in the same dev server even when the third entry is broken', async () => {
+  await verifySelectedPages(
+    path.resolve(__dirname, '../fixtures/select-mul-entry'),
+    { foo: 'Foo workspace', bar: 'Bar workspace' },
+    ['baz'],
+  );
 });

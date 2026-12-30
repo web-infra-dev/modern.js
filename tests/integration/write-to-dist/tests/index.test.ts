@@ -1,54 +1,63 @@
-import fs from 'fs';
-import path from 'path';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import puppeteer, { type Browser, type LaunchOptions } from 'puppeteer';
 import {
+  createIsolatedTestApp,
   getPort,
   killApp,
   launchApp,
   launchOptions,
 } from '../../../utils/modernTestUtils';
 
-const appDir = path.resolve(__dirname, '../');
+test('serves the CSR homepage without writing its HTML or scripts to disk', async () => {
+  const { appDir, cleanup } = await createIsolatedTestApp(
+    path.resolve(__dirname, '..'),
+  );
+  const dist = path.join(appDir, 'dist');
+  let app: Awaited<ReturnType<typeof launchApp>>;
+  let browser: Browser | undefined;
+  try {
+    const port = await getPort();
+    const origin = `http://localhost:${port}`;
+    app = await launchApp(appDir, port);
+    const { routes } = JSON.parse(
+      await readFile(path.join(dist, 'route.json'), 'utf8'),
+    );
+    const homepage = routes.find(
+      (route: { urlPath: string }) => route.urlPath === '/',
+    );
+    expect(homepage?.entryPath).toMatch(/\.html$/);
 
-function existsSync(filePath: string) {
-  return fs.existsSync(path.join(appDir, 'dist', filePath));
-}
-
-describe('test dev', () => {
-  let appPort: number;
-  let app: any;
-  let page: Page;
-  let browser: Browser;
-  beforeAll(async () => {
-    appPort = await getPort();
-    app = await launchApp(appDir, appPort, {}, {});
-    browser = await puppeteer.launch(launchOptions as any);
-    page = await browser.newPage();
-  });
-
-  afterAll(async () => {
-    await killApp(app);
-    await page.close();
-    await browser.close();
-  });
-
-  test(`should render csr page with memory correctly`, async () => {
-    const errors = [];
-    page.on('pageerror', error => {
-      errors.push((error as Error).message);
+    browser = await puppeteer.launch(launchOptions as LaunchOptions);
+    const page = await browser.newPage();
+    const pageErrors: unknown[] = [];
+    page.on('pageerror', error => pageErrors.push(error));
+    const scripts: string[] = [];
+    page.on('response', response => {
+      const url = new URL(response.url());
+      if (
+        url.origin === origin &&
+        response.request().resourceType() === 'script' &&
+        response.ok()
+      ) {
+        scripts.push(decodeURIComponent(url.pathname));
+      }
     });
-    await page.goto(`http://localhost:${appPort}`, {
-      waitUntil: ['networkidle0'],
-    });
+    const response = await page.goto(`${origin}${homepage.urlPath}`);
+    expect(response?.ok()).toBe(true);
+    await page.waitForSelector('main h1', { visible: true });
+    expect(await page.$eval('main h1', el => el.textContent)).toBe(
+      'Development preview',
+    );
+    expect(pageErrors).toEqual([]);
+    expect(scripts.length).toBeGreaterThan(0);
 
-    const root = await page.$('.description');
-    const targetText = await page.evaluate(el => el?.textContent, root);
-    expect(targetText?.trim()).toEqual('Get started by editing src/App.tsx');
-    expect(errors.length).toEqual(0);
-  });
-
-  test('should not get production in dist', async () => {
-    expect(existsSync('route.json')).toBeTruthy();
-    expect(existsSync('html/index/index.html')).toBeFalsy();
-  });
+    const assets = [homepage.entryPath, ...scripts];
+    expect(assets.filter(asset => existsSync(path.join(dist, asset)))).toEqual(
+      [],
+    );
+  } finally {
+    await Promise.all([browser?.close(), app && killApp(app)]).finally(cleanup);
+  }
 });

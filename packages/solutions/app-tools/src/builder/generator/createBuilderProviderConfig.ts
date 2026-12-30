@@ -19,6 +19,24 @@ function modifyOutputConfig(
   };
 }
 
+// Modern.js consumes both options before passing performance to the builder.
+function omitFrameworkPerformanceOptions(
+  performance: AppNormalizedConfig['performance'],
+): AppNormalizedConfig['performance'] {
+  if (
+    !performance ||
+    !('parallelBuild' in performance || 'resourceStages' in performance)
+  ) {
+    return performance;
+  }
+  const {
+    parallelBuild: _parallelBuild,
+    resourceStages: _resourceStages,
+    ...rest
+  } = performance;
+  return rest;
+}
+
 export function createBuilderProviderConfig(
   resolveConfig: AppNormalizedConfig,
   appContext: AppToolsContext,
@@ -57,6 +75,7 @@ export function createBuilderProviderConfig(
     },
     server: serverConfig,
     html: htmlConfig,
+    performance: omitFrameworkPerformanceOptions(resolveConfig.performance),
     output: {
       ...resolveConfig.output,
       // We need to do this in the app-tools prepare hook because some files will be generated into the dist directory in the analyze process

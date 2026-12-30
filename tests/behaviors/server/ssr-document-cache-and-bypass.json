@@ -1,0 +1,15 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/base.test.ts",
+    "testNamePattern": "reuses fresh documents without caching bypassed or opted-out renders"
+  },
+  "control": { "type": "removeFile", "file": "server/cache.ts" },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ]
+}

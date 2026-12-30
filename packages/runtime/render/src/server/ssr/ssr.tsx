@@ -3,21 +3,9 @@ import type { ReactNode } from 'react';
 import type { ReactDOMServerReadableStream } from 'react-dom/server';
 import { renderToReadableStream } from 'react-dom/server.edge';
 import { ServerElementsProvider } from '../../client/index';
+import { CSSLinks } from '../CSSLinks';
 
 declare const RSPACK_RSC_MANIFEST: typeof __rspack_rsc_manifest__;
-
-function CSSLinks({ cssFiles }: { cssFiles: string[] }) {
-  if (cssFiles.length === 0) {
-    return null;
-  }
-  return (
-    <>
-      {cssFiles.map(css => (
-        <link key={css} href={css} rel="stylesheet" />
-      ))}
-    </>
-  );
-}
 
 type Options = {
   request: Request;

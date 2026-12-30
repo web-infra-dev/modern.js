@@ -12,9 +12,9 @@ import { uniqueKeyByRoute } from '../../utils';
 import {
   ErrorDigest,
   createErrorHtml,
+  getHeadersForErrorLog,
   getRoutePath,
   getRuntimeEnv,
-  parseHeaders,
   parseQuery,
   sortRoutes,
 } from '../../utils';
@@ -99,16 +99,6 @@ export function matchRoute(
   }
 }
 
-function getHeadersWithoutCookie(headers: Record<string, any>) {
-  const _headers = {
-    ...headers,
-    cookie: undefined,
-  };
-  delete _headers.cookie;
-
-  return _headers;
-}
-
 export async function createRender({
   routes,
   pwd,
@@ -129,6 +119,7 @@ export async function createRender({
       monitors,
       nodeReq,
       templates,
+      loadSsgHtml,
       serverManifest,
       rscClientManifest,
       rscSSRManifest,
@@ -165,7 +156,11 @@ export async function createRender({
       });
     }
 
-    const html = templates[uniqueKeyByRoute(routeInfo)];
+    const html =
+      templates[uniqueKeyByRoute(routeInfo)] ??
+      (routeInfo.isSSG && routeInfo.entryName
+        ? await loadSsgHtml?.(routeInfo.entryPath)
+        : undefined);
     if (!html) {
       return new Response(createErrorHtml(404), {
         status: 404,
@@ -196,7 +191,7 @@ export async function createRender({
         }, error = %s, req.url = %s, req.headers = %o`,
         e instanceof Error ? e.stack || e.message : e,
         forMatchpathname,
-        getHeadersWithoutCookie(parseHeaders(req)),
+        getHeadersForErrorLog(req, config.server?.logger),
       );
     };
 
@@ -390,6 +385,14 @@ async function getRenderMode(
         const reason = fallbackHeaderValue?.split(';')[1]?.split('=')[1];
         await onFallback?.(reason ? `header,${reason}` : 'header');
       }
+      return 'csr';
+    }
+
+    // `c.set('forceCSR', ...)` is set by server code, so it also applies when
+    // `ssr.forceCSR` is off. The request header may come from the client in
+    // this case, so its reason is not reported.
+    if (contextForceCSR) {
+      await onFallback?.('header');
       return 'csr';
     }
     return 'ssr';

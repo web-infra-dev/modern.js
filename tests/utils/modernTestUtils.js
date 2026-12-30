@@ -23,6 +23,12 @@ function runContinuousTask(argv, stdOut, options = {}) {
     });
 
     let didResolve = false;
+    let startupStderr = '';
+    instance.stderr.on('data', chunk => {
+      if (!didResolve) {
+        startupStderr = (startupStderr + chunk).slice(-8192);
+      }
+    });
 
     function handleStdout(data) {
       const message = data.toString();
@@ -56,11 +62,15 @@ function runContinuousTask(argv, stdOut, options = {}) {
       reject(error);
     });
 
-    instance.on('close', () => {
+    instance.on('close', (code, signal) => {
       instance.stdout.removeListener('data', handleStdout);
       if (!didResolve) {
         didResolve = true;
-        resolve();
+        reject(
+          new Error(
+            `Server exited before readiness (${signal || `exit code ${code}`}, expected ${options.waitMessage})\n${startupStderr}`,
+          ),
+        );
       }
     });
   });
@@ -254,7 +264,7 @@ function sleep(t) {
 }
 
 /**
- * Copy a fixture app into a unique temporary sibling directory so test files
+ * Copy a fixture app into a unique temporary directory so test files
  * that would otherwise share one project directory each run against their own
  * copy. Concurrent build/dev in a single directory corrupts artifacts: the
  * build empties `dist` under the running server.
@@ -266,12 +276,12 @@ function sleep(t) {
  */
 async function createIsolatedTestApp(sourceAppDir, options = {}) {
   const fse = require('fs-extra');
-  const { prefix = `.isolated-${path.basename(sourceAppDir)}-`, exclude = [] } =
-    options;
-
-  const appDir = await fse.mkdtemp(
-    path.join(path.dirname(sourceAppDir), prefix),
-  );
+  const {
+    parentDir = path.dirname(sourceAppDir),
+    prefix = `.isolated-${path.basename(sourceAppDir)}-`,
+    exclude = [],
+  } = options;
+  const appDir = await fse.mkdtemp(path.join(parentDir, prefix));
   const topLevelExcludes = [
     'node_modules',
     'dist',

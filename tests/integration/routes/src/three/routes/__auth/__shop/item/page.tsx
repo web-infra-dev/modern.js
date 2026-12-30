@@ -1,3 +1,3 @@
 export default function Page() {
-  return <div>manage item page</div>;
+  return <h1>Manage item</h1>;
 }

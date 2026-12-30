@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-corss-project/bff-api-app",
+    "fixtureRoot": "tests/integration/bff-corss-project",
+    "testFile": "tests/integration/bff-corss-project/tests/index.test.ts",
+    "testNamePattern": "preserves the producer handler response headers at the consumer origin"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "api/lambda/context/index.ts",
+    "from": "const { req, res } = useHonoContext();\n  res.headers.set('x-id', req.query('id') ?? '1');",
+    "to": ""
+  }
+}

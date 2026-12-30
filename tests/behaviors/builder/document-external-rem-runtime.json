@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/app-document",
+    "configFile": "modern-rem.config.ts",
+    "testFile": "tests/integration/app-document/tests/index.test.ts",
+    "testNamePattern": "loads the external rem runtime on custom and default pages"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "inlineRuntime: false,",
+    "to": "inlineRuntime: true,"
+  },
+  "matrix": [
+    {
+      "name": "custom-script-output-directory",
+      "configAppend": "output: { distPath: { js: 'assets/scripts' } }"
+    }
+  ]
+}

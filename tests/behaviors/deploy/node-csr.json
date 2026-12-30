@@ -1,0 +1,20 @@
+{
+  "modern": {
+    "appDir": "tests/integration/deploy",
+    "buildInRepo": true,
+    "testFile": "tests/integration/deploy/tests/index.test.ts",
+    "testNamePattern": "serves multi-entry CSR from a standalone Node deployment"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "tests/index.test.ts",
+    "from": "deploy('csr', 'node')",
+    "to": "deploy('csr', 'ghPages')"
+  },
+  "matrix": [
+    {
+      "name": "custom-script-directory",
+      "configAppend": "output: { distPath: { js: 'assets/scripts' } }"
+    }
+  ]
+}

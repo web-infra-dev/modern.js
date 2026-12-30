@@ -1,24 +1,32 @@
 import { useId } from 'react';
 
-const Page = () => {
-  const singleId = useId();
-  const items = ['a', 'b', 'c'];
-
+function Field({ name }: { name: string }) {
+  const id = useId();
   return (
-    <div>
-      <h1>React useId SSR Test</h1>
-      <div data-testid="useid-single" id={singleId}>
-        Single useId: {singleId}
-      </div>
+    <>
+      <label htmlFor={id}>{name}</label>
+      <input id={id} name={name} />
+      <button
+        type="button"
+        onClick={() => document.getElementById(id)?.focus()}
+      >
+        Edit {name}
+      </button>
+    </>
+  );
+}
+
+export default function Page() {
+  return (
+    <main>
+      <Field name="title" />
       <ul>
-        {items.map(item => (
-          <li key={item} data-testid={`useid-item-${item}`} id={useId()}>
-            {item}
+        {['a', 'b', 'c'].map(name => (
+          <li key={name}>
+            <Field name={name} />
           </li>
         ))}
       </ul>
-    </div>
+    </main>
   );
-};
-
-export default Page;
+}

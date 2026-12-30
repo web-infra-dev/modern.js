@@ -4,9 +4,14 @@ import { requestOrigin } from './resources';
 import { requestUiOptions } from './context';
 import type { RegisterUiOptions } from './resources';
 
-export { registerUiResources } from './resources';
-export type { RegisterUiOptions } from './resources';
-export type { UiManifest, UiMetadata } from '../manifest';
+export {
+  registerUiResources,
+  resolveUiViews,
+  createUiViewHandler,
+  UI_VIEW_PATH,
+} from './resources';
+export type { RegisterUiOptions, ResolvedUiView } from './resources';
+export type { UiManifest, UiMetadata, UiResourceConfig } from '../manifest';
 
 export type McpServerFactory = (
   request: Request,
@@ -51,7 +56,8 @@ export function createFetchHandler(
       origin &&
       ![
         new URL(request.url).origin,
-        requestOrigin(request),
+        // Forwarded hosts resolve public resource URLs, not allowed request origins.
+        requestOrigin(request, false),
         ...(options.allowedOrigins ?? []),
       ].includes(origin)
     )

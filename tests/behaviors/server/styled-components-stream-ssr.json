@@ -1,0 +1,19 @@
+{
+  "modern": {
+    "appDir": "tests/integration/styled-components/fixtures/stream",
+    "fixtureRoot": "tests/integration/styled-components",
+    "testFile": "tests/integration/styled-components/tests/index.test.ts",
+    "testNamePattern": "styles the streaming SSR shell while later content is pending"
+  },
+  "control": {
+    "type": "configReplace",
+    "from": "const enableStyledComponents = true;",
+    "to": "const enableStyledComponents = false;"
+  },
+  "matrix": [
+    {
+      "name": "default-ssr-mode",
+      "configAppend": "server: { ssr: true }"
+    }
+  ]
+}

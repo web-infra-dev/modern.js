@@ -1,0 +1,14 @@
+{
+  "modern": {
+    "appDir": "tests/integration/rsc-csr-app",
+    "testFile": "tests/integration/rsc-csr-app/tests/index.test.ts",
+    "testNamePattern": "uses the custom entry title when the homepage first appears"
+  },
+  "control": { "type": "removeFile", "file": "src/entry.tsx" },
+  "matrix": [
+    {
+      "name": "nonempty-default-title",
+      "configAppend": "html: { title: 'Default shop' }"
+    }
+  ]
+}

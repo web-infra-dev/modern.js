@@ -1,0 +1,21 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "configFile": "modern.route-error.config.ts",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/route-module-error.test.ts",
+    "testNamePattern": "isolates server module initialization failures and keeps the healthy route usable"
+  },
+  "control": {
+    "type": "configReplace",
+    "file": "route-module-error/module-error/page.tsx",
+    "from": "if (typeof window === 'undefined')",
+    "to": "if (false)"
+  },
+  "matrix": [
+    {
+      "name": "custom-mount-id",
+      "configAppend": "html: { mountId: 'recovered-route' }"
+    }
+  ]
+}
