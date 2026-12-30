@@ -130,13 +130,21 @@ function mappedPoints(entries, rootDir, scopedPath) {
     const entryFiles = new Map();
     const trace = new TraceMap(map, mapPath);
     const sources = trace.resolvedSources.map((name, index) => {
-      const file = scopedPath(
-        name.startsWith('file:')
-          ? fileURLToPath(name)
-          : path.resolve(rootDir, name),
-      );
-      if (!file) return;
-      const content = readFileSync(file, 'utf8');
+      const candidate = name.startsWith('file:')
+        ? fileURLToPath(name)
+        : path.resolve(rootDir, name);
+      let file;
+      let content;
+      try {
+        file = scopedPath(candidate);
+        if (!file) return;
+        content = readFileSync(file, 'utf8');
+      } catch (error) {
+        // Source maps can name virtual modules with generated code that
+        // cannot be a filesystem path. Keep the other mappings intact.
+        if (error.code === 'ENAMETOOLONG') return;
+        throw error;
+      }
       if (
         map.sourcesContent?.[index] != null &&
         map.sourcesContent[index] !== content
