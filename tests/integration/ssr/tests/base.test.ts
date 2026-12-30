@@ -247,14 +247,28 @@ describe('Traditional SSR', () => {
       ids =>
         ids.filter(id => {
           const element = document.getElementById(id);
-          return (
-            !element?.checkVisibility({
-              opacityProperty: true,
-              visibilityProperty: true,
-            }) ||
+          const options = { opacityProperty: true, visibilityProperty: true };
+          if (
+            !element?.checkVisibility(options) ||
             !element.offsetWidth ||
             !element.offsetHeight
+          ) {
+            return true;
+          }
+          // innerText includes text inside fully transparent descendants.
+          const walker = document.createTreeWalker(
+            element,
+            NodeFilter.SHOW_TEXT,
           );
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (
+              node.textContent?.trim() &&
+              !node.parentElement?.checkVisibility(options)
+            ) {
+              return true;
+            }
+          }
+          return false;
         }),
       ids,
     );
@@ -300,13 +314,14 @@ describe('Traditional SSR', () => {
     try {
       const url = `http://localhost:${appPort}/deferred?no-cache=1`;
       const regions = ['call', 'fast', 'slow', 'broken'];
-      // Remember the server-rendered node before React takes over.
+      // Capture both server-rendered nodes before hydration can replace them.
       await visit.evaluateOnNewDocument(() => {
         const observer = new MutationObserver(() => {
+          const call = document.getElementById('call');
           const fast = document.getElementById('fast');
-          if (!fast) return;
+          if (!call || !fast) return;
           observer.disconnect();
-          Object.assign(window, { firstFast: fast });
+          Object.assign(window, { firstCall: call, firstFast: fast });
         });
         observer.observe(document, { childList: true, subtree: true });
       });
@@ -320,23 +335,26 @@ describe('Traditional SSR', () => {
 
       await visit.waitForFunction(
         () =>
-          document.getElementById('slow')?.textContent !== 'loading' &&
-          document.getElementById('broken')?.textContent !== 'loading',
+          document.getElementById('slow')?.innerText !== 'loading' &&
+          document.getElementById('broken')?.innerText !== 'loading',
       );
       await expectVisibleRegions(visit, regions);
       const current = await visit.evaluate(() => ({
-        retained:
+        retainedCall:
+          Reflect.get(window, 'firstCall') === document.getElementById('call'),
+        retainedFast:
           Reflect.get(window, 'firstFast') === document.getElementById('fast'),
-        call: document.getElementById('call')?.textContent,
-        fast: document.getElementById('fast')?.textContent,
-        slow: document.getElementById('slow')?.textContent,
-        broken: document.getElementById('broken')?.textContent,
+        call: document.getElementById('call')?.innerText,
+        fast: document.getElementById('fast')?.innerText,
+        slow: document.getElementById('slow')?.innerText,
+        broken: document.getElementById('broken')?.innerText,
       }));
       expect(loads).toHaveLength(1);
       const body = await loads[0].response()?.text();
       expect(current.slow).toMatch(/^slow from call \d+$/);
       expect(current).toEqual({
-        retained: true,
+        retainedCall: true,
+        retainedFast: true,
         call: initial.call,
         fast: initial.fast,
         slow: body?.match(/slow from call \d+/)?.[0],
@@ -362,10 +380,18 @@ describe('Traditional SSR', () => {
       expect(initial.lazy).toBe('loading');
       await visit.waitForFunction(
         () =>
-          document.getElementById('slow')?.textContent === 'slow loaded' &&
-          document.getElementById('lazy')?.textContent === 'lazy loaded',
+          document.getElementById('slow')?.innerText !== 'loading' &&
+          document.getElementById('lazy')?.innerText !== 'loading',
       );
       await expectVisibleRegions(visit, regions);
+      const current = await visit.evaluate(() => ({
+        slow: document.getElementById('slow')?.innerText,
+        lazy: document.getElementById('lazy')?.innerText,
+        content: document.getElementById('lazy')?.closest('main')?.innerText,
+      }));
+      expect(current.slow).toBe('slow loaded');
+      expect(current.lazy).toBe('lazy loaded');
+      expect(current.content).not.toMatch(/^loading$/m);
       expect(errors).toEqual([
         expect.stringContaining(
           'renderToString" which does not support Suspense',

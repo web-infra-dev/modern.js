@@ -222,8 +222,11 @@ for (const mode of ['dev', 'production'] as const) {
           page.on('request', request => {
             const url = new URL(request.url());
             if (
-              url.pathname === producerPrefix ||
-              url.pathname === localPrefix
+              [producerPrefix, localPrefix].some(
+                prefix =>
+                  url.pathname === prefix ||
+                  url.pathname.startsWith(`${prefix}/`),
+              )
             ) {
               destinations.add(url.href);
             }
