@@ -113,7 +113,7 @@ const getMatchedRouteIds = (runtimeContext: {
 
 /**
  * What server rendering adds to the HTML of a request for the matched routes,
- * when `performance.resourceStages` is configured.
+ * when `performance.stagedRendering` is configured.
  *
  * `rendered` are the tags the server outputs besides the template: the route
  * CSS, and for string SSR the chunks loadable collected. Files they load are

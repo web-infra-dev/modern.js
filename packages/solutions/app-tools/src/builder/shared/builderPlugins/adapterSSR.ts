@@ -31,6 +31,11 @@ import {
   aggregateEagerRouteComponentFiles,
   planSSRLazyCompilation,
 } from '../lazyCompilation';
+import {
+  matchesPatternList,
+  normalizeResourceStages,
+  normalizeStagedChecks,
+} from '../resourceStages/config';
 import type { BuilderOptions } from '../types';
 
 export const builderPluginAdapterSSR = (
@@ -99,9 +104,17 @@ export const builderPluginAdapterSSR = (
         const isServiceWorker =
           environment.name === SERVICE_WORKER_ENVIRONMENT_NAME;
 
-        // Nothing is added to the build without `performance.resourceStages`.
+        // Independent SWC macro loader for `stagedComponent()` runs on both
+        // server and client environments (fast-path skips untouched files).
+        applyStageComponentLoader(
+          chain,
+          options,
+          Boolean(isServer || target === 'node' || isServiceWorker),
+        );
+
+        // Nothing is added to the build without `performance.stagedRendering`.
         if (
-          normalizedConfig.performance?.resourceStages &&
+          normalizedConfig.performance?.stagedRendering &&
           !isHtmlDisabled(builderConfig, target)
         ) {
           applyResourceStagesPlugin(
@@ -296,6 +309,42 @@ function applyRouterPlugin(
   }
 }
 
+function applyStageComponentLoader(
+  chain: RspackChain,
+  options: Readonly<BuilderOptions>,
+  isServer: boolean,
+) {
+  const { appContext, normalizedConfig } = options;
+  const userConfig = normalizedConfig.performance?.stagedRendering;
+  const enabled = Boolean(userConfig);
+  const config = typeof userConfig === 'object' ? userConfig : {};
+  const include = config.include ?? [];
+  const normalized = enabled ? normalizeResourceStages(config) : undefined;
+  const boundaryCheck = normalized
+    ? normalized.boundaryCheck
+    : normalizeStagedChecks(false).boundary;
+  const knownStages = normalized ? [...normalized.known] : undefined;
+  const depExt = process.env.MODERN_LIB_FORMAT === 'esm' ? 'mjs' : 'js';
+  chain.module
+    .rule('stage-component-macro')
+    .test(/\.[cm]?[jt]sx?$/)
+    .exclude.add(
+      (resource: string) =>
+        /[\\/]node_modules[\\/]/.test(resource) &&
+        !matchesPatternList(resource, include),
+    )
+    .end()
+    .enforce('pre')
+    .use('stage-component-macro')
+    .loader(path.join(__dirname, `../loaders/stageComponentLoader.${depExt}`))
+    .options({
+      isServer,
+      appDirectory: appContext.appDirectory,
+      boundaryCheck,
+      knownStages,
+    });
+}
+
 function applyResourceStagesPlugin(
   chain: RspackChain,
   options: Readonly<BuilderOptions>,
@@ -309,7 +358,7 @@ function applyResourceStagesPlugin(
   // Adds the declaration key to element stage declarations, so the runtime
   // prefetches their mapped files instead of calling the loader. Same files
   // as the plugin scans: application code, and packages listed in `include`.
-  const userConfig = normalizedConfig.performance?.resourceStages;
+  const userConfig = normalizedConfig.performance?.stagedRendering;
   const config = typeof userConfig === 'object' ? userConfig : {};
   const include = config.include ?? [];
   const depExt = process.env.MODERN_LIB_FORMAT === 'esm' ? 'mjs' : 'js';
@@ -319,11 +368,7 @@ function applyResourceStagesPlugin(
     .exclude.add(
       (resource: string) =>
         /[\\/]node_modules[\\/]/.test(resource) &&
-        !include.some(pattern =>
-          typeof pattern === 'string'
-            ? resource.includes(pattern)
-            : pattern.test(resource),
-        ),
+        !matchesPatternList(resource, include),
     )
     .end()
     .enforce('pre')

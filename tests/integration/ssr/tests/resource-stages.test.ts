@@ -40,7 +40,7 @@ const readControl = async (appDir: string): Promise<Control> =>
 
 const readReport = async (appDir: string): Promise<Report> =>
   JSON.parse(
-    await readFile(path.join(appDir, 'dist/resource-stages.json'), 'utf-8'),
+    await readFile(path.join(appDir, 'dist/staged-rendering.json'), 'utf-8'),
   );
 
 const linkTags = (html: string) =>
@@ -69,7 +69,7 @@ const chunkIdsOf = (report: Report, request: string) =>
 
 const pageSource = `import { Suspense, lazy } from 'react';
 import { Link } from '@modern-js/runtime/router';
-import { stagedImport } from '@modern-js/runtime/resources';
+import { stagedImport } from '@modern-js/runtime/stage';
 
 const Critical = lazy(stagedImport.critical(() => import('./Critical')));
 const loadVisible = stagedImport.visible(() => import('./Visible'));
@@ -111,7 +111,7 @@ const writeApp = async (appDir: string, ssr: string, control: Control) => {
 export default applyBaseConfig({
   server: { ssr: ${ssr} },
   performance: {
-    resourceStages: ${resourceStages},
+    stagedRendering: ${resourceStages},
   },
 });`,
   );
@@ -464,13 +464,13 @@ describe.each([
     await writeFile(
       path.join(fixture.appDir, 'modern.config.ts'),
       `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
-export default applyBaseConfig({ server: { ssr: true }, ${appConfig} ${assetPrefix ? `output: { assetPrefix: '${assetPrefix}' },` : ''} performance: { resourceStages: ${control.enabled ? '{}' : 'false'} } });`,
+export default applyBaseConfig({ server: { ssr: true }, ${appConfig} ${assetPrefix ? `output: { assetPrefix: '${assetPrefix}' },` : ''} performance: { stagedRendering: ${control.enabled ? '{}' : 'false'} } });`,
     );
     const dir = path.join(fixture.appDir, 'src/routes/stages');
     await mkdir(dir, { recursive: true });
     await writeFile(
       path.join(dir, 'page.tsx'),
-      `import { stagedImport } from '@modern-js/runtime/resources';
+      `import { stagedImport } from '@modern-js/runtime/stage';
 const loadVisible = stagedImport.visible(() => import('./Visible'));
 export default function Page() {
   return <button id="load" type="button" onClick={() => loadVisible()}>load</button>;
@@ -603,7 +603,7 @@ describe.each([
         `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 export default applyBaseConfig({
   server: { ssr: true },
-  performance: { resourceStages: ${control.enabled ? `{ budget: { critical: { requests: ${requests} } } }` : 'false'} },
+  performance: { stagedRendering: ${control.enabled ? `{ budget: { critical: { requests: ${requests} } } }` : 'false'} },
 });`,
       );
       const dir = path.join(fixture.appDir, 'src/routes/stages');
@@ -614,7 +614,7 @@ export default applyBaseConfig({
         path.join(dir, 'layout.tsx'),
         `import { Suspense, lazy } from 'react';
 import { Outlet } from '@modern-js/runtime/router';
-import { stagedImport } from '@modern-js/runtime/resources';
+import { stagedImport } from '@modern-js/runtime/stage';
 ${declare('Shell')}
 export default function Layout() {
   return <Suspense fallback="loading"><Shell /><Outlet /></Suspense>;
@@ -624,7 +624,7 @@ export default function Layout() {
       await writeFile(
         path.join(dir, 'page.tsx'),
         `import { Suspense, lazy } from 'react';
-import { stagedImport } from '@modern-js/runtime/resources';
+import { stagedImport } from '@modern-js/runtime/stage';
 ${declare('Critical')}
 export default function Page() {
   return <Suspense fallback="loading"><Critical /></Suspense>;
@@ -743,7 +743,7 @@ describe.each([
         `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 export default applyBaseConfig({
   server: { ssr: ${ssr} },
-  performance: { resourceStages: ${control.enabled ? '{ budget: { critical: { requests: 2 } } }' : 'false'} },
+  performance: { stagedRendering: ${control.enabled ? '{ budget: { critical: { requests: 2 } } }' : 'false'} },
 });`,
       );
       if (mode !== 'stream') {
@@ -755,7 +755,7 @@ export default applyBaseConfig({
         `import { Suspense, lazy } from 'react';
 import loadable from '@modern-js/runtime/loadable';
 import { Outlet } from '@modern-js/runtime/router';
-import { stagedImport } from '@modern-js/runtime/resources';
+import { stagedImport } from '@modern-js/runtime/stage';
 
 const Banner = ${mode === 'stream' ? 'lazy' : 'loadable'}(stagedImport.critical(() => import('./Banner')));
 
@@ -783,7 +783,7 @@ export default function Layout() {
       await mkdir(dir, { recursive: true });
       await writeFile(
         path.join(dir, 'page.tsx'),
-        `import { stagedImport } from '@modern-js/runtime/resources';
+        `import { stagedImport } from '@modern-js/runtime/stage';
 
 const loadDialog = stagedImport.critical(() => import('./Dialog'));
 
@@ -900,7 +900,7 @@ describe('resource stages (client rendered, declared in the route only)', () => 
       `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 export default applyBaseConfig({
   server: { ssr: false },
-  performance: { resourceStages: ${control.enabled ? 'true' : 'false'} },
+  performance: { stagedRendering: ${control.enabled ? 'true' : 'false'} },
 });`,
     );
     const dir = path.join(fixture.appDir, 'src/routes/stages');
@@ -908,7 +908,7 @@ export default applyBaseConfig({
     await writeFile(
       path.join(dir, 'page.tsx'),
       `import { Suspense, lazy } from 'react';
-import { stagedImport } from '@modern-js/runtime/resources';
+import { stagedImport } from '@modern-js/runtime/stage';
 const Critical = lazy(stagedImport.critical(() => import('./Critical')));
 export default function Page() {
   return <Suspense fallback="loading"><Critical /></Suspense>;
@@ -998,7 +998,7 @@ describe('resource stages (not used)', () => {
     await fixture?.cleanup?.();
   });
 
-  // Off unless `performance.resourceStages` is set: nothing of it is bundled,
+  // Off unless `performance.stagedRendering` is set: nothing of it is bundled,
   // and a declaration is the `import()` it wraps.
   test('adds nothing to an application without the config', async () => {
     fixture = await createIsolatedTestApp(fixtureDir);
@@ -1007,7 +1007,7 @@ describe('resource stages (not used)', () => {
     await writeFile(
       path.join(dir, 'page.tsx'),
       `import { Suspense, lazy } from 'react';
-import { stagedImport } from '@modern-js/runtime/resources';
+import { stagedImport } from '@modern-js/runtime/stage';
 const Critical = lazy(stagedImport.critical(() => import('./Critical')));
 export default function Page() {
   return <Suspense fallback="loading"><Critical /></Suspense>;
@@ -1019,7 +1019,7 @@ export default function Page() {
     const result = await modernBuild(fixture.appDir);
     expect(result.code, result.stderr || result.stdout).toBe(0);
     expect(
-      existsSync(path.join(fixture.appDir, 'dist/resource-stages.json')),
+      existsSync(path.join(fixture.appDir, 'dist/staged-rendering.json')),
     ).toBe(false);
 
     app = await modernServe(fixture.appDir, port);
@@ -1053,7 +1053,7 @@ describe('resource stages (multiple entries)', () => {
 
   const entryPage = (
     name: string,
-  ) => `import { stagedImport } from '@modern-js/runtime/resources';
+  ) => `import { stagedImport } from '@modern-js/runtime/stage';
 import { shared } from '../../shared-lib';
 
 const load = stagedImport.idle(() => import('./${name}'));
@@ -1071,7 +1071,7 @@ export default function Page() {
       path.join(appDir, 'modern.config.ts'),
       `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 export default applyBaseConfig({
-  performance: { resourceStages: ${control.enabled ? '{}' : 'false'} },
+  performance: { stagedRendering: ${control.enabled ? `{ check: 'error' }` : 'false'} },
   tools: {
     rspack(config) {
       const splitChunks = config.optimization?.splitChunks;
@@ -1248,7 +1248,7 @@ describe('resource stages (declaration forms)', () => {
 // The stage below is not configured.
 
 import { Suspense, lazy } from 'react';
-import { stagedImport } from '@modern-js/runtime/resources';
+import { stagedComponent, stagedImport } from '@modern-js/runtime/stage';
 
 const Named = lazy(
   stagedImport.visible(() => import('./Named').then(m => ({ default: m.Named }))),
@@ -1258,11 +1258,17 @@ const loadAwaited = stagedImport.idle(async () => {
 });
 // @ts-expect-error not a configured stage
 const loadUnknown = stagedImport.notConfigured(() => import('./Unknown'));
+const Sidebar = stagedComponent(() => import('./Sidebar'), { hydrateOn: 'interaction', prefetch: 'visible' });
+const Dialog = stagedComponent(() => import('./Dialog'), { ssr: false, renderOn: 'idle', prefetch: 'idle' });
+const Footer = stagedComponent(() => import('./Footer'), { hydrateOn: 'never', clientCode: 'omit' });
 
 export default function Page() {
   return (
     <Suspense fallback="loading">
       <Named />
+      <Sidebar />
+      <Dialog />
+      <Footer />
       <button id="load" type="button" onClick={() => Promise.all([loadAwaited(), loadUnknown()])}>load</button>
     </Suspense>
   );
@@ -1278,7 +1284,7 @@ export default function Page() {
       `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
 export default applyBaseConfig({
   server: { ssr: true },
-  performance: { resourceStages: ${control.enabled ? '{}' : 'false'} },
+  performance: { stagedRendering: ${control.enabled ? `{ check: 'error' }` : 'false'} },
 });`,
     );
     const dir = path.join(appDir, 'src/routes/stages');
@@ -1288,7 +1294,12 @@ export default applyBaseConfig({
       path.join(dir, 'Named.tsx'),
       'export const Named = () => <div id="named">Named component</div>;\n',
     );
-    for (const name of ['Awaited', 'Unknown']) {
+    await writeFile(
+      path.join(dir, 'Dialog.tsx'),
+      `if (typeof window === 'undefined') throw new Error('Dialog is client only');\n${component('Dialog', true)}`,
+    );
+    await writeFile(path.join(dir, 'Dialog.css'), '#dialog { color: red; }');
+    for (const name of ['Awaited', 'Unknown', 'Sidebar', 'Footer']) {
       await writeFile(path.join(dir, `${name}.tsx`), component(name));
     }
     const result = await modernBuild(appDir);
@@ -1313,6 +1324,27 @@ export default applyBaseConfig({
     expect(find('./Named')).toMatchObject({ stage: 'visible', line: 8 });
     expect(find('./Awaited')).toMatchObject({ stage: 'idle', line: 10 });
     expect(find('./Named')!.chunks.length).toBeGreaterThan(0);
+    expect(find('./Sidebar')).toMatchObject({ stage: 'visible', line: 15 });
+    expect(find('./Dialog')).toMatchObject({ stage: 'idle', line: 16 });
+    for (const request of ['./Sidebar', './Dialog']) {
+      const scripts = filesOf(report, request, '.js');
+      expect(scripts.length).toBeGreaterThan(0);
+      for (const script of scripts) {
+        expect(existsSync(path.join(fixture.appDir, 'dist', script))).toBe(
+          true,
+        );
+      }
+    }
+    expect(html).toContain('Sidebar component');
+    expect(html).toContain('Footer component');
+    expect(html).not.toContain('Dialog component');
+    const dialogCss = filesOf(report, './Dialog', '.css');
+    expect(dialogCss.length).toBeGreaterThan(0);
+    for (const file of dialogCss) {
+      expect(linkTags(html).some(tag => hrefOf(tag)?.endsWith(file))).toBe(
+        false,
+      );
+    }
   });
 
   test('warns about an unknown stage without failing the build', () => {
@@ -1329,8 +1361,8 @@ export default applyBaseConfig({
 });
 
 describe.each([
-  ['enabled', `performance: { resourceStages: true },`],
-  ['disabled', `performance: { resourceStages: false },`],
+  ['enabled', `performance: { stagedRendering: true },`],
+  ['disabled', `performance: { stagedRendering: false },`],
   ['not configured', ''],
 ] as const)(
   'resource stages (loadable with string SSR, %s)',
@@ -1368,7 +1400,7 @@ const Editor = loadable(loadEditor);`
       await writeFile(
         path.join(dir, 'page.tsx'),
         `import loadable from '@modern-js/runtime/loadable';
-import { stagedImport } from '@modern-js/runtime/resources';
+import { stagedImport } from '@modern-js/runtime/stage';
 
 ${declaration}
 
@@ -1393,11 +1425,155 @@ export default function Page() {
       expect(html).toContain('Page shell');
       expect(html).toContain('Editor component');
       if (mode !== 'enabled') {
-        expect(existsSync(path.join(appDir, 'dist/resource-stages.json'))).toBe(
-          false,
-        );
+        expect(
+          existsSync(path.join(appDir, 'dist/staged-rendering.json')),
+        ).toBe(false);
         expect(html).not.toContain('__MODERN_RS__');
       }
     });
   },
 );
+
+describe('progressive product page', () => {
+  let fixture: Awaited<ReturnType<typeof createIsolatedTestApp>>;
+  let app: ChildProcess | undefined;
+  let browser: Browser;
+  let url: string;
+
+  beforeAll(async () => {
+    fixture = await createIsolatedTestApp(fixtureDir);
+    const { appDir } = fixture;
+    const { enabled } = await readControl(appDir);
+    await writeFile(
+      path.join(appDir, 'modern.config.ts'),
+      `import { applyBaseConfig } from '../../../../utils/applyBaseConfig';
+export default applyBaseConfig({
+  server: { ssr: { mode: 'stream' } },
+  performance: { stagedRendering: ${enabled} },
+});`,
+    );
+    const dir = path.join(appDir, 'src/routes/product');
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      path.join(dir, 'page.tsx'),
+      `
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { StageBoundary, useEarlyAction } from '@modern-js/runtime/stage';
+import { NoSSR } from '@modern-js/runtime/ssr';
+
+function Guide({ product }) {
+  const [count, setCount] = useState(0);
+  const [bound, setBound] = useState(false);
+  useEffect(() => setBound(true), []);
+  const action = useEarlyAction({ scope: product, onAction: () => setCount(n => n + 1) });
+  return <button {...action.scopeProps} {...action.buttonProps} id="guide" data-bound={bound}>{product}:{count}</button>;
+}
+const DelayedGuide = lazy(async () => {
+  if (typeof window !== 'undefined') {
+    await new Promise(resolve => { window.showGuide = resolve; });
+  }
+  return { default: Guide };
+});
+function Delivery() {
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => setLoaded(true), []);
+  return <button id="delivery" type="button">{loaded ? 'available' : 'loading'}</button>;
+}
+export default function Product() {
+  const [product, select] = useState('A');
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
+  return <>
+    <button type="button" id="switch" disabled={!ready} onClick={() => select('B')}>Switch</button>
+    <StageBoundary key={product} hydrateOn="interaction">
+      <Suspense fallback={null}><DelayedGuide product={product}/></Suspense>
+    </StageBoundary>
+    <StageBoundary hydrateOn="interaction"><Delivery/></StageBoundary>
+    <div style={{height:'200vh'}} />
+    <table><tbody><NoSSR renderOn="viewport"><tr><td id="review">Review</td></tr></NoSSR></tbody></table>
+  </>;
+}`,
+    );
+    const result = await modernBuild(appDir);
+    expect(result.code, result.stderr || result.stdout).toBe(0);
+    const port = await getPort();
+    app = await modernServe(appDir, port);
+    url = `http://127.0.0.1:${port}/product`;
+    browser = await puppeteer.launch(launchOptions as any);
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+    if (app) await killApp(app);
+    await fixture?.cleanup?.();
+  });
+
+  test('keeps one early click until the nested button binds', async () => {
+    const page = await browser.newPage();
+    try {
+      // Hold external JS until the user has clicked the server-rendered button.
+      let release!: () => void;
+      const scripts = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      await page.setRequestInterception(true);
+      page.on('request', async request => {
+        if (request.resourceType() === 'script') await scripts;
+        await request.continue();
+      });
+      const navigation = page.goto(url);
+      try {
+        await page.waitForSelector('#guide');
+        await page.click('#guide');
+        await page.click('#guide');
+      } finally {
+        release();
+      }
+      await navigation;
+      await page.waitForSelector('#switch:enabled');
+      expect(await page.$eval('#delivery', el => el.textContent)).toBe(
+        'loading',
+      );
+      // Focus also starts hydration if no click was captured.
+      await page.focus('#guide');
+      await page.waitForFunction(
+        () => typeof (window as any).showGuide === 'function',
+      );
+      await page.evaluate(() => (window as any).showGuide());
+      await page.waitForSelector('#guide[data-bound="true"]');
+      expect(await page.$eval('#guide', el => el.textContent)).toBe('A:1');
+      await page.focus('#delivery');
+      await page.waitForFunction(
+        () => document.querySelector('#delivery')?.textContent === 'available',
+      );
+      expect(await page.$('#review')).toBeNull();
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await page.waitForSelector('tbody > tr > #review');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('discards a pending action when the selected product changes without navigation', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(url);
+      await page.waitForSelector('#switch:enabled');
+      await page.click('#guide');
+      await page.waitForFunction(
+        () => typeof (window as any).showGuide === 'function',
+      );
+      await page.click('#switch');
+      await page.evaluate(() => (window as any).showGuide());
+      await page.waitForFunction(
+        () => document.querySelector('#guide')?.textContent === 'B:0',
+      );
+      await page.click('#guide');
+      await page.waitForFunction(
+        () => document.querySelector('#guide')?.textContent === 'B:1',
+      );
+    } finally {
+      await page.close();
+    }
+  });
+});

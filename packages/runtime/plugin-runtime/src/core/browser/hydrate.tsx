@@ -6,6 +6,7 @@ import { RenderLevel } from '../constants';
 import type { TRuntimeContext } from '../context/runtime';
 import { wrapRuntimeContextProvider } from '../react/wrapper';
 import { createDeferredFallbackErrorCheck } from '../../router/runtime/deferredData';
+import { listen } from '../progressive/activation';
 import { WithCallback } from './withCallback';
 import { markInteractiveStage } from '../resources/bridge';
 
@@ -13,11 +14,29 @@ export async function hydrateWithReact(
   App: React.ReactElement,
   rootElement: HTMLElement,
 ) {
+  // Before React installs its capture handlers, watch the streaming root for
+  // gestures. Pending stages keep their own subscriptions on first commit.
+  const release =
+    !window._ROUTER_DATA?.deferredPending &&
+    window._SSR_DATA?.mode === 'stream' &&
+    rootElement.querySelector('[data-modern-interaction]')
+      ? listen(rootElement)
+      : undefined;
   const deferredPending = window._ROUTER_DATA?.deferredPending;
   if (!deferredPending) {
-    return hydrateReactRoot(rootElement, App, {
-      identifierPrefix: SSR_HYDRATION_ID_PREFIX,
-    });
+    const tree = release ? (
+      <WithCallback callback={release}>{App}</WithCallback>
+    ) : (
+      App
+    );
+    try {
+      return hydrateReactRoot(rootElement, tree, {
+        identifierPrefix: SSR_HYDRATION_ID_PREFIX,
+      });
+    } catch (error) {
+      release?.();
+      throw error;
+    }
   }
   // String SSR left the regions of deferred loader data that was not ready at their
   // fallback (`ssr.deferredDataTimeout`); they render here once their data arrives, so the

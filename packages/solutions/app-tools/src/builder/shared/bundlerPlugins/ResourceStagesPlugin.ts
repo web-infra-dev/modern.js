@@ -12,11 +12,15 @@ import type { Rspack } from '@rsbuild/core';
 import {
   ELEMENT_STAGES,
   type NormalizedResourceStages,
-  type ResourceStagesUserConfig,
+  type StagedRenderingUserConfig,
+  matchesPatternList,
   normalizeResourceStages,
 } from '../resourceStages/config';
 import { getElementDeclarationKey } from '../resourceStages/elementKey';
-import { parseStageDeclarations } from '../resourceStages/parse';
+import {
+  type StageComponentDeclaration,
+  parseStageDeclarations,
+} from '../resourceStages/parse';
 import {
   type ChunkId,
   type ChunkInfo,
@@ -31,10 +35,15 @@ import {
   formatBytes,
   planResourceStages,
 } from '../resourceStages/plan';
+import {
+  STAGE_CHUNK_PREFIX,
+  type StageMacroDiagnostic,
+  inspectNeverComponentSource,
+} from '../resourceStages/stageMacro';
 
 const PLUGIN_NAME = 'ModernjsResourceStagesPlugin';
 const PLACEHOLDER = '<!--modern-resource-stages-->';
-export const RESOURCE_STAGES_REPORT_FILE = 'resource-stages.json';
+export const RESOURCE_STAGES_REPORT_FILE = 'staged-rendering.json';
 
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 
@@ -45,28 +54,14 @@ type Module = Compilation['modules'] extends ReadonlySet<infer M> ? M : never;
 
 export interface ResourceStagesPluginOptions {
   HtmlBundlerPlugin: typeof Rspack.HtmlRspackPlugin;
-  /** `performance.resourceStages`; `true` is passed as `{}`. */
-  config: ResourceStagesUserConfig;
+  /** `performance.stagedRendering`; `true` is passed as `{}`. */
+  config: StagedRenderingUserConfig;
   appDirectory: string;
-  /**
-   * Generated code directory. A named chunk group is a route only when it is
-   * imported from the generated routes file there; the route manifest also
-   * lists other named chunk groups.
-   */
   internalDirectory?: string;
-  /** Where `modern-resource-stages.d.ts` is written for custom stages. */
   srcDirectory?: string;
-  /** The server renders the entry and adds the route lists per request. */
   isServerRendered: (entryName: string) => boolean;
-  /** The server renders the entry with streaming SSR. */
   isStreaming?: (entryName: string) => boolean;
-  /**
-   * Identifies this application's bundle at runtime, so a page running
-   * several applications (micro-frontends) uses the stage lists only with the
-   * bundle they were built for.
-   */
   bundleId?: string;
-  /** Output directory; the route tree (`nestedRoutes.json`) is written there. */
   distDirectory?: string;
   staticJsDir?: string;
   disableFilenameHash?: boolean;
@@ -74,7 +69,29 @@ export interface ResourceStagesPluginOptions {
   crossOriginLoading?: false | 'anonymous' | 'use-credentials';
 }
 
-/** A route of `nestedRoutes.json`, the route tree the server matches. */
+export interface StaticLeakRecord {
+  scope: string;
+  module: string;
+  declaredAt: string;
+  leakedIntoChunk: string;
+  shortestStaticChain: string[];
+}
+
+export interface OtherRouteStaticUsage {
+  module: string;
+  declaredDeferredIn: string;
+  staticallyUsedIn: string[];
+}
+
+export interface CssTierAudit {
+  criticalCss: { files: string[]; gzipBytes: number };
+  ssrAsyncCss: {
+    visible: { files: string[]; gzipBytes: number };
+    viewport: { files: string[]; gzipBytes: number };
+  };
+  clientOnlyAsyncCss: { files: string[]; gzipBytes: number };
+}
+
 interface NestedRoute {
   id?: string;
   children?: NestedRoute[];
@@ -111,10 +128,6 @@ const getResourcePath = (module: Module | null | undefined) => {
   return resource?.replace(/\?.*$/, '');
 };
 
-/**
- * Entries of an HTML file. Rsbuild marks the HTML plugin of each entry with the
- * entry name; `chunks` is the fallback, and can be customized by the user.
- */
 const getHtmlEntries = (options: unknown): string[] => {
   if (!options || typeof options !== 'object') {
     return [];
@@ -135,13 +148,6 @@ const getHtmlEntries = (options: unknown): string[] => {
 const escapeAttribute = (value: string) =>
   value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 
-/**
- * A preload is only reused when its `crossorigin` and `integrity` match the
- * ones the bundler runtime puts on the chunk. Without Subresource Integrity
- * the runtime sets `use-credentials` always and `anonymous` only for files
- * from another origin; with it, `crossorigin` is always set (`anonymous`
- * unless configured otherwise) together with `integrity`.
- */
 export const renderPreloadTag = (
   item: PreloadItem,
   crossOriginLoading?: false | 'anonymous' | 'use-credentials',
@@ -164,12 +170,300 @@ export const renderPreloadTag = (
   }${item.l ? ' fetchpriority="low"' : ''}>`;
 };
 
+const DYNAMIC_IMPORT_DEP_TYPES = /import\(\)|context element|lazy/i;
+
 /**
- * Build half of `performance.resourceStages`: finds the `stagedImport`
- * declarations, maps them to chunks with the chunk graph, writes the entry
- * level preloads and stage lists into the HTML, the route level ones into the
- * route manifest for the server, checks the budgets and outputs
- * `resource-stages.json` for analysis.
+ * Pure route-scoped static dependency leak analyzer.
+ * Exposed for direct unit testing as well as Rspack compilation execution.
+ */
+export function analyzeRouteScopedLeaks(input: {
+  /** Scope name (`route:<id>` or `entry:<name>`) -> chunk ids loaded up front for that scope. */
+  scopeInitialChunks: Map<string, Set<ChunkId>>;
+  /** Chunk id -> normalized module paths contained in that chunk (after unwrapping ConcatenatedModule). */
+  chunkModules: Map<ChunkId, Set<string>>;
+  /** Module path -> incoming static edges (origin module path). Dynamic `import()` edges must be excluded. */
+  staticIncoming: Map<string, Set<string>>;
+  /** Deferred component declarations to audit. */
+  deferred: Array<{
+    scope: string;
+    targetModule: string;
+    declaredAt: string;
+  }>;
+  allowlist?: (string | RegExp)[];
+  baselineKeys?: Set<string>;
+}): {
+  leaks: StaticLeakRecord[];
+  otherRouteStaticUsages: OtherRouteStaticUsage[];
+} {
+  const {
+    scopeInitialChunks,
+    chunkModules,
+    staticIncoming,
+    deferred,
+    allowlist = [],
+    baselineKeys = new Set<string>(),
+  } = input;
+
+  const findShortestStaticChain = (
+    targetModule: string,
+    scopeChunkIds: Set<ChunkId>,
+  ): string[] => {
+    const scopeModSet = new Set<string>();
+    for (const cid of scopeChunkIds) {
+      for (const m of chunkModules.get(cid) ?? []) {
+        scopeModSet.add(m);
+      }
+    }
+    const visited = new Set<string>([targetModule]);
+    const queue: string[][] = [[targetModule]];
+    let bestChain: string[] = [targetModule];
+    while (queue.length) {
+      const chain = queue.shift()!;
+      const cur = chain[0];
+      const parents = [...(staticIncoming.get(cur) ?? [])].filter(
+        p => p !== cur && !visited.has(p) && scopeModSet.has(p),
+      );
+      if (!parents.length) {
+        if (chain.length > 1) {
+          return chain;
+        }
+        continue;
+      }
+      for (const parent of parents) {
+        visited.add(parent);
+        const next = [parent, ...chain];
+        bestChain = next;
+        const grandParents = [...(staticIncoming.get(parent) ?? [])].filter(
+          gp => gp !== parent && scopeModSet.has(gp),
+        );
+        if (!grandParents.length) {
+          return next;
+        }
+        queue.push(next);
+      }
+    }
+    return bestChain;
+  };
+
+  const leaks: StaticLeakRecord[] = [];
+  const otherRouteStaticUsages: OtherRouteStaticUsage[] = [];
+
+  for (const item of deferred) {
+    if (matchesPatternList(item.targetModule, allowlist)) {
+      continue;
+    }
+    const ownChunks = scopeInitialChunks.get(item.scope);
+    let leakedInOwnScope = false;
+
+    if (ownChunks) {
+      for (const cid of ownChunks) {
+        if (chunkModules.get(cid)?.has(item.targetModule)) {
+          leakedInOwnScope = true;
+          const baselineKey = `${item.scope}\0${item.targetModule}`;
+          if (!baselineKeys.has(baselineKey)) {
+            leaks.push({
+              scope: item.scope,
+              module: item.targetModule,
+              declaredAt: item.declaredAt,
+              leakedIntoChunk: String(cid),
+              shortestStaticChain: findShortestStaticChain(
+                item.targetModule,
+                ownChunks,
+              ),
+            });
+          }
+          break;
+        }
+      }
+    }
+
+    // Track other routes/entries that legitimately statically use this module
+    // without falsely flagging them as leaks for this route.
+    if (!leakedInOwnScope) {
+      const otherScopes: string[] = [];
+      for (const [otherScope, otherChunks] of scopeInitialChunks) {
+        if (otherScope === item.scope) continue;
+        for (const cid of otherChunks) {
+          if (chunkModules.get(cid)?.has(item.targetModule)) {
+            otherScopes.push(otherScope);
+            break;
+          }
+        }
+      }
+      if (otherScopes.length) {
+        otherRouteStaticUsages.push({
+          module: item.targetModule,
+          declaredDeferredIn: `${item.scope} (${item.declaredAt})`,
+          staticallyUsedIn: otherScopes,
+        });
+      }
+    }
+  }
+
+  return { leaks, otherRouteStaticUsages };
+}
+
+/**
+ * Pure 3-tier CSS classifier for `selectiveCss`.
+ * Classifies chunks into `criticalCss`, `ssrAsyncCss` (`visible` / `viewport`),
+ * and `clientOnlyAsyncCss` (`stage_csr_*`), with gzip byte totals.
+ */
+export function classifySelectiveCss(snapshot: Snapshot): {
+  audit: CssTierAudit;
+  clientOnlyGlobal: string[];
+  routes: Record<
+    string,
+    {
+      critical: string[];
+      ssrVisible: string[];
+      ssrViewport: string[];
+      clientOnly: string[];
+    }
+  >;
+} {
+  const initialCss = new Set<string>();
+  const visibleCss = new Set<string>();
+  const viewportCss = new Set<string>();
+  const clientOnlyCss = new Set<string>();
+  const fileSizeMap = new Map<string, number>();
+
+  const recordSizes = (chunk: ChunkInfo) => {
+    for (const cssUrl of chunk.css) {
+      if (!fileSizeMap.has(cssUrl)) {
+        fileSizeMap.set(cssUrl, chunk.fileSizes?.[cssUrl] ?? 0);
+      }
+    }
+  };
+
+  const allInitialIds = new Set<ChunkId>();
+  for (const entry of snapshot.entries.values()) {
+    for (const id of entry.initial) {
+      allInitialIds.add(id);
+    }
+  }
+
+  const chunkTier = new Map<
+    ChunkId,
+    'critical' | 'ssrVisible' | 'ssrViewport' | 'clientOnly'
+  >();
+
+  for (const [id, chunk] of snapshot.chunks) {
+    recordSizes(chunk);
+    const name = chunk.name ?? String(id);
+    if (allInitialIds.has(id)) {
+      chunkTier.set(id, 'critical');
+      for (const cssUrl of chunk.css) initialCss.add(cssUrl);
+    } else if (name.startsWith(STAGE_CHUNK_PREFIX.clientOnly)) {
+      chunkTier.set(id, 'clientOnly');
+      for (const cssUrl of chunk.css) clientOnlyCss.add(cssUrl);
+    } else if (name.startsWith(STAGE_CHUNK_PREFIX.viewport)) {
+      chunkTier.set(id, 'ssrViewport');
+      for (const cssUrl of chunk.css) viewportCss.add(cssUrl);
+    } else if (
+      name.startsWith(STAGE_CHUNK_PREFIX.ssr) ||
+      name.startsWith(STAGE_CHUNK_PREFIX.never)
+    ) {
+      chunkTier.set(id, 'ssrVisible');
+      for (const cssUrl of chunk.css) visibleCss.add(cssUrl);
+    }
+  }
+
+  // Shared CSS referenced by critical/visible/viewport SSR chunks must never be dropped as clientOnly.
+  for (const cssUrl of [...initialCss, ...visibleCss, ...viewportCss]) {
+    clientOnlyCss.delete(cssUrl);
+  }
+  for (const cssUrl of initialCss) {
+    visibleCss.delete(cssUrl);
+    viewportCss.delete(cssUrl);
+  }
+  for (const cssUrl of visibleCss) {
+    viewportCss.delete(cssUrl);
+  }
+
+  const routes: Record<
+    string,
+    {
+      critical: string[];
+      ssrVisible: string[];
+      ssrViewport: string[];
+      clientOnly: string[];
+    }
+  > = {};
+
+  for (const [routeName, route] of snapshot.routes) {
+    const rCritical = new Set<string>();
+    const rVisible = new Set<string>();
+    const rViewport = new Set<string>();
+    const rClientOnly = new Set<string>();
+
+    for (const id of route.chunks) {
+      const chunk = snapshot.chunks.get(id);
+      if (!chunk) continue;
+      for (const cssUrl of chunk.css) {
+        rCritical.add(cssUrl);
+        initialCss.add(cssUrl);
+        clientOnlyCss.delete(cssUrl);
+      }
+    }
+
+    for (const id of route.reachable) {
+      const chunk = snapshot.chunks.get(id);
+      if (!chunk || !chunk.css.length) continue;
+      const tier = chunkTier.get(id);
+      for (const cssUrl of chunk.css) {
+        if (rCritical.has(cssUrl)) continue;
+        if (tier === 'clientOnly' && !visibleCss.has(cssUrl)) {
+          rClientOnly.add(cssUrl);
+        } else if (tier === 'ssrViewport' && !visibleCss.has(cssUrl)) {
+          rViewport.add(cssUrl);
+        } else if (tier === 'ssrVisible') {
+          rVisible.add(cssUrl);
+        }
+      }
+    }
+
+    routes[routeName] = {
+      critical: [...rCritical],
+      ssrVisible: [...rVisible],
+      ssrViewport: [...rViewport],
+      clientOnly: [...rClientOnly],
+    };
+  }
+
+  const sumBytes = (files: Set<string>) =>
+    [...files].reduce((total, f) => total + (fileSizeMap.get(f) ?? 0), 0);
+
+  return {
+    audit: {
+      criticalCss: {
+        files: [...initialCss],
+        gzipBytes: sumBytes(initialCss),
+      },
+      ssrAsyncCss: {
+        visible: {
+          files: [...visibleCss],
+          gzipBytes: sumBytes(visibleCss),
+        },
+        viewport: {
+          files: [...viewportCss],
+          gzipBytes: sumBytes(viewportCss),
+        },
+      },
+      clientOnlyAsyncCss: {
+        files: [...clientOnlyCss],
+        gzipBytes: sumBytes(clientOnlyCss),
+      },
+    },
+    clientOnlyGlobal: [...clientOnlyCss],
+    routes,
+  };
+}
+
+/**
+ * Build half of `performance.stagedRendering`: consumes SWC macro metadata and
+ * Rspack's ChunkGraph / ModuleGraph to compute staged preloads, route-scoped
+ * static leak diagnostics, built-in zero-FOUC selective CSS manifests, direct
+ * boundary checks, budget audits, and `staged-rendering.json`.
  */
 export class ResourceStagesPlugin {
   readonly name = 'ResourceStagesPlugin';
@@ -178,13 +472,11 @@ export class ResourceStagesPlugin {
 
   private stages: NormalizedResourceStages;
 
-  /** Parsed declarations by file, reused while the file is unchanged. */
   private parseCache = new Map<
     string,
     { mtime: number; result: ReturnType<typeof parseStageDeclarations> }
   >();
 
-  /** Compressed size by file and content hash. */
   private sizeCache = new Map<string, number>();
 
   constructor(options: ResourceStagesPluginOptions) {
@@ -193,10 +485,6 @@ export class ResourceStagesPlugin {
     this.writeStageTypes();
   }
 
-  /**
-   * Type declaration of the custom stages, rewritten only when it changes and
-   * removed when the config no longer has custom stages.
-   */
   private writeStageTypes() {
     const { srcDirectory } = this.options;
     if (!srcDirectory) {
@@ -207,13 +495,18 @@ export class ResourceStagesPlugin {
     );
     const file = path.join(srcDirectory, 'modern-resource-stages.d.ts');
     const header =
+      '// Generated from performance.stagedRendering.stages, do not edit.';
+    const legacyHeader =
       '// Generated from performance.resourceStages.stages, do not edit.';
     try {
       const existing = fs.existsSync(file)
         ? fs.readFileSync(file, 'utf-8')
         : undefined;
       if (!custom.length) {
-        if (existing?.startsWith(header)) {
+        if (
+          existing?.startsWith(header) ||
+          existing?.startsWith(legacyHeader)
+        ) {
           fs.unlinkSync(file);
         }
         return;
@@ -224,8 +517,6 @@ declare global {
 ${custom
   .map(
     stage =>
-      // Unquoted when possible, as formatters write it, so a committed file
-      // is not rewritten by every build.
       `    ${/^[A-Za-z_$][\w$]*$/.test(stage) ? stage : JSON.stringify(stage)}: true;`,
   )
   .join('\n')}
@@ -251,7 +542,6 @@ export {};
     const { Compilation, sources, WebpackError } = compiler.rspack;
 
     compiler.hooks.thisCompilation.tap(PLUGIN_NAME, compilation => {
-      /** HTML file -> its entry chunks. */
       const htmlNames = new Map<string, string[]>();
       this.options.HtmlBundlerPlugin.getCompilationHooks(
         compilation,
@@ -266,14 +556,19 @@ export {};
       compilation.hooks.processAssets.tapPromise(
         {
           name: PLUGIN_NAME,
-          // After RouterPlugin writes the route manifest.
           stage: Compilation.PROCESS_ASSETS_STAGE_REPORT + 1,
         },
         async () => {
-          const report = (message: string) => {
-            compilation.warnings.push(
-              new WebpackError(`[resource stages] ${message}`),
-            );
+          const report = (
+            message: string,
+            level: 'warn' | 'error' = 'warn',
+          ) => {
+            const err = new WebpackError(`[resource stages] ${message}`);
+            if (level === 'error') {
+              compilation.errors.push(err);
+            } else {
+              compilation.warnings.push(err);
+            }
           };
           const htmlParts = new Map<string, string>();
           try {
@@ -283,7 +578,6 @@ export {};
             }
             this.emitFiles(compilation, result, sources.RawSource);
           } finally {
-            // Always remove the placeholder.
             for (const [htmlName, entries] of htmlNames) {
               const asset = compilation.getAsset(htmlName);
               if (!asset) {
@@ -296,7 +590,6 @@ export {};
               compilation.updateAsset(
                 htmlName,
                 new sources.RawSource(
-                  // A function, so `$` in the parts is not a replacement pattern.
                   html.replace(PLACEHOLDER, () =>
                     entries.map(entry => htmlParts.get(entry) ?? '').join(''),
                   ),
@@ -309,14 +602,14 @@ export {};
     });
   }
 
-  private run(compilation: Compilation, report: (message: string) => void) {
+  private run(
+    compilation: Compilation,
+    report: (message: string, level?: 'warn' | 'error') => void,
+  ) {
     const { publicPath } = compilation
       .getStats()
       .toJson({ all: false, publicPath: true });
     const prefix = normalizePublicPath(publicPath);
-    // With `assetPrefix: 'auto'` the bundler works out the public path in the
-    // browser; the HTML cannot carry preload URLs, so `critical` chunks are
-    // prefetched at the first stage instead.
     const noPreload = publicPath === 'auto';
     if (noPreload) {
       report(
@@ -324,7 +617,12 @@ export {};
       );
     }
     const routeManifest = this.readRouteManifest(compilation);
-    const snapshot = this.collect(compilation, prefix, routeManifest, report);
+    const { snapshot, declaringChunksByFile } = this.collect(
+      compilation,
+      prefix,
+      routeManifest,
+      report,
+    );
     const routes = this.options.config.streamingRoutePreload;
     const routeRule =
       routes === true || (typeof routes === 'object' && routes !== null);
@@ -333,7 +631,10 @@ export {};
       noPreload,
     });
     for (const warning of plan.warnings) {
-      report(warning);
+      report(warning, 'warn');
+    }
+    for (const error of plan.errors) {
+      report(error, 'error');
     }
 
     const duplicates = this.findDuplicateModules(compilation, snapshot, plan);
@@ -365,6 +666,19 @@ export {};
       }
     }
 
+    // Route-scoped static dependency leak check (production + configured)
+    const leakResult = this.stages.leakCheck.enabled
+      ? this.runLeakCheck(compilation, snapshot, declaringChunksByFile, report)
+      : { leaks: [], otherRouteStaticUsages: [] };
+
+    // Direct compile-time boundary check for `hydrateOn: 'never'` target files
+    const boundaryDiagnostics = this.stages.boundaryCheck.enabled
+      ? this.runBoundaryCheck(snapshot, report)
+      : [];
+
+    // Built-in zero-FOUC selective CSS classification (always enabled)
+    const selectiveCssResult = classifySelectiveCss(snapshot);
+
     const result = this.render(
       compilation,
       snapshot,
@@ -373,21 +687,289 @@ export {};
       routeRule,
       report,
       duplicates,
+      leakResult,
+      boundaryDiagnostics,
+      selectiveCssResult,
     );
     this.checkPageBudgets(result.manifest, snapshot, report);
     return result;
   }
 
-  /**
-   * The server puts the entry, every matched layout and the page into one
-   * critical budget. Each target fits on its own but a page can still exceed
-   * it, which moves its `critical` chunks to `visible` without a warning. Run
-   * the same selection as the server for each page of the route tree.
-   */
+  private resolveTargetSourceFile(
+    declaringRelFile: string,
+    request: string,
+  ): string | undefined {
+    if (!request.startsWith('.')) {
+      return undefined;
+    }
+    const baseDir = path.dirname(
+      path.resolve(this.options.appDirectory, declaringRelFile),
+    );
+    const candidate = path.resolve(baseDir, request);
+    const exts = [
+      '',
+      '.tsx',
+      '.ts',
+      '.jsx',
+      '.js',
+      '/index.tsx',
+      '/index.ts',
+      '/index.jsx',
+      '/index.js',
+    ];
+    for (const ext of exts) {
+      const full = `${candidate}${ext}`;
+      if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+        return path.relative(this.options.appDirectory, full);
+      }
+    }
+    return undefined;
+  }
+
+  private loadLeakBaseline(): Set<string> {
+    const baselinePath = this.stages.leakCheck.baseline;
+    if (!baselinePath) return new Set();
+    try {
+      const full = path.resolve(this.options.appDirectory, baselinePath);
+      const raw = JSON.parse(fs.readFileSync(full, 'utf-8'));
+      if (Array.isArray(raw)) {
+        return new Set(
+          raw.map(item =>
+            typeof item === 'string' ? item : `${item.scope}\0${item.module}`,
+          ),
+        );
+      }
+    } catch {
+      // Missing baseline file starts empty.
+    }
+    return new Set();
+  }
+
+  private runLeakCheck(
+    compilation: Compilation,
+    snapshot: Snapshot,
+    declaringChunksByFile: Map<string, ChunkId[]>,
+    report: (message: string, level?: 'warn' | 'error') => void,
+  ): {
+    leaks: StaticLeakRecord[];
+    otherRouteStaticUsages: OtherRouteStaticUsage[];
+  } {
+    const { chunkGraph, moduleGraph } = compilation;
+    const mode = this.stages.leakCheck.mode;
+    const allowlist = this.stages.leakCheck.allowlist;
+
+    // 1. Flag `<StageBoundary>` directly wrapping a statically imported unsplit component
+    for (const comp of snapshot.components ?? []) {
+      if (comp.boundary === 'StageBoundary' && comp.staticChildRequest) {
+        if (
+          !matchesPatternList(comp.file, allowlist) &&
+          !matchesPatternList(comp.staticChildRequest, allowlist)
+        ) {
+          report(
+            `${comp.file}:${comp.line}: <StageBoundary> directly wraps statically imported "${comp.component}" (${comp.staticChildRequest}), so its code stays in the initial bundle. Use stagedComponent(() => import('${comp.staticChildRequest}'), { ... }) instead.`,
+            mode,
+          );
+        }
+      }
+    }
+
+    // 2. Build route/entry scoped initial chunk sets:
+    //    - entry:<name> -> entry.initial
+    //    - route:<name> -> entry.initial U route.chunks
+    const scopeInitialChunks = new Map<string, Set<ChunkId>>();
+    for (const [entryName, entry] of snapshot.entries) {
+      scopeInitialChunks.set(`entry:${entryName}`, new Set(entry.initial));
+    }
+    for (const [routeName, route] of snapshot.routes) {
+      const entry = snapshot.entries.get(route.entry);
+      scopeInitialChunks.set(
+        `route:${routeName}`,
+        new Set([...(entry?.initial ?? []), ...route.chunks]),
+      );
+    }
+
+    // 3. Unwrap ConcatenatedModule to map every chunkId -> relative module paths
+    const chunkModules = new Map<ChunkId, Set<string>>();
+    const staticIncoming = new Map<string, Set<string>>();
+    const relOf = (res: string) =>
+      path.relative(this.options.appDirectory, res);
+
+    const recordStaticEdges = (mod: Module, targetRel: string) => {
+      if (typeof moduleGraph?.getIncomingConnections !== 'function') return;
+      for (const conn of moduleGraph.getIncomingConnections(mod)) {
+        const depType = conn.dependency?.type ?? '';
+        if (DYNAMIC_IMPORT_DEP_TYPES.test(depType)) {
+          continue;
+        }
+        const originRes = getResourcePath(conn.originModule as Module);
+        if (!originRes) continue;
+        const originRel = relOf(originRes);
+        if (originRel === targetRel) continue;
+        let set = staticIncoming.get(targetRel);
+        if (!set) {
+          set = new Set();
+          staticIncoming.set(targetRel, set);
+        }
+        set.add(originRel);
+      }
+    };
+
+    for (const chunk of compilation.chunks) {
+      if (chunk.id === undefined || chunk.id === null) continue;
+      const modSet = new Set<string>();
+      for (const mod of chunkGraph.getChunkModulesIterable(chunk)) {
+        const res = getResourcePath(mod);
+        if (res) {
+          const rel = relOf(res);
+          modSet.add(rel);
+          recordStaticEdges(mod, rel);
+        }
+        const inner = (mod as { modules?: Module[] }).modules;
+        if (Array.isArray(inner)) {
+          for (const innerMod of inner) {
+            const innerRes = getResourcePath(innerMod);
+            if (!innerRes) continue;
+            const innerRel = relOf(innerRes);
+            modSet.add(innerRel);
+            recordStaticEdges(innerMod, innerRel);
+            recordStaticEdges(mod, innerRel);
+          }
+        }
+      }
+      chunkModules.set(chunk.id, modSet);
+    }
+
+    // 4. Collect all deferred `stagedComponent()` declarations and assign each
+    //    to its owning route(s) or entry.
+    const deferred: Array<{
+      scope: string;
+      targetModule: string;
+      declaredAt: string;
+    }> = [];
+
+    for (const decl of snapshot.stageComponents ?? []) {
+      // Immediate hydration (`immediate` / `true`) with SSR is not a deferred split
+      if (
+        decl.ssr !== false &&
+        (decl.hydrateOn === undefined ||
+          decl.hydrateOn === 'immediate' ||
+          decl.hydrateOn === true)
+      ) {
+        continue;
+      }
+      const targetModule = this.resolveTargetSourceFile(
+        decl.file,
+        decl.request,
+      );
+      if (!targetModule) continue;
+
+      const declaringChunks = declaringChunksByFile.get(decl.file) ?? [];
+      const scopes = new Set<string>();
+      for (const [entryName, entry] of snapshot.entries) {
+        const reachableDecl = declaringChunks.filter(id =>
+          entry.reachable.has(id),
+        );
+        if (!reachableDecl.length) continue;
+        const inEntry = reachableDecl.some(id => entry.initial.has(id));
+        if (inEntry) {
+          scopes.add(`entry:${entryName}`);
+        } else {
+          const matchedRoutes = [...snapshot.routes]
+            .filter(
+              ([, r]) =>
+                r.entry === entryName &&
+                reachableDecl.every(id => r.reachable.has(id)),
+            )
+            .map(([rName]) => `route:${rName}`);
+          if (matchedRoutes.length) {
+            for (const s of matchedRoutes) scopes.add(s);
+          } else {
+            scopes.add(`entry:${entryName}`);
+          }
+        }
+      }
+      if (!scopes.size) {
+        for (const entryName of snapshot.entries.keys()) {
+          scopes.add(`entry:${entryName}`);
+        }
+      }
+      for (const scope of scopes) {
+        deferred.push({
+          scope,
+          targetModule,
+          declaredAt: `${decl.file}:${decl.line}`,
+        });
+      }
+    }
+
+    const result = analyzeRouteScopedLeaks({
+      scopeInitialChunks,
+      chunkModules,
+      staticIncoming,
+      deferred,
+      allowlist,
+      baselineKeys: this.loadLeakBaseline(),
+    });
+
+    for (const leak of result.leaks) {
+      report(
+        `[leakCheck] ${leak.scope}: deferred module "${leak.module}" (declared at ${leak.declaredAt}) leaked into first-screen chunk "${leak.leakedIntoChunk}" via static chain: ${leak.shortestStaticChain.join(' -> ')}`,
+        mode,
+      );
+    }
+
+    return result;
+  }
+
+  private runBoundaryCheck(
+    snapshot: Snapshot,
+    report: (message: string, level?: 'warn' | 'error') => void,
+  ): StageMacroDiagnostic[] {
+    const mode = this.stages.boundaryCheck.mode;
+    const allowlist = this.stages.boundaryCheck.allowlist;
+    const allDiagnostics: StageMacroDiagnostic[] = [];
+    const checkedFiles = new Set<string>();
+
+    for (const decl of snapshot.stageComponents ?? []) {
+      if (decl.hydrateOn !== 'never') continue;
+      if (matchesPatternList(decl.file, allowlist)) continue;
+
+      if (decl.clientCode === 'omit' && snapshot.routes.size > 1) {
+        const diag: StageMacroDiagnostic = {
+          level: 'warn',
+          file: decl.file,
+          line: decl.line,
+          message: `${decl.file}:${decl.line}: stagedComponent() uses clientCode: "omit" in a multi-route app. Ensure this component is never mounted via client navigation or key remount, or omit clientCode to use the safe fallback chunk.`,
+        };
+        allDiagnostics.push(diag);
+        report(`[boundaryCheck] ${diag.message}`, 'warn');
+      }
+
+      const targetRel = this.resolveTargetSourceFile(decl.file, decl.request);
+      if (!targetRel || checkedFiles.has(targetRel)) continue;
+      if (matchesPatternList(targetRel, allowlist)) continue;
+      checkedFiles.add(targetRel);
+
+      try {
+        const full = path.resolve(this.options.appDirectory, targetRel);
+        const source = fs.readFileSync(full, 'utf-8');
+        const diags = inspectNeverComponentSource(source, targetRel, mode);
+        for (const diag of diags) {
+          allDiagnostics.push(diag);
+          report(`[boundaryCheck] ${diag.message}`, diag.level);
+        }
+      } catch {
+        // Ignore unreadable target files.
+      }
+    }
+
+    return allDiagnostics;
+  }
+
   private checkPageBudgets(
     manifest: ResourcePreloadPlan,
     snapshot: Snapshot,
-    report: (message: string) => void,
+    report: (message: string, level?: 'warn' | 'error') => void,
   ) {
     const { distDirectory } = this.options;
     if (!distDirectory || !manifest.budget) {
@@ -409,7 +991,6 @@ export {};
       if (!entry?.serverRendered || !Array.isArray(routes)) {
         continue;
       }
-      // The entry files are loaded by the HTML before any route preload.
       const loaded = new Set<string>();
       for (const id of entry.initial) {
         const chunk = snapshot.chunks.get(id);
@@ -426,12 +1007,9 @@ export {};
           }
           return;
         }
-        // Only a page combines more than one target.
         if (ids.length < 2) {
           return;
         }
-        // Streaming SSR outputs the CSS of the matched routes and their async
-        // chunks as stylesheets, which the server leaves out of the budget.
         const pageLoaded = new Set(loaded);
         const pageStyles = new Set<string>();
         if (entry.streaming) {
@@ -469,6 +1047,7 @@ export {};
           const budget = manifest.budget!;
           report(
             `page "${ids[ids.length - 1]}": the entry, its layouts and the page together exceed the critical budget (${formatBytes(budget.size)}, ${budget.requests} requests); ${moved.length} chunks declared "critical" are prefetched at "visible" instead (${ids.join(' > ')}).`,
+            this.stages.budgetMode === 'error' ? 'error' : 'warn',
           );
         }
       };
@@ -497,15 +1076,17 @@ export {};
     compilation: Compilation,
     prefix: string,
     routeManifest: ReturnType<ResourceStagesPlugin['readRouteManifest']>,
-    report: (message: string) => void,
-  ): Snapshot {
+    report: (message: string, level?: 'warn' | 'error') => void,
+  ): {
+    snapshot: Snapshot;
+    declaringChunksByFile: Map<string, ChunkId[]>;
+  } {
     const { chunkGraph } = compilation;
     const getSize = (file: string) => {
       const asset = compilation.getAsset(file);
       if (!asset) {
         return 0;
       }
-      // Kept across rebuilds: in development most files do not change.
       const { contenthash } = asset.info;
       const hash = Array.isArray(contenthash)
         ? contenthash.join(' ')
@@ -521,8 +1102,6 @@ export {};
       return size;
     };
 
-    // The Subresource Integrity plugin (`security.sri`) records the hashes it
-    // puts on the chunk `<script>` in the asset info, next to the content hash.
     const getIntegrity = (file: string) => {
       const contenthash = compilation.getAsset(file)?.info.contenthash;
       const hashes = (
@@ -535,6 +1114,7 @@ export {};
     };
 
     const chunks = new Map<ChunkId, ChunkInfo>();
+    const deferredComponentChunks = new Set<ChunkId>();
     for (const chunk of compilation.chunks) {
       const id = chunk.id;
       if (id === undefined || id === null) {
@@ -545,8 +1125,19 @@ export {};
       );
       const js = files.filter(file => /\.[cm]?js$/.test(file));
       const css = files.filter(file => file.endsWith('.css'));
+      const chunkName = chunk.name ?? undefined;
+      if (
+        chunkName &&
+        (chunkName.startsWith(STAGE_CHUNK_PREFIX.ssr) ||
+          chunkName.startsWith(STAGE_CHUNK_PREFIX.viewport) ||
+          chunkName.startsWith(STAGE_CHUNK_PREFIX.never) ||
+          chunkName.startsWith(STAGE_CHUNK_PREFIX.clientOnly))
+      ) {
+        deferredComponentChunks.add(id);
+      }
       chunks.set(id, {
         id,
+        name: chunkName,
         js: js.map(file => prefix + file),
         css: css.map(file => prefix + file),
         cssFiles: css,
@@ -570,16 +1161,14 @@ export {};
         },
       });
     }
-    // Compare chunks by id: the binding returns a new wrapper object per call.
+
     const idsOf = (group: ChunkGroup) =>
       group.chunks
         .map(chunk => chunk.id ?? undefined)
         .filter((id): id is ChunkId => id !== undefined);
 
-    // Groups are keyed by their chunk ids for the same reason.
     const groupKey = (group: ChunkGroup) =>
       `${group.name ?? ''}|${idsOf(group).join(',')}`;
-    // Reachable chunks and async depth from each entry.
     const depthOf = new Map<string, number>();
     const reachableFrom = (
       root: ChunkGroup,
@@ -587,7 +1176,6 @@ export {};
       visited = new Set<string>(),
     ) => {
       const reachable = new Set<ChunkId>();
-      // Breadth first, so a group is first reached by its shortest path.
       const queue: [ChunkGroup, number][] = [[root, 0]];
       while (queue.length) {
         const [group, level] = queue.shift()!;
@@ -613,13 +1201,10 @@ export {};
     };
 
     const entries = new Map<string, EntryInfo>();
-    /** Entry -> chunk groups reachable from it. */
     const groupsOfEntry = new Map<string, Set<string>>();
     for (const [name, entrypoint] of compilation.entrypoints) {
       const groups = new Set<string>();
       groupsOfEntry.set(name, groups);
-      // With `source.enableAsyncEntry` the entry module is in the
-      // `async-${name}` chunk group, which the server also loads up front.
       const asyncEntry = compilation.namedChunkGroups.get(`async-${name}`) as
         ChunkGroup | undefined;
       entries.set(name, {
@@ -648,8 +1233,6 @@ export {};
         continue;
       }
       const chunkIds = idsOf(group);
-      // The entry that imports the route. Entries can share chunks, so the
-      // chunk group decides, not its chunks.
       const key = groupKey(group);
       const entry = [...groupsOfEntry].find(([, groups]) =>
         groups.has(key),
@@ -670,7 +1253,6 @@ export {};
       });
     }
 
-    // `import()` sites: declaring file + request -> async chunk groups.
     const groupsByOrigin = new Map<string, ChunkGroup[]>();
     for (const group of compilation.chunkGroups) {
       if (group.isInitial()) {
@@ -686,8 +1268,6 @@ export {};
       }
     }
 
-    // Production builds concatenate modules: the chunk graph then has the
-    // concatenated module, not the inner module that declares.
     const concatenatedOf = new Map<string, Module>();
     for (const module of compilation.modules) {
       const inner = (module as { modules?: Module[] }).modules;
@@ -702,18 +1282,22 @@ export {};
       }
     }
     const chunksOfModule = (module: Module, resource: string) => {
-      let chunks = chunkGraph.getModuleChunks(module);
+      let modChunks = chunkGraph.getModuleChunks(module);
       const concatenated = concatenatedOf.get(resource);
-      if (!chunks.length && concatenated) {
-        chunks = chunkGraph.getModuleChunks(concatenated);
+      if (!modChunks.length && concatenated) {
+        modChunks = chunkGraph.getModuleChunks(concatenated);
       }
-      return chunks
+      return modChunks
         .map(chunk => chunk.id ?? undefined)
         .filter((id): id is ChunkId => id !== undefined);
     };
 
     const declarations: DeclarationInfo[] = [];
+    const components: NonNullable<Snapshot['components']> = [];
+    const stageComponents: StageComponentDeclaration[] = [];
+    const declaringChunksByFile = new Map<string, ChunkId[]>();
     const scanned = new Set<string>();
+
     for (const module of compilation.modules) {
       const resource = getResourcePath(module);
       if (
@@ -729,11 +1313,16 @@ export {};
       for (const warning of result.warnings) {
         report(warning);
       }
+      const file = path.relative(this.options.appDirectory, resource);
+      const declaringChunks = chunksOfModule(module, resource);
+      if (result.components) components.push(...result.components);
+      if (result.stageComponents?.length) {
+        stageComponents.push(...result.stageComponents);
+        declaringChunksByFile.set(file, declaringChunks);
+      }
       if (!result.declarations.length) {
         continue;
       }
-      const declaringChunks = chunksOfModule(module, resource);
-      const file = path.relative(this.options.appDirectory, resource);
       for (const declaration of result.declarations) {
         const groups =
           groupsByOrigin.get(`${resource}\0${declaration.request}`) ?? [];
@@ -751,7 +1340,18 @@ export {};
       }
     }
 
-    return { chunks, entries, routes, declarations };
+    return {
+      snapshot: {
+        chunks,
+        entries,
+        routes,
+        declarations,
+        components,
+        stageComponents,
+        deferredComponentChunks,
+      },
+      declaringChunksByFile,
+    };
   }
 
   private isRouteGroup(group: ChunkGroup) {
@@ -768,14 +1368,10 @@ export {};
     if (!/[\\/]node_modules[\\/]/.test(resource)) {
       return true;
     }
-    return (this.options.config.include ?? []).some(pattern =>
-      typeof pattern === 'string'
-        ? resource.includes(pattern)
-        : pattern.test(resource),
-    );
+    return matchesPatternList(resource, this.options.config.include ?? []);
   }
 
-  private parse(resource: string) {
+  private parse(resource: string): ReturnType<typeof parseStageDeclarations> {
     let mtime = 0;
     try {
       mtime = fs.statSync(resource).mtimeMs;
@@ -796,7 +1392,6 @@ export {};
     return result;
   }
 
-  /** Modules bundled into chunks of more than one stage of the same target. */
   private findDuplicateModules(
     compilation: Compilation,
     snapshot: Snapshot,
@@ -873,19 +1468,21 @@ export {};
     plan: Plan,
     routeManifest: ReturnType<ResourceStagesPlugin['readRouteManifest']>,
     routeRule: boolean,
-    report: (message: string) => void,
+    report: (message: string, level?: 'warn' | 'error') => void,
     duplicates: Map<TargetPlan, Map<string, number>>,
+    leakResult: {
+      leaks: StaticLeakRecord[];
+      otherRouteStaticUsages: OtherRouteStaticUsage[];
+    },
+    boundaryDiagnostics: StageMacroDiagnostic[],
+    selectiveCssResult?: ReturnType<typeof classifySelectiveCss>,
   ) {
     const { stages, options } = this;
-    // Read from the compilation: `tools.rspack` and the Subresource Integrity
-    // plugin can change it after the bundler chain is built.
     const finalCrossOrigin = compilation.outputOptions.crossOriginLoading;
     const crossOriginLoading =
       finalCrossOrigin === 'anonymous' || finalCrossOrigin === 'use-credentials'
         ? finalCrossOrigin
         : options.crossOriginLoading || undefined;
-    // With Subresource Integrity the bundler runtime sets `crossorigin` on
-    // every chunk, same origin or not; prefetches must do the same to be reused.
     const integrity = [...snapshot.chunks.values()].some(
       chunk => chunk.integrity && Object.keys(chunk.integrity).length,
     );
@@ -906,7 +1503,6 @@ export {};
       stageLists: TargetPlan['lists'][],
     ): [url: string, stage: string] => {
       const content = payloadScript(payload);
-      // Route ids can differ only in characters a file name cannot have.
       const safeName = name.replace(/[^\w.-]/g, '_');
       const file = `${staticJsDir}/resource-stages/${safeName}${
         safeName === name ? '' : `-${contentHash(name)}`
@@ -947,7 +1543,6 @@ export {};
       return css;
     };
 
-    // Route level part for the server, in the route manifest.
     const manifestRoutes: Record<string, Record<string, unknown>> = {};
     const routeTargets = plan.targets.filter(target => target.kind === 'route');
     for (const target of routeTargets) {
@@ -982,7 +1577,6 @@ export {};
       manifestRoutes[target.name] = route;
     }
 
-    // Entry level part, written into the HTML at build time.
     const html = new Map<string, string>();
     const entries: Record<string, TargetPlan['critical']> = Object.create(null);
     for (const [entryName, entry] of snapshot.entries) {
@@ -994,7 +1588,6 @@ export {};
       if (entry.serverRendered && preloads.length) {
         entries[entryName] = preloads;
       }
-      // Chunks without a JS file, so the browser does not request one.
       const noScript = [...entry.reachable].filter(id => {
         const chunk = snapshot.chunks.get(id);
         return chunk && !chunk.js.length;
@@ -1002,9 +1595,6 @@ export {};
       if (noScript.length) {
         payload.d = noScript;
       }
-      // Element stages: chunks and CSS of each declaration, by the key the
-      // build added to the declaration, so the runtime prefetches them when
-      // the element triggers without calling the loader.
       const elements: Record<
         string,
         { s: ChunkId[]; k?: Record<string, string[]> }
@@ -1033,7 +1623,6 @@ export {};
       const entryLists = target ? lists(target, false) : {};
       const stageLists = [entryLists];
       if (noScript.length) {
-        // These ids can be needed by any stage, even in an inline route list.
         stageLists.push({ [stages.order[0]]: noScript });
       }
       if (target && Object.keys(entryLists).length) {
@@ -1041,16 +1630,11 @@ export {};
         const css = cssOf(target, entryLists);
         if (Object.keys(css).length) payload.k = css;
       }
-      // Client rendered entries pick the route lists in the browser.
       if (!entry.serverRendered) {
         const routeLists: Record<string, unknown> = {};
         for (const routeTarget of routeTargets) {
           if (routeTarget.entry !== entryName) continue;
           const merged = lists(routeTarget, false);
-          // The HTML of a client rendered page is the same for every route,
-          // so `critical` declarations of a route are preloaded by the
-          // browser when the route matches. What does not fit the budget is
-          // prefetched at `visible`, like on the server.
           const selected = new Set(routeTarget.critical.map(item => item.h));
           const critical: Record<string, [string, string, string?][]> = {};
           const css: Record<string, string[]> = {};
@@ -1085,8 +1669,6 @@ export {};
       }
       let inline: Record<string, unknown> = payload;
       if (!fits(payload)) {
-        // The element keys stay inline: an element can trigger before the
-        // external part arrives.
         const { c, e, ...rest } = payload;
         inline = {
           c,
@@ -1100,7 +1682,6 @@ export {};
       const nonce = options.nonce
         ? ` nonce="${escapeAttribute(options.nonce)}"`
         : '';
-      // Each URL once, like the preloads the server adds.
       const seen = new Set<string>();
       const preloadTags = preloads
         .filter(item => !seen.has(item.h) && Boolean(seen.add(item.h)))
@@ -1118,14 +1699,21 @@ export {};
       budget: plan.budget,
       entries,
       routes: manifestRoutes,
+      ...(selectiveCssResult
+        ? {
+            selectiveCss: {
+              enabled: true,
+              clientOnly: selectiveCssResult.clientOnlyGlobal,
+              routes: selectiveCssResult.routes,
+            },
+          }
+        : {}),
     };
 
     const reportFile = {
       version: 1,
       network: stages.network,
       order: ['critical', ...stages.order],
-      // Route JS is loaded by the router, not by an `import()` the
-      // application can declare; the analysis leaves it out.
       routeChunks: [
         ...new Set(
           [...snapshot.routes.values()].flatMap(route => route.chunks),
@@ -1138,6 +1726,14 @@ export {};
         stats: target.stats,
         duplicates: Object.fromEntries(duplicates.get(target) ?? []),
       })),
+      components: snapshot.components,
+      stageComponents: snapshot.stageComponents,
+      leaks: leakResult.leaks,
+      otherRouteStaticUsages: leakResult.otherRouteStaticUsages,
+      boundaryDiagnostics,
+      ...(selectiveCssResult
+        ? { cssClassification: selectiveCssResult.audit }
+        : {}),
       declarations: plan.declarations.map(item => ({
         file: item.file,
         line: item.line,

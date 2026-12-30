@@ -4,7 +4,7 @@ import { getBundleId, markInteractiveStage } from './bridge';
 import { getResourceStageScheduler } from './scheduler';
 
 /**
- * Start the scheduler with the runtime, when `performance.resourceStages` is
+ * Start the scheduler with the runtime, when `performance.stagedRendering` is
  * configured. It takes the payloads of the HTML and of the framework runtime.
  */
 export const startResourceStages = () => {

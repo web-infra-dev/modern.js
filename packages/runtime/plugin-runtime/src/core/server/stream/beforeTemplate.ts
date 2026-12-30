@@ -1,5 +1,6 @@
 import ReactHelmet, { type HelmetData } from 'react-helmet';
 import type { TInternalRuntimeContext } from '../../context';
+import type { ResourceStagesManifest } from '../../resources/manifest';
 import { renderMatchedRouteStages } from '../../resources/server';
 import { CHUNK_CSS_PLACEHOLDER } from '../constants';
 import { createReplaceHelemt } from '../helmet';
@@ -101,9 +102,14 @@ export async function buildShellBeforeTemplate(
       }
 
       const { routeAssets } = routeManifest;
+      const resourceStages = (
+        routeManifest as { resourceStages?: ResourceStagesManifest }
+      ).resourceStages;
+      const selectiveCss = resourceStages?.selectiveCss;
 
       // The router context holds the matches that StaticRouterProvider renders,
       // matching the location again would flatten and rank all routes.
+      const matchedRouteIds: string[] = [];
       const matchedRouteManifests = routerContext.matches
         ?.map((match, index) => {
           if (!index) {
@@ -112,6 +118,7 @@ export async function buildShellBeforeTemplate(
 
           const routeId = match.route.id;
           if (routeId) {
+            matchedRouteIds.push(routeId);
             const routeManifest = routeAssets[routeId];
             return routeManifest;
           }
@@ -124,7 +131,7 @@ export async function buildShellBeforeTemplate(
 
       const hasStylesheetLink = createStylesheetLinkChecker(template);
 
-      const cssChunks: string[] = matchedRouteManifests
+      let cssChunks: string[] = matchedRouteManifests
         ? matchedRouteManifests?.reduce((chunks, routeManifest) => {
             const { referenceCssAssets = [] } = routeManifest as {
               referenceCssAssets?: string[];
@@ -136,6 +143,45 @@ export async function buildShellBeforeTemplate(
             return [...chunks, ..._cssChunks];
           }, [] as string[])
         : [];
+
+      if (selectiveCss?.enabled) {
+        const excludeClientOnly = new Set<string>(
+          selectiveCss.clientOnly ?? [],
+        );
+        const ensureSsrCss: string[] = [];
+        for (const routeId of matchedRouteIds) {
+          const plan = selectiveCss.routes?.[routeId];
+          if (!plan) continue;
+          for (const href of plan.clientOnly ?? []) {
+            excludeClientOnly.add(href);
+          }
+          // Built-in zero-FOUC policy: keep all SSR-rendered component CSS
+          // (both above-the-fold and viewport) blocking in <head>, and exclude
+          // only client-only (`ssr: false`) CSS.
+          for (const href of plan.ssrVisible ?? []) {
+            ensureSsrCss.push(href);
+          }
+          for (const href of plan.ssrViewport ?? []) {
+            ensureSsrCss.push(href);
+          }
+        }
+        const seen = new Set<string>();
+        const filtered: string[] = [];
+        for (const asset of [...cssChunks, ...ensureSsrCss]) {
+          if (
+            !asset ||
+            !asset.endsWith('.css') ||
+            seen.has(asset) ||
+            hasStylesheetLink(asset) ||
+            excludeClientOnly.has(asset)
+          ) {
+            continue;
+          }
+          seen.add(asset);
+          filtered.push(asset);
+        }
+        cssChunks = filtered;
+      }
 
       const { inlineStyles } = config;
 

@@ -7,6 +7,8 @@ import {
 } from '@modern-js/runtime-utils/router';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import React from 'react';
+import { StageBoundary, useEarlyAction } from '../../src/exports/stage';
+import { NoSSR } from '../../src/core/server';
 import {
   InternalRuntimeContext,
   getInitialContext,
@@ -347,4 +349,91 @@ describe('Modern.js memory router (config & API)', () => {
 
     view.unmount();
   });
+});
+
+it('creates a delayed route on navigation without waiting for a click on missing HTML', async () => {
+  function Detail() {
+    const [ready, setReady] = React.useState(false);
+    return (
+      <StageBoundary hydrateOn="interaction">
+        <button type="button" onClick={() => setReady(value => !value)}>
+          Reviews
+        </button>
+        <StageBoundary renderOn={ready}>
+          <NoSSR renderOn={ready}>Client list</NoSSR>
+        </StageBoundary>
+      </StageBoundary>
+    );
+  }
+  const { Root, context } = createBrowserApp(
+    [
+      {
+        id: 'home',
+        type: 'nested',
+        path: '/',
+        component: () => <Link to="/product">Product</Link>,
+      },
+      { id: 'detail', type: 'nested', path: '/product', component: Detail },
+    ],
+    { memory: { initialEntries: ['/'] } },
+  );
+  const view = render(
+    <InternalRuntimeContext.Provider value={context}>
+      <Root />
+    </InternalRuntimeContext.Provider>,
+  );
+  fireEvent.click(await view.findByText('Product'));
+  const button = await view.findByText('Reviews');
+  expect(view.queryByText('Client list')).toBeNull();
+  fireEvent.click(button);
+  const list = await view.findByText('Client list');
+  fireEvent.click(button);
+  expect(view.getByText('Client list')).toBe(list);
+  view.unmount();
+});
+
+it('cancels a pending delivery lookup on edit, escape, denial or a change of product', async () => {
+  const calls: string[] = [];
+  function Delivery({ id, ready }: { id: string; ready: boolean | 'denied' }) {
+    const action = useEarlyAction({
+      scope: id,
+      enter: 'enter',
+      when: ready,
+      onAction: ({ value }) => {
+        calls.push(id + ':' + value);
+      },
+    });
+    return (
+      <div {...action.scopeProps}>
+        <input {...action.fieldProps} defaultValue="Paris" />
+        <button {...action.buttonProps}>Lookup</button>
+        <output>{action.phase}</output>
+      </div>
+    );
+  }
+  const view = render(<Delivery id="A" ready={false} />);
+  const lookup = () => fireEvent.click(view.getByText('Lookup'));
+  const field = view.getByRole('textbox');
+  lookup();
+  expect(view.getByText('pending')).toBeTruthy();
+  fireEvent.input(field, { target: { value: 'Berlin' } });
+  expect(view.getByText('idle')).toBeTruthy();
+  fireEvent.keyDown(field, { key: 'Enter' });
+  fireEvent.keyDown(field, { key: 'Escape' });
+  expect(view.getByText('idle')).toBeTruthy();
+  lookup();
+  view.rerender(<Delivery id="A" ready="denied" />);
+  expect(view.getByText('denied')).toBeTruthy();
+  view.rerender(<Delivery id="A" ready={false} />);
+  lookup();
+  view.rerender(<Delivery id="B" ready />);
+  expect(calls).toEqual([]);
+  view.rerender(<Delivery id="B" ready={false} />);
+  lookup();
+  lookup();
+  expect(calls).toEqual([]);
+  view.rerender(<Delivery id="B" ready />);
+  await view.findByText('done');
+  expect(calls).toEqual(['B:Berlin']);
+  view.unmount();
 });

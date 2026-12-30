@@ -25,13 +25,13 @@ function omitFrameworkPerformanceOptions(
 ): AppNormalizedConfig['performance'] {
   if (
     !performance ||
-    !('parallelBuild' in performance || 'resourceStages' in performance)
+    !('parallelBuild' in performance || 'stagedRendering' in performance)
   ) {
     return performance;
   }
   const {
     parallelBuild: _parallelBuild,
-    resourceStages: _resourceStages,
+    stagedRendering: _stagedRendering,
     ...rest
   } = performance;
   return rest;

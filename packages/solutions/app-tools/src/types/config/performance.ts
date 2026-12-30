@@ -1,8 +1,16 @@
 import type { BuilderConfig } from '@modern-js/builder';
-import type { ResourceStagesUserConfig } from '../../builder/shared/resourceStages/config';
+import type {
+  StagedRenderingCheckConfig,
+  StagedRenderingConfig,
+  StagedRenderingUserConfig,
+} from '../../builder/shared/resourceStages/config';
 import type { UnwrapBuilderConfig } from '../utils';
 
-export type { ResourceStagesUserConfig };
+export type {
+  StagedRenderingCheckConfig,
+  StagedRenderingConfig,
+  StagedRenderingUserConfig,
+};
 
 export type PerformanceUserConfig = UnwrapBuilderConfig<
   BuilderConfig,
@@ -17,10 +25,12 @@ export type PerformanceUserConfig = UnwrapBuilderConfig<
    */
   parallelBuild?: boolean;
   /**
-   * Download `import()` chunks ahead of time by the stage they are needed in,
-   * declared with `stagedImport` from `@modern-js/runtime/resources`. Off by
-   * default: `true` enables it with the built-in stages, an object also
-   * configures it. Without it a declaration is loaded like a plain `import()`.
+   * Enable unified staged rendering: staged prefetching, built-in zero-FOUC
+   * selective CSS, route-scoped static dependency leak & boundary checks,
+   * critical budget protection, and automatic per-entry early action capture.
+   * Pass `true` for safe defaults, or an object to customize stages, budgets,
+   * checks, and `eventReplay`.
+   * @default false
    */
-  resourceStages?: boolean | ResourceStagesUserConfig;
+  stagedRendering?: boolean | StagedRenderingUserConfig;
 };

@@ -46,7 +46,7 @@ const isBrowser = () =>
   typeof window !== 'undefined' && typeof document !== 'undefined';
 
 /**
- * Replaced at build time. Without `performance.resourceStages` there is no
+ * Replaced at build time. Without `performance.stagedRendering` there is no
  * scheduler and it is not bundled: a declaration is the `import()` it wraps.
  */
 const getScheduler = () =>
@@ -59,9 +59,62 @@ const warnNotEnabled = () => {
   if (!warned && process.env.NODE_ENV === 'development') {
     warned = true;
     console.warn(
-      '[Modern.js] stagedImport is used without `performance.resourceStages`: the declarations are loaded like a plain import(). Set `performance: { resourceStages: true }` to load them by stage.',
+      '[Modern.js] stagedImport is used without `performance.stagedRendering`: the declarations are loaded like a plain import(). Set `performance: { stagedRendering: true }` to load them by stage.',
     );
   }
+};
+
+const warnedUnknownStages = new Set<string>();
+
+const levenshtein = (a: string, b: string): number => {
+  const m = a.length;
+  const n = b.length;
+  const dp = Array.from({ length: m + 1 }, () => new Array<number>(n + 1));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + cost,
+      );
+    }
+  }
+  return dp[m][n];
+};
+
+const warnUnknownStage = (stage: string) => {
+  if (
+    process.env.NODE_ENV === 'production' ||
+    warnedUnknownStages.has(stage) ||
+    !process.env.MODERN_RESOURCE_STAGES
+  ) {
+    return;
+  }
+  const scheduler = getScheduler();
+  if (!scheduler || !scheduler.hasConfiguredStages()) {
+    return;
+  }
+  const known = scheduler.getKnownStages();
+  if (known.includes(stage)) {
+    return;
+  }
+  warnedUnknownStages.add(stage);
+  let best: string | undefined;
+  let bestDist = Infinity;
+  for (const candidate of known) {
+    const d = levenshtein(stage.toLowerCase(), candidate.toLowerCase());
+    if (d < bestDist && d <= Math.max(2, Math.floor(candidate.length / 2))) {
+      bestDist = d;
+      best = candidate;
+    }
+  }
+  const hint = best ? ` Did you mean "${best}"?` : '';
+  console.warn(
+    `[Modern.js stage] Unknown stage "${stage}" on stagedImport.${hint} Declare custom stages in performance.stagedRendering.stages.`,
+  );
 };
 
 /**
@@ -159,6 +212,8 @@ const createStage = (stage: string): StageDeclaration => {
   const declare = <T>(loader: Loader<T>, key?: string): StagedLoader<T> => {
     if (!process.env.MODERN_RESOURCE_STAGES) {
       warnNotEnabled();
+    } else {
+      warnUnknownStage(stage);
     }
     // Loadable descriptors stay objects: loadable only renders an object on
     // the server, a function is loaded on the client only.

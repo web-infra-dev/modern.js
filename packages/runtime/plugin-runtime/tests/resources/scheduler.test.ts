@@ -1,8 +1,5 @@
 import { rs } from '@rstest/core';
-import {
-  getResourceStageReport,
-  stagedImport,
-} from '../../src/exports/resources';
+import { getResourceStageReport, stagedImport } from '../../src/exports/stage';
 
 type Loader = (chunkId: string | number) => Promise<unknown>;
 type Payload = Record<string, unknown>;
@@ -19,7 +16,7 @@ const stages = stagedImport as unknown as Record<
   typeof stagedImport.idle
 >;
 
-// The build sets it when `performance.resourceStages` is configured.
+// The build sets it when `performance.stagedRendering` is configured.
 process.env.MODERN_RESOURCE_STAGES = 'true';
 
 /**

@@ -1,0 +1,137 @@
+---
+title: stagedRendering
+---
+
+# performance.stagedRendering
+
+- **类型：** `boolean | StagedRenderingConfig`
+- **默认值：** `false`
+
+[分阶段渲染（Staged Rendering）](/guides/advanced-features/page-performance/staged-rendering)的唯一构建配置入口，统一管控分阶段资源预加载、内置零 FOUC 精准 CSS、路由级静态依赖泄露与边界契约检查、关键预算保护以及按入口自动注入早期交互捕获脚本。
+
+:::tip 一行默认开启
+设置 `performance.stagedRendering: true` 即可自动启用全套安全默认能力：
+
+- 内置 6 个阶段（`critical`、`visible`、`interactive`、`idle`、`viewport`、`interaction`）
+- 内置零 FOUC 精准 CSS（自动从 SSR `<head>` 剔除 `ssr: false` 独有 CSS，保留全部首屏 SSR 渲染组件 CSS 阻塞加载）
+- 按 Rspack `ModuleGraph` 自动向引用了 `useEarlyAction` 的 SSR 入口注入早期捕获脚本（`eventReplay: 'auto'`），未使用的入口 0 字节开销
+- `check: 'warn'` 路由级静态依赖泄露检测与编译期契约校验
+- `budgetMode: 'warn'` 显式 `critical` 声明不静默降级
+
+关闭（默认 `false`）时，`stagedComponent()` 的双端拆包与运行时水合边界仍可独立工作，仅关闭预取调度与构建期静态审计。
+:::
+
+| 需求                                                   | 配置项                                            |
+| ------------------------------------------------------ | ------------------------------------------------- |
+| 新增业务自定义阶段，或将内置阶段改为手动 `mark()`      | [`stages`](#stages)                               |
+| 限制各阶段的 gzip 体积、请求数和异步深度               | [`budget`](#budget)                               |
+| 控制显式 `critical` 超预算时输出告警或阻断 CI          | [`budgetMode`](#budgetmode)                       |
+| 流式 SSR 下按 `critical` 预算低优先级预加载命中路由 JS | [`streamingRoutePreload`](#streamingroutepreload) |
+| 控制 `useEarlyAction` 对应的水合前捕获脚本注入策略     | [`eventReplay`](#eventreplay)                     |
+| 配置路由级静态依赖泄露与编译期边界契约检查             | [`check`](#check)                                 |
+| 让指定的 `node_modules` 包也参与宏转换与扫描           | [`include`](#include)                             |
+
+## 示例
+
+```ts title="modern.config.ts"
+export default defineConfig({
+  server: {
+    ssr: { mode: 'stream' },
+  },
+  performance: {
+    stagedRendering: {
+      stages: {
+        interactive: { manual: true, timeout: 2000 },
+        afterSend: { after: 'interactive', timeout: 8000 },
+      },
+      budget: {
+        critical: { size: '180kB', requests: 6 },
+      },
+      budgetMode: 'warn',
+      streamingRoutePreload: true,
+      eventReplay: 'auto',
+      check: {
+        leak: 'warn',
+        boundary: 'warn',
+        allowlist: ['src/legacy/'],
+        baseline: '.staged-leak-baseline.json',
+      },
+    },
+  },
+});
+```
+
+## 选项
+
+### stages
+
+- **类型：** `Record<string, { after?: string; timeout?: number; manual?: boolean }>`
+- **默认值：** `undefined`
+
+新增自定义业务阶段，或把内置阶段（`visible`、`interactive`、`idle`）切为手动触发。
+
+- **自定义阶段**：`after`（排在哪个内置或自定义阶段之后）与 `timeout`（前序阶段到达后的兜底毫秒数）必填。
+- **手动内置阶段**：在 `visible`、`interactive` 或 `idle` 上配置 `manual: true`（建议同时提供 `timeout`）。
+
+构建会自动在源码目录生成 `modern-resource-stages.d.ts` 扩展全局 `ModernResourceStages` 接口，为 `stagedImport.<stage>` 与 `stagedComponent({ prefetch })` 提供统一的类型提示。
+
+### budget
+
+- **类型：** `Record<string, { size?: string | number; requests?: number; depth?: number }>`
+- **默认值：** `critical` 默认按 Fast 4G 估算（约 675 KB gzip、8 个文件）；其余阶段不限
+
+按阶段名设置压缩后体积（`size`）、请求数（`requests`）与异步深度（`depth`）上限。
+
+### budgetMode
+
+- **类型：** `'warn' | 'error'`
+- **默认值：** `'warn'`
+
+控制业务显式声明的 `critical` 模块超出预算时的处理策略：
+
+- `'warn'`（默认）：保留在 HTML `<link rel="preload">` 中不静默降级，输出构建告警。
+- `'error'`：保留在关键预加载中并直接让构建失败（CI 门禁）。
+
+框架通过 `streamingRoutePreload` 自动推导的路由 JS 超出剩余预算时，仍会安全溢出到 `visible` 阶段。
+
+### streamingRoutePreload
+
+- **类型：** `boolean | Record<string, 'critical' | 'visible' | 'interactive' | 'idle' | false>`
+- **默认值：** `false`
+
+流式 SSR 下按 `critical` 剩余预算低优先级预加载命中路由 JS（未声明 `prefetch` 的延后 `stagedComponent()` chunk 会自动豁免，不被反向预加载）。
+
+### eventReplay
+
+- **类型：** `'auto' | boolean | { entries: string[] }`
+- **默认值：** `'auto'`
+
+控制水合前早期交互捕获脚本（约 2.1 KB gzip，自动携带 `security.nonce`）的注入策略：
+
+- `'auto'`（默认）：基于 Rspack `ChunkGraph` 与 `ModuleGraph`，仅向实际引用了 `useEarlyAction` 的 SSR 入口注入，其余入口 0 字节开销。
+- `true`：向所有 SSR 入口注入。
+- `false`：完全关闭（如严格无 nonce 的 CSP 环境）。
+- `{ entries: string[] }`：仅向指定入口白名单注入。
+
+### check
+
+- **类型：** `boolean | 'warn' | 'error' | { leak?: boolean | 'warn' | 'error'; boundary?: boolean | 'warn' | 'error'; allowlist?: Array<string | RegExp>; baseline?: string }`
+- **默认值：** `'warn'`
+
+控制构建期静态检查：
+
+- `leak`：路由级静态依赖泄露检测，检查延迟 `stagedComponent()` / `stagedImport` 模块是否被静态导入拉回 `entry.initial` 或当前路由首屏 `route.chunks`，输出最短静态引用链；同时告警直接包裹静态组件的 `<StageBoundary>`。其他路由的合法静态引用单列在 `dist/staged-rendering.json` 的 `otherRouteStaticUsages` 中，不误报。
+- `boundary`：校验 `stagedComponent()` 选项键/值与未知阶段拼写（带 `Did you mean` 提示）、禁止在 `stagedComponent()` 内嵌套 `stagedImport`、校验编译期静态字面量选项（`hydrateOn`、`ssr`、`clientCode`、`prefetch`、`as`）、拦截 `ssr: false` 冲突配置，并检查 `hydrateOn: 'never'` 组件内直调 React Hook 或 JSX `on*` 事件。
+- `allowlist`：豁免检查的路径子串或正则。
+- `baseline`：相对项目根目录的存量泄露基线 JSON 路径，便于大仓渐进治理。
+
+### include
+
+- **类型：** `Array<string | RegExp>`
+- **默认值：** `undefined`
+
+默认跳过 `node_modules`（monorepo 软链工作区包会自动扫描）；需要转换第三方业务组件包时在此显式匹配。
+
+## 构建清单
+
+开启 `performance.stagedRendering` 构建后，会在输出目录生成 `dist/staged-rendering.json`，记录各阶段预算统计、`declarations`、`stageComponents`、`components`、`cssClassification`、`leaks`、`otherRouteStaticUsages` 与 `boundaryDiagnostics`。
