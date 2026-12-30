@@ -3,11 +3,15 @@ import { i18nPlugin } from '@modern-js/plugin-i18n';
 import { moduleFederationPlugin } from '@module-federation/modern-js-v3';
 
 export default defineConfig({
+  dev: {
+    // Lazy route compilation triggers broken MF hot updates during page loads.
+    lazyCompilation: false,
+  },
   server: {
+    port: Number(process.env.PORT) || 3006,
     ssr: {
       mode: 'stream',
     },
-    port: 3006,
   },
   performance: {
     buildCache: false,

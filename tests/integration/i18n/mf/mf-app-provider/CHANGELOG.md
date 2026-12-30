@@ -1,5 +1,17 @@
 # i18n-mf-app-provider
 
+## 2.66.16
+
+### Patch Changes
+
+- Updated dependencies [41aab84]
+- Updated dependencies [15937a4]
+- Updated dependencies [d43654a]
+- Updated dependencies [0460313]
+- Updated dependencies [576f4f8]
+  - @modern-js/plugin-i18n@3.19.0
+  - @modern-js/runtime@3.19.0
+
 ## 2.66.15
 
 ### Patch Changes

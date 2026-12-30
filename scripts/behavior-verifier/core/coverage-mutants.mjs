@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { instrumentSpreads, discoverOmissions } from './property-mutant.mjs';
 import { realPath } from './mutation-runtime.mjs';
 
 const { parseSync, types } = createRequire(
@@ -12,23 +13,41 @@ function bump(events, offset, delta) {
   events.set(offset, (events.get(offset) ?? 0) + delta);
 }
 
-export function* readScriptCoverage(dir) {
+export function* readCoverageFiles(dir) {
   for (const name of readdirSync(dir).filter(name => name.endsWith('.json'))) {
     const { result } = JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
-    yield* result;
+    yield { name, result };
   }
+}
+
+export function* readScriptCoverage(dir) {
+  for (const { result } of readCoverageFiles(dir)) yield* result;
 }
 
 // Within one V8 script the innermost range wins. Across workers/processes
 // counts add. A positive sum also preserves the union of executed ranges.
 function collect(dir, scopedPath) {
   const files = new Map();
+  const probes = new Map();
   for (const { url, functions } of readScriptCoverage(dir)) {
     if (!url.startsWith('file:')) continue;
     const file = scopedPath(fileURLToPath(url));
     if (!file) continue;
     const events = files.get(file) ?? new Map();
     files.set(file, events);
+    // V8 offsets refer to the instrumented module. Only undo insertions
+    // when its full script length matches, leaving unhooked loads intact.
+    const length = functions[0]?.ranges[0]?.endOffset;
+    if (!probes.has(url) || probes.get(url).length !== length) {
+      const source = readFileSync(file, 'utf8');
+      const probe = length > source.length && instrumentSpreads(source, file);
+      probes.set(url, {
+        length,
+        original:
+          probe && probe.code.length === length ? probe.originalOffset : n => n,
+      });
+    }
+    const { original } = probes.get(url);
     const stack = [];
     const ranges = functions
       .flatMap(fn => fn.ranges)
@@ -40,8 +59,8 @@ function collect(dir, scopedPath) {
         stack.pop();
       const delta = range.count - (stack.at(-1)?.count ?? 0);
       if (delta) {
-        bump(events, range.startOffset, delta);
-        bump(events, range.endOffset, -delta);
+        bump(events, original(range.startOffset), delta);
+        bump(events, original(range.endOffset), -delta);
       }
       stack.push(range);
     }
@@ -111,13 +130,21 @@ function mappedPoints(entries, rootDir, scopedPath) {
     const entryFiles = new Map();
     const trace = new TraceMap(map, mapPath);
     const sources = trace.resolvedSources.map((name, index) => {
-      const file = scopedPath(
-        name.startsWith('file:')
-          ? fileURLToPath(name)
-          : path.resolve(rootDir, name),
-      );
-      if (!file) return;
-      const content = readFileSync(file, 'utf8');
+      const candidate = name.startsWith('file:')
+        ? fileURLToPath(name)
+        : path.resolve(rootDir, name);
+      let file;
+      let content;
+      try {
+        file = scopedPath(candidate);
+        if (!file) return;
+        content = readFileSync(file, 'utf8');
+      } catch (error) {
+        // Source maps can name virtual modules with generated code that
+        // cannot be a filesystem path. Keep the other mappings intact.
+        if (error.code === 'ENAMETOOLONG') return;
+        throw error;
+      }
       if (
         map.sourcesContent?.[index] != null &&
         map.sourcesContent[index] !== content
@@ -237,7 +264,7 @@ export function discoverMutants(
     }
     return paths.get(file);
   }
-  return discoverCoverage(normalize(rootDir), 'node', [
+  const candidates = discoverCoverage(normalize(rootDir), 'node', [
     {
       on: collect(onDir, scopedPath),
       off: collect(offDir, scopedPath),
@@ -245,6 +272,9 @@ export function discoverMutants(
     },
     mappedCoverage(bundledOn, bundledOff, rootDir, scopedPath),
   ]);
+  return candidates.concat(
+    discoverOmissions(onDir, offDir, { rootDir, inScope }),
+  );
 }
 
 export function discoverBrowserMutants(on, off, { rootDir, inScope }) {
