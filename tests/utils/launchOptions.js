@@ -1,5 +1,8 @@
 const launchOptions = {
   headless: 'new',
+  // Match the behavior verifier on macOS and avoid a loopback WebSocket
+  // for each browser's DevTools connection.
+  pipe: process.platform === 'darwin',
   dumpio: true,
   args: [
     '--no-sandbox',

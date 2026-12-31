@@ -95,8 +95,10 @@ describe('streaming RSC routes in development', () => {
         'root page from server',
       );
 
-      await page.goto(`${home}/user`, { waitUntil: 'networkidle0' });
-      expect(await visibleText(page, '.user-layout')).toContain('user layout');
+      await page.goto(`${home}/user`);
+      expect(
+        await visibleText(page, '.user-layout[data-hydrated="true"]'),
+      ).toContain('user layout');
       await followLink(
         page,
         '.root-layout > .home-link',

@@ -11,7 +11,7 @@
     "test:rstest-adapter": "rstest -c rstest.adapter.config.mts",
     "test:storybook": "rstest run integration/storybook",
     "prepare": "node node_modules/puppeteer/install.mjs",
-    "pretest:rstest-adapter": "pnpm --dir integration/rstest/basic-app-rstest-browser exec playwright install chromium"
+    "pretest:rstest-adapter": "pnpm --dir integration/rstest/basic-app-rstest-browser exec playwright install --only-shell chromium"
   },
   "devDependencies": {
     "@modern-js/app-tools": "workspace:*",
