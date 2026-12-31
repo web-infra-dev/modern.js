@@ -73,14 +73,14 @@ function logHandler(): Middleware<ServerEnv> {
     log(logFn, LogPrefix.Incoming, method, path);
     const start = Date.now();
     await next();
-    log(
-      logFn,
-      LogPrefix.Outgoing,
-      method,
-      path,
-      (c?.env as any)?.node?.res?.statusCode ?? c.res.status,
-      time(start),
-    );
+    // The Node response is only written after the middleware chain, so its
+    // status is still the default 200 here unless a handler sent it directly.
+    const nodeRes = (c.env as any)?.node?.res;
+    const status =
+      nodeRes && (nodeRes.headersSent || nodeRes._modernBodyPiped)
+        ? nodeRes.statusCode
+        : c.res.status;
+    log(logFn, LogPrefix.Outgoing, method, path, status, time(start));
   };
 }
 

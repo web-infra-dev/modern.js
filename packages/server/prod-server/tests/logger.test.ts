@@ -1,7 +1,14 @@
+import { once } from 'node:events';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { createServerBase } from '@modern-js/server-core';
+import {
+  createNodeServer,
+  httpCallBack2HonoMid,
+} from '@modern-js/server-core/node';
 import { createLogger } from '@modern-js/utils';
 import { type ProdServerOptions, applyPlugins } from '../src';
 
@@ -28,6 +35,13 @@ beforeEach(() => {
 
 afterEach(() => {
   rstest.unstubAllEnvs();
+});
+
+const writeDirect = httpCallBack2HonoMid((req, res) => {
+  if (req.url === '/direct') {
+    res.statusCode = 202;
+    res.end('direct');
+  }
 });
 
 async function createServer(
@@ -67,6 +81,12 @@ async function createServer(
             await next();
           },
         },
+        {
+          name: 'test-direct',
+          // Writes to the Node response itself, like a BFF or custom Node handler.
+          handler: (c, next) =>
+            c.env?.node ? writeDirect(c as any, next) : next(),
+        },
       ],
     },
     ...overrides,
@@ -75,6 +95,20 @@ async function createServer(
   await applyPlugins(server, options);
   await server.init();
   return server;
+}
+
+async function listen(server: Awaited<ReturnType<typeof createServer>>) {
+  const nodeServer = await createNodeServer(server.handle.bind(server));
+  nodeServer.listen(0, '127.0.0.1');
+  await once(nodeServer, 'listening');
+  const { port } = nodeServer.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close: () =>
+      new Promise<void>((resolve, reject) =>
+        nodeServer.close(error => (error ? reject(error) : resolve())),
+      ),
+  };
 }
 
 async function requestPageAndAsset(
@@ -112,6 +146,24 @@ it('allows opting into request logs with verbose', async () => {
   await requestPageAndAsset(server);
   expect(stdout()).toContain('GET /page');
   expect(stdout()).toContain('GET /static/app.js');
+});
+
+it('logs the status that the Node server sends', async () => {
+  rstest.stubEnv('MODERN_SERVER_LOG_LEVEL', 'verbose');
+  const server = await createServer();
+  const { url, close } = await listen(server);
+  try {
+    expect((await fetch(`${url}/page`)).status).toBe(200);
+    expect((await fetch(`${url}/missing`)).status).toBe(404);
+    expect((await fetch(`${url}/direct`)).status).toBe(202);
+  } finally {
+    await close();
+  }
+
+  const lines = stripVTControlCharacters(stdout());
+  expect(lines).toMatch(/--> GET \/page 200 /);
+  expect(lines).toMatch(/--> GET \/missing 404 /);
+  expect(lines).toMatch(/--> GET \/direct 202 /);
 });
 
 it('respects the warn level', async () => {
