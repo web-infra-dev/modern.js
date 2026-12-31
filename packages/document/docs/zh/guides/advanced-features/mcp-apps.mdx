@@ -241,22 +241,17 @@ export const mcpCapabilities = {
 
 框架会合并各层的 CSP 域名。卡片的 `permissions` 覆盖公共配置。最终权限由客户端决定。
 
-## 调试与部署
+## 本地调试
 
-### 本地调试
+运行 `pnpm dev` 启动开发服务。客户端支持填写 URL 时，优先用 HTTP。只支持本地命令时，用 stdio。
 
-`pnpm dev` 启动本地服务，默认地址为 `http://localhost:8080/api/mcp`。端口以终端输出为准。
+### 通过 HTTP 连接
 
-| 现象         | 检查项                                                         |
-| ------------ | -------------------------------------------------------------- |
-| 找不到工具   | `tools/list` 是否包含对应的工具                                |
-| 只有文字     | 客户端是否支持 MCP Apps，工具是否声明了 `_meta.ui.resourceUri` |
-| 卡片空白     | `resources/read` 能否读取 HTML，脚本和样式能否加载             |
-| 卡片缺少数据 | `structuredContent` 的字段名是否与组件 props 一致              |
+在客户端选择 **Streamable HTTP**，填写 `http://localhost:8080/api/mcp`。端口以终端输出为准。
 
-### 内联卡片资源
+### 通过 stdio 连接
 
-默认情况下，客户端通过 HTTP 加载卡片的脚本和样式。如果沙箱无法访问本机静态资源，可在 `modern.config.ts` 中开启内联，将这些资源打包进 HTML。
+在 `modern.config.ts` 中将 `mcpAppsPlugin` 的 `inline` 设为 `'dev'`。
 
 {/* prettier-ignore */}
 ```ts
@@ -266,6 +261,12 @@ mcpAppsPlugin({
 })
 ```
 
+重启开发服务，将终端中 `MCP Apps (inline) stdio connector` 下的 JSON 复制到客户端。配置中的脚本会自动读取端口，将请求转发到本地 MCP 服务。
+
+### 内联卡片资源
+
+内联会把脚本和样式打包进卡片 HTML。通过 HTTP 连接时，如果客户端沙箱无法加载本机静态资源，也可以开启内联。
+
 | `inline`        | 开发环境  | 生产环境  |
 | --------------- | --------- | --------- |
 | `false`（默认） | HTTP 加载 | HTTP 加载 |
@@ -274,37 +275,33 @@ mcpAppsPlugin({
 
 内联仅适用于本地组件，每张卡片的 HTML 上限为 5 MiB。
 
-### 本机 stdio 调试
+### 常见问题
 
-客户端只支持本地命令时，可使用 stdio。开启开发环境内联后，将 `pnpm dev` 打印的配置复制到客户端。
+| 现象         | 检查项                                                         |
+| ------------ | -------------------------------------------------------------- |
+| 找不到工具   | `tools/list` 是否包含对应的工具                                |
+| 只有文字     | 客户端是否支持 MCP Apps，工具是否声明了 `_meta.ui.resourceUri` |
+| 卡片空白     | `resources/read` 能否读取 HTML，脚本和样式能否加载             |
+| 卡片缺少数据 | `structuredContent` 的字段名是否与组件 props 一致              |
 
-```json
-{
-  "mcpServers": {
-    "app": {
-      "command": "node",
-      "args": ["<app>/node_modules/.modern-js/mcp-apps/stdio.mjs"]
-    }
-  }
-}
-```
+## 部署应用
 
-脚本自动读取开发服务的端口，并将请求转发到 `/api/mcp`。调试期间需保持开发服务运行。
-
-### 部署应用
+### 构建与发布
 
 ```bash
 pnpm build
 pnpm serve
 ```
 
-`pnpm build` 生成生产产物，`pnpm serve` 用于本地验证。部署时需同时发布服务端代码、`dist/mcp-apps/` 和静态资源。独立部署 MCP 服务时，参见[接入其他服务端](./mcp-apps/server.mdx)。
+`pnpm build` 生成生产产物，`pnpm serve` 用于本地验证。发布时需包含服务端代码、`dist/mcp-apps/` 和静态资源。
 
-客户端通过 **Streamable HTTP** 连接公开地址，例如 `https://shop.example.com/api/mcp`。
+独立部署 MCP 服务时，参见[接入其他服务端](./mcp-apps/server.mdx)。
 
-### 通过 stdio 连接线上服务
+### 连接线上服务
 
-`modern-mcp-stdio` 可将本地命令转发到线上服务。需要 Node.js 20 或更高版本和 `npx`。请将 `<version>` 和 URL 替换为已验证的版本和服务地址。
+**Streamable HTTP** 客户端直接连接公开地址，例如 `https://shop.example.com/api/mcp`。
+
+**stdio** 客户端通过 `modern-mcp-stdio` 转发请求。客户端需要 Node.js 20 或更高版本和 `npx`。请将 `<version>` 和 URL 替换为已验证的版本和服务地址。
 
 ```json
 {
@@ -327,5 +324,8 @@ pnpm serve
 
 ### 部署排查
 
-- **资源地址错误**。检查反向代理是否保留公开 Host 并清理转发头。使用 CDN 时配置 `output.assetPrefix`，资源位于子路径时可用 `registerUiResources` 的 `assetBase` 指定根地址。
-- **卡片未更新**。确认 `dist/mcp-apps/ui-manifest.json` 和对应的 HTML 已发布。生产服务会缓存清单，更新后需重启进程。
+| 现象             | 检查项                                                                                       |
+| ---------------- | -------------------------------------------------------------------------------------------- |
+| 资源域名错误     | 反向代理需保留公开 Host 并清理转发头。使用 CDN 时检查 `output.assetPrefix`。                 |
+| 资源路径缺少前缀 | 在 `registerUiResources` 中用 `assetBase` 指定包含路径前缀的资源根地址。                     |
+| 卡片未更新       | 检查 `dist/mcp-apps/ui-manifest.json` 和对应的 HTML 是否已发布。重启生产服务以刷新清单缓存。 |

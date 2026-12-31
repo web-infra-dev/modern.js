@@ -135,7 +135,7 @@ To open a component page, replace `views.home` with `views.preview`.
 
 #### URLs and permissions
 
-- Relative paths use the public request origin by default. Configure reverse proxies to sanitize forwarded headers as described in [Debug and deploy](../mcp-apps.mdx#debug-and-deploy).
+- Relative paths use the public request origin by default. Configure reverse proxies to sanitize forwarded headers as described in [Troubleshoot a deployment](../mcp-apps.mdx#troubleshoot-a-deployment).
 - To override the request origin, use `resolveUiViews({ request, publicBaseUrl: 'https://app.example.com' })`. Supply an HTTP(S) origin without a path, query or fragment. The static `assetBase` may use a different domain.
 - The URL resolves when you read `.url`. Reading it fails if an entry lacks a `url`, HTTP is disabled for a component, or a relative path has no available origin.
 - Configure CSP and permissions in [`resource._meta.ui`](../mcp-apps.mdx#resources-and-permissions). Pass them explicitly to the tool using `views.home.ui`. The application entry still opens only by URL.

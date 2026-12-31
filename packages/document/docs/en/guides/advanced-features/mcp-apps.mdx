@@ -241,22 +241,17 @@ The top-level `csp` applies to all cards. `resource._meta.ui` applies to a singl
 
 Modern.js merges CSP origins across settings. Card-level `permissions` replaces the shared value. The client determines which permissions to grant.
 
-## Debug and deploy
+## Local debugging
 
-### Local development
+Both connection methods use the development server started by `pnpm dev`. Choose HTTP if the client accepts a server URL. Use stdio if it only runs local commands.
 
-`pnpm dev` starts the server at `http://localhost:8080/api/mcp` by default. Use the port shown in the terminal.
+### Connect over HTTP
 
-| Symptom      | Check                                                                            |
-| ------------ | -------------------------------------------------------------------------------- |
-| Missing tool | Look for the tool in `tools/list`.                                               |
-| Text only    | Verify MCP Apps support and check `_meta.ui.resourceUri` on the tool.            |
-| Blank card   | Check the HTML returned by `resources/read` and whether scripts and styles load. |
-| Missing data | Match `structuredContent` fields to the component props.                         |
+Select **Streamable HTTP** in the client and enter `http://localhost:8080/api/mcp`. Use the port shown in the terminal.
 
-### Inline card assets
+### Connect over stdio
 
-By default the client fetches scripts and styles over HTTP. If the sandbox blocks local assets, enable inlining in `modern.config.ts` to bundle them into the HTML.
+In `modern.config.ts`, set `inline` to `'dev'` in `mcpAppsPlugin`.
 
 {/* prettier-ignore */}
 ```ts
@@ -266,6 +261,12 @@ mcpAppsPlugin({
 })
 ```
 
+Restart `pnpm dev` and copy the JSON under `MCP Apps (inline) stdio connector` from the terminal into the client. The generated script discovers the port and forwards requests to the local MCP server.
+
+### Inline card assets
+
+Inlining bundles scripts and styles into the card HTML. You can also enable it over HTTP if the client sandbox cannot load local assets.
+
 | `inline`          | Development | Production |
 | ----------------- | ----------- | ---------- |
 | `false` (default) | HTTP        | HTTP       |
@@ -274,37 +275,33 @@ mcpAppsPlugin({
 
 Inlining applies only to local components. Each card has a 5 MiB HTML limit.
 
-### Local stdio debugging
+### Common issues
 
-For clients that run local commands, enable inlining in development and copy the stdio configuration printed by `pnpm dev` into the client.
+| Symptom      | Check                                                                            |
+| ------------ | -------------------------------------------------------------------------------- |
+| Missing tool | Look for the tool in `tools/list`.                                               |
+| Text only    | Verify MCP Apps support and check `_meta.ui.resourceUri` on the tool.            |
+| Blank card   | Check the HTML returned by `resources/read` and whether scripts and styles load. |
+| Missing data | Match `structuredContent` fields to the component props.                         |
 
-```json
-{
-  "mcpServers": {
-    "app": {
-      "command": "node",
-      "args": ["<app>/node_modules/.modern-js/mcp-apps/stdio.mjs"]
-    }
-  }
-}
-```
+## Deploy the application
 
-The launcher discovers the port and forwards requests to `/api/mcp`. Keep the development server running.
-
-### Deploy the application
+### Build and publish
 
 ```bash
 pnpm build
 pnpm serve
 ```
 
-`pnpm build` creates the production output. Use `pnpm serve` to verify it locally. Deploy the server code, `dist/mcp-apps/` and static assets together. For a separate MCP service, see [Other server integrations](./mcp-apps/server.mdx).
+`pnpm build` creates the production output. Use `pnpm serve` to verify it locally. Deploy the server code, `dist/mcp-apps/` and static assets together.
 
-Clients connect to the public endpoint, such as `https://shop.example.com/api/mcp`, over **Streamable HTTP**.
+For a separate MCP service, see [Other server integrations](./mcp-apps/server.mdx).
 
-### Connect to a deployed service over stdio
+### Connect to the deployed service
 
-`modern-mcp-stdio` forwards local requests to a deployed service. It requires Node.js 20 or later and `npx`. Replace `<version>` and the URL with your tested version and endpoint.
+**Streamable HTTP** clients connect directly to the public endpoint, such as `https://shop.example.com/api/mcp`.
+
+**stdio** clients use `modern-mcp-stdio` to forward requests. The client needs Node.js 20 or later and `npx`. Replace `<version>` and the URL with your tested version and endpoint.
 
 ```json
 {
@@ -327,5 +324,8 @@ For authentication, append `--header` and `Authorization: Bearer <token>` as two
 
 ### Troubleshoot a deployment
 
-- **Incorrect asset URLs**. Check that the reverse proxy preserves the public Host and sanitizes forwarded headers. Set `output.assetPrefix` for a CDN or pass `assetBase` to `registerUiResources` for a path prefix.
-- **Stale cards**. Verify that `dist/mcp-apps/ui-manifest.json` and the matching HTML were deployed. Production servers cache the manifest, so restart after updates.
+| Symptom                   | Check                                                                                                                                          |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Incorrect asset domain    | Make sure the reverse proxy preserves the public Host and sanitizes forwarded headers. For a CDN, check `output.assetPrefix`.                  |
+| Missing asset path prefix | Pass the public asset root including the path prefix as `assetBase` to `registerUiResources`.                                                  |
+| Stale cards               | Verify that `dist/mcp-apps/ui-manifest.json` and the matching HTML were deployed. Restart the production server to refresh its manifest cache. |

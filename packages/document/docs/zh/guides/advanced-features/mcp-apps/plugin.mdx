@@ -135,7 +135,7 @@ export const { POST, GET, DELETE } = createBffHandlers(async request => {
 
 #### 页面地址与权限
 
-- 相对路径默认使用请求的公开源地址。反向代理需清理转发头，详见[调试与部署](../mcp-apps.mdx#调试与部署)。
+- 相对路径默认使用请求的公开源地址。反向代理需清理转发头，详见[部署排查](../mcp-apps.mdx#部署排查)。
 - 使用固定域名时，传入 `resolveUiViews({ request, publicBaseUrl: 'https://app.example.com' })`。该配置优先于请求地址，只接受不含路径、查询参数和片段的 HTTP(S) 源地址。静态资源的 `assetBase` 可以指向其他域名。
 - 读取 `.url` 时才会解析地址。入口缺少 `url`、组件未启用 HTTP 或相对路径缺少可用域名时，读取会报错。
 - 在视图的 [`resource._meta.ui`](../mcp-apps.mdx#配置资源和权限) 中配置 CSP 和浏览器权限，通过 `views.home.ui` 显式传给工具。应用入口仍然只通过 URL 打开。
