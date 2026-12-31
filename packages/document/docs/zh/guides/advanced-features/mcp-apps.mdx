@@ -173,7 +173,7 @@ export const { POST, GET, DELETE } = createBffHandlers(createServer)
 
 ### 用 OpenUI 让宿主模型编排卡片
 
-安装 `@openuidev/lang-core`、`@openuidev/react-lang` 和 Zod 4。在共享模块里用 `defineComponent` 声明组件名、描述、属性和 React 实现，再用 `createLibrary` 指定根组件。下面的[商品卡片示例](https://github.com/web-infra-dev/modern.js/tree/main/packages/toolkit/mcp-apps/examples/openui)将 `Product` 注册为根组件，在 `mcp-views.json` 中声明 `product` 视图。
+安装 `@openuidev/lang-core`、`@openuidev/react-lang` 和 Zod 4。在共享模块里用 `defineComponent` 声明组件名、描述、属性和 React 实现，再用 `createLibrary` 指定根组件。下面的[商品卡片示例](https://github.com/web-infra-dev/modern.js/blob/main/tests/integration/mcp-apps/shared/product.tsx)将 `Product` 注册为根组件，在 `mcp-views.json` 中声明 `product` 视图。
 
 沿用上面的 MCP 服务端导入，用 `createOpenUITools` 一次注册两个工具。
 

@@ -303,6 +303,37 @@ describe('manifest-based MCP Apps', () => {
           ).toMatch(/<!doctype html>/i);
         }
       }
+
+      const spec = await rpc(port, 'tools/call', {
+        name: 'get_openui_spec',
+        arguments: {},
+      });
+      expect(spec.content[0].text).toContain(
+        'Product(name: string, price: number)',
+      );
+      expect(spec.content[0].text).toContain('root = Product("降噪耳机", 299)');
+
+      const render = tools.find(
+        (tool: { name: string }) => tool.name === 'render_ui',
+      );
+      const uri = render?._meta.ui.resourceUri;
+      expect(uri).toBe('ui://app/product');
+      const renderProduct = (ui: string) =>
+        rpc(port, 'tools/call', { name: render.name, arguments: { ui } });
+      const invalid = await renderProduct('root = Product("蓝牙音箱", -1)');
+      expect(invalid.isError).toBe(true);
+      expect(invalid.structuredContent).toBeUndefined();
+
+      // A different product proves the card uses the tool result, not the example.
+      const ui = 'root = Product("蓝牙音箱", 129)';
+      const result = await renderProduct(ui);
+      expect(result.structuredContent).toEqual({ ui });
+      const { contents } = await rpc(port, 'resources/read', { uri });
+      const frame = await mountCard(page, { html: contents[0].text }, result);
+      await frame.waitForSelector('article', { visible: true });
+      const product = await frame.$eval('article', el => el.innerText);
+      expect(product).toContain('蓝牙音箱');
+      expect(product).toContain('¥129');
     } finally {
       await browser?.close();
       browser = undefined;

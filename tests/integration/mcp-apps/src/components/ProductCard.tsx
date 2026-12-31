@@ -1,6 +1,6 @@
 import { Renderer } from '@openuidev/react-lang';
-import { library } from '../shared/product';
+import { library } from '../../shared/product';
 
-export default function Card({ ui }: { ui: string }) {
+export default function ProductCard({ ui }: { ui: string }) {
   return <Renderer library={library} response={ui} isStreaming={false} />;
 }

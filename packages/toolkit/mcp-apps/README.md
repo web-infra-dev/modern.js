@@ -14,7 +14,7 @@ Install `react`, `react-dom`, `@modelcontextprotocol/server` and `@modelcontextp
 
 Install `@openuidev/lang-core` and Zod 4 for the server and `@openuidev/react-lang` for the React card. The separate `@modern-js/mcp-apps/openui` entry exports `createOpenUITools`. It builds a component reference from your library and registers `get_openui_spec` and `render_ui` on each MCP server. Existing server and React entries do not import OpenUI.
 
-The [minimal product card](./examples/openui) shares one component definition between the MCP server and the React renderer.
+The [MCP Apps integration app](../../../tests/integration/mcp-apps) shares a [product definition](../../../tests/integration/mcp-apps/shared/product.tsx) between the [MCP server](../../../tests/integration/mcp-apps/api/lambda/mcp.ts) and the [React card](../../../tests/integration/mcp-apps/src/components/ProductCard.tsx). Run `MCP_INLINE=dev pnpm --filter mcp-apps-integration dev` from the repository root. Open the preview at `http://localhost:8080/openui` or connect an MCP Apps host to `http://localhost:8080/api/mcp`.
 
 ## Build plugin
 

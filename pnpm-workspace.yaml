@@ -12,7 +12,6 @@ packages:
   - 'packages/module/*'
   - 'packages/solutions/*'
   - 'packages/toolkit/*'
-  - 'packages/toolkit/mcp-apps/examples/*'
   - 'packages/toolkit/compiler/*'
   - 'scripts/*'
   - 'tests'

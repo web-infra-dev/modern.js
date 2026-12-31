@@ -1967,67 +1967,6 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
-  packages/toolkit/mcp-apps/examples/openui:
-    dependencies:
-      '@modelcontextprotocol/ext-apps':
-        specifier: 2.0.4
-        version: 2.0.4(@modelcontextprotocol/client@2.3.1)(@modelcontextprotocol/core@2.3.1)(@modelcontextprotocol/server@2.3.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
-      '@modelcontextprotocol/server':
-        specifier: 2.3.1
-        version: 2.3.1
-      '@modern-js/mcp-apps':
-        specifier: workspace:*
-        version: link:../..
-      '@modern-js/plugin-bff':
-        specifier: workspace:*
-        version: link:../../../../cli/plugin-bff
-      '@modern-js/runtime':
-        specifier: workspace:*
-        version: link:../../../../runtime/plugin-runtime
-      '@modern-js/server-runtime':
-        specifier: workspace:*
-        version: link:../../../../server/server-runtime
-      '@openuidev/lang-core':
-        specifier: 1.4.3
-        version: 1.4.3(zod@4.6.7)
-      '@openuidev/react-lang':
-        specifier: 1.4.3
-        version: 1.4.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
-      react:
-        specifier: ^19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: ^19.3.1
-        version: 19.3.1(react@19.3.1)
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@modern-js/app-tools':
-        specifier: workspace:*
-        version: link:../../../../solutions/app-tools
-      '@modern-js/tsconfig':
-        specifier: workspace:*
-        version: link:../../../../tsconfig
-      '@types/node':
-        specifier: ^20
-        version: 20.19.43
-      '@types/react':
-        specifier: ^19.3.0
-        version: 19.3.0
-      '@types/react-dom':
-        specifier: ^19.3.0
-        version: 19.3.0(@types/react@19.3.0)
-      ts-node:
-        specifier: ^10.9.2
-        version: 10.9.2(@swc/core@1.16.32(@swc/helpers@0.5.24))(@types/node@20.19.43)(typescript@5.9.3)
-      tsconfig-paths:
-        specifier: ^4.2.0
-        version: 4.2.0
-      typescript:
-        specifier: ~5.9.3
-        version: 5.9.3
-
   packages/toolkit/plugin:
     dependencies:
       '@modern-js/runtime-utils':
@@ -3643,6 +3582,12 @@ importers:
       '@module-federation/enhanced':
         specifier: 2.0.0
         version: 2.0.0(@rspack/core@2.3.7(@module-federation/runtime-tools@2.0.0)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)(utf-8-validate@5.0.10)(webpack@5.104.1(@swc/core@1.16.32(@swc/helpers@0.5.24)))
+      '@openuidev/lang-core':
+        specifier: 1.4.3
+        version: 1.4.3(zod@4.6.7)
+      '@openuidev/react-lang':
+        specifier: 1.4.3
+        version: 1.4.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -23345,7 +23290,7 @@ snapshots:
 
   '@types/connect@3.4.38':
     dependencies:
-      '@types/node': 22.20.5
+      '@types/node': 20.19.43
 
   '@types/content-disposition@0.5.9': {}
 
@@ -23547,12 +23492,12 @@ snapshots:
   '@types/glob@5.0.38':
     dependencies:
       '@types/minimatch': 6.0.0
-      '@types/node': 22.20.5
+      '@types/node': 20.19.43
 
   '@types/glob@7.2.0':
     dependencies:
       '@types/minimatch': 3.0.5
-      '@types/node': 22.20.5
+      '@types/node': 20.19.43
 
   '@types/hast@3.0.4':
     dependencies:
@@ -23682,7 +23627,7 @@ snapshots:
 
   '@types/mkdirp@0.5.2':
     dependencies:
-      '@types/node': 22.20.5
+      '@types/node': 20.19.43
 
   '@types/ms@2.1.0': {}
 
@@ -23747,7 +23692,7 @@ snapshots:
   '@types/rimraf@2.0.5':
     dependencies:
       '@types/glob': 5.0.38
-      '@types/node': 22.20.5
+      '@types/node': 20.19.43
 
   '@types/semver@7.5.8': {}
 
@@ -23767,14 +23712,14 @@ snapshots:
   '@types/serve-static@1.15.10':
     dependencies:
       '@types/http-errors': 2.0.5
-      '@types/node': 22.20.5
+      '@types/node': 20.19.43
       '@types/send': 0.17.6
 
   '@types/signal-exit@3.0.4': {}
 
   '@types/signale@1.4.7':
     dependencies:
-      '@types/node': 22.20.5
+      '@types/node': 20.19.43
 
   '@types/styled-components@5.1.36':
     dependencies:

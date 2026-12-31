@@ -170,7 +170,7 @@ For independent Hono servers, create `handle = createFetchHandler(createServer)`
 
 ### Compose cards with OpenUI
 
-Install `@openuidev/lang-core`, `@openuidev/react-lang` and Zod 4. Define a component name, description, props and React implementation with `defineComponent` in a shared module. Use `createLibrary` to set the root. The [product card example](https://github.com/web-infra-dev/modern.js/tree/main/packages/toolkit/mcp-apps/examples/openui) uses `Product` as its root and declares the `product` view in `mcp-views.json`.
+Install `@openuidev/lang-core`, `@openuidev/react-lang` and Zod 4. Define a component name, description, props and React implementation with `defineComponent` in a shared module. Use `createLibrary` to set the root. The [product card example](https://github.com/web-infra-dev/modern.js/blob/main/tests/integration/mcp-apps/shared/product.tsx) uses `Product` as its root and declares the `product` view in `mcp-views.json`.
 
 Keep the MCP server imports above and use `createOpenUITools` to register both tools.
 

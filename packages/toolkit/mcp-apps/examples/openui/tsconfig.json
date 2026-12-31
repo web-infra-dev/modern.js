@@ -1,9 +1,0 @@
-{
-  "extends": "@modern-js/tsconfig/base",
-  "compilerOptions": {
-    "types": ["@modern-js/app-tools/types"],
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext"
-  },
-  "include": ["src", "shared", "modern.config.ts", "api"]
-}
