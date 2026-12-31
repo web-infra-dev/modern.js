@@ -3,22 +3,14 @@
 Build React MCP cards with Modern.js and write servers with the official MCP SDK.
 The UI build and the server exchange only `ui-manifest.json`.
 
+Follow the [MCP Apps tutorial](../../document/docs/en/guides/advanced-features/mcp-apps.mdx) to build your first card.
+
 Install `react`, `react-dom`, `@modelcontextprotocol/server` and `@modelcontextprotocol/ext-apps` in the application. They are required peers so cards use the application's React and resource registration and HTTP handling use the application's SDK versions. `@modern-js/server-runtime` is an optional peer that provides the default `useContext` for `createBffHandlers`, loaded when a BFF handler is invoked. Standalone Fetch servers do not need it. `@module-federation/enhanced` is an optional peer that provides the default MF shell runtime.
 
 - `@modern-js/mcp-apps/cli` exports the `mcpAppsPlugin` build plugin
 - `@modern-js/mcp-apps/server-plugin` is the server plugin, loaded by name by the framework
 - `@modern-js/mcp-apps/server` exports `registerUiResources`, `createFetchHandler` and `createBffHandlers`
 - `@modern-js/mcp-apps/react` exports `McpViewProps`, `createMcpView`, `useMcpApp` and official host styling hooks
-
-## Optional OpenUI tools
-
-Start with [your first MCP card](../../document/docs/en/guides/advanced-features/mcp-apps.mdx), then follow the [OpenUI walkthrough](../../document/docs/en/guides/advanced-features/mcp-apps/openui.mdx) to let the host model generate a layout.
-
-1. Define a [product component](../../../tests/integration/mcp-apps/shared/product.tsx) with `@openuidev/react-lang` and Zod 4. Share the library between the card and the server.
-2. In the [React card](../../../tests/integration/mcp-apps/src/components/ProductCard.tsx), pass the `ui` prop to the OpenUI renderer.
-3. On the [MCP server](../../../tests/integration/mcp-apps/api/lambda/mcp.ts), use `createOpenUITools` from `@modern-js/mcp-apps/openui`. It uses `@openuidev/lang-core` to prepare the parser. Register the tools with the product resource URI so the host can read `get_openui_spec` and call `render_ui`.
-
-Run `MCP_INLINE=dev pnpm --filter mcp-apps-integration dev` from the repository root. Preview the example at `http://localhost:8080/openui` or connect an MCP Apps host to `http://localhost:8080/api/mcp`.
 
 ## Build plugin
 
@@ -205,6 +197,16 @@ UI sources and resources. Use the URI returned by `registerUiResources` in the
 server tool's `_meta.ui.resourceUri`. Set a custom URI with `resource.uri`.
 Resource registration can select manifest views with
 `registerUiResources(server, { ...options, viewNames })`.
+
+## Optional OpenUI tools
+
+Follow the [OpenUI walkthrough](../../document/docs/en/guides/advanced-features/mcp-apps/openui.mdx) to let the host model generate a layout.
+
+1. Define a [product component](../../../tests/integration/mcp-apps/shared/product.tsx) with `@openuidev/react-lang` and Zod 4. Share the library between the card and the server.
+2. In the [React card](../../../tests/integration/mcp-apps/src/components/ProductCard.tsx), pass the `ui` prop to the OpenUI renderer.
+3. On the [MCP server](../../../tests/integration/mcp-apps/api/lambda/mcp.ts), use `createOpenUITools` from `@modern-js/mcp-apps/openui`. It uses `@openuidev/lang-core` to prepare the parser. Register the tools with the product resource URI so the host can read `get_openui_spec` and call `render_ui`.
+
+Run `MCP_INLINE=dev pnpm --filter mcp-apps-integration dev` from the repository root. Preview the example at `http://localhost:8080/openui` or connect an MCP Apps host to `http://localhost:8080/api/mcp`.
 
 ## Package a Doubao workbench Plugin
 
