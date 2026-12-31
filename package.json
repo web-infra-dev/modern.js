@@ -20,6 +20,7 @@
     "test:ut:update": "rstest -u",
     "lint:package-json": "cd ./scripts/check-dependencies && pnpm start",
     "check-source-dependencies": "node ./scripts/check-dependencies/check-source.mjs",
+    "check-release-ci": "node ./scripts/check-dependencies/check-release-ci.mjs",
     "check-package-exports": "node ./scripts/check-package-exports.mjs",
     "check-test-governance": "node ./scripts/test-governance/check.mjs",
     "prepare-build": "turbo run build --filter=\"@modern-js/*\" --filter=!@modern-js/main-doc --filter=!@modern-js/bundle-diff-benchmark --concurrency=4",

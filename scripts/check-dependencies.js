@@ -10,6 +10,14 @@ const exampleCheck = spawnSync(
 if (exampleCheck.error) console.error(exampleCheck.error);
 let failed = exampleCheck.status !== 0;
 
+const releaseCiCheck = spawnSync(
+  process.execPath,
+  [path.join(__dirname, 'check-dependencies/check-release-ci.mjs')],
+  { stdio: 'inherit' },
+);
+if (releaseCiCheck.error) console.error(releaseCiCheck.error);
+if (releaseCiCheck.status !== 0) failed = true;
+
 // Matching installed versions alone can hide different peer resolutions in consumer lockfiles.
 const appToolsFile = 'packages/solutions/app-tools/package.json';
 try {
