@@ -1,6 +1,8 @@
-# Package a Doubao plugin
+# Doubao workbench plugin
 
-[Deploy the MCP app](./deployment.mdx) and verify that the host can call its tools. The production build can then generate `dist/plugin/` with the endpoint, icon and navigation settings for Doubao. Deploy the application server and card assets separately.
+The plugin package tells the Doubao workbench where to find the MCP server, icon and navigation entries. [Deploy the MCP app](../mcp-apps.mdx#deploy-the-application) and verify its tools before configuring the plugin.
+
+This example uses the todo app. The workbench can open an existing todo card or load the application home page through Doubao’s `doubao/ui` extension.
 
 ## Set the service address
 
@@ -48,7 +50,136 @@ Create `plugin/plugin.json` and place the icon at `plugin/com.doubao/assets/plug
 }
 ```
 
-For custom navigation, add `plugin/com.doubao/workbench/manifest.json`. Reference the todo template’s tool with `{ "server": "tasks", "name": "list_todos" }`. Define its parameters and handler in the MCP server. See the [Doubao Plugin workbench protocol](https://bytedance.larkoffice.com/docx/NrkgdZ25QoaMbBx0d5Fcy6kOnzm) for more fields.
+## Configure workbench navigation
+
+For custom navigation, create `plugin/com.doubao/workbench/manifest.json`. Each entry identifies a tool by its server and tool names. Set `server` to the `tasks` key in `mcpServers` and `name` to the registered tool name.
+
+| Entry     | Workbench reference                           | What opens                               |
+| --------- | --------------------------------------------- | ---------------------------------------- |
+| Todo list | `{ "server": "tasks", "name": "list_todos" }` | The template’s MCP card.                 |
+| Home page | `{ "server": "tasks", "name": "open_home" }`  | The page from the Doubao URL tool below. |
+
+If you only need the todo card, skip to [building the plugin](#build-and-inspect-the-output). See the [Doubao Plugin workbench protocol](https://bytedance.larkoffice.com/docx/NrkgdZ25QoaMbBx0d5Fcy6kOnzm) for the navigation file format.
+
+## Open a page by URL
+
+When the workbench calls `open_home`, Doubao loads the page at `_meta["doubao/ui"].url`. This field belongs to the Doubao workbench extension. [MCP resource cards](../mcp-apps.mdx#write-a-tool-that-opens-the-card) use `_meta.ui.resourceUri` and deliver HTML through `resources/read`. Choose one delivery method per tool.
+
+`mcpServers.tasks` identifies the endpoint for tool calls, such as `https://app.example.com/api/mcp`. The `open_home` tool points to the page the user sees, such as `https://app.example.com/`. Doubao needs access to both URLs.
+
+### Choose a page
+
+Declare views in `mcp-views.json`. Select one of `entry`, `component` or `expose` for each view. The `open_home` tool below uses the `home` view.
+
+```json title="mcp-views.json"
+{
+  "views": {
+    "home": { "entry": "index", "url": "/" },
+    "todos": "./src/components/Todos.tsx",
+    "preview": { "component": "./src/components/Todos.tsx", "http": true }
+  }
+}
+```
+
+| View      | Page URL                                                    | Available as an MCP resource |
+| --------- | ----------------------------------------------------------- | ---------------------------- |
+| `home`    | Uses the existing `index` entry and its `/` route           | No                           |
+| `todos`   | HTTP is disabled by default. `/mcp-views/todos` returns 404 | Yes                          |
+| `preview` | `/mcp-views/preview` supports GET and HEAD                  | Yes                          |
+
+Set `entry` to an existing entry name and `url` to its actual route or full HTTP(S) URL. Application entries keep their HTML, React root and routes. They do not accept `http`. Set `http: true` on a `component` or `expose` view to enable `/mcp-views/<view-name>`.
+
+Application entries run the full page runtime. The current template reads `document.cookie` at startup. A sandbox that blocks cookie access can stop the page before the handshake. A `component` view skips the application page runtime.
+
+### Reference the page URL in a tool
+
+This complete server exposes only `open_home`. `resolveUiViews` resolves URLs and metadata from the request. To keep `list_todos`, add the `resolveUiViews` and `server.registerTool` calls to the existing `createServer` and keep its `registerUiResources` call.
+
+{/* prettier-ignore */}
+```ts title="api/lambda/mcp.ts"
+import { McpServer } from '@modelcontextprotocol/server'
+import { createBffHandlers, resolveUiViews } from '@modern-js/mcp-apps/server'
+import { z } from 'zod'
+
+export const { POST, GET, DELETE } = createBffHandlers(async request => {
+  const server = new McpServer({ name: 'tasks', version: '1.0.0' })
+  const views = await resolveUiViews({ request })
+  server.registerTool(
+    'open_home',
+    {
+      title: 'Home',
+      inputSchema: z.object({}),
+      _meta: {
+        'doubao/ui': {
+          url: views.home.url,
+          entrypoints: [{ type: 'global' }],
+          csp: views.home.ui.csp,
+          permissions: views.home.ui.permissions,
+        },
+      },
+    },
+    async () => ({ content: [], structuredContent: { title: 'Tasks' } }),
+  )
+  return server
+})
+```
+
+To open a component page, replace `views.home` with `views.preview`.
+
+#### URLs and permissions
+
+- Relative paths use the public request origin by default. Configure reverse proxies to sanitize forwarded headers as described in [Debug and deploy](../mcp-apps.mdx#debug-and-deploy).
+- To override the request origin, use `resolveUiViews({ request, publicBaseUrl: 'https://app.example.com' })`. Supply an HTTP(S) origin without a path, query or fragment. The static `assetBase` may use a different domain.
+- The URL resolves when you read `.url`. Reading it fails if an entry lacks a `url`, HTTP is disabled for a component, or a relative path has no available origin.
+- Configure CSP and permissions in [`resource._meta.ui`](../mcp-apps.mdx#resources-and-permissions). Pass them explicitly to the tool using `views.home.ui`. The application entry still opens only by URL.
+
+### Receive results in an existing page
+
+Visiting the home page directly displays `Home`. When Doubao opens the page and delivers the result from `open_home`, the heading changes to `Tasks`.
+
+{/* prettier-ignore */}
+```tsx title="src/routes/page.tsx"
+import { useEntryMcpApp } from '@modern-js/mcp-apps/react'
+import { z } from 'zod'
+
+const Home = z.object({ title: z.string() })
+
+export default function Page() {
+  const { status, result } = useEntryMcpApp()
+  const page = Home.safeParse(result?.structuredContent)
+  if (status !== 'connected' || !page.success) return <h1>Home</h1>
+  return <h1>{page.data.title}</h1>
+}
+```
+
+`useEntryMcpApp` retains the latest tool result across route changes. It starts in `standalone` mode. Embedding the page triggers a handshake attempt. Wait for `status` to reach `connected` before calling `app.callServerTool`.
+
+- **Ordinary iframes** can disable automatic connections with `mcpAppsPlugin({ entryAutoConnect: false })`. Call `connectEntryMcpApp()` from `@modern-js/mcp-apps/react` when your app enters MCP mode. Calls reuse the active connection and can retry after failure. Top-level and server-side calls do nothing.
+- **Non-React pages** can listen for `mcp-app-connected`, `mcp-app-tool-result`, `mcp-app-error` and `mcp-app-teardown`. Events only deliver future changes. Late results are ignored after teardown.
+- **Component and remote module pages** render after the handshake. Provide default props because the host may open the page before sending a result. Opening a URL in a browser does not call the tool.
+
+### Customize the component entry route
+
+A local component built without inlining also has a build entry. For example, `todos` generates `mcp-ui-todos`. Merge the following into `modern.config.ts` to change its application route.
+
+{/* prettier-ignore */}
+```ts
+export default {
+  server: {
+    routes: {
+      'mcp-ui-todos': {
+        route: '/people/mcp-apps/app-123/todos',
+      },
+    },
+  },
+}
+```
+
+`server.routes` changes the application route and `route.json`. It leaves `/api/mcp`, `ui://` resource URIs and `/mcp-views/` paths unchanged. Inline views have no application entries.
+
+Names are lowercased. Characters outside ASCII letters and digits become hyphens. Repeated hyphens collapse and leading or trailing hyphens are removed. The result must be 1–48 characters and unique among generated and existing entries. Inline builds also check names.
+
+When upgrading, move legacy JSON `tool` declarations to the server. If you used hashed entry names, update `server.routes` and direct links, then rebuild and redeploy together. Existing `ui://` URIs stay the same.
 
 ## Build and inspect the output
 
@@ -67,6 +198,11 @@ Run `pnpm build`. Check `dist/plugin/` for `plugin.json`, `com.doubao/` and the 
 ```
 
 The build copies `plugin.json` and selected resources, then writes the resolved URL. Each successful build replaces `plugin/` inside the application output directory. Packaging runs only in production with `mcpServers` configured. Using `plugin` alone is an error.
+
+The package contains declarations and resources. After deploying the service and cards, check the configured entries in the Doubao workbench.
+
+- For `list_todos`, open the card and add a todo.
+- For `open_home`, check the full page URL in `_meta["doubao/ui"].url` in `tools/list`. Open the page from the workbench and verify the heading changes to `Tasks`.
 
 ### Packaging limits
 
