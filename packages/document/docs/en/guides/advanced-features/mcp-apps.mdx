@@ -1,12 +1,8 @@
 # MCP Apps
 
-MCP Apps let a tool display an interactive React card in a conversation. Start with a working todo list, then replace it with a product card.
+MCP Apps let users interact with React cards in a conversation. For example, a product card can display a price and let the user check shipping.
 
-For an existing app, start with [the dependencies](#existing-projects). If you already have a card, jump to [card configuration and interaction](#card-configuration-and-interaction) or [debugging and deployment](#debug-and-deploy).
-
-## Try the todo list
-
-You need a client that supports MCP Apps, called a host. For local development, the host needs access to your machine.
+## Create an MCP Apps project
 
 ```bash
 npx @modern-js/create@latest my-mcp --template mcp-apps
@@ -15,64 +11,17 @@ pnpm install
 pnpm dev
 ```
 
-Leave the server running. Add an MCP server in your host, choose **Streamable HTTP**, and enter `http://localhost:8080/api/mcp`. If the terminal reports a different port, use that port in the URL.
+The template includes a todo card. In an MCP Apps client, connect to `http://localhost:8080/api/mcp` over **Streamable HTTP** and call `list_todos` to preview it.
 
-Send the following message in the conversation.
+Already using Modern.js? [Add MCP Apps to your project](./mcp-apps/existing-project.mdx).
 
-> Call list_todos to open my todo list.
+## Create a UI card
 
-The host displays a list and an input field. Type “Check the product” and click **Add todo**. The new item appears in the card. The button uses `mcpApp.callServerTool` to call the template’s `add_todo` tool.
-
-For a host that runs local commands, follow [Local stdio debugging](#local-stdio-debugging). Cloud hosts need a [deployed endpoint](#deploy-the-application) they can reach.
-
-### Find the tool and its card
-
-Three files take part in a `list_todos` call.
-
-| File                       | Role                                                      |
-| -------------------------- | --------------------------------------------------------- |
-| `api/lambda/mcp.ts`        | Defines the tool, selects the card and returns the todos. |
-| `mcp-views.json`           | Maps the view name `todos` to a React file.               |
-| `src/components/Todos.tsx` | Reads props, renders the list and handles clicks.         |
-
-## Existing projects
-
-If you used the template, skip to [creating the product card](#create-a-product-card). In an existing Modern.js React app, install these dependencies. Match the Modern.js package versions to your project.
-
-```bash
-pnpm add @modern-js/mcp-apps @modern-js/plugin-bff @modern-js/server-runtime
-pnpm add @modelcontextprotocol/server@^2.3.1 @modelcontextprotocol/ext-apps@^2.0.4 zod@4
-```
-
-Add `bffPlugin` and `mcpAppsPlugin` to `modern.config.ts`, keeping one instance of each. `bffPlugin` serves `api/lambda/mcp.ts` at `/api/mcp` and `mcpAppsPlugin` builds the card resources.
-
-{/* prettier-ignore */}
-```ts title="modern.config.ts"
-import { appTools } from '@modern-js/app-tools'
-import { bffPlugin } from '@modern-js/plugin-bff'
-import { mcpAppsPlugin } from '@modern-js/mcp-apps/cli'
-
-export default {
-  server: { port: Number(process.env.PORT ?? 8080) },
-  plugins: [
-    appTools(),
-    bffPlugin(),
-    mcpAppsPlugin({ views: './mcp-views.json' }),
-  ],
-}
-```
-
-| Entry                        | Purpose                                                                     |
-| ---------------------------- | --------------------------------------------------------------------------- |
-| `@modern-js/mcp-apps/cli`    | `mcpAppsPlugin` builds cards and loads `@modern-js/mcp-apps/server-plugin`. |
-| `@modern-js/mcp-apps/server` | Registers resources and adapts BFF or Fetch requests.                       |
-| `@modern-js/mcp-apps/react`  | Provides card prop types and hooks for host connections and styling.        |
-
-## Create a product card
+A React component renders the card. `mcp-views.json` declares its entry point. An MCP tool supplies the data.
 
 ### Define the React component
 
-Suppose a customer wants to see headphones priced at ¥299. Create a React component that accepts `name` and `price`. Export it as the default export of `src/components/ProductCard.tsx`.
+The product card accepts a name and price. Export the component as the default export.
 
 {/* prettier-ignore */}
 ```tsx title="src/components/ProductCard.tsx"
@@ -91,7 +40,9 @@ export default function ProductCard({ name, price }: ProductProps) {
 }
 ```
 
-Create `mcp-views.json` in the project root or replace the template’s file. The key `product` names the card. Paths resolve relative to this JSON file.
+### Declare the card entry
+
+Replace the template’s todo view with `product`. Component paths resolve relative to `mcp-views.json`.
 
 ```json title="mcp-views.json"
 {
@@ -101,9 +52,11 @@ Create `mcp-views.json` in the project root or replace the template’s file. Th
 }
 ```
 
+For remote modules, see [Reuse Module Federation components](./mcp-apps/module-federation.mdx).
+
 ### Write a tool that opens the card
 
-Register `show_product` in `api/lambda/mcp.ts`. For a template project, replace the existing file with this example. This example takes the name and price from the user’s request. For a real catalog, accept a product ID and look up the price in the handler.
+Replace the template’s server code with `show_product`. This example takes the name and price from the user. A real store can look them up by product ID.
 
 {/* prettier-ignore */}
 ```ts title="api/lambda/mcp.ts"
@@ -142,77 +95,91 @@ async function createServer(request: Request) {
 export const { POST, GET, DELETE } = createBffHandlers(createServer)
 ```
 
-- **Which card opens?** `registerUiResources` reads the build manifest and registers the cards. By default, `views.product` is `ui://app/product`. The host reads this URI from the tool’s `_meta.ui.resourceUri` to load the card HTML.
-- **What does it display?** `content` supplies the text result. When the host delivers the result, Modern.js passes the fields of `structuredContent` to React as props. Tool inputs do not automatically become props, so the handler explicitly returns `{ name, price }`.
+`createBffHandlers` serves `/api/mcp`. Each request gets a new `McpServer`. `registerUiResources` registers the cards and returns their URIs by view name.
 
-`createBffHandlers` calls `createServer` for each request. To keep the todo tools, add `product` to the existing `views` map and the new `registerAppTool` call to the existing `createServer`. In the original template the resource map is named `ui`, so use `ui.product` in place of `views.product`.
+| Tool field             | Purpose                                                                      |
+| ---------------------- | ---------------------------------------------------------------------------- |
+| `_meta.ui.resourceUri` | Selects the card. The default URI for `views.product` is `ui://app/product`. |
+| `content`              | Supplies the text result.                                                    |
+| `structuredContent`    | Supplies the component props. Only fields returned here reach the card.      |
 
-### Verify in the host
-
-Run `pnpm dev` and connect your host to `http://localhost:8080/api/mcp`. If already connected, restart the development server and refresh the tool list. Once you see `show_product`, send the following request.
-
-> Call show_product to display headphones priced at ¥299.
-
-The card should show **Headphones ¥299**. Ask for a Bluetooth speaker priced at ¥129 to see the same card with new data.
-
-| Symptom                | What to check                                                                                                                                                  |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Missing `show_product` | Verify the endpoint ends in `/api/mcp` and `tools/list` includes the tool.                                                                                     |
-| Text only              | Check MCP Apps support and look for `ui://app/product` in the tool’s `_meta.ui.resourceUri`.                                                                   |
-| Blank card             | Check whether the host can read the HTML via `resources/read` and load the scripts. Try [inline mode](#local-stdio-debugging) if the host blocks local assets. |
-| Missing data           | Match fields in `structuredContent` to the React props.                                                                                                        |
+Restart the development server and refresh the client’s tools. Ask “Use show_product to display headphones priced at ¥299.” The card should show **Headphones ¥299**.
 
 ## Card configuration and interaction
 
-### Call tools from a card
+### Call a tool from a card
 
-In the todo template, `list_todos` opens the list. The button inside the card calls `add_todo` and updates the list with `structuredContent.todo`.
+Add a button to check shipping. The server charges ¥8 for orders under ¥99 and ships larger orders for free.
+
+Register `get_shipping` before `return server` in `createServer`. This tool only returns data, so it needs no card.
 
 {/* prettier-ignore */}
-```tsx title="src/components/Todos.tsx"
+```ts
+server.registerTool(
+  'get_shipping',
+  {
+    description: 'Calculate shipping in yuan from the product price.',
+    inputSchema: z.object({ price: z.number().nonnegative() }),
+  },
+  async ({ price }) => ({
+    content: [],
+    structuredContent: { fee: price >= 99 ? 0 : 8 },
+  }),
+)
+```
+
+The component calls the tool through the injected `mcpApp.callServerTool` method and displays the result below the button.
+
+{/* prettier-ignore */}
+```tsx title="src/components/ProductCard.tsx"
 import type { McpViewProps } from '@modern-js/mcp-apps/react'
 import { useState } from 'react'
 import { z } from 'zod'
 
-const Todo = z.object({ id: z.string(), title: z.string() })
-const AddResult = z.object({ todo: Todo })
-type Props = McpViewProps<{ todos: z.infer<typeof Todo>[] }>
+type ProductProps = {
+  name: string
+  price: number
+}
 
-export default function Todos({ todos = [], mcpApp }: Props) {
-  const [items, setItems] = useState(todos)
-  const [error, setError] = useState('')
+const Shipping = z.object({ fee: z.number() })
 
-  async function add() {
-    setError('')
+export default function ProductCard({
+  name,
+  price,
+  mcpApp,
+}: McpViewProps<ProductProps>) {
+  const [message, setMessage] = useState('')
+
+  async function checkShipping() {
     try {
       const result = await mcpApp.callServerTool({
-        name: 'add_todo',
-        arguments: { title: 'Check the product' },
+        name: 'get_shipping',
+        arguments: { price },
       })
       if (result.isError) throw new Error()
-      const { todo } = AddResult.parse(result.structuredContent)
-      setItems(previous => [...previous, todo])
+      const { fee } = Shipping.parse(result.structuredContent)
+      setMessage(fee === 0 ? 'Free shipping' : `Shipping ¥${fee}`)
     } catch {
-      setError('Could not add the item. Try again.')
+      setMessage('Could not check shipping. Try again.')
     }
   }
 
   return (
-    <section>
-      <ul>{items.map(item => <li key={item.id}>{item.title}</li>)}</ul>
-      <button type="button" onClick={add}>Add todo</button>
-      {error && <p role="alert">{error}</p>}
-    </section>
+    <article>
+      <strong>{name}</strong>
+      <div>¥{price}</div>
+      <button type="button" onClick={checkShipping}>Check shipping</button>
+      <div role="status">{message}</div>
+    </article>
   )
 }
 ```
 
-- For host-initiated calls, the framework handles the connection, theme, loading and cancellation. The component receives fields from a successful `structuredContent`. New input, cancellation and teardown clear the previous result.
-- For clicks inside the card, use the injected `mcpApp` to call the tool. The component updates its own state using the result, as shown with `setItems` above. Reserve the `mcpApp` prop for the framework.
+Refresh the tools and try the button with ¥299 headphones and a ¥29 cable. The results should be “Free shipping” and “Shipping ¥8”.
 
-#### Display tool errors
+### Customize tool errors
 
-If the host forwards a result with `isError: true`, the card displays the error text from `content` by default. Export `mcpErrorView` from the card module to customize that view. The success component never receives failed output as props.
+When `show_product` returns `isError: true`, the card displays the text from `content` by default. Export `mcpErrorView` to customize that message. The component handles errors from button clicks itself.
 
 {/* prettier-ignore */}
 ```tsx
@@ -224,9 +191,22 @@ export function mcpErrorView({ result }: McpErrorViewProps) {
 }
 ```
 
+### Set display modes
+
+Cards support inline and fullscreen display by default. Export `mcpCapabilities` from the card module to limit it to inline display.
+
+{/* prettier-ignore */}
+```tsx
+import type { McpCapabilities } from '@modern-js/mcp-apps/react'
+
+export const mcpCapabilities = {
+  availableDisplayModes: ['inline'],
+} satisfies McpCapabilities
+```
+
 ### Resources and permissions
 
-For example, all cards load assets from a CDN but only the product card needs the catalog API. Put shared origins in the top-level `csp` and the API origin in `product.resource._meta.ui.csp`.
+The shipping tool needs no external domains. If your card calls an API directly or loads CDN assets, declare the required origins in `mcp-views.json`.
 
 ```json title="mcp-views.json"
 {
@@ -235,8 +215,6 @@ For example, all cards load assets from a CDN but only the product card needs th
     "product": {
       "component": "./src/components/ProductCard.tsx",
       "resource": {
-        "uri": "ui://shop/product",
-        "mimeType": "text/html;profile=mcp-app",
         "_meta": {
           "ui": {
             "prefersBorder": true,
@@ -250,86 +228,35 @@ For example, all cards load assets from a CDN but only the product card needs th
 }
 ```
 
-| Setting                                        | Effect                                                                                                                           |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `resource.uri`                                 | Overrides `ui://app/<encoded-view-name>`. Keep using the URI returned by `registerUiResources`. Multiple tools can share a card. |
-| `resource.mimeType`, `title` and `description` | Passed to SDK registration. The framework generates HTML, so `text` and `blob` cannot be supplied.                               |
-| `resource._meta`                               | Preserves host extensions in `resources/list` and `resources/read`. Declare tool metadata separately.                            |
-| `resource._meta.ui`                            | Overrides shared UI settings. Explicit `permissions` replaces the defaults. Use `{}` to request no browser permissions.          |
+The top-level `csp` applies to all cards. `resource._meta.ui` applies to a single card.
 
-Use `resourceDomains` for assets, `connectDomains` for network requests, `frameDomains` for embedded pages and `baseUriDomains` for base URLs. The framework merges and deduplicates these four arrays and preserves other extension fields.
+| Setting               | Purpose                                               |
+| --------------------- | ----------------------------------------------------- |
+| `csp.resourceDomains` | Load scripts, styles and images                       |
+| `csp.connectDomains`  | Call APIs or connect to WebSockets                    |
+| `csp.frameDomains`    | Embed pages                                           |
+| `csp.baseUriDomains`  | Restrict base URLs                                    |
+| `permissions`         | Request browser permissions. Use `{}` to request none |
+| `prefersBorder`       | Ask the client to display a border                    |
 
-Required origins include the asset root, Module Federation (MF) entry and absolute or protocol-relative `output.assetPrefix` (using HTTPS for `//cdn.example.com`). Add computed origins through `mcpAppsPlugin({ csp })`. Include custom hot update origins in `connectDomains`. The host decides which permissions to grant.
-
-### Restrict display modes
-
-Cards support `inline` and `fullscreen` by default. For inline display only, export `mcpCapabilities` from a local component or MF module.
-
-{/* prettier-ignore */}
-```tsx
-import type { McpCapabilities } from '@modern-js/mcp-apps/react'
-
-export const mcpCapabilities = {
-  availableDisplayModes: ['inline'],
-} satisfies McpCapabilities
-
-export default function Card() {
-  return <div>My card</div>
-}
-```
-
-Explicit arrays replace the defaults. For manual setup, pass capabilities as the third argument to `createMcpView`. MF modules load before the handshake. Fullscreen support does not add a button. The host decides whether to honor `resource._meta.ui.preferredDisplayMode`.
-
-### Reuse Module Federation components
-
-To reuse a federated component, replace the `component` path with `expose`. An exposed module name begins with `./` and the module must export a React component as its default.
-
-#### Modules in the same project
-
-```bash
-npx @modern-js/create@latest my-mf-mcp --template mcp-apps --mf
-```
-
-In an existing project, enable `@module-federation/modern-js-v3` with manifest output. Use `{ "views": { "todos": { "expose": "./Todos" } } }` in `mcp-views.json`. The plugin checks for exactly one `mf-manifest.json` in the build output and validates the `./Todos` expose.
-
-MF cards share an HTML shell. The default runtime comes from `@module-federation/enhanced/runtime`. Override the manifest filename and runtime for other implementations. The runtime must export a compatible `createInstance`.
-
-{/* prettier-ignore */}
-```ts
-mcpAppsPlugin({
-  views: './mcp-views.json',
-  mf: {
-    manifestFile: 'vmok-manifest.json',
-    runtime: '@vmok/kit/runtime',
-  },
-})
-```
-
-Local cards build as independent entries without the page runtime. The MF plugin enables `source.enableAsyncEntry` to initialize shared dependencies before a dynamic import. Otherwise local cards mount directly.
-
-#### Modules deployed by another project
-
-```json
-{
-  "remote": "https://ui.example.com/mf-manifest.json",
-  "views": {
-    "todos": { "expose": "./Todos" },
-    "stats": { "expose": "./Stats" }
-  },
-  "csp": { "resourceDomains": ["https://cdn.example.com"] }
-}
-```
-
-- Set `remote` to an absolute HTTP(S) URL with a path ending in `.json`. The runtime discovers the name from the manifest. A `remoteEntry.js` file cannot serve as the manifest.
-- A top-level `remote` applies to all exposes, with overrides per view. To mix local and deployed exposes, set `remote` only on the deployed ones.
-- The consumer needs only the runtime specified by `mf.runtime`. Share React as a singleton in the remote and allow cross-origin access to the manifest and scripts. List other asset origins in `csp.resourceDomains`.
-- The shell loads the remote manifest when the card opens. A missing expose shows a load error. Publish remote changes independently. Rebuild the MCP app when adding views or changing `remote` or `expose`.
+Modern.js merges CSP origins across settings. Card-level `permissions` replaces the shared value. The client determines which permissions to grant.
 
 ## Debug and deploy
 
-### Local stdio debugging
+### Local development
 
-If the host accepts local commands only or its sandbox blocks local scripts, update the existing plugin in `modern.config.ts`.
+`pnpm dev` starts the server at `http://localhost:8080/api/mcp` by default. Use the port shown in the terminal.
+
+| Symptom      | Check                                                                            |
+| ------------ | -------------------------------------------------------------------------------- |
+| Missing tool | Look for the tool in `tools/list`.                                               |
+| Text only    | Verify MCP Apps support and check `_meta.ui.resourceUri` on the tool.            |
+| Blank card   | Check the HTML returned by `resources/read` and whether scripts and styles load. |
+| Missing data | Match `structuredContent` fields to the component props.                         |
+
+### Inline card assets
+
+By default the client fetches scripts and styles over HTTP. If the sandbox blocks local assets, enable inlining in `modern.config.ts` to bundle them into the HTML.
 
 {/* prettier-ignore */}
 ```ts
@@ -339,9 +266,17 @@ mcpAppsPlugin({
 })
 ```
 
-1. Run `pnpm dev` and leave it running. Look for `MCP Apps (inline) stdio connector` in the terminal.
-2. Copy the printed JSON into your host. The example below shows the shape. Use the actual Node and project paths from your terminal.
-3. Call one of your tools, such as `list_todos` or `show_product`.
+| `inline`          | Development | Production |
+| ----------------- | ----------- | ---------- |
+| `false` (default) | HTTP        | HTTP       |
+| `'dev'`           | Inline      | HTTP       |
+| `true`            | Inline      | Inline     |
+
+Inlining applies only to local components. Each card has a 5 MiB HTML limit.
+
+### Local stdio debugging
+
+For clients that run local commands, enable inlining in development and copy the stdio configuration printed by `pnpm dev` into the client.
 
 ```json
 {
@@ -354,36 +289,22 @@ mcpAppsPlugin({
 }
 ```
 
-The launcher forwards JSON-RPC to the development server through the BFF route and middleware. It reads the port from the adjacent `dev-server.json` on each request. Run `pnpm dev` again after reinstalling dependencies. Requests fail during a restart and can be retried once the server is ready. Logs stay in the development terminal.
-
-#### When to inline a card
-
-| `inline`          | How the host loads local components                                                                     |
-| ----------------- | ------------------------------------------------------------------------------------------------------- |
-| `false` (default) | The host reads the HTML and fetches scripts and styles over HTTP.                                       |
-| `'dev'`           | Scripts, styles and imported assets are bundled into the HTML during development. Production uses HTTP. |
-| `true`            | Development and production both serve self-contained HTML.                                              |
-
-Inline cards have a 5 MiB limit. Modern.js skips injecting a `<base>` tag or localhost CSP. Edits trigger a rebuild in development. Read the card again to see changes. Regular pages keep hot updates. MF cards still load remote assets over the network.
+The launcher discovers the port and forwards requests to `/api/mcp`. Keep the development server running.
 
 ### Deploy the application
-
-Build the app and verify the production server from the project root.
 
 ```bash
 pnpm build
 pnpm serve
 ```
 
-Deploy the full application output, including the server, `dist/mcp-apps/`, static assets and any MF artifacts. Users need the endpoint and any required credentials.
+`pnpm build` creates the production output. Use `pnpm serve` to verify it locally. Deploy the server code, `dist/mcp-apps/` and static assets together. For a separate MCP service, see [Other server integrations](./mcp-apps/server.mdx).
 
-#### Direct HTTP connection
+Clients connect to the public endpoint, such as `https://shop.example.com/api/mcp`, over **Streamable HTTP**.
 
-Choose **Streamable HTTP** in the host and enter the public endpoint, such as `https://shop.example.com/api/mcp`. Check the tools returned by `tools/list`. Open a card and verify that scripts and styles load.
+### Connect to a deployed service over stdio
 
-#### Connect to a deployed service over stdio
-
-With Node.js 20 or later and `npx`, users can run `modern-mcp-stdio` to forward requests to the deployed service. Replace `<version>` with a tested release that includes the command and use your deployment URL.
+`modern-mcp-stdio` forwards local requests to a deployed service. It requires Node.js 20 or later and `npx`. Replace `<version>` and the URL with your tested version and endpoint.
 
 ```json
 {
@@ -402,67 +323,9 @@ With Node.js 20 or later and `npx`, users can run `modern-mcp-stdio` to forward 
 }
 ```
 
-In a form, use `npx` as the command and enter each item of `args` separately. Use the absolute path to `npx` if necessary. For authentication, append `--header` and `Authorization: Bearer <token>` as two arguments. Repeat for additional headers. With `--url` the bridge connects to a running service. Users can omit the development `--cwd` and script paths.
+For authentication, append `--header` and `Authorization: Bearer <token>` as two arguments in `args`.
 
 ### Troubleshoot a deployment
 
-#### Scripts load from the wrong domain
-
-The default `assetBase: "request"` uses the public request origin. Configure the reverse proxy to preserve the public Host and sanitize or overwrite `x-forwarded-host` and `x-forwarded-proto`. Modern.js uses the first value of each. Forwarded headers do not expand the MCP endpoint’s browser origin allowlist.
-
-For a CDN, set an absolute `output.assetPrefix`. For a deployment under a path prefix, override the asset root when registering resources.
-
-{/* prettier-ignore */}
-```ts
-const views = await registerUiResources(server, {
-  request,
-  assetBase: 'https://cdn.example.com/shop/',
-})
-```
-
-If the host blocks API calls or external scripts, check the [card CSP](#resources-and-permissions).
-
-#### The manifest is missing or stale
-
-`mcpAppsPlugin` generates `ui-manifest.json` when it builds cards. For the product example, look for `dist/mcp-apps/ui-manifest.json` and `dist/mcp-apps/ui/mcp-ui-product.html`.
-
-```json title="dist/mcp-apps/ui-manifest.json"
-{
-  "version": 1,
-  "assetBase": "request",
-  "remotes": {},
-  "views": {
-    "product": {
-      "html": "./ui/mcp-ui-product.html",
-      "ui": { "prefersBorder": true }
-    }
-  }
-}
-```
-
-- **Modern.js BFF** gets the manifest path and runtime mode through `createBffHandlers`. `registerUiResources(server, { request })` picks them up automatically. Explicit options take precedence.
-- **Standalone services** must supply a `manifest` file path or HTTP(S) URL. The default `mode` is `production`. Resolve `html` and the MF `shell` against the manifest, and the MF `entry` against `assetBase`. Absolute HTTP(S) URLs also work.
-- **After updates**, restart production processes to reload a manifest at the same address. Development checks local files for changes and caches remote manifests for 60 seconds. Concurrent reads share one load and failures can be retried. Each resource read still loads HTML and resolves request-specific URLs.
-
-Manifests retain `ui` and optional `resource` settings. MF views use `remote` and `expose` to select a module and its `entry` and `shell` in `remotes`. The server injects MF configuration into HTML on resource reads. Platforms can combine manifests of the same version. Unknown versions are rejected.
-
-## Other server integrations
-
-In a template project, `createBffHandlers` reconstructs the request body from the parsed BFF JSON and returns the MCP SDK response. It reads the request through `useHonoContext` from `@modern-js/server-runtime`. Wrapping frameworks can override the context with `createBffHandlers(createServer, { useContext })`.
-
-For a standalone Hono server, import `createFetchHandler` from `@modern-js/mcp-apps/server` and reuse `createServer` from [the product tool](#write-a-tool-that-opens-the-card). Pass a `manifest` file path or HTTP(S) URL in the options to `registerUiResources`, then mount the route.
-
-{/* prettier-ignore */}
-```ts
-const handle = createFetchHandler(createServer)
-app.all('/mcp', c => handle(c.req.raw))
-```
-
-Both adapters use stateless HTTP with a fresh `McpServer` per request. The SDK rejects unsupported session operations. Persist business data in an external store.
-
-The adapters accept same-origin browser requests by default. Set `allowedOrigins` in the adapter’s second argument for additional trusted origins. Implement authentication and authorization in middleware or `createServer`.
-
-## Next steps
-
-- [Compose cards with OpenUI](./mcp-apps/openui.mdx) · Let the model read component descriptions and generate a layout.
-- [Doubao workbench plugin](./mcp-apps/plugin.mdx) · Configure navigation, open a page by URL and build the plugin package.
+- **Incorrect asset URLs**. Check that the reverse proxy preserves the public Host and sanitizes forwarded headers. Set `output.assetPrefix` for a CDN or pass `assetBase` to `registerUiResources` for a path prefix.
+- **Stale cards**. Verify that `dist/mcp-apps/ui-manifest.json` and the matching HTML were deployed. Production servers cache the manifest, so restart after updates.

@@ -1,0 +1,49 @@
+# Add MCP Apps to an existing project
+
+Add cards directly to an existing Modern.js React project.
+
+## Install dependencies
+
+Match the Modern.js packages to the version in your project.
+
+```bash
+pnpm add @modern-js/mcp-apps @modern-js/plugin-bff @modern-js/server-runtime
+pnpm add @modelcontextprotocol/server@^2.3.1 @modelcontextprotocol/ext-apps@^2.0.4 zod@4
+```
+
+## Enable the plugins
+
+Add `bffPlugin` and `mcpAppsPlugin` to `modern.config.ts`. Keep one instance of each.
+
+{/* prettier-ignore */}
+```ts title="modern.config.ts"
+import { appTools } from '@modern-js/app-tools'
+import { bffPlugin } from '@modern-js/plugin-bff'
+import { mcpAppsPlugin } from '@modern-js/mcp-apps/cli'
+
+export default {
+  server: { port: Number(process.env.PORT ?? 8080) },
+  plugins: [
+    appTools(),
+    bffPlugin(),
+    mcpAppsPlugin({ views: './mcp-views.json' }),
+  ],
+}
+```
+
+| Plugin          | Purpose                                                        |
+| --------------- | -------------------------------------------------------------- |
+| `bffPlugin`     | Serves `api/lambda/mcp.ts` at `/api/mcp`                       |
+| `mcpAppsPlugin` | Builds cards from `mcp-views.json` and loads the server plugin |
+
+## Add a card
+
+Use the [UI card example](../mcp-apps.mdx#create-a-ui-card) for these three files.
+
+| File                             | Contents                                   |
+| -------------------------------- | ------------------------------------------ |
+| `src/components/ProductCard.tsx` | Default React component export             |
+| `mcp-views.json`                 | View name and component path               |
+| `api/lambda/mcp.ts`              | Tools, card resources and request handlers |
+
+For an existing MCP service, register resources and tools inside your current `createServer` and reuse the HTTP endpoint. Use your configured `bff.prefix` if it differs from the default.

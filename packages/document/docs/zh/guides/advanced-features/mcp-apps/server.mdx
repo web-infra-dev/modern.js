@@ -1,0 +1,48 @@
+# 接入其他服务端
+
+Modern.js 负责构建卡片。已有 Hono 等支持 Fetch API 的服务时，可用 `createFetchHandler` 提供 MCP 接口。
+
+## 加载卡片资源
+
+运行 `pnpm build`，将 `dist/mcp-apps/` 整个目录部署到服务端。清单中的 HTML 路径相对于 `ui-manifest.json` 解析。
+
+把[商品工具](../mcp-apps.mdx#注册商品工具)的 `createServer` 和相关导入放到 `mcp-server.ts`，导出 `createServer`。保留 `show_product` 的注册代码，给 `registerUiResources` 指定清单路径。
+
+{/* prettier-ignore */}
+```ts title="mcp-server.ts"
+const views = await registerUiResources(server, {
+  request,
+  manifest: './dist/mcp-apps/ui-manifest.json',
+})
+```
+
+| 配置        | 用途                                                                                                 |
+| ----------- | ---------------------------------------------------------------------------------------------------- |
+| `manifest`  | 服务端读取的清单。支持相对进程工作目录的文件路径或 HTTP(S) URL。                                     |
+| `assetBase` | 浏览器加载脚本和样式的根地址。静态资源单独部署时，填写完整地址，如 `https://cdn.example.com/shop/`。 |
+
+## 挂载 MCP 接口
+
+Hono 可以直接把原始请求交给 `createFetchHandler`。独立服务无需导入或调用 `createBffHandlers`。
+
+{/* prettier-ignore */}
+```ts title="app.ts"
+import { createFetchHandler } from '@modern-js/mcp-apps/server'
+import { Hono } from 'hono'
+import { createServer } from './mcp-server'
+
+const app = new Hono()
+const handle = createFetchHandler(createServer)
+
+app.all('/mcp', c => handle(c.req.raw))
+
+export default app
+```
+
+客户端通过 **Streamable HTTP** 连接 `/mcp`。调用 `show_product` 时，服务端从清单找到商品卡片，浏览器从静态资源地址加载脚本和样式。
+
+## 请求与权限
+
+- 每个请求使用独立的 `McpServer`。跨请求共享的数据需另行存储。
+- 默认只允许同源浏览器请求。可信来源可通过 `createFetchHandler(createServer, { allowedOrigins: ['https://app.example.com'] })` 添加。鉴权由应用中间件或 `createServer` 处理。
+- 使用 Modern.js BFF 时，`createBffHandlers` 从请求上下文读取清单配置，并恢复 BFF 已解析的请求体。自定义上下文可传入 `createBffHandlers(createServer, { useContext })`。

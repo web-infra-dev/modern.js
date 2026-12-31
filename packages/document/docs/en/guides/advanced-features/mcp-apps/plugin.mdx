@@ -1,8 +1,6 @@
 # Doubao workbench plugin
 
-The plugin package tells the Doubao workbench where to find the MCP server, icon and navigation entries. [Deploy the MCP app](../mcp-apps.mdx#deploy-the-application) and verify its tools before configuring the plugin.
-
-This example uses the todo app. The workbench can open an existing todo card or load the application home page through Doubao’s `doubao/ui` extension.
+After [deploying your MCP app](../mcp-apps.mdx#deploy-the-application), package it for the Doubao workbench. In the todo example, the workbench can open the todo card or load the app’s home page.
 
 ## Set the service address
 
@@ -25,9 +23,13 @@ mcpAppsPlugin({
 })
 ```
 
-- `tasks` is the server name used by the workbench. Supply the scheme, domain and optional port in `origin`. Modern.js appends `bff.prefix` and `/mcp`, defaulting to `/api/mcp`. Array prefixes use the first item.
-- For gateway rewrites, set a complete `url` in `tasks`, such as `https://gateway.example.com/custom/mcp`. It takes precedence over `origin`. Use deployment environment variables for these values. The framework never derives the endpoint from the asset domain.
-- `plugin.directory` defaults to `plugin` relative to the project root. `plugin.resources` lists additional files or directories to copy and defaults to `[]`.
+| Setting            | Purpose                                                                                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `mcpServers.tasks` | Register the service as `tasks` for workbench navigation                                                                                         |
+| `origin`           | HTTP(S) scheme, domain and optional port. Modern.js appends `bff.prefix` and `/mcp`, defaulting to `/api/mcp`. Array prefixes use the first item |
+| `url`              | Full endpoint for gateway rewrites, such as `https://gateway.example.com/custom/mcp`. Takes precedence over `origin`                             |
+| `plugin.directory` | Plugin source directory relative to the project root. Defaults to `plugin`                                                                       |
+| `plugin.resources` | Files or directories to copy. Defaults to `[]`                                                                                                   |
 
 ## Add the plugin manifest and icon
 
@@ -52,7 +54,7 @@ Create `plugin/plugin.json` and place the icon at `plugin/com.doubao/assets/plug
 
 ## Configure workbench navigation
 
-For custom navigation, create `plugin/com.doubao/workbench/manifest.json`. Each entry identifies a tool by its server and tool names. Set `server` to the `tasks` key in `mcpServers` and `name` to the registered tool name.
+For custom navigation, create `plugin/com.doubao/workbench/manifest.json`. Each entry uses `server` for the service name and `name` for the tool name.
 
 | Entry     | Workbench reference                           | What opens                               |
 | --------- | --------------------------------------------- | ---------------------------------------- |
@@ -63,11 +65,16 @@ If you only need the todo card, skip to [building the plugin](#build-and-inspect
 
 ## Open a page by URL
 
-When the workbench calls `open_home`, Doubao loads the page at `_meta["doubao/ui"].url`. This field belongs to the Doubao workbench extension. [MCP resource cards](../mcp-apps.mdx#write-a-tool-that-opens-the-card) use `_meta.ui.resourceUri` and deliver HTML through `resources/read`. Choose one delivery method per tool.
+The `_meta["doubao/ui"].url` field is specific to the Doubao workbench. [MCP resource cards](../mcp-apps.mdx#write-a-tool-that-opens-the-card) use `_meta.ui.resourceUri` and deliver HTML through `resources/read`. Choose one delivery method per tool.
 
-`mcpServers.tasks` identifies the endpoint for tool calls, such as `https://app.example.com/api/mcp`. The `open_home` tool points to the page the user sees, such as `https://app.example.com/`. Doubao needs access to both URLs.
+Doubao needs access to both URLs.
 
-### Choose a page
+| Purpose            | Setting                                 | Example                           |
+| ------------------ | --------------------------------------- | --------------------------------- |
+| Call tools         | `mcpServers.tasks`                      | `https://app.example.com/api/mcp` |
+| Open the home page | `_meta["doubao/ui"].url` on `open_home` | `https://app.example.com/`        |
+
+### Declare the page entry
 
 Declare views in `mcp-views.json`. Select one of `entry`, `component` or `expose` for each view. The `open_home` tool below uses the `home` view.
 

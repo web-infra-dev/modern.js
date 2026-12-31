@@ -1,8 +1,6 @@
 # 豆包工作台插件
 
-豆包工作台通过插件包找到 MCP 服务、图标和导航入口。先[部署 MCP 应用](../mcp-apps.mdx#部署应用)，确认可以调用工具，再配置插件。
-
-下面以待办应用为例。工作台可以直接打开已有的待办卡片，也可以通过豆包的 `doubao/ui` 扩展打开应用首页。
+[部署 MCP 应用](../mcp-apps.mdx#部署应用)后，可以把它打包成豆包工作台插件。以待办应用为例，工作台既能打开待办卡片，也能直接打开应用首页。
 
 ## 指定服务地址
 
@@ -25,9 +23,13 @@ mcpAppsPlugin({
 })
 ```
 
-- `tasks` 是工作台引用的服务名。`origin` 只能包含 HTTP(S) 协议、域名和可选端口。框架追加 `bff.prefix` 和 `/mcp`，默认路径为 `/api/mcp`。前缀是数组时取第一项。
-- 网关改写路径时，可在 `tasks` 中配置完整的 `url`，例如 `https://gateway.example.com/custom/mcp`。`url` 优先于 `origin`。地址可以来自部署环境变量，框架不会用静态资源域名推断它。
-- `plugin.directory` 相对项目根目录，默认为 `plugin`。`plugin.resources` 列出需要额外复制的文件或目录，默认为 `[]`。
+| 配置               | 作用                                                                                                                          |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `mcpServers.tasks` | 注册名为 `tasks` 的服务，供工作台导航引用                                                                                     |
+| `origin`           | 服务的 HTTP(S) 源地址，只含协议、域名和可选端口。框架追加 `bff.prefix` 和 `/mcp`，默认路径为 `/api/mcp`。前缀为数组时取第一项 |
+| `url`              | 网关改写路径时使用的完整地址，如 `https://gateway.example.com/custom/mcp`。优先于 `origin`                                    |
+| `plugin.directory` | 相对工程根目录的插件源目录，默认为 `plugin`                                                                                   |
+| `plugin.resources` | 要复制的文件或目录，默认为 `[]`                                                                                               |
 
 ## 添加插件描述和图标
 
@@ -52,7 +54,7 @@ mcpAppsPlugin({
 
 ## 配置工作台导航
 
-如果需要自定义导航，创建 `plugin/com.doubao/workbench/manifest.json`。每个入口通过服务名和工具名找到对应的工具。`server` 填写上面 `mcpServers` 中的键名 `tasks`，`name` 填写服务端注册的工具名。
+在 `plugin/com.doubao/workbench/manifest.json` 中自定义导航。每个入口用 `server` 指定服务名，用 `name` 指定工具名。
 
 | 入口     | 工作台引用                                    | 打开方式                  |
 | -------- | --------------------------------------------- | ------------------------- |
@@ -63,13 +65,18 @@ mcpAppsPlugin({
 
 ## 通过 URL 打开页面
 
-工作台调用 `open_home` 时，豆包从工具的 `_meta["doubao/ui"].url` 读取页面地址并加载页面。这个字段是豆包工作台的扩展。普通 [MCP 卡片](../mcp-apps.mdx#注册商品工具)使用 `_meta.ui.resourceUri`，由宿主通过 `resources/read` 获取 HTML。每个工具选择一种打开方式。
+`_meta["doubao/ui"].url` 是豆包工作台专用的页面地址。[普通卡片](../mcp-apps.mdx#注册商品工具)使用 `_meta.ui.resourceUri`，由客户端通过 `resources/read` 获取 HTML。每个工具选择一种打开方式。
 
-`mcpServers.tasks` 配置的是工作台调用工具的地址，例如 `https://app.example.com/api/mcp`。`open_home` 指向的是用户看到的页面，例如 `https://app.example.com/`。两者都要能从豆包访问。
+豆包需要能访问两个地址。
 
-### 选择要打开的页面
+| 用途     | 配置                                    | 示例                              |
+| -------- | --------------------------------------- | --------------------------------- |
+| 调用工具 | `mcpServers.tasks`                      | `https://app.example.com/api/mcp` |
+| 打开首页 | `open_home` 的 `_meta["doubao/ui"].url` | `https://app.example.com/`        |
 
-在 `mcp-views.json` 中声明视图。每个视图选择 `entry`、`component` 或 `expose` 其中一种来源。下面的 `open_home` 使用 `home` 视图。
+### 声明页面入口
+
+`mcp-views.json` 中的每个视图只能指定 `entry`、`component` 或 `expose` 之一。`open_home` 使用 `home` 视图。
 
 ```json title="mcp-views.json"
 {
@@ -93,7 +100,7 @@ mcpAppsPlugin({
 
 ### 在工具里引用页面地址
 
-下面是只提供 `open_home` 的完整服务端代码。`resolveUiViews` 根据请求解析页面地址和元数据。若要同时保留 `list_todos`，将 `resolveUiViews` 和 `server.registerTool` 两处调用加入原有的 `createServer`，保留原来的 `registerUiResources` 注册逻辑。
+`resolveUiViews` 根据请求解析页面地址和元数据。示例只注册 `open_home`。要保留 `list_todos`，只需将 `resolveUiViews` 和 `server.registerTool` 两处调用加入原有的 `createServer`。
 
 {/* prettier-ignore */}
 ```ts title="api/lambda/mcp.ts"
@@ -126,7 +133,7 @@ export const { POST, GET, DELETE } = createBffHandlers(async request => {
 
 要打开组件页面，将 `views.home` 换成 `views.preview`。
 
-#### 地址和权限从哪里来
+#### 页面地址与权限
 
 - 相对路径默认使用请求的公开源地址。反向代理需清理转发头，详见[调试与部署](../mcp-apps.mdx#调试与部署)。
 - 使用固定域名时，传入 `resolveUiViews({ request, publicBaseUrl: 'https://app.example.com' })`。该配置优先于请求地址，只接受不含路径、查询参数和片段的 HTTP(S) 源地址。静态资源的 `assetBase` 可以指向其他域名。
@@ -135,7 +142,7 @@ export const { POST, GET, DELETE } = createBffHandlers(async request => {
 
 ### 在已有页面接收结果
 
-直接访问应用首页时，下面的组件显示 `Home`。从豆包工作台打开时，页面收到 `open_home` 返回的结果后，标题变为 `Tasks`。
+直接访问首页时，标题为 `Home`。从工作台打开时，页面收到 `open_home` 返回的结果，标题变为 `Tasks`。
 
 {/* prettier-ignore */}
 ```tsx title="src/routes/page.tsx"
@@ -183,7 +190,7 @@ export default {
 
 ## 构建并检查产物
 
-运行 `pnpm build`，检查 `dist/plugin/` 下是否有 `plugin.json`、`com.doubao/` 和自动生成的 `mcp.json`。
+`pnpm build` 会将插件描述和资源复制到 `dist/plugin/`，并生成 `mcp.json`。
 
 ```json title="dist/plugin/mcp.json"
 {
@@ -197,7 +204,7 @@ export default {
 }
 ```
 
-构建会复制 `plugin.json` 和所选资源，写入解析后的完整服务地址。每次成功构建都会替换产物目录中的 `plugin/`。开发模式或未配置 `mcpServers` 时不生成插件包，单独配置 `plugin` 会报错。
+每次构建成功后，`dist/plugin/` 都会被替换。开发模式或未配置 `mcpServers` 时不生成插件包，单独配置 `plugin` 会报错。
 
 插件包只包含声明和资源。部署应用服务和卡片后，在豆包工作台中检查配置的入口。
 

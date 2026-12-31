@@ -1,12 +1,8 @@
 # MCP Apps
 
-MCP Apps 让工具在对话里展示可交互的 React 卡片。先用模板打开一张待办卡片，再把它换成自己的商品卡片。
+MCP Apps 让用户在对话中操作 React 卡片。以商品卡片为例，用户可以查看价格、查询运费。
 
-已有项目可以从[安装依赖](#已有项目接入)开始。需要给现有卡片添加功能或发布服务时，可直接查看[卡片配置与交互](#卡片配置与交互)和[调试与部署](#调试与部署)。
-
-## 运行待办示例
-
-准备一个能访问开发机、支持 MCP Apps 的客户端，下面称它为宿主。
+## 创建 MCP Apps 工程
 
 ```bash
 npx @modern-js/create@latest my-mcp --template mcp-apps
@@ -15,64 +11,17 @@ pnpm install
 pnpm dev
 ```
 
-保持开发服务运行。在宿主里添加一个 MCP 服务，选择 **Streamable HTTP**，填写 `http://localhost:8080/api/mcp`。如果终端显示其他端口，替换 URL 中的 `8080`。
+默认服务地址为 `http://localhost:8080/api/mcp`（**Streamable HTTP**）。在支持 MCP Apps 的客户端调用 `list_todos`，即可预览模板自带的待办卡片。
 
-连接后，在对话里发出请求。
+已有 Modern.js 工程可直接[接入 MCP Apps](./mcp-apps/existing-project.mdx)。
 
-> 调用 list_todos 打开待办列表。
+## 创建 UI 卡片
 
-宿主会显示待办卡片。输入“查看商品”，点击 **Add todo**，新待办就会出现在卡片里。这个按钮通过 `mcpApp.callServerTool` 调用了模板里的 `add_todo` 工具。
-
-如果宿主只支持本地命令，按[本机 stdio 调试](#本机-stdio-调试)连接。云端宿主无法访问开发机的 `localhost`，需要使用[已部署的服务地址](#部署应用)。
-
-### 找到卡片和工具
-
-一次 `list_todos` 调用涉及三个文件。
-
-| 文件                       | 作用                                        |
-| -------------------------- | ------------------------------------------- |
-| `api/lambda/mcp.ts`        | 定义工具，指定打开哪张卡片，返回待办数据。  |
-| `mcp-views.json`           | 把视图名 `todos` 映射到一个 React 文件。    |
-| `src/components/Todos.tsx` | 从 props 读取待办数据，渲染列表并处理点击。 |
-
-## 已有项目接入
-
-使用模板时可直接[创建商品卡片](#创建商品卡片)。已有 Modern.js React 项目需要安装以下依赖，Modern.js 相关包的版本与项目保持一致。
-
-```bash
-pnpm add @modern-js/mcp-apps @modern-js/plugin-bff @modern-js/server-runtime
-pnpm add @modelcontextprotocol/server@^2.3.1 @modelcontextprotocol/ext-apps@^2.0.4 zod@4
-```
-
-在 `modern.config.ts` 里加入 `bffPlugin` 和 `mcpAppsPlugin`，已启用的插件保留一份即可。`bffPlugin` 让 `api/lambda/mcp.ts` 提供 `/api/mcp` 接口，`mcpAppsPlugin` 负责把组件构建成卡片资源。
-
-{/* prettier-ignore */}
-```ts title="modern.config.ts"
-import { appTools } from '@modern-js/app-tools'
-import { bffPlugin } from '@modern-js/plugin-bff'
-import { mcpAppsPlugin } from '@modern-js/mcp-apps/cli'
-
-export default {
-  server: { port: Number(process.env.PORT ?? 8080) },
-  plugins: [
-    appTools(),
-    bffPlugin(),
-    mcpAppsPlugin({ views: './mcp-views.json' }),
-  ],
-}
-```
-
-| 入口                         | 用途                                                                 |
-| ---------------------------- | -------------------------------------------------------------------- |
-| `@modern-js/mcp-apps/cli`    | `mcpAppsPlugin` 构建卡片并加载 `@modern-js/mcp-apps/server-plugin`。 |
-| `@modern-js/mcp-apps/server` | 注册资源，适配 BFF 或 Fetch 请求。                                   |
-| `@modern-js/mcp-apps/react`  | 提供卡片 props 类型、宿主连接和样式相关的 Hook。                     |
-
-## 创建商品卡片
+React 组件负责展示，`mcp-views.json` 声明卡片入口，MCP 工具提供数据。
 
 ### 定义 React 组件
 
-假设用户想看一款售价 299 元的降噪耳机。先写一个接收 `name` 和 `price` 的 React 组件，保存为 `src/components/ProductCard.tsx`。卡片需要默认导出。
+默认导出一个接收商品名和价格的 React 组件。
 
 {/* prettier-ignore */}
 ```tsx title="src/components/ProductCard.tsx"
@@ -91,7 +40,9 @@ export default function ProductCard({ name, price }: ProductProps) {
 }
 ```
 
-在项目根目录创建 `mcp-views.json`。使用模板时，用下面的内容替换原配置。`product` 是你给卡片起的名字，路径相对这个 JSON 文件解析。
+### 声明卡片入口
+
+将模板中的待办视图替换为 `product`。组件路径相对 `mcp-views.json` 解析。
 
 ```json title="mcp-views.json"
 {
@@ -101,9 +52,11 @@ export default function ProductCard({ name, price }: ProductProps) {
 }
 ```
 
+组件来自远程模块时，参见[复用 Module Federation 组件](./mcp-apps/module-federation.mdx)。
+
 ### 注册商品工具
 
-在 `api/lambda/mcp.ts` 中注册 `show_product`。使用模板时，下面的代码可以直接替换原文件。这个示例从用户请求中获取名称和价格。接入真实商品库时，可以改为接收商品 ID，在工具处理函数里查询价格。
+用 `show_product` 替换模板中的待办工具。示例直接使用用户提供的名称和价格，实际应用可按商品 ID 查询。
 
 {/* prettier-ignore */}
 ```ts title="api/lambda/mcp.ts"
@@ -142,77 +95,91 @@ async function createServer(request: Request) {
 export const { POST, GET, DELETE } = createBffHandlers(createServer)
 ```
 
-- **打开哪张卡片？** `registerUiResources` 读取构建清单，注册卡片资源。`views.product` 的默认值是 `ui://app/product`。宿主从工具的 `_meta.ui.resourceUri` 读到这个地址，再加载对应的 HTML。
-- **卡片显示什么？** `content` 提供文字结果。宿主把工具结果交给卡片后，Modern.js 将 `structuredContent` 的字段传给 React 组件。工具入参不会自动成为 props，所以这里显式返回了 `{ name, price }`。
+`createBffHandlers` 提供 `/api/mcp` 接口。每个请求都会创建一个新的 `McpServer`。`registerUiResources` 注册卡片资源，返回视图名对应的资源地址。
 
-`createBffHandlers` 为每个请求调用 `createServer`。要保留待办功能，在 `mcp-views.json` 的 `views` 里追加 `product`，再把新的 `registerAppTool` 调用放入原来的 `createServer`。这时请沿用原文件的变量名，把 `views.product` 写成 `ui.product`。
+| 工具字段               | 作用                                                          |
+| ---------------------- | ------------------------------------------------------------- |
+| `_meta.ui.resourceUri` | 指定打开哪张卡片。`views.product` 默认为 `ui://app/product`。 |
+| `content`              | 提供文字结果。                                                |
+| `structuredContent`    | 提供卡片的 props。只有显式返回的字段才会传给组件。            |
 
-### 在宿主里验证
-
-运行 `pnpm dev`，将宿主连接到 `http://localhost:8080/api/mcp`。已连接时，重启开发服务并刷新工具列表。确认可以看到 `show_product`，然后发送以下请求。
-
-> 调用 show_product 展示售价 299 元的降噪耳机。
-
-卡片应显示 **降噪耳机 ¥299**。再试一次“展示售价 129 元的蓝牙音箱”，同一张卡片会显示新数据。
-
-| 遇到的问题            | 先检查什么                                                                                         |
-| --------------------- | -------------------------------------------------------------------------------------------------- |
-| 找不到 `show_product` | 宿主是否连到 `/api/mcp`，`tools/list` 是否包含新工具。                                             |
-| 只有文字              | 宿主是否支持 MCP Apps，工具的 `_meta.ui.resourceUri` 是否为 `ui://app/product`。                   |
-| 卡片空白              | 宿主能否通过 `resources/read` 读取卡片并加载脚本。本地资源受限时可用[内联模式](#本机-stdio-调试)。 |
-| 卡片缺少数据          | `structuredContent` 的字段名是否与组件 props 一致。                                                |
+重启开发服务，刷新客户端的工具列表。用 `show_product` 展示售价 299 元的降噪耳机，卡片应显示 **降噪耳机 ¥299**。
 
 ## 卡片配置与交互
 
 ### 从卡片调用工具
 
-待办模板的 `list_todos` 打开列表。用户点击卡片里的按钮时，组件调用 `add_todo`，再用返回的 `structuredContent.todo` 更新列表。
+给商品卡片加一个“查询运费”按钮。运费由服务端计算，满 99 元包邮，否则收取 8 元。
+
+在 `createServer` 的 `return server` 前注册 `get_shipping`。这个工具只返回数据，无需绑定卡片。
 
 {/* prettier-ignore */}
-```tsx title="src/components/Todos.tsx"
+```ts
+server.registerTool(
+  'get_shipping',
+  {
+    description: '根据商品价格计算运费，单位为元。',
+    inputSchema: z.object({ price: z.number().nonnegative() }),
+  },
+  async ({ price }) => ({
+    content: [],
+    structuredContent: { fee: price >= 99 ? 0 : 8 },
+  }),
+)
+```
+
+卡片通过框架注入的 `mcpApp.callServerTool` 调用工具。返回值由组件处理，展示在按钮下方。
+
+{/* prettier-ignore */}
+```tsx title="src/components/ProductCard.tsx"
 import type { McpViewProps } from '@modern-js/mcp-apps/react'
 import { useState } from 'react'
 import { z } from 'zod'
 
-const Todo = z.object({ id: z.string(), title: z.string() })
-const AddResult = z.object({ todo: Todo })
-type Props = McpViewProps<{ todos: z.infer<typeof Todo>[] }>
+type ProductProps = {
+  name: string
+  price: number
+}
 
-export default function Todos({ todos = [], mcpApp }: Props) {
-  const [items, setItems] = useState(todos)
-  const [error, setError] = useState('')
+const Shipping = z.object({ fee: z.number() })
 
-  async function add() {
-    setError('')
+export default function ProductCard({
+  name,
+  price,
+  mcpApp,
+}: McpViewProps<ProductProps>) {
+  const [message, setMessage] = useState('')
+
+  async function checkShipping() {
     try {
       const result = await mcpApp.callServerTool({
-        name: 'add_todo',
-        arguments: { title: '查看商品' },
+        name: 'get_shipping',
+        arguments: { price },
       })
       if (result.isError) throw new Error()
-      const { todo } = AddResult.parse(result.structuredContent)
-      setItems(previous => [...previous, todo])
+      const { fee } = Shipping.parse(result.structuredContent)
+      setMessage(fee === 0 ? '包邮' : `运费 ¥${fee}`)
     } catch {
-      setError('添加失败，请重试')
+      setMessage('运费查询失败，请重试')
     }
   }
 
   return (
-    <section>
-      <ul>{items.map(item => <li key={item.id}>{item.title}</li>)}</ul>
-      <button type="button" onClick={add}>添加待办</button>
-      {error && <p role="alert">{error}</p>}
-    </section>
+    <article>
+      <strong>{name}</strong>
+      <div>¥{price}</div>
+      <button type="button" onClick={checkShipping}>查询运费</button>
+      <div role="status">{message}</div>
+    </article>
   )
 }
 ```
 
-- 宿主发起工具调用时，框架管理连接、主题、加载和取消状态。成功结果的 `structuredContent` 会传给组件。新的输入、取消和关闭都会清空旧结果。
-- 用户在卡片内点击按钮时，框架注入的 `mcpApp` 负责发起调用。组件拿到结果后自行更新状态，所以示例调用了 `setItems`。请为框架保留 `mcpApp` 这个字段名。
+刷新工具列表后，点击“查询运费”。299 元的耳机应显示“包邮”，29 元的充电线应显示“运费 ¥8”。
 
-#### 显示工具错误
+### 自定义错误提示
 
-宿主将 `isError: true` 的结果交给卡片时，默认展示 `content` 中的错误文本。需要自定义错误界面时，从卡片文件额外导出 `mcpErrorView`。成功组件不会收到失败结果的 props。
+`show_product` 返回 `isError: true` 时，卡片默认显示 `content` 中的错误文本。在卡片模块中导出 `mcpErrorView` 可自定义错误提示。按钮发起的调用由组件自行处理异常。
 
 {/* prettier-ignore */}
 ```tsx
@@ -224,9 +191,22 @@ export function mcpErrorView({ result }: McpErrorViewProps) {
 }
 ```
 
+### 配置展示模式
+
+卡片默认支持内嵌和全屏。仅支持内嵌时，在卡片模块中导出 `mcpCapabilities`。
+
+{/* prettier-ignore */}
+```tsx
+import type { McpCapabilities } from '@modern-js/mcp-apps/react'
+
+export const mcpCapabilities = {
+  availableDisplayModes: ['inline'],
+} satisfies McpCapabilities
+```
+
 ### 配置资源和权限
 
-例如，所有卡片都需要加载 CDN 资源，只有商品卡片需要请求商品 API。把公共域名放在顶层 `csp`，把商品 API 写在 `product.resource._meta.ui.csp` 中。
+通过 MCP 工具查询运费无需配置外部域名。卡片直接请求 API 或加载 CDN 资源时，在 `mcp-views.json` 中声明相应的域名。
 
 ```json title="mcp-views.json"
 {
@@ -235,8 +215,6 @@ export function mcpErrorView({ result }: McpErrorViewProps) {
     "product": {
       "component": "./src/components/ProductCard.tsx",
       "resource": {
-        "uri": "ui://shop/product",
-        "mimeType": "text/html;profile=mcp-app",
         "_meta": {
           "ui": {
             "prefersBorder": true,
@@ -250,86 +228,35 @@ export function mcpErrorView({ result }: McpErrorViewProps) {
 }
 ```
 
-| 配置                                        | 生效方式                                                                                                  |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `resource.uri`                              | 覆盖 `ui://app/<编码后的视图名>`。工具继续引用 `registerUiResources` 返回的 URI。多个工具可共用一张卡片。 |
-| `resource.mimeType`、`title`、`description` | 传给 SDK 注册资源。框架生成 HTML，不能设置 `text` 或 `blob`。                                             |
-| `resource._meta`                            | 保留宿主扩展字段，通过 `resources/list` 和 `resources/read` 返回。工具的元数据需要单独声明。              |
-| `resource._meta.ui`                         | 覆盖公共 UI 配置。`permissions` 整体替换，`{}` 表示不请求浏览器权限。                                     |
+顶层 `csp` 适用于所有卡片。`resource._meta.ui` 只配置当前卡片。
 
-`resourceDomains` 控制静态资源，`connectDomains` 控制网络请求，`frameDomains` 控制嵌入页面，`baseUriDomains` 控制基础地址。框架合并并去重这四组域名，保留其他扩展字段。
+| 配置                  | 用途                                |
+| --------------------- | ----------------------------------- |
+| `csp.resourceDomains` | 加载脚本、样式和图片等静态资源      |
+| `csp.connectDomains`  | 请求 API 或连接 WebSocket           |
+| `csp.frameDomains`    | 嵌入其他页面                        |
+| `csp.baseUriDomains`  | 限定基础地址                        |
+| `permissions`         | 声明浏览器权限，`{}` 表示不申请权限 |
+| `prefersBorder`       | 请求客户端为卡片添加边框            |
 
-框架会加入页面必需的源，包括资源根地址、Module Federation（MF）入口，以及绝对或省略协议的 `output.assetPrefix`（`//cdn.example.com` 按 HTTPS 处理）。还可以通过 `mcpAppsPlugin({ csp })` 加入动态计算的域名。自定义热更新地址需加入 `connectDomains`。实际权限由宿主决定。
-
-### 限制展示模式
-
-卡片默认支持 `inline` 和 `fullscreen`。只想支持内嵌时，从本地组件或 MF 模块导出 `mcpCapabilities`。
-
-{/* prettier-ignore */}
-```tsx
-import type { McpCapabilities } from '@modern-js/mcp-apps/react'
-
-export const mcpCapabilities = {
-  availableDisplayModes: ['inline'],
-} satisfies McpCapabilities
-
-export default function Card() {
-  return <div>My card</div>
-}
-```
-
-显式数组会替换默认值。手动创建卡片时，可以把能力声明作为 `createMcpView` 的第三个参数。MF 模块在握手前加载。声明全屏能力不会自动生成按钮，`resource._meta.ui.preferredDisplayMode` 也只表达展示偏好。
-
-### 复用 Module Federation 组件
-
-要复用远程组件，把视图的 `component` 路径换成 `expose`。模块名以 `./` 开头，模块默认导出 React 组件。
-
-#### 当前项目的模块
-
-```bash
-npx @modern-js/create@latest my-mf-mcp --template mcp-apps --mf
-```
-
-已有项目启用 `@module-federation/modern-js-v3` 插件并输出 manifest。在 `mcp-views.json` 中使用 `{ "views": { "todos": { "expose": "./Todos" } } }`。构建插件会检查产物中恰好有一份 `mf-manifest.json`，并校验 `./Todos` 已暴露。
-
-卡片共用一个加载远程模块的 HTML 入口。默认运行时来自 `@module-federation/enhanced/runtime`。其他实现可以覆盖文件名和运行时，后者需导出兼容的 `createInstance`。
-
-{/* prettier-ignore */}
-```ts
-mcpAppsPlugin({
-  views: './mcp-views.json',
-  mf: {
-    manifestFile: 'vmok-manifest.json',
-    runtime: '@vmok/kit/runtime',
-  },
-})
-```
-
-普通本地卡片是独立构建入口，不加载页面运行时。MF 插件自动开启 `source.enableAsyncEntry`，通过动态导入等待共享依赖初始化。关闭时本地卡片直接挂载。
-
-#### 其他项目部署的模块
-
-```json
-{
-  "remote": "https://ui.example.com/mf-manifest.json",
-  "views": {
-    "todos": { "expose": "./Todos" },
-    "stats": { "expose": "./Stats" }
-  },
-  "csp": { "resourceDomains": ["https://cdn.example.com"] }
-}
-```
-
-- `remote` 使用路径以 `.json` 结尾的 HTTP(S) 绝对地址。运行时从清单读取模块名。`remoteEntry.js` 不能直接作为清单。
-- 顶层 `remote` 供所有 `expose` 视图共用，单个视图可以覆盖。混用本地和远程模块时，省略顶层 `remote`，只在外部视图上设置。
-- 消费方只需安装 `mf.runtime` 指定的运行时。远程项目需把 React 配置为单例，并允许清单和脚本跨域访问。额外的资源域名加入 `csp.resourceDomains`。
-- 宿主打开卡片时才加载远程清单。缺少模块时，卡片显示加载错误。远程项目可以独立发布，新增视图或修改 `remote`、`expose` 时需要重新构建 MCP 应用。
+框架会合并各层的 CSP 域名。卡片的 `permissions` 覆盖公共配置。最终权限由客户端决定。
 
 ## 调试与部署
 
-### 本机 stdio 调试
+### 本地调试
 
-如果宿主只接受本地命令，或者沙箱无法加载本机脚本，在 `modern.config.ts` 里修改已有的插件配置。
+`pnpm dev` 启动本地服务，默认地址为 `http://localhost:8080/api/mcp`。端口以终端输出为准。
+
+| 现象         | 检查项                                                         |
+| ------------ | -------------------------------------------------------------- |
+| 找不到工具   | `tools/list` 是否包含对应的工具                                |
+| 只有文字     | 客户端是否支持 MCP Apps，工具是否声明了 `_meta.ui.resourceUri` |
+| 卡片空白     | `resources/read` 能否读取 HTML，脚本和样式能否加载             |
+| 卡片缺少数据 | `structuredContent` 的字段名是否与组件 props 一致              |
+
+### 内联卡片资源
+
+默认情况下，客户端通过 HTTP 加载卡片的脚本和样式。如果沙箱无法访问本机静态资源，可在 `modern.config.ts` 中开启内联，将这些资源打包进 HTML。
 
 {/* prettier-ignore */}
 ```ts
@@ -339,9 +266,17 @@ mcpAppsPlugin({
 })
 ```
 
-1. 运行 `pnpm dev` 并保持服务运行。终端会打印 `MCP Apps (inline) stdio connector`。
-2. 将终端中的 JSON 复制到宿主。下面仅展示格式，实际配置使用本机的 Node 路径和项目绝对路径。
-3. 在宿主里调用当前项目的工具，例如 `list_todos` 或 `show_product`。
+| `inline`        | 开发环境  | 生产环境  |
+| --------------- | --------- | --------- |
+| `false`（默认） | HTTP 加载 | HTTP 加载 |
+| `'dev'`         | 内联      | HTTP 加载 |
+| `true`          | 内联      | 内联      |
+
+内联仅适用于本地组件，每张卡片的 HTML 上限为 5 MiB。
+
+### 本机 stdio 调试
+
+客户端只支持本地命令时，可使用 stdio。开启开发环境内联后，将 `pnpm dev` 打印的配置复制到客户端。
 
 ```json
 {
@@ -354,36 +289,22 @@ mcpAppsPlugin({
 }
 ```
 
-启动脚本将 JSON-RPC 转发到开发服务，沿用 BFF 路由和中间件。脚本每次请求都从同目录的 `dev-server.json` 读取端口。重装依赖后重新运行 `pnpm dev` 生成脚本。服务重启期间请求会报错，恢复后可以重试。日志留在开发终端。
-
-#### 什么时候需要内联
-
-| `inline`        | 本地组件的交付方式                                                        |
-| --------------- | ------------------------------------------------------------------------- |
-| `false`（默认） | 宿主读取 HTML，再通过 HTTP 加载脚本和样式。                               |
-| `'dev'`         | 开发时把脚本、样式和导入的资源打进同一份 HTML，生产构建仍通过 HTTP 加载。 |
-| `true`          | 开发和生产都生成自包含 HTML。                                             |
-
-内联卡片上限为 5 MiB。框架不会给它注入 `<base>` 或本机 CSP。开发时修改组件后会重新构建，宿主下次读取卡片即可看到变化。普通页面仍使用热更新。MF 卡片仍需通过网络加载远程资源。
+脚本自动读取开发服务的端口，并将请求转发到 `/api/mcp`。调试期间需保持开发服务运行。
 
 ### 部署应用
-
-在项目根目录构建应用，启动生产服务进行验证。
 
 ```bash
 pnpm build
 pnpm serve
 ```
 
-部署完整的应用产物，包括服务端代码、`dist/mcp-apps/`、静态资源和使用到的 MF 产物。用户只需要服务地址和相应的访问凭据。
+`pnpm build` 生成生产产物，`pnpm serve` 用于本地验证。部署时需同时发布服务端代码、`dist/mcp-apps/` 和静态资源。独立部署 MCP 服务时，参见[接入其他服务端](./mcp-apps/server.mdx)。
 
-#### HTTP 直连
+客户端通过 **Streamable HTTP** 连接公开地址，例如 `https://shop.example.com/api/mcp`。
 
-在宿主中选择 **Streamable HTTP**，填写服务的公开地址，例如 `https://shop.example.com/api/mcp`。确认 `tools/list` 返回预期工具，再调用工具打开卡片，检查脚本和样式能否加载。
+### 通过 stdio 连接线上服务
 
-#### 通过 stdio 连接线上服务
-
-用户安装 Node.js 20 或更高版本及 `npx` 后，可以用 `modern-mcp-stdio` 将本机命令转发到线上服务。将 `<version>` 换成已验证且包含此命令的发布版本，将 URL 换成你的服务地址。
+`modern-mcp-stdio` 可将本地命令转发到线上服务。需要 Node.js 20 或更高版本和 `npx`。请将 `<version>` 和 URL 替换为已验证的版本和服务地址。
 
 ```json
 {
@@ -402,67 +323,9 @@ pnpm serve
 }
 ```
 
-表单式宿主中，命令填 `npx`，`args` 数组每项对应一个参数。找不到 `npx` 时填写其绝对路径。需要鉴权时，可追加 `--header` 和 `Authorization: Bearer <token>` 两项，多个请求头可重复传入。`--url` 指向已运行的服务，无需传开发机的 `--cwd` 或脚本路径。
+需要鉴权时，在 `args` 末尾追加 `--header` 和 `Authorization: Bearer <token>` 两个参数。
 
-### 排查部署问题
+### 部署排查
 
-#### 卡片脚本请求到了错误域名
-
-默认的 `assetBase: "request"` 使用请求的公开源地址。反向代理需保留公开 Host，清理或重写 `x-forwarded-host` 和 `x-forwarded-proto`。框架取这两个头各自的第一项。转发头不扩展 MCP 接口允许的浏览器来源。
-
-使用 CDN 时可以配置绝对地址的 `output.assetPrefix`。如果资源部署在子路径上，在注册时显式指定根地址。
-
-{/* prettier-ignore */}
-```ts
-const views = await registerUiResources(server, {
-  request,
-  assetBase: 'https://cdn.example.com/shop/',
-})
-```
-
-卡片内的 API 请求或外部脚本被宿主拦截时，检查[卡片的 CSP 配置](#配置资源和权限)。
-
-#### 服务找不到清单或仍在使用旧卡片
-
-`mcpAppsPlugin` 构建卡片时生成 `ui-manifest.json`。例如，商品视图的生产清单和 HTML 分别位于 `dist/mcp-apps/ui-manifest.json` 和 `dist/mcp-apps/ui/mcp-ui-product.html`。
-
-```json title="dist/mcp-apps/ui-manifest.json"
-{
-  "version": 1,
-  "assetBase": "request",
-  "remotes": {},
-  "views": {
-    "product": {
-      "html": "./ui/mcp-ui-product.html",
-      "ui": { "prefersBorder": true }
-    }
-  }
-}
-```
-
-- **Modern.js BFF** 通过 `createBffHandlers` 取得清单路径和运行模式。`registerUiResources(server, { request })` 自动使用这些值。显式传入的选项优先。
-- **独立服务** 需要传入 `manifest` 文件路径或 HTTP(S) URL。`mode` 默认为 `production`。`html` 和 MF 的 `shell` 相对清单解析，MF 的 `entry` 相对 `assetBase` 解析，也可使用绝对 HTTP(S) 地址。
-- **更新清单** 时，生产服务会复用同一地址的清单，发布后需重启进程。开发模式检查本地文件变更，远程清单缓存 60 秒。并发读取会合并，失败可重试。每次读取资源时仍会加载 HTML 并按当前请求解析地址。
-
-清单保留 `ui` 和可选的 `resource` 配置。MF 视图通过 `remote` 和 `expose` 引用 `remotes` 中的 `entry` 和 `shell`。服务端在读取资源时将 MF 配置注入 HTML。平台可以组合相同版本的清单，框架会拒绝未知版本。
-
-## 接入其他服务端
-
-使用模板时，`createBffHandlers` 会根据 BFF 已解析的 JSON 重建请求体，并返回 MCP SDK 的响应。它默认通过 `@modern-js/server-runtime` 的 `useHonoContext` 读取请求。上层框架可以传入 `createBffHandlers(createServer, { useContext })` 替换实现。
-
-使用独立的 Hono 服务时，从 `@modern-js/mcp-apps/server` 导入 `createFetchHandler`，复用[商品工具](#注册商品工具)中的 `createServer`。在 `registerUiResources` 的选项里加上 `manifest` 文件路径或 HTTP(S) URL，然后挂载路由。
-
-{/* prettier-ignore */}
-```ts
-const handle = createFetchHandler(createServer)
-app.all('/mcp', c => handle(c.req.raw))
-```
-
-两个适配器都按无状态 HTTP 模式工作，每次请求创建独立的 `McpServer`。不支持的会话操作会由 SDK 拒绝。需要跨请求保留的业务数据请写入外部存储。
-
-默认只接受同源浏览器请求。可在适配器的第二个参数中用 `allowedOrigins` 添加可信来源。鉴权和业务授权由外层中间件或 `createServer` 处理。
-
-## 下一步
-
-- [用 OpenUI 生成卡片](./mcp-apps/openui.mdx) · 复用商品示例，让模型读取组件说明并生成 DSL。
-- [豆包工作台插件](./mcp-apps/plugin.mdx) · 配置工作台导航、通过 URL 打开页面并打包插件。
+- **资源地址错误**。检查反向代理是否保留公开 Host 并清理转发头。使用 CDN 时配置 `output.assetPrefix`，资源位于子路径时可用 `registerUiResources` 的 `assetBase` 指定根地址。
+- **卡片未更新**。确认 `dist/mcp-apps/ui-manifest.json` 和对应的 HTML 已发布。生产服务会缓存清单，更新后需重启进程。

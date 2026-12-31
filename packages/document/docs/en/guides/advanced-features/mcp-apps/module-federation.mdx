@@ -1,0 +1,60 @@
+# Reuse Module Federation components
+
+Replace the component path in `mcp-views.json` with an `expose` to use a Module Federation (MF) module. Keep the view name so existing tools can reference the same card.
+
+## Use a module from this project
+
+The `--mf` template enables the MF plugin and exposes `./Todos`.
+
+```bash
+npx @modern-js/create@latest my-mf-mcp --template mcp-apps --mf
+```
+
+In an existing MF project, enable `@module-federation/modern-js-v3` and manifest output. The `expose` value matches a key in `exposes` in `module-federation.config.ts`.
+
+```json title="mcp-views.json"
+{
+  "views": {
+    "todos": { "expose": "./Todos" }
+  }
+}
+```
+
+The build checks for exactly one `mf-manifest.json` in the web output and verifies that `./Todos` exists. Module names start with `./`. Each module must have a default React component export.
+
+## Use a module from another project
+
+Set `remote` to the deployed MF manifest. The client loads the remote module when the card opens, so you can publish component updates independently.
+
+```json title="mcp-views.json"
+{
+  "remote": "https://ui.example.com/mf-manifest.json",
+  "views": {
+    "todos": { "expose": "./Todos" },
+    "stats": { "expose": "./Stats" }
+  },
+  "csp": { "resourceDomains": ["https://cdn.example.com"] }
+}
+```
+
+- Use an absolute HTTP(S) URL with a path ending in `.json`. The runtime reads the module name from the manifest.
+- A top-level `remote` applies to all exposes. When mixing local and remote modules, set `remote` only on the remote views.
+- Share React as a singleton in the remote project and allow cross-origin access to manifests and scripts. Declare other asset origins in `csp.resourceDomains`.
+- Rebuild the MCP app when changing `remote` or `expose`. A missing remote module produces a load error in the card.
+
+## Customize the MF runtime
+
+The default runtime is `@module-federation/enhanced/runtime`. A project that only loads external modules needs the runtime and can omit the MF build plugin.
+
+{/* prettier-ignore */}
+```ts
+mcpAppsPlugin({
+  views: './mcp-views.json',
+  mf: {
+    manifestFile: 'vmok-manifest.json',
+    runtime: '@vmok/kit/runtime',
+  },
+})
+```
+
+`manifestFile` specifies the local manifest filename. The module named by `runtime` must export `createInstance`. MF components load before the handshake. The `inline` option leaves remote assets on the network.

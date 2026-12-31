@@ -1,0 +1,48 @@
+# Other server integrations
+
+Modern.js builds the cards. Use `createFetchHandler` to serve MCP requests from Hono or another server that supports the Fetch API.
+
+## Load card resources
+
+Run `pnpm build` and deploy the entire `dist/mcp-apps/` directory to the server. HTML paths resolve relative to `ui-manifest.json`.
+
+Copy `createServer` and its imports from the [product tool](../mcp-apps.mdx#write-a-tool-that-opens-the-card) into `mcp-server.ts` and export the function. Keep the `show_product` registration and pass the manifest path to `registerUiResources`.
+
+{/* prettier-ignore */}
+```ts title="mcp-server.ts"
+const views = await registerUiResources(server, {
+  request,
+  manifest: './dist/mcp-apps/ui-manifest.json',
+})
+```
+
+| Option      | Purpose                                                                                                                          |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `manifest`  | The manifest the server reads. Use a file path relative to the working directory or an HTTP(S) URL.                              |
+| `assetBase` | The public root for scripts and styles. For separately hosted assets, set the full URL, such as `https://cdn.example.com/shop/`. |
+
+## Mount the MCP endpoint
+
+Pass the raw Hono request to the handler. Omit the `createBffHandlers` import and exports from the standalone service.
+
+{/* prettier-ignore */}
+```ts title="app.ts"
+import { createFetchHandler } from '@modern-js/mcp-apps/server'
+import { Hono } from 'hono'
+import { createServer } from './mcp-server'
+
+const app = new Hono()
+const handle = createFetchHandler(createServer)
+
+app.all('/mcp', c => handle(c.req.raw))
+
+export default app
+```
+
+Connect the client to `/mcp` over **Streamable HTTP**. When a client calls `show_product`, the server locates the card in the manifest and the browser loads its scripts and styles from the asset root.
+
+## Requests and access
+
+- Each request gets a separate `McpServer`. Use external storage for data shared across requests.
+- Browser requests default to same-origin access. Add trusted origins with `createFetchHandler(createServer, { allowedOrigins: ['https://app.example.com'] })`. Handle authentication in middleware or `createServer`.
+- With Modern.js BFF, `createBffHandlers` reads the manifest configuration from the request context and restores the parsed request body. Pass `createBffHandlers(createServer, { useContext })` to provide a custom context.

@@ -1,0 +1,60 @@
+# 复用 Module Federation 组件
+
+将 `mcp-views.json` 中的组件路径换成 `expose`，即可复用 Module Federation（MF）模块。视图名保持不变，工具仍然引用原来的卡片。
+
+## 使用当前工程的模块
+
+`--mf` 模板已配置 MF 插件，默认暴露待办组件 `./Todos`。
+
+```bash
+npx @modern-js/create@latest my-mf-mcp --template mcp-apps --mf
+```
+
+已有 MF 工程需要启用 `@module-federation/modern-js-v3` 插件和 manifest 输出。以待办组件为例，`expose` 对应 `module-federation.config.ts` 中 `exposes` 的键名。
+
+```json title="mcp-views.json"
+{
+  "views": {
+    "todos": { "expose": "./Todos" }
+  }
+}
+```
+
+构建时，插件会在 Web 产物中查找唯一的 `mf-manifest.json`，检查 `./Todos` 是否存在。模块名以 `./` 开头，模块需默认导出 React 组件。
+
+## 使用其他工程的模块
+
+`remote` 指向已部署的 MF 清单。客户端打开卡片时才加载远程模块，远程组件可以独立发布。
+
+```json title="mcp-views.json"
+{
+  "remote": "https://ui.example.com/mf-manifest.json",
+  "views": {
+    "todos": { "expose": "./Todos" },
+    "stats": { "expose": "./Stats" }
+  },
+  "csp": { "resourceDomains": ["https://cdn.example.com"] }
+}
+```
+
+- `remote` 必须是路径以 `.json` 结尾的 HTTP(S) 绝对地址。模块名从清单读取。
+- 顶层 `remote` 适用于所有 `expose` 视图。混用当前工程和远程模块时，只在远程视图上设置 `remote`。
+- 远程工程需将 React 配置为单例，并允许跨域读取清单和脚本。其他资源域名需加入 `csp.resourceDomains`。
+- 修改 `remote` 或 `expose` 需要重新构建 MCP 应用。远程模块缺失时，卡片会显示加载错误。
+
+## 自定义 MF 运行时
+
+默认运行时为 `@module-federation/enhanced/runtime`。只加载外部模块的工程无需启用 MF 构建插件，但需要安装对应的运行时。
+
+{/* prettier-ignore */}
+```ts
+mcpAppsPlugin({
+  views: './mcp-views.json',
+  mf: {
+    manifestFile: 'vmok-manifest.json',
+    runtime: '@vmok/kit/runtime',
+  },
+})
+```
+
+`manifestFile` 指定当前工程的清单文件名，`runtime` 指定导出 `createInstance` 的模块。MF 组件在握手前加载，`inline` 不会将远程资源打包进卡片。
