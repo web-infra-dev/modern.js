@@ -42,10 +42,13 @@ export interface CacheControl {
   maxAge: number;
   staleWhileRevalidate: number;
   customKey?: string | ((pathname: string) => string);
+  singleFlight?: boolean | { timeout?: number };
 }
 ```
 
 其中 `customKey` 为自定义缓存 key。默认情况下 Modern.js 将会把请求 `pathname` 作为 key 进行缓存，但在某些情况下这不能满足你的需求，开发者可以进行自定义。
+
+`singleFlight` 控制缓存未命中或已过期时的并发渲染合并，默认关闭。省略配置或设为 `false` 时，前台请求各自渲染且不等待其他请求。设为 `true` 可显式开启合并，等待上限默认 `5000` 毫秒。对象形式同样会开启合并，并可通过 `timeout` 自定义等待上限。stale 状态下的后台刷新去重始终保留。详见[并发请求与 singleFlight](#并发请求与-singleflight)。
 
 **Function 类型**
 
@@ -209,3 +212,66 @@ export const cacheOption: CacheOption = {
 | stale   | 缓存命中，但数据陈旧，返回缓存内容的同时做重新渲染 |
 | expired | 缓存命中，重新渲染后返回渲染结果                   |
 | miss    | 缓存未命中                                         |
+
+## 并发请求与 singleFlight
+
+当缓存未命中或已经过期时，如果大量请求同时到达同一个缓存 key，每个请求都重新渲染页面，就可能瞬间放大服务端负载，这种现象称为“惊群”。single-flight 可以把同一个进程中相同 key 的并发 GET 渲染从 N 次合并为 1 次，但等待共享渲染也可能推迟首字节。
+
+### 默认行为：优先保证 Streaming TTFB
+
+Modern.js 默认不合并 miss/expired 前台请求。省略 `singleFlight` 或设置为 `false` 时：
+
+- 每个 GET 请求都会独立执行正常 SSR，不创建也不等待 leader 渲染。Streaming SSR 可以按照各自渲染进度流式返回 HTML 分片，无需等待其他请求的整页结果写入缓存。
+- 每次渲染完成后仍会按原规则尝试写入缓存，后续请求可以命中缓存。`false` 不会关闭缓存本身。
+- 并发 N 个 miss/expired 请求可能产生 N 次渲染。默认值以首字节速度为优先，需要防惊群时应显式开启 `singleFlight`。
+- 非 GET 请求始终独立渲染，不参与合并。
+
+### 显式开启防惊群
+
+对渲染结果稳定、可能突然出现流量高峰的页面，可以设置 `singleFlight: true`。开启后：
+
+- 缓存未命中或已过期时，首个 GET 请求开始渲染，渲染期间到达的请求等待这次渲染。结果写入缓存后，等待请求获得完整页面，响应头为 `x-render-cache: hit`。
+- 等待上限默认为 5 秒，从共享渲染开始时计算。超时后，等待请求各自渲染。可以使用 `singleFlight: { timeout: 200 }` 同时开启合并并缩短等待时间。
+- 调小 `timeout` 不会中止原渲染，只会限制等待时间，因此可能增加重复渲染。
+- 如果共享渲染没有写入缓存，例如返回了不缓存的状态码、包含禁止缓存的标记、渲染失败，或客户端提前断开连接，等待请求会各自渲染，无需继续等到超时。
+
+以下示例同时展示默认行为和两种显式开启方式：
+
+```ts title="server/cache.ts"
+import type { CacheOption } from '@modern-js/server-runtime';
+
+export const cacheOption: CacheOption = {
+  '^/streaming': {
+    maxAge: 30_000,
+    staleWhileRevalidate: 300_000,
+    // 省略 singleFlight，miss/expired 请求默认独立渲染且不等待
+  },
+  '^/stable': {
+    maxAge: 30_000,
+    staleWhileRevalidate: 300_000,
+    // 显式开启，使用默认 5000 ms 等待上限
+    singleFlight: true,
+  },
+  '^/bounded-share': {
+    maxAge: 30_000,
+    staleWhileRevalidate: 300_000,
+    // 显式开启，最多等待 200 ms 后独立渲染
+    singleFlight: { timeout: 200 },
+  },
+};
+```
+
+### stale 为什么不需要等待首字节
+
+在 `maxAge` 之后、`maxAge + staleWhileRevalidate` 之前，缓存处于 stale 状态。此时请求会直接拿到旧缓存，不需要等待后台重新渲染。同一时间只有一个请求触发后台渲染，其余 stale 请求继续返回旧缓存。
+
+无论 `singleFlight` 省略、为 `false`、为 `true`，还是使用对象形式，stale 请求都直接返回旧缓存，后台刷新去重始终保留。
+
+### Streaming SSR 与慢 deferred loader 如何选择
+
+开启 single-flight 后，leader 请求可以一边渲染一边发送 HTML 分片，但等待复用结果的请求不会接收这些实时分片。它们要等整页渲染完成并写入缓存后才能拿到完整页面。因此，一个不影响 leader 首屏的慢 deferred loader，也可能推迟其他等待请求的首字节。默认关闭前台合并就是为了避免这种首屏等待。
+
+- 对包含慢 deferred loader 的页面，如果可以接受短暂的旧内容，建议优先配置足够的 `staleWhileRevalidate`。stale 请求直接返回旧缓存，同时保留后台刷新去重。
+- 没有缓存或缓存完全过期时，默认独立渲染可以避免等待其他请求。如果需要防止此时出现惊群，再显式开启 `singleFlight`。
+- 如果希望兼顾短时间内的防惊群和首字节等待上限，使用对象形式并设置较小的 `timeout`。
+- 对首屏延迟极其敏感的页面，保持默认配置即可。`singleFlight: false` 与省略配置行为相同，可用于显式表达该选择。
