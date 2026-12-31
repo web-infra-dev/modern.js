@@ -1,5 +1,13 @@
 # integration-tailwindcss-v4-tools
 
+## 2.66.17
+
+### Patch Changes
+
+- Updated dependencies [971ffff]
+  - @modern-js/app-tools@3.20.0
+  - @modern-js/runtime@3.20.0
+
 ## 2.66.16
 
 ### Patch Changes
