@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "mainRequired": [
+    "integration-test-linux",
+    "type-check",
+    "bun-ssr",
+    "check",
+    "Build"
+  ]
+}
