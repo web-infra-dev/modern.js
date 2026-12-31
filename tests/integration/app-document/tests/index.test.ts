@@ -240,6 +240,15 @@ describe('default production build', () => {
     await build();
   });
 
+  test('compiles Document without minifying function names or emitting source maps', () => {
+    expect(readHtml('sub')).toContain(
+      '<meta name="document-name-probe" content="DocumentNameProbe"',
+    );
+    expect(
+      fs.existsSync(path.join(appDir, 'dist/document/_sub.html.js.map')),
+    ).toBe(false);
+  });
+
   test('preserves Document comments in the head without exposing their text', async () => {
     await withPage(async page => {
       const { comments, text } = await page.evaluate(html => {
