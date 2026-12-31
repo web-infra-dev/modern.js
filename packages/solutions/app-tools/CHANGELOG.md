@@ -1,5 +1,26 @@
 # @modern-js/app-tools
 
+## 3.20.0
+
+### Minor Changes
+
+- 971ffff: feat(app-tools): add project command lock with `output.lockDistPath` (`warn` default, `strict`, `off`) and `MODERN_LOCK_MODE`
+
+  feat(app-tools): 新增项目命令并发锁，支持 `output.lockDistPath`（默认 `warn`，可选 `strict` / `off`）和 `MODERN_LOCK_MODE` 环境变量
+
+### Patch Changes
+
+- @modern-js/builder@3.20.0
+- @modern-js/plugin-data-loader@3.20.0
+- @modern-js/server-core@3.20.0
+- @modern-js/prod-server@3.20.0
+- @modern-js/server@3.20.0
+- @modern-js/server-utils@3.20.0
+- @modern-js/i18n-utils@3.20.0
+- @modern-js/plugin@3.20.0
+- @modern-js/types@3.20.0
+- @modern-js/utils@3.20.0
+
 ## 3.19.0
 
 ### Patch Changes

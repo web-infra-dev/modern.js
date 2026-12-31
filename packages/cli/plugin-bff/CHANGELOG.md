@@ -1,5 +1,16 @@
 # @modern-js/plugin-bff
 
+## 3.20.0
+
+### Patch Changes
+
+- @modern-js/builder@3.20.0
+- @modern-js/bff-core@3.20.0
+- @modern-js/server-core@3.20.0
+- @modern-js/create-request@3.20.0
+- @modern-js/server-utils@3.20.0
+- @modern-js/utils@3.20.0
+
 ## 3.19.0
 
 ### Patch Changes

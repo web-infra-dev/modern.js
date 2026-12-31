@@ -1,5 +1,11 @@
 # react-compiler-test
 
+## 2.66.17
+
+### Patch Changes
+
+- @modern-js/runtime@3.20.0
+
 ## 2.66.16
 
 ### Patch Changes
