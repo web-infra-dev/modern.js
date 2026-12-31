@@ -4,6 +4,7 @@ import {
   type SizedResourcePreload,
   selectResourcePreloads,
 } from '@modern-js/utils/universal';
+import type { ComponentTiming } from './parse';
 import {
   ELEMENT_STAGES,
   type NormalizedResourceStages,
@@ -71,6 +72,7 @@ export interface DeclarationInfo {
 }
 
 export interface Snapshot {
+  components?: ComponentTiming[];
   chunks: Map<ChunkId, ChunkInfo>;
   entries: Map<string, EntryInfo>;
   routes: Map<string, RouteInfo>;

@@ -713,6 +713,7 @@ export {};
     };
 
     const declarations: DeclarationInfo[] = [];
+    const components: NonNullable<Snapshot['components']> = [];
     const scanned = new Set<string>();
     for (const module of compilation.modules) {
       const resource = getResourcePath(module);
@@ -729,6 +730,7 @@ export {};
       for (const warning of result.warnings) {
         report(warning);
       }
+      if (result.components) components.push(...result.components);
       if (!result.declarations.length) {
         continue;
       }
@@ -751,7 +753,7 @@ export {};
       }
     }
 
-    return { chunks, entries, routes, declarations };
+    return { chunks, entries, routes, declarations, components };
   }
 
   private isRouteGroup(group: ChunkGroup) {
@@ -775,7 +777,7 @@ export {};
     );
   }
 
-  private parse(resource: string) {
+  private parse(resource: string): ReturnType<typeof parseStageDeclarations> {
     let mtime = 0;
     try {
       mtime = fs.statSync(resource).mtimeMs;
@@ -1138,6 +1140,7 @@ export {};
         stats: target.stats,
         duplicates: Object.fromEntries(duplicates.get(target) ?? []),
       })),
+      components: snapshot.components,
       declarations: plan.declarations.map(item => ({
         file: item.file,
         line: item.line,
