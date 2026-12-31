@@ -1,6 +1,6 @@
 {
   "name": "styled-components-string",
-  "version": "2.66.16",
+  "version": "2.66.17",
   "private": true,
   "scripts": {
     "dev": "modern dev"

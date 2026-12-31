@@ -1,5 +1,13 @@
 # bff-hono
 
+## 2.65.19
+
+### Patch Changes
+
+- @modern-js/plugin-bff@3.20.0
+- @modern-js/runtime@3.20.0
+- @modern-js/server-runtime@3.20.0
+
 ## 2.65.18
 
 ### Patch Changes
