@@ -1,0 +1,143 @@
+# Compose cards with OpenUI
+
+You define React components and their props. The host model composes them in OpenUI Lang. For example, a request for headphones priced at ¥299 can produce this layout.
+
+```text
+root = Product("Headphones", 299)
+```
+
+The server validates the layout and the browser renders the card. The server needs no model integration.
+
+## Install dependencies
+
+Install the OpenUI dependencies in an [MCP Apps project](../mcp-apps.mdx#create-an-mcp-apps-project). Use a version of `@modern-js/mcp-apps` that exports `/openui`.
+
+```bash
+pnpm add @openuidev/lang-core@1.4.3 @openuidev/react-lang@1.4.3 zod@^4.6.7
+```
+
+## Define a component
+
+Use `defineComponent` to describe the product and `createLibrary` to share the component library between the server and browser.
+
+{/* prettier-ignore */}
+```tsx title="shared/product.tsx"
+import { createLibrary, defineComponent } from '@openuidev/react-lang'
+import { z } from 'zod'
+
+const Product = defineComponent({
+  name: 'Product',
+  description: 'Show a product name and its price in Chinese yuan.',
+  props: z.object({
+    name: z.string().min(1),
+    price: z.number().nonnegative(),
+  }),
+  component: ({ props }) => (
+    <article>
+      <strong>{props.name}</strong>
+      <div>¥{props.price}</div>
+    </article>
+  ),
+})
+
+export const library = createLibrary({
+  root: Product.name,
+  components: [Product],
+})
+
+export const example = 'root = Product("Headphones", 299)'
+```
+
+| Field                    | Purpose                                                                                                                      |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `name` and `description` | Tell the model what the component is called and when to use it                                                               |
+| `props`                  | Define argument order and validation. In `Product("Headphones", 299)` the first argument is `name` and the second is `price` |
+| `component`              | Render the React component. To reuse an existing component, use `({ props }) => <YourProduct {...props} />`                  |
+| `root`                   | Specify the outermost component, here `Product`                                                                              |
+
+The model uses `example` as a reference and fills in the product from the user's request.
+
+## Render the card
+
+The card receives a string called `ui`. The `Renderer` parses the layout, finds `Product` in the library and passes it the product name and price.
+
+{/* prettier-ignore */}
+```tsx title="src/components/ProductCard.tsx"
+import { Renderer } from '@openuidev/react-lang'
+import { library } from '../../shared/product'
+
+export default function ProductCard({ ui }: { ui: string }) {
+  return <Renderer library={library} response={ui} isStreaming={false} />
+}
+```
+
+Declare the card entry in `mcp-views.json`. If you built the [product card](../mcp-apps.mdx#create-a-ui-card), keep its existing configuration.
+
+```json title="mcp-views.json"
+{
+  "views": {
+    "product": "./src/components/ProductCard.tsx"
+  }
+}
+```
+
+## Register the server tools
+
+At module load time, `createOpenUITools` prepares a component reference and parser. Call the returned `registerOpenUI` function for each new `McpServer` to register both tools.
+
+{/* prettier-ignore */}
+```ts title="api/lambda/mcp.ts"
+import { McpServer } from '@modelcontextprotocol/server'
+import { createOpenUITools } from '@modern-js/mcp-apps/openui'
+import {
+  createBffHandlers,
+  registerUiResources,
+} from '@modern-js/mcp-apps/server'
+import { example, library } from '../../shared/product'
+
+const registerOpenUI = createOpenUITools({ library, examples: [example] })
+
+async function createServer(request: Request) {
+  const server = new McpServer({ name: 'shop', version: '1.0.0' })
+  const views = await registerUiResources(server, { request })
+  registerOpenUI(server, views.product)
+  return server
+}
+
+export const { POST, GET, DELETE } = createBffHandlers(createServer)
+```
+
+`createBffHandlers` exposes both tools at `/api/mcp`. `views.product` is the card URI returned by `registerUiResources`.
+
+| Tool              | Input           | Result                                                      |
+| ----------------- | --------------- | ----------------------------------------------------------- |
+| `get_openui_spec` | `{}`            | DSL syntax, component signatures, descriptions and examples |
+| `render_ui`       | `{ ui: "..." }` | The validated layout in `structuredContent.ui`              |
+
+The `render_ui` tool sets `_meta.ui.resourceUri` to `views.product`. When the client opens that card, Modern.js passes `structuredContent.ui` to the `ui` prop of `ProductCard`.
+
+## Verify the result
+
+Restart the dev server and refresh the client’s tool list. Try another product to check that the model generates a new layout.
+
+> Call get_openui_spec, then use render_ui to show a Bluetooth speaker priced at ¥129.
+
+The model supplies the product name and price in the `ui` argument to `render_ui`.
+
+```json
+{
+  "ui": "root = Product(\"Bluetooth speaker\", 129)"
+}
+```
+
+The card should show **Bluetooth speaker ¥129**. A price of `-1` returns `isError: true` with no `structuredContent`.
+
+## Optional settings
+
+Only static component trees are supported. The DSL cannot contain state, queries or mutations. The following options are available on `createOpenUITools`.
+
+| Option           | Purpose                                                                                                                                                                             |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `instructions`   | Provide additional guidance to the model                                                                                                                                            |
+| `validate(root)` | Check business rules. Return an error string to reject a layout                                                                                                                     |
+| `context`        | Declare additional card props. With `{ productId: z.string() }`, `render_ui` accepts `productId` alongside `ui` and passes it to the card. The names `ui` and `mcpApp` are reserved |

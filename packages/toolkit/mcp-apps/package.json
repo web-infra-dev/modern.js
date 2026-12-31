@@ -50,6 +50,12 @@
       "modern:source": "./src/ui/react.ts",
       "import": "./dist/esm/react.mjs",
       "default": "./dist/esm/react.mjs"
+    },
+    "./openui": {
+      "types": "./dist/types/openui/index.d.ts",
+      "modern:source": "./src/openui/index.ts",
+      "import": "./dist/esm-node/openui.mjs",
+      "require": "./dist/cjs/openui.cjs"
     }
   },
   "scripts": {
@@ -66,13 +72,21 @@
     "@module-federation/enhanced": "^2.0.0",
     "@modelcontextprotocol/server": "^2.3.1",
     "@modelcontextprotocol/ext-apps": "^2.0.4",
-    "@modern-js/server-runtime": "workspace:^3.20.0"
+    "@modern-js/server-runtime": "workspace:^3.20.0",
+    "@openuidev/lang-core": "^1.4.3",
+    "zod": "^4.6.7"
   },
   "peerDependenciesMeta": {
     "@module-federation/enhanced": {
       "optional": true
     },
     "@modern-js/server-runtime": {
+      "optional": true
+    },
+    "@openuidev/lang-core": {
+      "optional": true
+    },
+    "zod": {
       "optional": true
     }
   },
@@ -91,7 +105,8 @@
     "@modelcontextprotocol/server": "2.3.1",
     "@modelcontextprotocol/ext-apps": "2.0.4",
     "@modern-js/server-runtime": "workspace:*",
-    "@modern-js/app-tools": "workspace:*"
+    "@modern-js/app-tools": "workspace:*",
+    "@openuidev/lang-core": "1.4.3"
   },
   "publishConfig": {
     "access": "public",
@@ -116,6 +131,11 @@
         "types": "./dist/types/ui/react.d.ts",
         "import": "./dist/esm/react.mjs",
         "default": "./dist/esm/react.mjs"
+      },
+      "./openui": {
+        "types": "./dist/types/openui/index.d.ts",
+        "import": "./dist/esm-node/openui.mjs",
+        "require": "./dist/cjs/openui.cjs"
       }
     }
   },
@@ -132,6 +152,9 @@
       ],
       "react": [
         "./dist/types/ui/react.d.ts"
+      ],
+      "openui": [
+        "./dist/types/openui/index.d.ts"
       ]
     }
   }

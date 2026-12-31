@@ -1,0 +1,218 @@
+# 豆包工作台插件
+
+[部署 MCP 应用](../mcp-apps.mdx#部署应用)后，可以把它打包成豆包工作台插件。以待办应用为例，工作台既能打开待办卡片，也能直接打开应用首页。
+
+## 指定服务地址
+
+在 `modern.config.ts` 中更新已有的 `mcpAppsPlugin` 配置。将 `https://app.example.com` 换成应用的公开源地址。
+
+{/* prettier-ignore */}
+```ts
+mcpAppsPlugin({
+  views: './mcp-views.json',
+  mcpServers: {
+    tasks: {
+      type: 'streamable-http',
+      origin: 'https://app.example.com',
+    },
+  },
+  plugin: {
+    directory: './plugin',
+    resources: ['com.doubao'],
+  },
+})
+```
+
+| 配置               | 作用                                                                                                                          |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `mcpServers.tasks` | 注册名为 `tasks` 的服务，供工作台导航引用                                                                                     |
+| `origin`           | 服务的 HTTP(S) 源地址，只含协议、域名和可选端口。框架追加 `bff.prefix` 和 `/mcp`，默认路径为 `/api/mcp`。前缀为数组时取第一项 |
+| `url`              | 网关改写路径时使用的完整地址，如 `https://gateway.example.com/custom/mcp`。优先于 `origin`                                    |
+| `plugin.directory` | 相对工程根目录的插件源目录，默认为 `plugin`                                                                                   |
+| `plugin.resources` | 要复制的文件或目录，默认为 `[]`                                                                                               |
+
+## 添加插件描述和图标
+
+创建 `plugin/plugin.json`，将图标放在 `plugin/com.doubao/assets/plugin-icon.png`。
+
+```json title="plugin/plugin.json"
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "tasks-workbench",
+  "version": "1.0.0",
+  "description": "待办工作台",
+  "author": { "name": "示例开发者" },
+  "extensions": {
+    "com.doubao": {
+      "displayName": { "zh": "待办工作台" },
+      "displayDescription": { "zh": "查看和管理待办事项" },
+      "icon": "./com.doubao/assets/plugin-icon.png"
+    }
+  }
+}
+```
+
+## 配置工作台导航
+
+在 `plugin/com.doubao/workbench/manifest.json` 中自定义导航。每个入口用 `server` 指定服务名，用 `name` 指定工具名。
+
+| 入口     | 工作台引用                                    | 打开方式                  |
+| -------- | --------------------------------------------- | ------------------------- |
+| 待办列表 | `{ "server": "tasks", "name": "list_todos" }` | 使用模板已有的 MCP 卡片。 |
+| 应用首页 | `{ "server": "tasks", "name": "open_home" }`  | 使用下文的豆包 URL 工具。 |
+
+只使用待办卡片时，可直接[构建插件](#构建并检查产物)。导航文件的完整格式见[豆包 Plugin 定制工作台协议](https://bytedance.larkoffice.com/docx/NrkgdZ25QoaMbBx0d5Fcy6kOnzm)。
+
+## 通过 URL 打开页面
+
+`_meta["doubao/ui"].url` 是豆包工作台专用的页面地址。[普通卡片](../mcp-apps.mdx#注册商品工具)使用 `_meta.ui.resourceUri`，由客户端通过 `resources/read` 获取 HTML。每个工具选择一种打开方式。
+
+豆包需要能访问两个地址。
+
+| 用途     | 配置                                    | 示例                              |
+| -------- | --------------------------------------- | --------------------------------- |
+| 调用工具 | `mcpServers.tasks`                      | `https://app.example.com/api/mcp` |
+| 打开首页 | `open_home` 的 `_meta["doubao/ui"].url` | `https://app.example.com/`        |
+
+### 声明页面入口
+
+`mcp-views.json` 中的每个视图只能指定 `entry`、`component` 或 `expose` 之一。`open_home` 使用 `home` 视图。
+
+```json title="mcp-views.json"
+{
+  "views": {
+    "home": { "entry": "index", "url": "/" },
+    "todos": "./src/components/Todos.tsx",
+    "preview": { "component": "./src/components/Todos.tsx", "http": true }
+  }
+}
+```
+
+| 视图      | 页面地址                                        | 可注册为 MCP 资源 |
+| --------- | ----------------------------------------------- | ----------------- |
+| `home`    | 复用现有应用入口 `index` 和路由 `/`             | 否                |
+| `todos`   | 默认关闭 HTTP，访问 `/mcp-views/todos` 返回 404 | 是                |
+| `preview` | `/mcp-views/preview`，支持 GET 和 HEAD          | 是                |
+
+`entry` 必须匹配已有入口名，`url` 填写实际路由或完整 HTTP(S) URL。应用入口沿用原来的 HTML、React 根节点和路由，不接受 `http` 开关。`component` 和 `expose` 视图需要显式设置 `http: true` 才能使用 `/mcp-views/<视图名>`。
+
+应用入口会运行完整的页面代码。当前模板启动时会读取 `document.cookie`。如果宿主沙箱禁止读取 Cookie，页面会在握手前报错。此时可以用 `component` 视图展示卡片，避开应用页面的启动逻辑。
+
+### 在工具里引用页面地址
+
+`resolveUiViews` 根据请求解析页面地址和元数据。示例只注册 `open_home`。要保留 `list_todos`，只需将 `resolveUiViews` 和 `server.registerTool` 两处调用加入原有的 `createServer`。
+
+{/* prettier-ignore */}
+```ts title="api/lambda/mcp.ts"
+import { McpServer } from '@modelcontextprotocol/server'
+import { createBffHandlers, resolveUiViews } from '@modern-js/mcp-apps/server'
+import { z } from 'zod'
+
+export const { POST, GET, DELETE } = createBffHandlers(async request => {
+  const server = new McpServer({ name: 'tasks', version: '1.0.0' })
+  const views = await resolveUiViews({ request })
+  server.registerTool(
+    'open_home',
+    {
+      title: 'Home',
+      inputSchema: z.object({}),
+      _meta: {
+        'doubao/ui': {
+          url: views.home.url,
+          entrypoints: [{ type: 'global' }],
+          csp: views.home.ui.csp,
+          permissions: views.home.ui.permissions,
+        },
+      },
+    },
+    async () => ({ content: [], structuredContent: { title: 'Tasks' } }),
+  )
+  return server
+})
+```
+
+要打开组件页面，将 `views.home` 换成 `views.preview`。
+
+#### 页面地址与权限
+
+- 相对路径默认使用请求的公开源地址。反向代理需清理转发头，详见[部署排查](../mcp-apps.mdx#部署排查)。
+- 使用固定域名时，传入 `resolveUiViews({ request, publicBaseUrl: 'https://app.example.com' })`。该配置优先于请求地址，只接受不含路径、查询参数和片段的 HTTP(S) 源地址。静态资源的 `assetBase` 可以指向其他域名。
+- 读取 `.url` 时才会解析地址。入口缺少 `url`、组件未启用 HTTP 或相对路径缺少可用域名时，读取会报错。
+- 在视图的 [`resource._meta.ui`](../mcp-apps.mdx#配置资源和权限) 中配置 CSP 和浏览器权限，通过 `views.home.ui` 显式传给工具。应用入口仍然只通过 URL 打开。
+
+### 在已有页面接收结果
+
+直接访问首页时，标题为 `Home`。从工作台打开时，页面收到 `open_home` 返回的结果，标题变为 `Tasks`。
+
+{/* prettier-ignore */}
+```tsx title="src/routes/page.tsx"
+import { useEntryMcpApp } from '@modern-js/mcp-apps/react'
+import { z } from 'zod'
+
+const Home = z.object({ title: z.string() })
+
+export default function Page() {
+  const { status, result } = useEntryMcpApp()
+  const page = Home.safeParse(result?.structuredContent)
+  if (status !== 'connected' || !page.success) return <h1>Home</h1>
+  return <h1>{page.data.title}</h1>
+}
+```
+
+`useEntryMcpApp` 保留最近一次工具结果，切换路由后仍可读取。初始状态为 `standalone`，嵌入页面后尝试握手。等 `status` 变为 `connected` 后，再用 `app.callServerTool` 调用其他工具。
+
+- **同时嵌入普通 iframe** 时，用 `mcpAppsPlugin({ entryAutoConnect: false })` 关闭自动连接。确认进入 MCP 模式后，从 `@modern-js/mcp-apps/react` 调用 `connectEntryMcpApp()`。重复调用复用连接，连接失败后可以重试。顶层页面和服务端调用不会建立连接。
+- **非 React 页面** 可以监听 `mcp-app-connected`、`mcp-app-tool-result`、`mcp-app-error` 和 `mcp-app-teardown`。这些事件只通知后续变化。宿主关闭页面后，迟到的结果会被忽略。
+- **组件或远程模块页面** 在握手后即可渲染。宿主可能还没发送结果，请给 props 提供默认值。直接在浏览器打开 URL 不会触发工具调用。
+
+### 自定义组件入口路由
+
+非内联的本地组件还有一个构建入口。例如，`todos` 对应 `mcp-ui-todos`。若需修改这个入口的应用路由，将以下配置合并到 `modern.config.ts`。
+
+{/* prettier-ignore */}
+```ts
+export default {
+  server: {
+    routes: {
+      'mcp-ui-todos': {
+        route: '/people/mcp-apps/app-123/todos',
+      },
+    },
+  },
+}
+```
+
+`server.routes` 只影响应用路由和 `route.json`，`/api/mcp`、`ui://` 资源地址和 `/mcp-views/` 路径都保持原样。内联视图不生成应用入口。
+
+组件名会转成小写，把 ASCII 字母和数字以外的字符替换为连字符，合并连续连字符并去掉首尾连字符。转换后的名称必须有 1–48 个字符，不能与其他视图或已有应用入口冲突。内联构建也会校验名称。
+
+升级旧项目时，将 JSON 里的 `tool` 移到服务端注册代码。使用过带哈希入口名的项目需更新 `server.routes` 和直达链接，重新构建并一起部署。原有的 `ui://` 地址保持不变。
+
+## 构建并检查产物
+
+`pnpm build` 会将插件描述和资源复制到 `dist/plugin/`，并生成 `mcp.json`。
+
+```json title="dist/plugin/mcp.json"
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "tasks": {
+      "type": "streamable-http",
+      "url": "https://app.example.com/api/mcp"
+    }
+  }
+}
+```
+
+每次构建成功后，`dist/plugin/` 都会被替换。开发模式或未配置 `mcpServers` 时不生成插件包，单独配置 `plugin` 会报错。
+
+插件包只包含声明和资源。部署应用服务和卡片后，在豆包工作台中检查配置的入口。
+
+- 使用 `list_todos` 时，确认待办卡片能打开并添加待办。
+- 使用 `open_home` 时，检查 `tools/list` 中的 `_meta["doubao/ui"].url` 是否为完整的页面地址，再从工作台打开首页，确认标题变为 `Tasks`。
+
+### 打包限制
+
+- 资源路径相对插件源目录，必须存在。禁止绝对路径、空路径段、`.`、`..` 和符号链接。源目录不能与输出目录重叠。
+- `plugin.json` 和 `mcp.json` 是保留路径，不要加入 `resources`。手写的 `mcp.json` 不会被读取。
+- 工作台导航、`web/` 页面编译和启动结果领取逻辑由应用提供。发布前在宿主验证导航和工具调用，构建过程不会校验完整工作台协议或远端工具。

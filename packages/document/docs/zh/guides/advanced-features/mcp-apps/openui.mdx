@@ -1,0 +1,143 @@
+# 用 OpenUI 生成卡片
+
+你定义 React 组件和参数，宿主模型用 OpenUI 语言（DSL）组合组件。例如，用户想看一款 299 元的降噪耳机，模型可以生成这行 DSL。
+
+```text
+root = Product("降噪耳机", 299)
+```
+
+服务端校验 DSL，浏览器渲染商品卡片。服务端无需接入模型。
+
+## 安装依赖
+
+在 [MCP Apps 工程](../mcp-apps.mdx#创建-mcp-apps-工程)中安装 OpenUI 依赖。`@modern-js/mcp-apps` 需包含 `/openui` 入口。
+
+```bash
+pnpm add @openuidev/lang-core@1.4.3 @openuidev/react-lang@1.4.3 zod@^4.6.7
+```
+
+## 定义组件
+
+用 `defineComponent` 定义商品组件，再用 `createLibrary` 创建服务端和浏览器共用的组件库。
+
+{/* prettier-ignore */}
+```tsx title="shared/product.tsx"
+import { createLibrary, defineComponent } from '@openuidev/react-lang'
+import { z } from 'zod'
+
+const Product = defineComponent({
+  name: 'Product',
+  description: '展示商品名称和人民币价格，价格单位为元。',
+  props: z.object({
+    name: z.string().min(1),
+    price: z.number().nonnegative(),
+  }),
+  component: ({ props }) => (
+    <article>
+      <strong>{props.name}</strong>
+      <div>¥{props.price}</div>
+    </article>
+  ),
+})
+
+export const library = createLibrary({
+  root: Product.name,
+  components: [Product],
+})
+
+export const example = 'root = Product("降噪耳机", 299)'
+```
+
+| 字段                    | 作用                                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| `name` 和 `description` | 告诉模型组件的名称和用途                                                                   |
+| `props`                 | 定义参数顺序和校验规则。`Product("降噪耳机", 299)` 的第一个参数是 `name`，第二个是 `price` |
+| `component`             | 渲染 React 组件。已有商品组件时可写成 `({ props }) => <YourProduct {...props} />`          |
+| `root`                  | 指定最外层组件，这里是 `Product`                                                           |
+
+`example` 是给模型看的示例。实际展示的商品由模型根据用户请求填写。
+
+## 渲染卡片
+
+卡片接收字符串 `ui`。`Renderer` 解析 DSL，在组件库中找到 `Product` 并传入商品名和价格。
+
+{/* prettier-ignore */}
+```tsx title="src/components/ProductCard.tsx"
+import { Renderer } from '@openuidev/react-lang'
+import { library } from '../../shared/product'
+
+export default function ProductCard({ ui }: { ui: string }) {
+  return <Renderer library={library} response={ui} isStreaming={false} />
+}
+```
+
+在 `mcp-views.json` 中声明卡片入口。已有[商品卡片](../mcp-apps.mdx#创建-ui-卡片)可沿用原配置。
+
+```json title="mcp-views.json"
+{
+  "views": {
+    "product": "./src/components/ProductCard.tsx"
+  }
+}
+```
+
+## 注册服务端工具
+
+`createOpenUITools` 在模块加载时生成组件说明和解析器。每次请求创建 `McpServer` 时，调用它返回的 `registerOpenUI` 注册两个工具。
+
+{/* prettier-ignore */}
+```ts title="api/lambda/mcp.ts"
+import { McpServer } from '@modelcontextprotocol/server'
+import { createOpenUITools } from '@modern-js/mcp-apps/openui'
+import {
+  createBffHandlers,
+  registerUiResources,
+} from '@modern-js/mcp-apps/server'
+import { example, library } from '../../shared/product'
+
+const registerOpenUI = createOpenUITools({ library, examples: [example] })
+
+async function createServer(request: Request) {
+  const server = new McpServer({ name: 'shop', version: '1.0.0' })
+  const views = await registerUiResources(server, { request })
+  registerOpenUI(server, views.product)
+  return server
+}
+
+export const { POST, GET, DELETE } = createBffHandlers(createServer)
+```
+
+`createBffHandlers` 将两个工具暴露在 `/api/mcp`。`views.product` 是 `registerUiResources` 返回的卡片地址。
+
+| 工具              | 输入            | 返回结果                                         |
+| ----------------- | --------------- | ------------------------------------------------ |
+| `get_openui_spec` | `{}`            | DSL 语法、组件签名、描述和示例                   |
+| `render_ui`       | `{ ui: "..." }` | 校验通过的 DSL，存放在 `structuredContent.ui` 中 |
+
+`render_ui` 的 `_meta.ui.resourceUri` 指向 `views.product`。客户端打开这张卡片时，Modern.js 把 `structuredContent.ui` 传给 `ProductCard` 的 `ui` 属性。
+
+## 验证渲染结果
+
+重启开发服务，在客户端刷新工具列表。用另一件商品验证模型能否生成新的 DSL。
+
+> 请先调用 get_openui_spec，再用 render_ui 展示售价 129 元的蓝牙音箱。
+
+模型会把商品名和价格写入 `render_ui` 的 `ui` 参数。
+
+```json
+{
+  "ui": "root = Product(\"蓝牙音箱\", 129)"
+}
+```
+
+卡片应显示 **蓝牙音箱 ¥129**。如果把价格改为 `-1`，服务端会返回 `isError: true`，不返回 `structuredContent`。
+
+## 可选配置
+
+目前仅支持静态组件树。DSL 中不能包含状态、查询或变更语句。`createOpenUITools` 还支持以下配置。
+
+| 配置             | 用途                                                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `instructions`   | 补充给模型的说明                                                                                                                           |
+| `validate(root)` | 校验业务规则。返回错误字符串可拒绝该布局                                                                                                   |
+| `context`        | 声明额外的卡片参数。例如配置 `{ productId: z.string() }` 后，`render_ui` 接收并透传与 `ui` 同级的 `productId`。`ui` 和 `mcpApp` 为保留字段 |

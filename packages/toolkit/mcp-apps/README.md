@@ -3,6 +3,8 @@
 Build React MCP cards with Modern.js and write servers with the official MCP SDK.
 The UI build and the server exchange only `ui-manifest.json`.
 
+Follow the [MCP Apps tutorial](../../document/docs/en/guides/advanced-features/mcp-apps.mdx) to build your first card.
+
 Install `react`, `react-dom`, `@modelcontextprotocol/server` and `@modelcontextprotocol/ext-apps` in the application. They are required peers so cards use the application's React and resource registration and HTTP handling use the application's SDK versions. `@modern-js/server-runtime` is an optional peer that provides the default `useContext` for `createBffHandlers`, loaded when a BFF handler is invoked. Standalone Fetch servers do not need it. `@module-federation/enhanced` is an optional peer that provides the default MF shell runtime.
 
 - `@modern-js/mcp-apps/cli` exports the `mcpAppsPlugin` build plugin
@@ -135,59 +137,6 @@ Run `pnpm dev` to start the development server. Local component views are compil
 
 On startup, `modern dev` writes `node_modules/.modern-js/mcp-apps/dev-server.json` and generates `node_modules/.modern-js/mcp-apps/stdio.mjs` and prints a connector snippet that runs this project-local launcher. Wrapping frameworks use their own internal directory. The launcher reads `dev-server.json` beside itself, so its path does not expose the package manager store or require a `--cwd` argument. The bridge forwards stdio JSON-RPC messages (supporting JSON, SSE streams, `202` notifications, `Mcp-Session-Id`, and repeatable `--header` flags) to the running HTTP dev server (`/api/mcp`), where the application’s middleware and BFF routes handle them. The bridge writes JSON-RPC messages to stdout. The generated launcher discovers port changes on each request. Start the development server after reinstalling dependencies to regenerate it. The standalone `modern-mcp-stdio` binary still accepts `--cwd <app-dir>` for Modern.js projects or an explicit URL.
 
-## URL views
-
-The server plugin serves a compiled card at `GET /mcp-views/<encoded-view-name>` only
-when that view explicitly enables `http: true`:
-
-```json
-{
-  "views": {
-    "todos": "./Todos.tsx",
-    "preview": { "component": "./Preview.tsx", "http": true },
-    "stats": { "expose": "./Stats", "http": true }
-  }
-}
-```
-
-`todos` remains a resource-only card. Its HTTP route returns 404. `preview` and
-`stats` can be opened through their resolved `.url` properties. Omitting `http`,
-or setting it to `false`, does not expose the card through this HTTP route.
-All cards remain available for MCP resource registration. Existing application
-entries use their application routes and do not accept `http`.
-These pages use the same HTML renderer as `resources/read`, including the asset base
-and MF shell configuration. `HEAD` returns the same headers without a body.
-The route only serves names declared in the UI manifest.
-
-Standalone Fetch services can use `createUiViewHandler({ manifest, assetBase })`.
-Call the returned handler with a `Request`. It returns a `Response` for the
-`/mcp-views/` route, or `undefined` for other paths so the service can continue routing.
-`resolveUiViews({ request, manifest })` returns each view's resolved `ui` metadata
-and `render(signal?)` function for host-specific adapters. It also exposes a `url`
-property for use in tool metadata. Component and expose views with `http: true` use
-`/mcp-views/<encoded-view-name>`. Reading `.url` on a resource-only card throws an error. Entry views use their configured `url` path or
-absolute HTTP(S) URL. Relative paths resolve against `publicBaseUrl`, when supplied,
-or the request origin, honoring sanitized `x-forwarded-host` and `x-forwarded-proto` headers (the first value in each comma-separated list). `publicBaseUrl`
-must be an HTTP(S) origin without a path, query or fragment. Static `assetBase`
-may point to a CDN and is never used as the application origin. The URL resolves
-when read, so resource-only services do not need an application origin. Reading an
-entry URL without a configured `url`, or a relative URL without an application
-origin, throws an error.
-
-URL loading still requires an MCP Apps host that supports URL sources and establishes
-the official App bridge. Opening the page directly does not supply tool results.
-The surrounding application controls authentication, embedding response headers and
-trusted reverse proxy headers, just as it does for the MCP endpoint.
-
-URL pages carry a `modern-mcp-bootstrap` HTML marker. The local and MF wrappers
-render after the host handshake without waiting for a tool result, since a host
-may open a URL application without delivering one. Resource cards keep waiting
-for a successful tool result. For a separately built page, use
-`createMcpView(View, appInfo, capabilities, { bootstrap: 'connected' })` explicitly.
-Connected views preserve their latest output during new tool input and unmount
-on teardown, including when a late result arrives. Rendering does not replay the
-entry tool or automatically fetch application data.
-
 ## Tool definitions
 
 Define tools and their metadata directly in the MCP server. View JSON only declares
@@ -195,6 +144,16 @@ UI sources and resources. Use the URI returned by `registerUiResources` in the
 server tool's `_meta.ui.resourceUri`. Set a custom URI with `resource.uri`.
 Resource registration can select manifest views with
 `registerUiResources(server, { ...options, viewNames })`.
+
+## Optional OpenUI tools
+
+Follow the [OpenUI walkthrough](../../document/docs/en/guides/advanced-features/mcp-apps/openui.mdx) to let the host model generate a layout.
+
+1. Define a [product component](../../../tests/integration/mcp-apps/shared/product.tsx) with `@openuidev/react-lang` and Zod 4. Share the library between the card and the server.
+2. In the [React card](../../../tests/integration/mcp-apps/src/components/ProductCard.tsx), pass the `ui` prop to the OpenUI renderer.
+3. On the [MCP server](../../../tests/integration/mcp-apps/api/lambda/mcp.ts), use `createOpenUITools` from `@modern-js/mcp-apps/openui`. It uses `@openuidev/lang-core` to prepare the parser. Register the tools with the product resource URI so the host can read `get_openui_spec` and call `render_ui`.
+
+Run `MCP_INLINE=dev pnpm --filter mcp-apps-integration dev` from the repository root. Preview the example at `http://localhost:8080/openui` or connect an MCP Apps host to `http://localhost:8080/api/mcp`.
 
 ## Package a Doubao workbench Plugin
 
@@ -294,6 +253,61 @@ Run `modern build` with `mcpServers` configured, then check that `dist/plugin/sk
 Bundled Skills belong to the current plugin. A workbench's `preinstall-resources.json` instead references other published Skill or Plugin resources by ID. Bundling Skills does not replace that declaration or the resource IDs required by workbench suggestions.
 
 Deploy the application server and MCP UI assets separately from this declaration and resource package. Packaging does not validate the full Doubao workbench protocol or discover remote tools. It does not generate navigation, compile `web/` pages, or add startup result claims. Author these configurations and pages according to the host protocol and publish them together with the MCP server.
+
+### Open a page by URL in Doubao
+
+The [Doubao workbench guide](../../document/docs/en/guides/advanced-features/mcp-apps/plugin.mdx#open-a-page-by-url) shows how to connect a navigation entry to a tool. Doubao reads the page URL from `_meta["doubao/ui"].url`. For an ordinary MCP resource card, use `_meta.ui.resourceUri` and `resources/read`.
+
+The server plugin serves a compiled card at `GET /mcp-views/<encoded-view-name>` only
+when that view explicitly enables `http: true`.
+
+```json
+{
+  "views": {
+    "todos": "./Todos.tsx",
+    "preview": { "component": "./Preview.tsx", "http": true },
+    "stats": { "expose": "./Stats", "http": true }
+  }
+}
+```
+
+`todos` remains a resource-only card. Its HTTP route returns 404. `preview` and
+`stats` can be opened through their resolved `.url` properties. Omitting `http`,
+or setting it to `false`, does not expose the card through this HTTP route.
+All cards remain available for MCP resource registration. Existing application
+entries use their application routes and do not accept `http`.
+These pages use the same HTML renderer as `resources/read`, including the asset base
+and MF shell configuration. `HEAD` returns the same headers without a body.
+The route only serves names declared in the UI manifest.
+
+Standalone Fetch services can use `createUiViewHandler({ manifest, assetBase })`.
+Call the returned handler with a `Request`. It returns a `Response` for the
+`/mcp-views/` route, or `undefined` for other paths so the service can continue routing.
+`resolveUiViews({ request, manifest })` returns each view's resolved `ui` metadata
+and `render(signal?)` function for host-specific adapters. It also exposes a `url`
+property for use in tool metadata. Component and expose views with `http: true` use
+`/mcp-views/<encoded-view-name>`. Reading `.url` on a resource-only card throws an error. Entry views use their configured `url` path or
+absolute HTTP(S) URL. Relative paths resolve against `publicBaseUrl`, when supplied,
+or the request origin, honoring sanitized `x-forwarded-host` and `x-forwarded-proto` headers (the first value in each comma-separated list). `publicBaseUrl`
+must be an HTTP(S) origin without a path, query or fragment. Static `assetBase`
+may point to a CDN and is never used as the application origin. The URL resolves
+when read, so resource-only services do not need an application origin. Reading an
+entry URL without a configured `url`, or a relative URL without an application
+origin, throws an error.
+
+Doubao establishes the App bridge when it opens the page. Opening the page
+directly in a browser does not supply tool results.
+The surrounding application controls authentication, embedding response headers and
+trusted reverse proxy headers, just as it does for the MCP endpoint.
+
+URL pages carry a `modern-mcp-bootstrap` HTML marker. The local and MF wrappers
+render after the host handshake without waiting for a tool result, since a host
+may open a URL application without delivering one. Resource cards keep waiting
+for a successful tool result. For a separately built page, use
+`createMcpView(View, appInfo, capabilities, { bootstrap: 'connected' })` explicitly.
+Connected views preserve their latest output during new tool input and unmount
+on teardown, including when a late result arrives. Rendering does not replay the
+entry tool or automatically fetch application data.
 
 ### Existing application entries in URL mode
 

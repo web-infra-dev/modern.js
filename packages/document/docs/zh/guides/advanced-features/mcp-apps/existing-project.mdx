@@ -1,0 +1,49 @@
+# 已有项目接入
+
+已有 Modern.js React 工程可以直接添加 MCP 卡片，无需重新创建工程。
+
+## 安装依赖
+
+Modern.js 相关依赖与工程使用相同版本。
+
+```bash
+pnpm add @modern-js/mcp-apps @modern-js/plugin-bff @modern-js/server-runtime
+pnpm add @modelcontextprotocol/server@^2.3.1 @modelcontextprotocol/ext-apps@^2.0.4 zod@4
+```
+
+## 启用插件
+
+在 `modern.config.ts` 中加入 `bffPlugin` 和 `mcpAppsPlugin`。已启用的插件无需重复添加。
+
+{/* prettier-ignore */}
+```ts title="modern.config.ts"
+import { appTools } from '@modern-js/app-tools'
+import { bffPlugin } from '@modern-js/plugin-bff'
+import { mcpAppsPlugin } from '@modern-js/mcp-apps/cli'
+
+export default {
+  server: { port: Number(process.env.PORT ?? 8080) },
+  plugins: [
+    appTools(),
+    bffPlugin(),
+    mcpAppsPlugin({ views: './mcp-views.json' }),
+  ],
+}
+```
+
+| 插件            | 作用                                             |
+| --------------- | ------------------------------------------------ |
+| `bffPlugin`     | 将 `api/lambda/mcp.ts` 暴露为 `/api/mcp` 接口    |
+| `mcpAppsPlugin` | 根据 `mcp-views.json` 构建卡片，并加载服务端插件 |
+
+## 添加卡片
+
+按[创建 UI 卡片](../mcp-apps.mdx#创建-ui-卡片)添加三个文件。
+
+| 文件                             | 内容                             |
+| -------------------------------- | -------------------------------- |
+| `src/components/ProductCard.tsx` | 默认导出的 React 组件            |
+| `mcp-views.json`                 | 视图名和组件路径                 |
+| `api/lambda/mcp.ts`              | 工具定义、卡片资源和请求处理函数 |
+
+如果已有 MCP 服务，只需在现有的 `createServer` 中注册资源和工具，复用原来的 HTTP 接口。自定义了 `bff.prefix` 时，请使用实际的接口前缀。
