@@ -1,0 +1,139 @@
+# 用 OpenUI 生成卡片
+
+[第一张商品卡片](../mcp-apps.mdx)由 `show_product` 直接返回 `name` 和 `price`。这次把商品组件开放给宿主模型。用户说“展示一款售价 299 元的降噪耳机”，模型会写一行 OpenUI 描述（DSL）。
+
+```text
+root = Product("降噪耳机", 299)
+```
+
+**你决定 `Product` 长什么样、能接收哪些参数。** 宿主模型填写商品名和价格。Modern.js 提供 `get_openui_spec` 让模型读组件说明，提供 `render_ui` 接收这行 DSL。浏览器用你的 React 组件显示商品。服务端无需接入模型。
+
+## 准备项目
+
+先在 [MCP Apps 项目](../mcp-apps.mdx)的根目录安装依赖。请使用包含 `@modern-js/mcp-apps/openui` 入口的版本。
+
+```bash
+pnpm add @openuidev/lang-core@1.4.3 @openuidev/react-lang@1.4.3 zod@^4.6.7
+```
+
+如果已经跑通普通商品卡片，保留 `mcp-views.json`，新增 `shared/product.tsx`，替换 `ProductCard.tsx` 和 `api/lambda/mcp.ts`。从待办模板开始时，按下方四个文件配置即可。
+
+## 1. 定义模型可以使用的组件
+
+新建 `shared/product.tsx`。服务端和浏览器都会导入这里的 `library`。
+
+{/* prettier-ignore */}
+```tsx title="shared/product.tsx"
+import { createLibrary, defineComponent } from '@openuidev/react-lang'
+import { z } from 'zod'
+
+const Product = defineComponent({
+  name: 'Product',
+  description: '展示商品名称和人民币价格，价格单位为元。',
+  props: z.object({
+    name: z.string().min(1),
+    price: z.number().nonnegative(),
+  }),
+  component: ({ props }) => (
+    <article>
+      <strong>{props.name}</strong>
+      <div>¥{props.price}</div>
+    </article>
+  ),
+})
+
+export const library = createLibrary({
+  root: Product.name,
+  components: [Product],
+})
+
+export const example = 'root = Product("降噪耳机", 299)'
+```
+
+- `name` 和 `description` 告诉模型组件叫什么、什么时候用。`root` 指定 DSL 最外层必须是 `Product`。
+- `props` 的字段顺序决定参数顺序。`Product("降噪耳机", 299)` 对应 `{ name: "降噪耳机", price: 299 }`。服务端用同一份 Zod 定义检查名称非空、价格非负。
+- `component` 决定卡片的外观。已有商品组件时，可以直接写 `component: ({ props }) => <YourProduct {...props} />`。
+
+## 2. 让 MCP 卡片接收 DSL
+
+将 `src/components/ProductCard.tsx` 改为接收字符串 `ui`。`Renderer` 在共享组件库中找到 `Product`，把解析出的参数交给它。
+
+{/* prettier-ignore */}
+```tsx title="src/components/ProductCard.tsx"
+import { Renderer } from '@openuidev/react-lang'
+import { library } from '../../shared/product'
+
+export default function ProductCard({ ui }: { ui: string }) {
+  return <Renderer library={library} response={ui} isStreaming={false} />
+}
+```
+
+在 `mcp-views.json` 中把 `ProductCard` 声明为卡片入口。这里的 `product` 是视图名，下一步用它取得卡片资源地址 `ui://app/product`。
+
+```json title="mcp-views.json"
+{
+  "views": {
+    "product": "./src/components/ProductCard.tsx"
+  }
+}
+```
+
+## 3. 在服务端注册两个工具
+
+下面是完整的 `api/lambda/mcp.ts`。模块加载时调用一次 `createOpenUITools`，从组件库生成说明并准备解析器。它返回一个注册函数。每个请求都会创建新的 `McpServer`，所以要在 `createServer` 内调用这个函数。
+
+{/* prettier-ignore */}
+```ts title="api/lambda/mcp.ts"
+import { McpServer } from '@modelcontextprotocol/server'
+import { createOpenUITools } from '@modern-js/mcp-apps/openui'
+import {
+  createBffHandlers,
+  registerUiResources,
+} from '@modern-js/mcp-apps/server'
+import { example, library } from '../../shared/product'
+
+const registerOpenUI = createOpenUITools({ library, examples: [example] })
+
+async function createServer(request: Request) {
+  const server = new McpServer({ name: 'shop', version: '1.0.0' })
+  const views = await registerUiResources(server, { request })
+  registerOpenUI(server, views.product)
+  return server
+}
+
+export const { POST, GET, DELETE } = createBffHandlers(createServer)
+```
+
+`registerUiResources` 注册卡片资源，返回视图名到资源地址的映射。`registerOpenUI(server, views.product)` 在同一个服务上注册两个工具。
+
+| 工具              | 传入什么        | 服务端做什么                                                                                                                        |
+| ----------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `get_openui_spec` | `{}`            | 返回 DSL 语法、组件签名、描述和示例，供模型读取。                                                                                   |
+| `render_ui`       | `{ ui: "..." }` | 校验 DSL 和组件参数。成功后把 `ui` 放进 `structuredContent`。工具的 `_meta.ui.resourceUri` 指向 `views.product`，宿主据此打开卡片。 |
+
+`createBffHandlers` 把这个服务暴露在 `/api/mcp`。两个工具共用这一个地址。已有 MCP 服务时，复用原来的 `createServer` 和 BFF 导出，在 `registerUiResources` 后加上 `registerOpenUI` 调用即可。
+
+## 4. 换一个商品验证
+
+重启 `pnpm dev`，将支持 MCP Apps 的本地宿主连接到 `http://localhost:8080/api/mcp`。端口以终端输出为准。已连接的宿主可以刷新工具列表，然后发送这句话。
+
+> 请先调用 get_openui_spec，再用 render_ui 展示售价 129 元的蓝牙音箱。
+
+1. 模型从 `get_openui_spec` 读到 `Product(name: string, price: number)` 和耳机示例。
+2. 模型根据用户请求生成新的 DSL，宿主用下面的参数调用 `render_ui`。
+
+   ```json
+   {
+     "ui": "root = Product(\"蓝牙音箱\", 129)"
+   }
+   ```
+
+3. 宿主打开 `ui://app/product`，把工具结果交给卡片。Modern.js 把 `structuredContent.ui` 作为 `ProductCard` 的 `ui` 属性传入。卡片应显示 **蓝牙音箱 ¥129**。
+
+把价格改成 `-1` 再调用 `render_ui`，服务端会返回 `isError: true`，没有可供渲染的 `structuredContent`。当前只接受静态组件树，DSL 中不能包含状态、查询或变更语句。
+
+## 可选配置
+
+给 `createOpenUITools` 传入 `instructions` 可以补充给模型的说明。要强制执行业务规则，可以在 `validate(root)` 中返回错误字符串来拒绝布局。
+
+如果卡片还需要商品 ID，可加上 `context: { productId: z.string() }`。调用 `render_ui` 时将 `productId` 和 `ui` 并列传入，卡片就能从 props 中读到两者。`ui` 和 `mcpApp` 是保留字段。

@@ -1,0 +1,138 @@
+# 调试与部署
+
+本地调试时，能访问开发机的宿主可以直接连接 `http://localhost:8080/api/mcp`。面向其他用户时，先部署服务，再把公开的 MCP 地址交给他们。
+
+## 本机 stdio 调试
+
+如果宿主只接受本地命令，或者沙箱无法加载本机脚本，在 `modern.config.ts` 里修改已有的插件配置。
+
+{/* prettier-ignore */}
+```ts
+mcpAppsPlugin({
+  views: './mcp-views.json',
+  inline: 'dev',
+})
+```
+
+1. 运行 `pnpm dev` 并保持服务运行。终端会打印 `MCP Apps (inline) stdio connector`。
+2. 将终端中的 JSON 复制到宿主。下面仅展示格式，实际配置使用本机的 Node 路径和项目绝对路径。
+3. 在宿主里调用 [MCP Apps 示例](../mcp-apps.mdx)中的 `list_todos` 或 `show_product`。
+
+```json
+{
+  "mcpServers": {
+    "app": {
+      "command": "node",
+      "args": ["<app>/node_modules/.modern-js/mcp-apps/stdio.mjs"]
+    }
+  }
+}
+```
+
+启动脚本将 JSON-RPC 转发到开发服务，沿用 BFF 路由和中间件。脚本每次请求都从同目录的 `dev-server.json` 读取端口。重装依赖后重新运行 `pnpm dev` 生成脚本。服务重启期间请求会报错，恢复后可以重试。日志留在开发终端。
+
+### 什么时候需要内联
+
+| `inline`        | 本地组件的交付方式                                                        |
+| --------------- | ------------------------------------------------------------------------- |
+| `false`（默认） | 宿主读取 HTML，再通过 HTTP 加载脚本和样式。                               |
+| `'dev'`         | 开发时把脚本、样式和导入的资源打进同一份 HTML，生产构建仍通过 HTTP 加载。 |
+| `true`          | 开发和生产都生成自包含 HTML。                                             |
+
+内联卡片上限为 5 MiB。框架不会给它注入 `<base>` 或本机 CSP。开发时修改组件后会重新构建，宿主下次读取卡片即可看到变化。普通页面仍使用热更新。Module Federation（MF）卡片仍需通过网络加载远程资源。
+
+## 部署应用
+
+在项目根目录构建应用，启动生产服务进行验证。
+
+```bash
+pnpm build
+pnpm serve
+```
+
+部署完整的应用产物，包括服务端代码、`dist/mcp-apps/`、静态资源和使用到的 MF 产物。用户只需要服务地址和相应的访问凭据。
+
+### HTTP 直连
+
+在宿主中选择 **Streamable HTTP**，填写服务的公开地址，例如 `https://shop.example.com/api/mcp`。确认 `tools/list` 返回预期工具，再调用工具打开卡片，检查脚本和样式能否加载。
+
+### 通过 stdio 连接线上服务
+
+用户安装 Node.js 20 或更高版本及 `npx` 后，可以用 `modern-mcp-stdio` 将本机命令转发到线上服务。将 `<version>` 换成已验证且包含此命令的发布版本，将 URL 换成你的服务地址。
+
+```json
+{
+  "mcpServers": {
+    "app": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "--package=@modern-js/mcp-apps@<version>",
+        "modern-mcp-stdio",
+        "--url",
+        "https://shop.example.com/api/mcp"
+      ]
+    }
+  }
+}
+```
+
+表单式宿主中，命令填 `npx`，`args` 数组每项对应一个参数。找不到 `npx` 时填写其绝对路径。需要鉴权时，可追加 `--header` 和 `Authorization: Bearer <token>` 两项，多个请求头可重复传入。`--url` 指向已运行的服务，无需传开发机的 `--cwd` 或脚本路径。
+
+## 排查部署问题
+
+### 卡片脚本请求到了错误域名
+
+默认的 `assetBase: "request"` 使用请求的公开源地址。反向代理需保留公开 Host，清理或重写 `x-forwarded-host` 和 `x-forwarded-proto`。框架取这两个头各自的第一项。转发头不扩展 MCP 接口允许的浏览器来源。
+
+使用 CDN 时可以配置绝对地址的 `output.assetPrefix`。如果资源部署在子路径上，在注册时显式指定根地址。
+
+{/* prettier-ignore */}
+```ts
+const views = await registerUiResources(server, {
+  request,
+  assetBase: 'https://cdn.example.com/shop/',
+})
+```
+
+卡片内的 API 请求或外部脚本被宿主拦截时，检查[卡片的 CSP 配置](./cards.mdx#配置资源和权限)。
+
+### 服务找不到清单或仍在使用旧卡片
+
+`mcpAppsPlugin` 构建卡片时生成 `ui-manifest.json`。例如，商品视图的生产清单和 HTML 分别位于 `dist/mcp-apps/ui-manifest.json` 和 `dist/mcp-apps/ui/mcp-ui-product.html`。
+
+```json title="dist/mcp-apps/ui-manifest.json"
+{
+  "version": 1,
+  "assetBase": "request",
+  "remotes": {},
+  "views": {
+    "product": {
+      "html": "./ui/mcp-ui-product.html",
+      "ui": { "prefersBorder": true }
+    }
+  }
+}
+```
+
+- **Modern.js BFF** 通过 `createBffHandlers` 取得清单路径和运行模式。`registerUiResources(server, { request })` 自动使用这些值。显式传入的选项优先。
+- **独立服务** 需要传入 `manifest` 文件路径或 HTTP(S) URL。`mode` 默认为 `production`。`html` 和 MF 的 `shell` 相对清单解析，MF 的 `entry` 相对 `assetBase` 解析，也可使用绝对 HTTP(S) 地址。
+- **更新清单** 时，生产服务会复用同一地址的清单，发布后需重启进程。开发模式检查本地文件变更，远程清单缓存 60 秒。并发读取会合并，失败可重试。每次读取资源时仍会加载 HTML 并按当前请求解析地址。
+
+清单保留 `ui` 和可选的 `resource` 配置。MF 视图通过 `remote` 和 `expose` 引用 `remotes` 中的 `entry` 和 `shell`。服务端在读取资源时将 MF 配置注入 HTML。平台可以组合相同版本的清单，框架会拒绝未知版本。
+
+## 接入其他服务端
+
+使用模板时，`createBffHandlers` 会根据 BFF 已解析的 JSON 重建请求体，并返回 MCP SDK 的响应。它默认通过 `@modern-js/server-runtime` 的 `useHonoContext` 读取请求。上层框架可以传入 `createBffHandlers(createServer, { useContext })` 替换实现。
+
+使用独立的 Hono 服务时，从 `@modern-js/mcp-apps/server` 导入 `createFetchHandler`，复用[快速开始](../mcp-apps.mdx)里的 `createServer`。在 `registerUiResources` 的选项里加上 `manifest` 文件路径或 HTTP(S) URL，然后挂载路由。
+
+{/* prettier-ignore */}
+```ts
+const handle = createFetchHandler(createServer)
+app.all('/mcp', c => handle(c.req.raw))
+```
+
+两个适配器都按无状态 HTTP 模式工作，每次请求创建独立的 `McpServer`。不支持的会话操作会由 SDK 拒绝。需要跨请求保留的业务数据请写入外部存储。
+
+默认只接受同源浏览器请求。可在适配器的第二个参数中用 `allowedOrigins` 添加可信来源。鉴权和业务授权由外层中间件或 `createServer` 处理。

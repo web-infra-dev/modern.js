@@ -12,9 +12,13 @@ Install `react`, `react-dom`, `@modelcontextprotocol/server` and `@modelcontextp
 
 ## Optional OpenUI tools
 
-Install `@openuidev/lang-core` and Zod 4 for the server and `@openuidev/react-lang` for the React card. The separate `@modern-js/mcp-apps/openui` entry exports `createOpenUITools`. It builds a component reference from your library and registers `get_openui_spec` and `render_ui` on each MCP server. Existing server and React entries do not import OpenUI.
+Start with [your first MCP card](../../document/docs/en/guides/advanced-features/mcp-apps.mdx), then follow the [OpenUI walkthrough](../../document/docs/en/guides/advanced-features/mcp-apps/openui.mdx) to let the host model generate a layout.
 
-The [MCP Apps integration app](../../../tests/integration/mcp-apps) shares a [product definition](../../../tests/integration/mcp-apps/shared/product.tsx) between the [MCP server](../../../tests/integration/mcp-apps/api/lambda/mcp.ts) and the [React card](../../../tests/integration/mcp-apps/src/components/ProductCard.tsx). Run `MCP_INLINE=dev pnpm --filter mcp-apps-integration dev` from the repository root. Open the preview at `http://localhost:8080/openui` or connect an MCP Apps host to `http://localhost:8080/api/mcp`.
+1. Define a [product component](../../../tests/integration/mcp-apps/shared/product.tsx) with `@openuidev/react-lang` and Zod 4. Share the library between the card and the server.
+2. In the [React card](../../../tests/integration/mcp-apps/src/components/ProductCard.tsx), pass the `ui` prop to the OpenUI renderer.
+3. On the [MCP server](../../../tests/integration/mcp-apps/api/lambda/mcp.ts), use `createOpenUITools` from `@modern-js/mcp-apps/openui`. It uses `@openuidev/lang-core` to prepare the parser. Register the tools with the product resource URI so the host can read `get_openui_spec` and call `render_ui`.
+
+Run `MCP_INLINE=dev pnpm --filter mcp-apps-integration dev` from the repository root. Preview the example at `http://localhost:8080/openui` or connect an MCP Apps host to `http://localhost:8080/api/mcp`.
 
 ## Build plugin
 

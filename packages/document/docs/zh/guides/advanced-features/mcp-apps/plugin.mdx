@@ -1,0 +1,75 @@
+# 打包豆包工作台插件
+
+先[部署 MCP 应用](./deployment.mdx)，确认宿主能调用工具。接下来用生产构建生成 `dist/plugin/`，让豆包工作台找到服务、图标和导航配置。应用服务和卡片资源仍需独立部署。
+
+## 1. 指定服务地址
+
+在 `modern.config.ts` 中更新已有的 `mcpAppsPlugin` 配置。将 `https://app.example.com` 换成应用的公开源地址。
+
+{/* prettier-ignore */}
+```ts
+mcpAppsPlugin({
+  views: './mcp-views.json',
+  mcpServers: {
+    tasks: {
+      type: 'streamable-http',
+      origin: 'https://app.example.com',
+    },
+  },
+  plugin: {
+    directory: './plugin',
+    resources: ['com.doubao'],
+  },
+})
+```
+
+- `tasks` 是工作台引用的服务名。`origin` 只能包含 HTTP(S) 协议、域名和可选端口。框架追加 `bff.prefix` 和 `/mcp`，默认路径为 `/api/mcp`。前缀是数组时取第一项。
+- 网关改写路径时，可在 `tasks` 中配置完整的 `url`，例如 `https://gateway.example.com/custom/mcp`。`url` 优先于 `origin`。地址可以来自部署环境变量，框架不会用静态资源域名推断它。
+- `plugin.directory` 相对项目根目录，默认为 `plugin`。`plugin.resources` 列出需要额外复制的文件或目录，默认为 `[]`。
+
+## 2. 添加插件描述和图标
+
+创建 `plugin/plugin.json`，将图标放在 `plugin/com.doubao/assets/plugin-icon.png`。
+
+```json title="plugin/plugin.json"
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "tasks-workbench",
+  "version": "1.0.0",
+  "description": "待办工作台",
+  "author": { "name": "示例开发者" },
+  "extensions": {
+    "com.doubao": {
+      "displayName": { "zh": "待办工作台" },
+      "displayDescription": { "zh": "查看和管理待办事项" },
+      "icon": "./com.doubao/assets/plugin-icon.png"
+    }
+  }
+}
+```
+
+需要自定义导航时，添加 `plugin/com.doubao/workbench/manifest.json`。例如，工作台通过 `{ "server": "tasks", "name": "list_todos" }` 引用待办模板的工具。工具参数和处理逻辑仍在 MCP 服务中定义。更多字段见[豆包 Plugin 定制工作台协议](https://bytedance.larkoffice.com/docx/NrkgdZ25QoaMbBx0d5Fcy6kOnzm)。
+
+## 3. 构建并检查产物
+
+运行 `pnpm build`，检查 `dist/plugin/` 下是否有 `plugin.json`、`com.doubao/` 和自动生成的 `mcp.json`。
+
+```json title="dist/plugin/mcp.json"
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "tasks": {
+      "type": "streamable-http",
+      "url": "https://app.example.com/api/mcp"
+    }
+  }
+}
+```
+
+构建会复制 `plugin.json` 和所选资源，写入解析后的完整服务地址。每次成功构建都会替换产物目录中的 `plugin/`。开发模式或未配置 `mcpServers` 时不生成插件包，单独配置 `plugin` 会报错。
+
+### 打包限制
+
+- 资源路径相对插件源目录，必须存在。禁止绝对路径、空路径段、`.`、`..` 和符号链接。源目录不能与输出目录重叠。
+- `plugin.json` 和 `mcp.json` 是保留路径，不要加入 `resources`。手写的 `mcp.json` 不会被读取。
+- 工作台导航、`web/` 页面编译和启动结果领取逻辑由应用提供。发布前在宿主验证导航和工具调用，构建过程不会校验完整工作台协议或远端工具。

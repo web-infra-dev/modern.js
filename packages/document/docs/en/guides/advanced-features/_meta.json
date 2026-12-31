@@ -5,7 +5,12 @@
     "label": "use-bff",
     "collapsed": true
   },
-  "mcp-apps",
+  {
+    "type": "dir",
+    "name": "mcp-apps",
+    "label": "MCP Apps",
+    "collapsed": true
+  },
   {
     "type": "dir",
     "name": "page-performance",

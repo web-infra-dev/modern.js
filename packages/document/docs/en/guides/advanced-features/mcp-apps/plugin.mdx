@@ -1,0 +1,75 @@
+# Package a Doubao plugin
+
+[Deploy the MCP app](./deployment.mdx) and verify that the host can call its tools. The production build can then generate `dist/plugin/` with the endpoint, icon and navigation settings for Doubao. Deploy the application server and card assets separately.
+
+## 1. Set the service address
+
+Update the existing `mcpAppsPlugin` configuration in `modern.config.ts`. Replace `https://app.example.com` with your public application origin.
+
+{/* prettier-ignore */}
+```ts
+mcpAppsPlugin({
+  views: './mcp-views.json',
+  mcpServers: {
+    tasks: {
+      type: 'streamable-http',
+      origin: 'https://app.example.com',
+    },
+  },
+  plugin: {
+    directory: './plugin',
+    resources: ['com.doubao'],
+  },
+})
+```
+
+- `tasks` is the server name used by the workbench. Supply the scheme, domain and optional port in `origin`. Modern.js appends `bff.prefix` and `/mcp`, defaulting to `/api/mcp`. Array prefixes use the first item.
+- For gateway rewrites, set a complete `url` in `tasks`, such as `https://gateway.example.com/custom/mcp`. It takes precedence over `origin`. Use deployment environment variables for these values. The framework never derives the endpoint from the asset domain.
+- `plugin.directory` defaults to `plugin` relative to the project root. `plugin.resources` lists additional files or directories to copy and defaults to `[]`.
+
+## 2. Add the plugin manifest and icon
+
+Create `plugin/plugin.json` and place the icon at `plugin/com.doubao/assets/plugin-icon.png`.
+
+```json title="plugin/plugin.json"
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "tasks-workbench",
+  "version": "1.0.0",
+  "description": "Task management workbench",
+  "author": { "name": "Example developer" },
+  "extensions": {
+    "com.doubao": {
+      "displayName": { "en": "Tasks" },
+      "displayDescription": { "en": "View and manage tasks" },
+      "icon": "./com.doubao/assets/plugin-icon.png"
+    }
+  }
+}
+```
+
+For custom navigation, add `plugin/com.doubao/workbench/manifest.json`. Reference the todo template’s tool with `{ "server": "tasks", "name": "list_todos" }`. Define its parameters and handler in the MCP server. See the [Doubao Plugin workbench protocol](https://bytedance.larkoffice.com/docx/NrkgdZ25QoaMbBx0d5Fcy6kOnzm) for more fields.
+
+## 3. Build and inspect the output
+
+Run `pnpm build`. Check `dist/plugin/` for `plugin.json`, `com.doubao/` and the generated `mcp.json`.
+
+```json title="dist/plugin/mcp.json"
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "tasks": {
+      "type": "streamable-http",
+      "url": "https://app.example.com/api/mcp"
+    }
+  }
+}
+```
+
+The build copies `plugin.json` and selected resources, then writes the resolved URL. Each successful build replaces `plugin/` inside the application output directory. Packaging runs only in production with `mcpServers` configured. Using `plugin` alone is an error.
+
+### Packaging limits
+
+- Resource paths must exist and be relative to the source directory. Absolute paths, empty segments, `.`, `..` and symbolic links are rejected. Source and output directories must not overlap.
+- Keep the reserved `plugin.json` and `mcp.json` paths out of `resources`. The build ignores handwritten `mcp.json` files.
+- The application provides navigation, compiled `web/` pages and startup result handling. Verify navigation and tools in the host before publishing. The build does not validate the entire workbench protocol or remote tools.
