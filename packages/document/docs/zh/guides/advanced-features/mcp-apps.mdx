@@ -2,7 +2,7 @@
 
 MCP Apps 让工具在对话里展示可交互的 React 卡片。先用模板打开一张待办卡片，再把它换成自己的商品卡片。
 
-## 1. 运行待办示例
+## 运行待办示例
 
 准备一个能访问开发机、支持 MCP Apps 的客户端，下面称它为宿主。
 
@@ -23,7 +23,7 @@ pnpm dev
 
 如果宿主只支持本地命令，按[本机 stdio 调试](./mcp-apps/deployment.mdx#本机-stdio-调试)连接。云端宿主无法访问开发机的 `localhost`，需要使用[已部署的服务地址](./mcp-apps/deployment.mdx)。
 
-## 2. 找到卡片和工具
+## 找到卡片和工具
 
 一次 `list_todos` 调用涉及三个文件。
 
@@ -53,7 +53,7 @@ export default {
 
 已有 Modern.js React 项目可以[安装相关依赖](./mcp-apps/cards.mdx#已有项目接入)，把这两个插件加入原配置，再从下一步开始。
 
-## 3. 写一张商品卡片
+## 写一张商品卡片
 
 假设用户想看一款售价 299 元的降噪耳机。先写一个接收 `name` 和 `price` 的 React 组件，保存为 `src/components/ProductCard.tsx`。卡片需要默认导出。
 
@@ -84,7 +84,7 @@ export default function ProductCard({ name, price }: ProductProps) {
 }
 ```
 
-## 4. 写一个能打开卡片的工具
+## 写一个能打开卡片的工具
 
 用下面的代码替换模板的 `api/lambda/mcp.ts`。这个示例从用户请求中获取名称和价格。接入真实商品库时，可以改为接收商品 ID，在工具处理函数里查询价格。
 
@@ -130,7 +130,7 @@ export const { POST, GET, DELETE } = createBffHandlers(createServer)
 
 `createBffHandlers` 为每个请求调用 `createServer`。要保留待办功能，在 `mcp-views.json` 的 `views` 里追加 `product`，再把新的 `registerAppTool` 调用放入原来的 `createServer`。这时请沿用原文件的变量名，把 `views.product` 写成 `ui.product`。
 
-## 5. 在宿主里验证
+## 在宿主里验证
 
 重启 `pnpm dev`，在宿主中刷新工具列表或重新连接。确认可以看到 `show_product`，然后发送以下请求。
 

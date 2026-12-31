@@ -2,7 +2,7 @@
 
 Hosts load [resource cards](../mcp-apps.mdx) through `resources/read`. Hosts that support URL sources can also open an existing route or a dedicated HTTP page for a component. Both URL options require a running page server.
 
-## 1. Choose a page
+## Choose a page
 
 ```json title="mcp-views.json"
 {
@@ -24,7 +24,7 @@ Set `entry` to an existing entry name and `url` to its actual route or full HTTP
 
 Application entries run the full page runtime. The current template reads `document.cookie` at startup. A sandbox that blocks cookie access can stop the page before the handshake. A `component` view skips the application page runtime.
 
-## 2. Reference the page URL in a tool
+## Reference the page URL in a tool
 
 This example targets a host that supports `doubao/ui`. `resolveUiViews` resolves URLs and metadata using the request. URL-only servers can skip `registerUiResources`.
 
@@ -66,7 +66,7 @@ To open a component page, replace `views.home` with `views.preview`. Choose one 
 - The URL resolves when you read `.url`. Reading it fails if an entry lacks a `url`, HTTP is disabled for a component, or a relative path has no available origin.
 - Configure CSP and permissions in [`resource._meta.ui`](./cards.mdx#resources-and-permissions). Pass them explicitly to the tool using `views.home.ui`. The application entry still opens only by URL.
 
-## 3. Receive results in an existing page
+## Receive results in an existing page
 
 Application entries reuse your React page. The page below displays a default heading in a browser and the title returned by `open_home` in a host.
 

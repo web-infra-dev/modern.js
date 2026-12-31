@@ -2,7 +2,7 @@
 
 先[部署 MCP 应用](./deployment.mdx)，确认宿主能调用工具。接下来用生产构建生成 `dist/plugin/`，让豆包工作台找到服务、图标和导航配置。应用服务和卡片资源仍需独立部署。
 
-## 1. 指定服务地址
+## 指定服务地址
 
 在 `modern.config.ts` 中更新已有的 `mcpAppsPlugin` 配置。将 `https://app.example.com` 换成应用的公开源地址。
 
@@ -27,7 +27,7 @@ mcpAppsPlugin({
 - 网关改写路径时，可在 `tasks` 中配置完整的 `url`，例如 `https://gateway.example.com/custom/mcp`。`url` 优先于 `origin`。地址可以来自部署环境变量，框架不会用静态资源域名推断它。
 - `plugin.directory` 相对项目根目录，默认为 `plugin`。`plugin.resources` 列出需要额外复制的文件或目录，默认为 `[]`。
 
-## 2. 添加插件描述和图标
+## 添加插件描述和图标
 
 创建 `plugin/plugin.json`，将图标放在 `plugin/com.doubao/assets/plugin-icon.png`。
 
@@ -50,7 +50,7 @@ mcpAppsPlugin({
 
 需要自定义导航时，添加 `plugin/com.doubao/workbench/manifest.json`。例如，工作台通过 `{ "server": "tasks", "name": "list_todos" }` 引用待办模板的工具。工具参数和处理逻辑仍在 MCP 服务中定义。更多字段见[豆包 Plugin 定制工作台协议](https://bytedance.larkoffice.com/docx/NrkgdZ25QoaMbBx0d5Fcy6kOnzm)。
 
-## 3. 构建并检查产物
+## 构建并检查产物
 
 运行 `pnpm build`，检查 `dist/plugin/` 下是否有 `plugin.json`、`com.doubao/` 和自动生成的 `mcp.json`。
 

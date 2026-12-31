@@ -2,7 +2,7 @@
 
 [普通卡片](../mcp-apps.mdx)由宿主通过 `resources/read` 读取。如果宿主支持加载 URL，也可以打开应用已有的路由，或给组件单独提供一个 HTTP 地址。两种方式都需要页面服务在线。
 
-## 1. 选择要打开的页面
+## 选择要打开的页面
 
 ```json title="mcp-views.json"
 {
@@ -24,7 +24,7 @@
 
 应用入口会运行完整的页面代码。当前模板启动时会读取 `document.cookie`。如果宿主沙箱禁止读取 Cookie，页面会在握手前报错。此时可以用 `component` 视图展示卡片，避开应用页面的启动逻辑。
 
-## 2. 在工具里引用页面地址
+## 在工具里引用页面地址
 
 下面用支持 `doubao/ui` 的宿主举例。`resolveUiViews` 根据请求解析页面地址和元数据。仅使用 URL 的服务无需调用 `registerUiResources`。
 
@@ -66,7 +66,7 @@ export const { POST, GET, DELETE } = createBffHandlers(async request => {
 - 读取 `.url` 时才会解析地址。入口缺少 `url`、组件未启用 HTTP 或相对路径缺少可用域名时，读取会报错。
 - 在视图的 [`resource._meta.ui`](./cards.mdx#配置资源和权限) 中配置 CSP 和浏览器权限，通过 `views.home.ui` 显式传给工具。应用入口仍然只通过 URL 打开。
 
-## 3. 在已有页面接收结果
+## 在已有页面接收结果
 
 应用入口复用现有 React 页面。下面的组件在普通浏览器里显示默认标题，在宿主里显示 `open_home` 返回的标题。
 

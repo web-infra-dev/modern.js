@@ -2,7 +2,7 @@
 
 MCP Apps let a tool display an interactive React card in a conversation. Start with a working todo list, then replace it with a product card.
 
-## 1. Try the todo list
+## Try the todo list
 
 You need a client that supports MCP Apps, called a host. For local development, the host needs access to your machine.
 
@@ -23,7 +23,7 @@ The host displays a list and an input field. Type “Check the product” and cl
 
 For a host that runs local commands, follow [Local stdio debugging](./mcp-apps/deployment.mdx#local-stdio-debugging). Cloud hosts need a [deployed endpoint](./mcp-apps/deployment.mdx) they can reach.
 
-## 2. Find the tool and its card
+## Find the tool and its card
 
 Three files take part in a `list_todos` call.
 
@@ -53,7 +53,7 @@ export default {
 
 For an existing Modern.js React project, [install the dependencies](./mcp-apps/cards.mdx#existing-projects), add both plugins to your configuration and continue below.
 
-## 3. Build a product card
+## Build a product card
 
 Suppose a customer wants to see headphones priced at ¥299. Create a React component that accepts `name` and `price`. Export it as the default export of `src/components/ProductCard.tsx`.
 
@@ -84,7 +84,7 @@ Replace the template’s `mcp-views.json` with the following file. The key `prod
 }
 ```
 
-## 4. Write a tool that opens the card
+## Write a tool that opens the card
 
 Replace the template’s `api/lambda/mcp.ts` with the code below. This example takes the name and price from the user’s request. For a real catalog, accept a product ID and look up the price in the handler.
 
@@ -130,7 +130,7 @@ export const { POST, GET, DELETE } = createBffHandlers(createServer)
 
 `createBffHandlers` calls `createServer` for each request. To keep the todo tools, add `product` to the existing `views` map and the new `registerAppTool` call to the existing `createServer`. In the original template the resource map is named `ui`, so use `ui.product` in place of `views.product`.
 
-## 5. Verify in the host
+## Verify in the host
 
 Restart `pnpm dev` and refresh the tool list or reconnect. Once you see `show_product`, send the following request.
 

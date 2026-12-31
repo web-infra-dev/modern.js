@@ -18,7 +18,7 @@ pnpm add @openuidev/lang-core@1.4.3 @openuidev/react-lang@1.4.3 zod@^4.6.7
 
 If you followed the product tutorial, keep `mcp-views.json`, add `shared/product.tsx` and replace `ProductCard.tsx` and `api/lambda/mcp.ts`. Starting from the todo template? Use all four files below.
 
-## 1. Define the component the model can use
+## Define the component the model can use
 
 Create `shared/product.tsx`. The server and browser both import the same `library`.
 
@@ -54,7 +54,7 @@ export const example = 'root = Product("Headphones", 299)'
 - Fields in `props` determine argument order. `Product("Headphones", 299)` maps to `{ name: "Headphones", price: 299 }`. The server uses the same Zod schema to check for a nonempty name and a nonnegative price.
 - `component` controls rendering. To reuse an existing React component, use `component: ({ props }) => <YourProduct {...props} />`.
 
-## 2. Receive the layout in the card
+## Receive the layout in the card
 
 Change `src/components/ProductCard.tsx` to accept a string called `ui`. The `Renderer` looks up `Product` in the library and passes it the parsed props.
 
@@ -78,7 +78,7 @@ Declare `ProductCard` as the entry in `mcp-views.json`. The view name `product` 
 }
 ```
 
-## 3. Register both tools on the server
+## Register both tools on the server
 
 Here is the complete `api/lambda/mcp.ts`. At module load, `createOpenUITools` builds the component reference and prepares the parser. It returns a registration function. Call that function inside `createServer` because each request gets a fresh `McpServer`.
 
@@ -113,7 +113,7 @@ export const { POST, GET, DELETE } = createBffHandlers(createServer)
 
 `createBffHandlers` exposes both tools at `/api/mcp`. For an existing server, keep your factory and BFF exports and call `registerOpenUI` after `registerUiResources`.
 
-## 4. Try a different product
+## Try a different product
 
 Restart `pnpm dev`. Connect a local MCP Apps host to `http://localhost:8080/api/mcp` using the port in your terminal. Refresh the tools if already connected, then send the following message.
 

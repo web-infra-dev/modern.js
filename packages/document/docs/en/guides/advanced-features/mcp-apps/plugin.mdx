@@ -2,7 +2,7 @@
 
 [Deploy the MCP app](./deployment.mdx) and verify that the host can call its tools. The production build can then generate `dist/plugin/` with the endpoint, icon and navigation settings for Doubao. Deploy the application server and card assets separately.
 
-## 1. Set the service address
+## Set the service address
 
 Update the existing `mcpAppsPlugin` configuration in `modern.config.ts`. Replace `https://app.example.com` with your public application origin.
 
@@ -27,7 +27,7 @@ mcpAppsPlugin({
 - For gateway rewrites, set a complete `url` in `tasks`, such as `https://gateway.example.com/custom/mcp`. It takes precedence over `origin`. Use deployment environment variables for these values. The framework never derives the endpoint from the asset domain.
 - `plugin.directory` defaults to `plugin` relative to the project root. `plugin.resources` lists additional files or directories to copy and defaults to `[]`.
 
-## 2. Add the plugin manifest and icon
+## Add the plugin manifest and icon
 
 Create `plugin/plugin.json` and place the icon at `plugin/com.doubao/assets/plugin-icon.png`.
 
@@ -50,7 +50,7 @@ Create `plugin/plugin.json` and place the icon at `plugin/com.doubao/assets/plug
 
 For custom navigation, add `plugin/com.doubao/workbench/manifest.json`. Reference the todo template’s tool with `{ "server": "tasks", "name": "list_todos" }`. Define its parameters and handler in the MCP server. See the [Doubao Plugin workbench protocol](https://bytedance.larkoffice.com/docx/NrkgdZ25QoaMbBx0d5Fcy6kOnzm) for more fields.
 
-## 3. Build and inspect the output
+## Build and inspect the output
 
 Run `pnpm build`. Check `dist/plugin/` for `plugin.json`, `com.doubao/` and the generated `mcp.json`.
 

@@ -18,7 +18,7 @@ pnpm add @openuidev/lang-core@1.4.3 @openuidev/react-lang@1.4.3 zod@^4.6.7
 
 如果已经跑通普通商品卡片，保留 `mcp-views.json`，新增 `shared/product.tsx`，替换 `ProductCard.tsx` 和 `api/lambda/mcp.ts`。从待办模板开始时，按下方四个文件配置即可。
 
-## 1. 定义模型可以使用的组件
+## 定义模型可以使用的组件
 
 新建 `shared/product.tsx`。服务端和浏览器都会导入这里的 `library`。
 
@@ -54,7 +54,7 @@ export const example = 'root = Product("降噪耳机", 299)'
 - `props` 的字段顺序决定参数顺序。`Product("降噪耳机", 299)` 对应 `{ name: "降噪耳机", price: 299 }`。服务端用同一份 Zod 定义检查名称非空、价格非负。
 - `component` 决定卡片的外观。已有商品组件时，可以直接写 `component: ({ props }) => <YourProduct {...props} />`。
 
-## 2. 让 MCP 卡片接收 DSL
+## 让 MCP 卡片接收 DSL
 
 将 `src/components/ProductCard.tsx` 改为接收字符串 `ui`。`Renderer` 在共享组件库中找到 `Product`，把解析出的参数交给它。
 
@@ -78,7 +78,7 @@ export default function ProductCard({ ui }: { ui: string }) {
 }
 ```
 
-## 3. 在服务端注册两个工具
+## 在服务端注册两个工具
 
 下面是完整的 `api/lambda/mcp.ts`。模块加载时调用一次 `createOpenUITools`，从组件库生成说明并准备解析器。它返回一个注册函数。每个请求都会创建新的 `McpServer`，所以要在 `createServer` 内调用这个函数。
 
@@ -113,7 +113,7 @@ export const { POST, GET, DELETE } = createBffHandlers(createServer)
 
 `createBffHandlers` 把这个服务暴露在 `/api/mcp`。两个工具共用这一个地址。已有 MCP 服务时，复用原来的 `createServer` 和 BFF 导出，在 `registerUiResources` 后加上 `registerOpenUI` 调用即可。
 
-## 4. 换一个商品验证
+## 换一个商品验证
 
 重启 `pnpm dev`，将支持 MCP Apps 的本地宿主连接到 `http://localhost:8080/api/mcp`。端口以终端输出为准。已连接的宿主可以刷新工具列表，然后发送这句话。
 
