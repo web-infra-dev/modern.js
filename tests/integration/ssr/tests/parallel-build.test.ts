@@ -219,7 +219,25 @@ describe('performance.parallelBuild', () => {
   test('forwards the whole worker log before the worker exits', async () => {
     const { result } = await run(true, 'large-worker-log');
     expect(result.code, result.stderr).toBe(0);
-    expect(result.stdout).toContain('[server] TEST_WORKER_LOG_END');
+    // Other build messages can interleave with the worker's output.
+    const lines = result.stdout
+      .split(/\r?\n/)
+      .filter(
+        (line: string) =>
+          line.includes('test-worker-log') ||
+          line.includes('TEST_WORKER_LOG_END'),
+      );
+    expect(lines.length).toBe(40001);
+    const payload = 'x'.repeat(100);
+    const mismatch = lines.findIndex((line: string, index: number) =>
+      index < 40000
+        ? line !== `[server] test-worker-log ${index} ${payload}`
+        : line !== '[server] TEST_WORKER_LOG_END',
+    );
+    expect(
+      mismatch,
+      `Unexpected worker log at ${mismatch}: ${lines[mismatch]}`,
+    ).toBe(-1);
   });
 
   test('fails the build and identifies the conflicting field when the two processes evaluate config differently', async () => {

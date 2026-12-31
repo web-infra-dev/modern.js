@@ -1,0 +1,23 @@
+{
+  "modern": {
+    "appDir": "tests/integration/ssr/fixtures/base",
+    "fixtureRoot": "tests/integration/ssr",
+    "testFile": "tests/integration/ssr/tests/base.test.ts",
+    "testNamePattern": "reports one extra fallback"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "from": "deferredDataTimeout: 100,",
+    "to": "deferredDataTimeout: undefined,"
+  },
+  "matrix": [
+    {
+      "name": "json-ssr-data",
+      "configAppend": "server: { useJsonScript: true }"
+    }
+  ],
+  "safety": {
+    "allowErrors": ["renderToString\" which does not support Suspense"]
+  }
+}

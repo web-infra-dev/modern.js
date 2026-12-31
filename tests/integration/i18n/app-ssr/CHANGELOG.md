@@ -1,5 +1,12 @@
 # i18n-app-ssr
 
+## 2.66.17
+
+### Patch Changes
+
+- @modern-js/plugin-i18n@3.20.0
+- @modern-js/runtime@3.20.0
+
 ## 2.66.16
 
 ### Patch Changes

@@ -4,6 +4,10 @@ import type { InternalPlugins } from '@modern-js/types';
 import { chalk, minimist } from '@modern-js/utils';
 import { rememberRunOptions } from '../builder/parallel';
 import { handleSetupResult } from '../compat/hooks';
+import {
+  isDevServerLockError,
+  printDevServerLockError,
+} from '../utils/devLock';
 import { getConfigFile } from '../utils/getConfigFile';
 import { loadInternalPlugins } from '../utils/loadPlugins';
 
@@ -87,6 +91,7 @@ export async function createRunOptions({
 
   return {
     cwd,
+    version,
     initialLog: initialLog || `Modern.js Framework v${version}`,
     configFile: finalConfigFile,
     metaName,
@@ -98,5 +103,17 @@ export async function createRunOptions({
 export async function run(options: RunOptions) {
   rememberRunOptions(options);
   const runOptions = await createRunOptions(options);
-  await CLIPluginRun(runOptions);
+  try {
+    await CLIPluginRun(runOptions);
+  } catch (err) {
+    // Lock conflicts in strict mode are expected, user-facing outcomes: print
+    // an actionable message instead of a stack trace, then re-throw so `run()`
+    // keeps its rejection semantics for programmatic callers (the CLI bin
+    // catches the typed error and exits without printing it a second time).
+    if (isDevServerLockError(err)) {
+      printDevServerLockError(err, runOptions.metaName);
+      process.exitCode = 1;
+    }
+    throw err;
+  }
 }

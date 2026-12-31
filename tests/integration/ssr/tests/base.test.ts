@@ -2,7 +2,12 @@ import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { get } from 'node:http';
 import path, { join } from 'path';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import puppeteer, {
+  type Browser,
+  type HTTPRequest,
+  type HTTPResponse,
+  type Page,
+} from 'puppeteer';
 import {
   createIsolatedTestApp,
   getPort,
@@ -236,55 +241,164 @@ describe('Traditional SSR', () => {
     const second = await visit('/no-ssr-cache');
     expect(second.count).not.toBe(first.count);
   });
-  test('string SSR renders deferred data that settles within deferredDataTimeout', async () => {
-    const html = await (
-      await fetch(`http://localhost:${appPort}/deferred?no-cache=1`)
-    ).text();
-    expect(html).toContain('<p id="fast">fast from call');
-    expect(html).toContain('<p id="slow">loading</p>');
-    expect(html).toContain('<p id="broken">loading</p>');
-    // `/` is escaped by the serializer
-    expect(html).toContain(
-      '"deferredPending":{"deferred\\u002Fpage":["slow","broken"]}',
-    );
-    expect(html).not.toContain('slow from call');
-  });
 
-  test('the browser loads only the pending deferred data for its region', async () => {
+  async function expectVisibleRegions(visit: Page, ids: string[]) {
+    const hidden = await visit.evaluate(
+      ids =>
+        ids.filter(id => {
+          const element = document.getElementById(id);
+          const options = { opacityProperty: true, visibilityProperty: true };
+          if (
+            !element?.checkVisibility(options) ||
+            !element.offsetWidth ||
+            !element.offsetHeight
+          ) {
+            return true;
+          }
+          // innerText includes text inside fully transparent descendants.
+          const walker = document.createTreeWalker(
+            element,
+            NodeFilter.SHOW_TEXT,
+          );
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (
+              node.textContent?.trim() &&
+              !node.parentElement?.checkVisibility(options)
+            ) {
+              return true;
+            }
+          }
+          return false;
+        }),
+      ids,
+    );
+    expect(hidden, 'Regions hidden from the reader').toEqual([]);
+  }
+
+  // Replay the exact document without hydration. Another navigation can warm
+  // the server's lazy component and return different Suspense fallbacks.
+  async function initialRegions(response: HTTPResponse, ids: string[]) {
+    const first = await browser.newPage();
+    try {
+      await first.setJavaScriptEnabled(false);
+      const html = await response.text();
+      await first.setContent(
+        html.replace('<head>', `<head><base href="${response.url()}">`),
+      );
+      await expectVisibleRegions(first, ids);
+      return await first.evaluate(() => {
+        const text = (id: string) => document.getElementById(id)?.innerText;
+        return {
+          call: text('call'),
+          fast: text('fast'),
+          slow: text('slow'),
+          broken: text('broken'),
+          lazy: text('lazy'),
+        };
+      });
+    } finally {
+      await first.close();
+    }
+  }
+
+  test('preserves the first render and recovers deferred regions with one request', async () => {
+    const visit = await browser.newPage();
     const errors: string[] = [];
-    page.on('pageerror', error => errors.push(String(error)));
-    await page.goto(`http://localhost:${appPort}/deferred?no-cache=1`, {
-      waitUntil: ['networkidle0'],
+    const loads: HTTPRequest[] = [];
+    visit.on('pageerror', error => errors.push(String(error)));
+    visit.on('request', request => {
+      if (new URL(request.url()).searchParams.has('__loader')) {
+        loads.push(request);
+      }
     });
-    await page.waitForFunction(
-      () => document.getElementById('slow')?.textContent !== 'loading',
-    );
-    const text = (id: string) =>
-      page.$eval(`#${id}`, element => element.textContent);
-    const serverCall = Number((await text('call'))!.replace('call ', ''));
-    expect(await text('fast')).toBe(`fast from call ${serverCall}`);
-    // loaded by the extra loader request (which may run in a separate server bundle
-    // instance, so its call counter is not comparable with the SSR one)
-    expect(await text('slow')).toMatch(/^slow from call \d+$/);
-    expect(await text('broken')).toBe('error');
-    expect(errors.join('\n')).toBe('');
+    try {
+      const url = `http://localhost:${appPort}/deferred?no-cache=1`;
+      const regions = ['call', 'fast', 'slow', 'broken'];
+      // Capture both server-rendered nodes before hydration can replace them.
+      await visit.evaluateOnNewDocument(() => {
+        const observer = new MutationObserver(() => {
+          const call = document.getElementById('call');
+          const fast = document.getElementById('fast');
+          if (!call || !fast) return;
+          observer.disconnect();
+          Object.assign(window, { firstCall: call, firstFast: fast });
+        });
+        observer.observe(document, { childList: true, subtree: true });
+      });
+      const response = await visit.goto(url, { waitUntil: 'networkidle0' });
+      expect(response?.status()).toBe(200);
+      const initial = await initialRegions(response!, regions);
+      expect(initial.call).toMatch(/^call \d+$/);
+      expect(initial.fast).toBe(`fast from ${initial.call}`);
+      expect(initial.slow).toBe('loading');
+      expect(initial.broken).toBe('loading');
+
+      await visit.waitForFunction(
+        () =>
+          document.getElementById('slow')?.innerText !== 'loading' &&
+          document.getElementById('broken')?.innerText !== 'loading',
+      );
+      await expectVisibleRegions(visit, regions);
+      const current = await visit.evaluate(() => ({
+        retainedCall:
+          Reflect.get(window, 'firstCall') === document.getElementById('call'),
+        retainedFast:
+          Reflect.get(window, 'firstFast') === document.getElementById('fast'),
+        call: document.getElementById('call')?.innerText,
+        fast: document.getElementById('fast')?.innerText,
+        slow: document.getElementById('slow')?.innerText,
+        broken: document.getElementById('broken')?.innerText,
+      }));
+      expect(loads).toHaveLength(1);
+      const body = await loads[0].response()?.text();
+      expect(current.slow).toMatch(/^slow from call \d+$/);
+      expect(current).toEqual({
+        retainedCall: true,
+        retainedFast: true,
+        call: initial.call,
+        fast: initial.fast,
+        slow: body?.match(/slow from call \d+/)?.[0],
+        broken: 'error',
+      });
+      expect(errors).toEqual([]);
+    } finally {
+      await visit.close();
+    }
   });
 
-  test('a boundary left at its fallback for another reason is still reported', async () => {
-    const lazyPage = await browser.newPage();
+  test('reports one extra fallback when a lazy component and deferred data both suspend', async () => {
+    const visit = await browser.newPage();
     const errors: string[] = [];
-    lazyPage.on('pageerror', error => errors.push(String(error)));
-    await lazyPage.goto(
-      `http://localhost:${appPort}/deferred-lazy?no-cache=1`,
-      { waitUntil: ['networkidle0'] },
-    );
-    await lazyPage.waitForFunction(
-      () =>
-        document.getElementById('slow')?.textContent === 'slow loaded' &&
-        document.getElementById('lazy')?.textContent === 'lazy loaded',
-    );
-    // one deferred value is pending, so one of the two fallback errors is expected
-    expect(errors).toHaveLength(1);
-    await lazyPage.close();
+    visit.on('pageerror', error => errors.push(String(error)));
+    try {
+      const url = `http://localhost:${appPort}/deferred-lazy?no-cache=1`;
+      const regions = ['slow', 'lazy'];
+      const response = await visit.goto(url, { waitUntil: 'networkidle0' });
+      expect(response?.status()).toBe(200);
+      const initial = await initialRegions(response!, regions);
+      expect(initial.slow).toBe('loading');
+      expect(initial.lazy).toBe('loading');
+      await visit.waitForFunction(
+        () =>
+          document.getElementById('slow')?.innerText !== 'loading' &&
+          document.getElementById('lazy')?.innerText !== 'loading',
+      );
+      await expectVisibleRegions(visit, regions);
+      const current = await visit.evaluate(() => ({
+        slow: document.getElementById('slow')?.innerText,
+        lazy: document.getElementById('lazy')?.innerText,
+        content: document.getElementById('lazy')?.closest('main')?.innerText,
+      }));
+      expect(current.slow).toBe('slow loaded');
+      expect(current.lazy).toBe('lazy loaded');
+      expect(current.content).not.toMatch(/^loading$/m);
+      expect(errors).toEqual([
+        expect.stringContaining(
+          'renderToString" which does not support Suspense',
+        ),
+      ]);
+    } finally {
+      await visit.close();
+    }
   });
 });

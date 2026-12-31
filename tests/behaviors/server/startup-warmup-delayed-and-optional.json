@@ -7,7 +7,7 @@
   },
   "control": {
     "type": "configReplace",
-    "from": "    ssr: {\n      mode: 'string',\n      loaderFailureMode: 'errorBoundary',\n      unsafeHeaders: ['Host'],\n    },",
+    "from": "    ssr: {\n      mode: 'string',\n      loaderFailureMode: 'errorBoundary',\n      unsafeHeaders: ['Host'],\n      deferredDataTimeout: 100,\n    },",
     "to": "    ssr: false,"
   },
   "matrix": [

@@ -1,5 +1,12 @@
 # i18n-custom-i18n-wrapper
 
+## 0.0.18
+
+### Patch Changes
+
+- @modern-js/plugin-i18n@3.20.0
+- @modern-js/runtime@3.20.0
+
 ## 0.0.17
 
 ### Patch Changes

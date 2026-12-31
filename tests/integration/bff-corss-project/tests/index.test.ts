@@ -217,18 +217,41 @@ for (const mode of ['dev', 'production'] as const) {
         const apiOrigin =
           client === 'integrated' ? consumerOrigin : producerOrigin;
         await withPage(async page => {
-          const [api, document] = await Promise.all([
+          const expectedUrl = `${apiOrigin}${producerPrefix}?personalized=1`;
+          const destinations = new Set<string>();
+          page.on('request', request => {
+            const url = new URL(request.url());
+            if (
+              [producerPrefix, localPrefix].some(
+                prefix =>
+                  url.pathname === prefix ||
+                  url.pathname.startsWith(`${prefix}/`),
+              )
+            ) {
+              destinations.add(url.href);
+            }
+          });
+          const [api] = await Promise.all([
             page.waitForResponse(
               response => new URL(response.url()).pathname === producerPrefix,
             ),
-            page.goto(`${consumerOrigin}/ssr`),
+            page.goto(`${consumerOrigin}/ssr`).then(document => {
+              expect(document?.status(), document?.url()).toBe(200);
+            }),
           ]);
-          expect(document?.status()).toBe(200);
-          expect(api.url()).toBe(`${apiOrigin}${producerPrefix}`);
+          expect(api.url()).toBe(expectedUrl);
           expect(api.status()).toBe(200);
           const { message } = await api.json();
-          expect(message).toBe(producerGreeting);
-          await expectText(page, '.hello', message);
+          expect(message).toMatch(/^Welcome, visitor .+!$/);
+          await page.waitForFunction(() => {
+            const greeting = document.querySelector<HTMLElement>('.hello');
+            return greeting?.innerText && greeting.innerText !== 'Loading…';
+          });
+          await page.waitForSelector('.hello', { visible: true });
+          expect(await page.$eval('div.hello', el => el.innerText)).toBe(
+            message,
+          );
+          expect([...destinations]).toEqual([expectedUrl]);
         });
       });
 

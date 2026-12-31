@@ -1,0 +1,15 @@
+{
+  "modern": {
+    "appDir": "tests/integration/bff-corss-project/bff-indep-client-app",
+    "fixtureRoot": "tests/integration/bff-corss-project",
+    "testFile": "tests/integration/bff-corss-project/tests/index.test.ts",
+    "testNamePattern": "cross-project BFF: independent in .*loads BFF data after opening the CSR entry"
+  },
+  "runtime": "browser",
+  "control": {
+    "type": "configReplace",
+    "file": "src/ssr/App.tsx",
+    "from": "setDomain: () => process.env.MODERN_BFF_API_ORIGIN!",
+    "to": "setDomain: undefined"
+  }
+}

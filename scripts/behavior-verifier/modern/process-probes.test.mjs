@@ -19,6 +19,8 @@ import {
   readScriptCoverage,
 } from '../core/coverage-mutants.mjs';
 import { readHitCount, realPath } from '../core/mutation-runtime.mjs';
+import { compareExample } from '../core/counterexample.mjs';
+import { applyExample } from './patch.mjs';
 import { ModernHostAdapter } from './adapter.mjs';
 import {
   incompleteNodeBundleCoverage,
@@ -955,6 +957,115 @@ it.each([
       );
     }),
 );
+
+it('applies a counterexample only to existing application sources', async () =>
+  temporary(dir => {
+    const modern = { appDir: 'tests/app', testFile: 'tests/app/check.ts' };
+    const patch = name =>
+      `--- a/${name}\n+++ b/${name}\n@@ -1,3 +1,3 @@\n start\n-before\n+after\n end\n`;
+    const original = 'start\nbefore\nend\n';
+    for (const name of [
+      'tests/app/check.ts',
+      'tests/app/tests/helper.ts',
+      'tests/app/src/file.spec.ts',
+      'tests/app/.env',
+      'tests/app/package.json',
+      'tests/app/node_modules/dep/a.js',
+      'tests/other/src/app.ts',
+      'packages/a.js',
+    ]) {
+      const file = path.join(dir, name);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, original);
+      expect(() => applyExample(dir, modern, patch(name))).toThrow();
+      expect(read(file)).toBe(original);
+    }
+    symlinkSync(
+      path.join(dir, 'packages'),
+      path.join(dir, 'tests/app/link'),
+      'junction',
+    );
+    expect(() =>
+      applyExample(dir, modern, patch('tests/app/link/a.js')),
+    ).toThrow();
+    expect(read(path.join(dir, 'packages/a.js'))).toBe(original);
+    const name = 'tests/app/src/file.ts';
+    const file = path.join(dir, name);
+    writeFileSync(file, original);
+    expect(() =>
+      applyExample(dir, modern, patch(name) + patch('tests/app/check.ts')),
+    ).toThrow();
+    expect(read(file)).toBe(original);
+    expect(() =>
+      applyExample(dir, modern, patch(name).replace('+after', '+before')),
+    ).toThrow();
+    expect(() =>
+      applyExample(
+        dir,
+        modern,
+        `diff --git a/${name} b/${name}\nold mode 100644\nnew mode 100755\n${patch(name)}`,
+      ),
+    ).toThrow();
+    expect(applyExample(dir, modern, patch(name))).toEqual([name]);
+    expect(read(file)).toBe('start\nafter\nend\n');
+    expect(() => applyExample(dir, modern, patch(name))).toThrow();
+    expect(readdirSync(dir).sort()).toEqual(['packages', 'tests']);
+  }));
+
+it('distinguishes a surviving example from a failed assertion and a broken experiment', async () =>
+  temporary(async dir => {
+    miniSuite(
+      dir,
+      `describe('screen', () => {
+      test('title', () => {
+        if (process.env.EXAMPLE === 'broken') throw new Error('setup failed');
+        expect(process.env.EXAMPLE).not.toBe('hidden');
+      });
+    });`,
+    );
+    const observe = async value => {
+      const { passed, failed, evidence } = await runTest(
+        dir,
+        'sample.test.js',
+        {
+          BEHAVIOR_COUNTEREXAMPLE: '1',
+          EXAMPLE: value,
+        },
+      );
+      return { passed, failed, ...evidence };
+    };
+    const baseline = await observe('visible');
+    const compare = example =>
+      compareExample(async patched => (patched ? example : baseline));
+    expect((await compare(baseline)).status).toBe('SURVIVED');
+    expect((await compare({ ...baseline, cases: [] })).status).toBe('INVALID');
+    expect(
+      (
+        await compare({
+          ...baseline,
+          cases: [{ ...baseline.cases[0], name: 'different' }],
+        })
+      ).status,
+    ).toBe('INVALID');
+    expect(
+      (await compare({ ...baseline, problem: 'build error' })).status,
+    ).toBe('INVALID');
+    const hidden = await observe('hidden');
+    expect(await compare(hidden)).toMatchObject({
+      status: 'TEST_FAILED',
+      counterexample: {
+        cases: [
+          { name: 'screen > title', errors: [{ name: 'AssertionError' }] },
+        ],
+      },
+    });
+    expect((await compare(await observe('broken'))).status).toBe('INVALID');
+    const badBaseline = await compareExample(patched => {
+      expect(patched).toBe(false);
+      return hidden;
+    });
+    expect(badBaseline.status).toBe('BASELINE_FAILED');
+  }));
 
 it('verifies all branches of entered functions in isolated Rstest runs', async () =>
   temporary(async dir => {
