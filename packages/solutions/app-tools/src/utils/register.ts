@@ -186,7 +186,8 @@ export const setupTsRuntime = async (
       distDir,
       baseUrl: absoluteBaseUrl || './',
       paths: runtimePaths,
-      // The loader runs in its own thread; hand it ready-made swc options.
+      // swc options per source extension, so the hooks don't build them on
+      // every load.
       swcOptions: Object.fromEntries(
         ['.ts', '.tsx', '.mts', '.cts'].map(ext => [
           ext,

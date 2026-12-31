@@ -1,4 +1,18 @@
 #!/usr/bin/env node
+// Keep the V8 code cache of the modules loaded from here on, so later runs
+// start faster. Skipped in CI, where builds rarely reuse it. Opt out with
+// `NODE_DISABLE_COMPILE_CACHE=1`.
+const { enableCompileCache } = require('node:module');
+
+const isCI = Boolean(process.env.CI) && process.env.CI !== 'false';
+if (enableCompileCache && !isCI) {
+  try {
+    enableCompileCache();
+  } catch {
+    // The cache only speeds up startup; ignore failures such as a read-only tmpdir.
+  }
+}
+
 const { INTERNAL_RUNTIME_PLUGINS } = require('@modern-js/utils');
 
 const { version } = require('../package.json');

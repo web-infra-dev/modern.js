@@ -16,7 +16,7 @@ This is a CSR (Client-Side Rendering) application example project built with the
 
 ## Prerequisites
 
-- Node.js >= 20.19.5
+- Node.js >= 22.18.0
 - pnpm package manager
 
 ## Getting Started

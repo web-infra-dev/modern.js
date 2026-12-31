@@ -32,7 +32,7 @@ const getParentPath = parentURL => {
   return process.cwd();
 };
 
-export async function initialize({ appDir: currentAppDir, baseUrl, paths }) {
+export function initialize({ appDir: currentAppDir, baseUrl, paths }) {
   appDir = path.resolve(currentAppDir);
   matchPath = oCreateMatchPath(baseUrl || './', paths || {});
 }
