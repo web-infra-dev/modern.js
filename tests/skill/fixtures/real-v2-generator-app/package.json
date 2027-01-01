@@ -21,7 +21,7 @@
     "@modern-js/app-tools": "2.71.1",
     "@modern-js/tsconfig": "2.71.1",
     "@types/node": "^16",
-    "@types/react": "^18.3.31",
+    "@types/react": "^18.3.33",
     "@types/react-dom": "^18.3.7",
     "typescript": "~5.0.4"
   }
