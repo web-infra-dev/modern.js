@@ -74,7 +74,7 @@
     "cross-env": "^7.0.3",
     "rimraf": "^6.1.6",
     "rstack": "0.8.6",
-    "turbo": "^2.11.17"
+    "turbo": "^2.11.19"
   },
   "pnpm": {
     "overrides": {
