@@ -86,7 +86,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^5",
-    "@modelcontextprotocol/client": "2.3.1",
+    "@modelcontextprotocol/client": "2.6.0",
     "zod": "^4.6.7",
     "@modelcontextprotocol/server": "2.3.1",
     "@modelcontextprotocol/ext-apps": "2.0.4",
