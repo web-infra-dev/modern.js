@@ -47,7 +47,7 @@
   "devDependencies": {
     "@types/babel__core": "^7.20.5",
     "@types/node": "^20",
-    "http-proxy-middleware": "^2.0.12",
+    "http-proxy-middleware": "^2.0.13",
     "type-fest": "2.19.0"
   },
   "sideEffects": false,
